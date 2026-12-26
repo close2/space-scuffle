@@ -971,7 +971,7 @@ pub(super) fn clock_seconds(tick: Tick) -> u64 {
 }
 
 /// Appends `seconds` of match time to `line` as minutes and seconds.
-pub(super) fn write_clock(line: &mut String, seconds: u64) {
+pub(crate) fn write_clock(line: &mut String, seconds: u64) {
     let _ = write!(line, "{}:{:02}", seconds / 60, seconds % 60);
 }
 

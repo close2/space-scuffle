@@ -3,7 +3,8 @@
 //! # Responsibility
 //! Owns [`SkirmishSetup`], which says whether the setup screen or a match is on, and the systems
 //! that move between the two. [`content`] finds what can be chosen, [`match_up`] turns the
-//! choices into a match definition, [`screen`] draws and [`loading_screen`] covers the window until
+//! choices into a match definition, [`network`] arranges and accompanies one against a player on
+//! another machine, [`screen`] draws and [`loading_screen`] covers the window until
 //! the match can be seen. The match itself is the ordinary battle: [`MatchLoad`] prepares it in the
 //! background and commits it as [`manage_battle_scene`] commits a scenario file's.
 //!
@@ -12,8 +13,9 @@
 //! CollectIntent  skirmish_setup_screen and match_menu_system draw and record requests
 //!                hold_world_back, after lab_ui_system: no camera and no world input behind
 //!                the screen
-//! CommitSession  open_setup, start_match, begin_rematch, reseed_rematch, before
-//!                finish_match_load and manage_battle_scene; settle_load after them
+//! CommitSession  follow_session, open_setup, network::link::serve_requests, start_match,
+//!                begin_rematch, reseed_rematch, before finish_match_load and
+//!                manage_battle_scene; settle_load after them
 //! ```
 //! Every phase change happens in `CommitSession`, so a frame is wholly one or the other for the
 //! systems after it.
@@ -31,6 +33,7 @@
 pub mod content;
 pub mod loading_screen;
 pub mod match_up;
+pub mod network;
 pub mod screen;
 
 use std::path::PathBuf;
@@ -43,6 +46,9 @@ use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
 use crate::input_policy::{self, UiGeometry};
 use crate::media::ClientMediaStatus;
+use crate::net_match::hang_up_at_exit;
+use crate::net_match::hidden_window::rest_hidden_window;
+use crate::net_match::trial::NetTrial;
 use crate::runtime_battle::loading::{finish_match_load, LoadConditions, MatchLoad, MatchSource};
 use crate::runtime_battle::preload::{preload_textures, TexturePreload};
 use crate::runtime_battle::{
@@ -52,6 +58,8 @@ use crate::runtime_battle::{
 use crate::{CatalogResource, LabState, ResolvedAssetsRoot};
 use content::{MapChoice, SkirmishContent};
 use match_up::{fresh_seed, replay_text, MatchUp};
+use network::view::AgreedMatch;
+use network::NetScreens;
 
 /// The unit and upgrade rules every match of this client run is played under.
 ///
@@ -131,6 +139,15 @@ impl Choices {
     }
 }
 
+/// What the match menu asks about once more before it is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuQuestion {
+    /// Giving the match up.
+    Surrender,
+    /// Leaving a network match, which the other player then wins.
+    Leave,
+}
+
 /// State of the flow around a skirmish.
 #[derive(Resource, Debug, Default)]
 pub struct SkirmishSetup {
@@ -143,12 +160,14 @@ pub struct SkirmishSetup {
     pub failure: Option<String>,
     /// Whether the menu of a running match is open.
     pub menu_open: bool,
-    /// Whether that menu is asking if the player really gives the match up.
-    surrender_asked: bool,
+    /// The question that menu is asking, if it is asking one.
+    asked: Option<MenuQuestion>,
     /// Map and seed of the running match, as the menu shows them.
     pub match_line: String,
     /// Whether the running match was started from the screen, so a rematch gets a new seed.
     from_screen: bool,
+    /// The match agreed with another machine, to be started in place of the one picked.
+    agreed: Option<AgreedMatch>,
 }
 
 impl SkirmishSetup {
@@ -191,7 +210,13 @@ impl SkirmishSetup {
     /// Closes the menu of the running match, and forgets the question it was asking.
     fn close_menu(&mut self) {
         self.menu_open = false;
-        self.surrender_asked = false;
+        self.asked = None;
+    }
+
+    /// Opens the menu of the running network match with the question whether to leave it.
+    fn ask_to_leave(&mut self) {
+        self.menu_open = true;
+        self.asked = Some(MenuQuestion::Leave);
     }
 
     /// Asks for a match of the current choices.
@@ -221,6 +246,10 @@ pub struct SkirmishPlugin;
 impl Plugin for SkirmishPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SkirmishSetup>()
+            .init_resource::<NetScreens>()
+            .init_resource::<network::draw::NetGeometry>()
+            .init_resource::<network::link::SessionLink>()
+            .init_resource::<NetTrial>()
             .init_resource::<screen::SetupGeometry>()
             .init_resource::<loading_screen::LoadingGeometry>()
             .init_resource::<TexturePreload>()
@@ -232,6 +261,13 @@ impl Plugin for SkirmishPlugin {
                         .after(crate::battle_hud::result::battle_result_system)
                         .before(crate::lab_ui_system)
                         .in_set(BattleSet::CollectIntent),
+                    network::draw::match_sign_system
+                        .after(crate::battle_hud::result::battle_result_system)
+                        .after(crate::battle_hud::match_notices::draw_match_notices)
+                        .after(screen::skirmish_setup_screen)
+                        .before(screen::match_menu_system)
+                        .before(crate::lab_ui_system)
+                        .in_set(BattleSet::CollectIntent),
                     screen::close_match_menu
                         .after(crate::battle_hud::actions::collect_card_keys)
                         .in_set(BattleSet::CollectIntent),
@@ -241,10 +277,18 @@ impl Plugin for SkirmishPlugin {
                         .before(input_policy::sample_input_ownership)
                         .before(input_policy::apply_world_viewport)
                         .in_set(BattleSet::CollectIntent),
-                    (open_setup, start_match, begin_rematch, reseed_rematch)
+                    (
+                        network::follow_session,
+                        open_setup,
+                        network::link::serve_requests,
+                        start_match,
+                        begin_rematch,
+                        reseed_rematch,
+                    )
                         .chain()
                         .before(finish_match_load)
                         .in_set(BattleSet::CommitSession),
+                    network::link::report_session.in_set(BattleSet::PreparePresentation),
                     preload_textures
                         .run_if(|setup: Res<'_, SkirmishSetup>, load: Res<'_, MatchLoad>| {
                             setup.covers_window() || load.covers_window()
@@ -255,6 +299,16 @@ impl Plugin for SkirmishPlugin {
                         .run_if(|load: Res<'_, MatchLoad>| load.has_outcome())
                         .after(manage_battle_scene)
                         .in_set(BattleSet::CommitSession),
+                )
+                    .run_if(resource_equals(BattleProfile::Player)),
+            )
+            // After the systems of `PostUpdate` that answer a closed window with an exit.
+            .add_systems(
+                Last,
+                (
+                    hang_up_at_exit,
+                    network::link::close_at_exit,
+                    rest_hidden_window,
                 )
                     .run_if(resource_equals(BattleProfile::Player)),
             );
@@ -302,7 +356,7 @@ fn hold_world_back(
 )]
 fn open_setup(
     mut commands: Commands<'_, '_>,
-    mut setup: ResMut<'_, SkirmishSetup>,
+    (mut setup, mut net): (ResMut<'_, SkirmishSetup>, ResMut<'_, NetScreens>),
     definition: Option<Res<'_, BattleDefinition>>,
     catalog: Res<'_, CatalogResource>,
     assets_root: Res<'_, ResolvedAssetsRoot>,
@@ -314,6 +368,7 @@ fn open_setup(
     if setup.phase != SetupPhase::Opening {
         return;
     }
+    net.leave();
     if let Some(definition) = definition {
         // A client booted on a scenario file has no rules of its own yet.
         commands.insert_resource(SkirmishRules(definition.catalogs.clone()));
@@ -355,17 +410,24 @@ fn start_match(
     if setup.phase != SetupPhase::Starting || load.covers_window() || load.has_outcome() {
         return;
     }
-    let map = setup.choices.chosen_map(&setup.content);
-    let theme = map.map(|map| map.theme.clone());
-    let match_up = setup.choices.match_up(&setup.content);
-    let (Some(rules), Some(match_up), Some(theme)) = (rules, match_up, theme) else {
+    let agreed = setup.agreed.take().or_else(|| {
+        let map = setup.choices.chosen_map(&setup.content)?;
+        Some(AgreedMatch {
+            scenario: setup
+                .choices
+                .match_up(&setup.content)?
+                .scenario(fresh_seed()),
+            theme: map.theme.clone(),
+        })
+    });
+    let (Some(rules), Some(AgreedMatch { scenario, theme })) = (rules, agreed) else {
         setup.phase = SetupPhase::Open;
         setup.failure = Some("Pick a faction for each side, a strength and a map first.".into());
         return;
     };
     let source = MatchSource::Scenario {
-        source: assets_root.as_path().join(&match_up.map),
-        scenario: match_up.scenario(fresh_seed()),
+        source: assets_root.as_path().join(&scenario.map),
+        scenario,
         catalogs: Box::new(rules.0.clone()),
         theme,
     };
@@ -402,6 +464,7 @@ fn begin_rematch(
 /// or the reason goes where the match was asked for.
 fn settle_load(
     mut setup: ResMut<'_, SkirmishSetup>,
+    mut net: ResMut<'_, NetScreens>,
     mut load: ResMut<'_, MatchLoad>,
     mut lab: ResMut<'_, LabState>,
     definition: Option<Res<'_, BattleDefinition>>,
@@ -418,10 +481,17 @@ fn settle_load(
                 setup.phase = SetupPhase::Closed;
             }
             if let Some(definition) = definition.filter(|_| setup.from_screen) {
-                setup.announce(&definition.document.metadata.title, &definition.scenario);
+                if net.is_on() {
+                    setup
+                        .match_line
+                        .clone_from(&definition.document.metadata.title);
+                } else {
+                    setup.announce(&definition.document.metadata.title, &definition.scenario);
+                }
             }
         }
         Err(error) if started => {
+            net.decline();
             setup.failure = Some(format!("The match could not start: {error}"));
             setup.phase = SetupPhase::Open;
         }

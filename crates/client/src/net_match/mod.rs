@@ -1,0 +1,429 @@
+//! A match against a player on another machine (plan `2026-12-22-lockstep-multiplayer` §6).
+//!
+//! # Responsibility
+//! [`NetMatch`] owns the [`Lockstep`] session and the [`Carrier`] of its datagrams, moves both on
+//! once a frame, and answers what the rest of the client may ask of them. It holds no world: the
+//! battle does, and [`advance_battle_ticks`] runs its ticks.
+//!
+//! # How it fits
+//! ```text
+//! insert NetMatch::new(session, carrier)          the match is not agreed yet
+//! phase() == Loading(setup)  -> build and commit the battle of `setup`, then start(&battle),
+//!                               or decline() when it cannot be built
+//! phase() == Playing(_)      -> the battle's ticks and commands come from the session
+//! phase() == Ended(reason)   -> show it, remove the resource
+//! ```
+//! Every frame, in [`BattleSet::AdvanceTicks`]: [`receive_net_match`], [`advance_battle_ticks`],
+//! [`send_net_match`]. Orders are given as in any battle, through the battle's
+//! [`BattleCommandQueue`]; the driver passes them on.
+//!
+//! # Invariants
+//! - The match goes on whatever the window shows: neither a hidden battle tab nor the loading
+//!   screen, `LabState::battle_paused` or `LabState::simulation_speed` holds it up, since the
+//!   other player would wait. It pauses through [`NetMatch::set_paused`] only.
+//! - From [`Phase::Loading`] until [`NetMatch::start`] every battle stands still, so the one
+//!   committed for the match is still at its first tick when it starts.
+//! - It drives only the battle it was started with. When that battle is replaced, released or
+//!   fails, this side leaves.
+//! - A session that is dropped while it runs says goodbye first.
+//!
+//! [`advance_battle_ticks`]: crate::battle_pipeline::driver::advance_battle_ticks
+//! [`BattleCommandQueue`]: crate::battle_pipeline::commands::BattleCommandQueue
+//! [`BattleSet::AdvanceTicks`]: crate::battle_pipeline::BattleSet::AdvanceTicks
+
+mod carrier;
+pub mod hidden_window;
+pub mod trial;
+
+use std::io;
+use std::time::Duration;
+
+use bevy::prelude::*;
+use lockstep::{
+    CallError, EndReason, Lockstep, MatchSetup, Phase, Refusal, Seat, Step, SubmitError, Turn,
+    Wait, TICK_PERIOD,
+};
+use sim_types::{PlayerCommand, PlayerSlot, TickBundle};
+
+use crate::battle_pipeline::commands::SessionGeneration;
+use crate::battle_pipeline::session::BattleSession;
+
+pub use carrier::Carrier;
+
+/// Goodbyes sent at once by [`NetMatch::hang_up`], so that one lost datagram does not leave the
+/// other player waiting.
+const PARTING_GOODBYES: u32 = 5;
+
+/// How long an ended session still tells the peer so.
+const FAREWELL: Duration = Duration::from_millis(250);
+
+/// Why a battle was not started as this match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NetMatchError {
+    /// No battle is committed.
+    #[error("there is no battle to play the match in")]
+    NoBattle,
+    /// The committed battle has run already, so it is not the agreed starting world.
+    #[error("the battle has already run {0} ticks")]
+    AlreadyRun(u32),
+    /// The session offers no match to begin.
+    #[error(transparent)]
+    Session(#[from] CallError),
+}
+
+/// One tick as both sides ran it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RanTick {
+    /// Everything given to the world: both players' commands without the recipients that were
+    /// lost on the way, then those of computer opponents.
+    pub bundle: TickBundle,
+    /// The world's checksum after the tick.
+    pub checksum: u64,
+}
+
+/// What the two sides agreed on, kept after the end.
+#[derive(Debug, Clone)]
+struct Agreed {
+    setup: MatchSetup,
+    local: PlayerSlot,
+}
+
+/// One side of a match over a network. See the [module docs](self).
+#[derive(Resource)]
+pub struct NetMatch {
+    session: Lockstep,
+    carrier: Box<dyn Carrier>,
+    carrier_error: Option<io::Error>,
+    agreed: Option<Agreed>,
+    /// The battle this match is played in, once started.
+    battle: Option<SessionGeneration>,
+    /// Why the last frame ran no further tick; `None` when it only reached its limit.
+    wait: Option<Wait>,
+    /// Real time since the session ended.
+    ended_for: Duration,
+    ran: Vec<RanTick>,
+}
+
+impl NetMatch {
+    /// Takes over `session`, whose datagrams `carrier` moves.
+    #[must_use]
+    pub fn new(session: Lockstep, carrier: impl Carrier) -> Self {
+        let mut net = Self {
+            session,
+            carrier: Box::new(carrier),
+            carrier_error: None,
+            agreed: None,
+            battle: None,
+            wait: None,
+            ended_for: Duration::ZERO,
+            ran: Vec::new(),
+        };
+        net.note_agreement();
+        net
+    }
+
+    /// Where the session stands. After [`Phase::Ended`] it stays there.
+    #[must_use]
+    pub fn phase(&self) -> Phase<'_> {
+        self.session.phase()
+    }
+
+    /// Why the session is over, if it is. After a failure of the carrier this is
+    /// [`EndReason::Left`], and [`Self::carrier_error`] says more.
+    #[must_use]
+    pub fn end_reason(&self) -> Option<&EndReason> {
+        match self.session.phase() {
+            Phase::Ended(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    /// The failure of the socket that ended the match, if one did.
+    #[must_use]
+    pub const fn carrier_error(&self) -> Option<&io::Error> {
+        self.carrier_error.as_ref()
+    }
+
+    /// Host: why the last guest was turned away.
+    #[must_use]
+    pub const fn last_refusal(&self) -> Option<&Refusal> {
+        self.session.last_refusal()
+    }
+
+    /// The agreed match, from [`Phase::Loading`] on and after the end too.
+    #[must_use]
+    pub fn setup(&self) -> Option<&MatchSetup> {
+        self.agreed.as_ref().map(|agreed| &agreed.setup)
+    }
+
+    /// The slot this machine's player controls, as long as [`Self::setup`] is there.
+    #[must_use]
+    pub fn local_slot(&self) -> Option<PlayerSlot> {
+        self.agreed.as_ref().map(|agreed| agreed.local)
+    }
+
+    /// The local player's seat, as long as [`Self::setup`] is there.
+    #[must_use]
+    pub fn local_seat(&self) -> Option<&Seat> {
+        self.seat(true)
+    }
+
+    /// The other player's seat, as long as [`Self::setup`] is there.
+    #[must_use]
+    pub fn peer_seat(&self) -> Option<&Seat> {
+        self.seat(false)
+    }
+
+    fn seat(&self, local: bool) -> Option<&Seat> {
+        let Agreed { setup, local: slot } = self.agreed.as_ref()?;
+        Some(if (setup.host.slot == *slot) == local {
+            &setup.host
+        } else {
+            &setup.guest
+        })
+    }
+
+    /// Why no further tick ran in the last frame: [`Wait::Paused`] says who paused,
+    /// [`Wait::Loading`] that the other side still builds its world. `None` before
+    /// [`Self::start`].
+    #[must_use]
+    pub const fn wait(&self) -> Option<Wait> {
+        self.wait
+    }
+
+    /// How long the match has stood because the other player's turn is late, if it does.
+    #[must_use]
+    pub const fn peer_late(&self) -> Option<Duration> {
+        match self.wait {
+            Some(Wait::Peer(late)) => Some(late),
+            _ => None,
+        }
+    }
+
+    /// Ticks between giving an order and its effect, for orders given now.
+    #[must_use]
+    pub fn input_delay(&self) -> Option<u32> {
+        self.session.input_delay()
+    }
+
+    /// Time the local player may still pause the match.
+    #[must_use]
+    pub fn pause_left(&self) -> Option<Duration> {
+        self.session.pause_left()
+    }
+
+    /// Time the other player may still pause the match, by this side's clock.
+    #[must_use]
+    pub fn peer_pause_left(&self) -> Option<Duration> {
+        self.session.peer_pause_left()
+    }
+
+    /// Pauses the match for both players, or ends the local player's pause.
+    ///
+    /// # Errors
+    /// [`CallError::CannotPause`] outside a match, or when the allowance is spent.
+    pub fn set_paused(&mut self, paused: bool) -> Result<(), CallError> {
+        self.session.set_paused(paused)
+    }
+
+    /// The ticks run in the latest frame, in order.
+    #[must_use]
+    pub fn ran(&self) -> &[RanTick] {
+        &self.ran
+    }
+
+    /// Begins the match in the battle just committed, which must be the starting world of
+    /// [`Self::setup`]. The first tick runs when the other side has begun too. A loading screen
+    /// does not hold the match up, so call this on the frame that uncovers the battle.
+    ///
+    /// # Errors
+    /// No battle, one that has already run, or a session that is not in [`Phase::Loading`].
+    /// Nothing has changed then.
+    pub fn start(&mut self, battle: &BattleSession) -> Result<(), NetMatchError> {
+        let world = battle.world().ok_or(NetMatchError::NoBattle)?;
+        let generation = battle
+            .commands
+            .generation()
+            .ok_or(NetMatchError::NoBattle)?;
+        if world.current_tick != 0 {
+            return Err(NetMatchError::AlreadyRun(world.current_tick));
+        }
+        self.session.begin(world.last_checksum())?;
+        self.battle = Some(generation);
+        Ok(())
+    }
+
+    /// Whether the ticks of the battle `generation` come from this match. This stays so after the
+    /// end, when the battle stands still.
+    #[must_use]
+    pub fn drives(&self, generation: Option<SessionGeneration>) -> bool {
+        self.battle.is_some() && self.battle == generation
+    }
+
+    /// Whether a battle was started as this match.
+    pub(crate) const fn is_started(&self) -> bool {
+        self.battle.is_some()
+    }
+
+    /// Whether the match is agreed and its battle not started, so that no battle may run.
+    pub(crate) fn awaits_start(&self) -> bool {
+        self.battle.is_none() && matches!(self.session.phase(), Phase::Loading(_))
+    }
+
+    /// Ends the match for the local player. Does nothing once it has ended.
+    pub fn leave(&mut self) {
+        self.session.leave();
+    }
+
+    /// Ends the match because the offered one cannot be built here.
+    pub fn decline(&mut self) {
+        self.session.decline();
+    }
+
+    /// Whether the peer has been told of the end, so that the resource may go. Removing it
+    /// earlier does no harm: see [`Self::hang_up`].
+    #[must_use]
+    pub fn is_farewell_over(&self) -> bool {
+        self.end_reason().is_some() && self.ended_for >= FAREWELL
+    }
+
+    /// Leaves, and says goodbye several times at once, for a caller with no frames left to do it
+    /// in. Dropping the match does this.
+    pub fn hang_up(&mut self) {
+        self.session.leave();
+        for _ in 0..PARTING_GOODBYES {
+            if self.carrier_error.is_some() {
+                return;
+            }
+            self.send();
+            self.session.advance(TICK_PERIOD);
+        }
+    }
+
+    /// Takes in what arrived and lets `elapsed` real time pass.
+    pub(crate) fn receive(&mut self, elapsed: Duration) {
+        self.ran.clear();
+        if self.end_reason().is_some() {
+            self.ended_for += elapsed;
+        }
+        if self.carrier_error.is_none() {
+            let result = self.carrier.receive(&mut self.session, elapsed);
+            self.check_carrier(result);
+        }
+        self.note_agreement();
+    }
+
+    /// Sends what is due.
+    pub(crate) fn send(&mut self) {
+        if self.carrier_error.is_none() {
+            let result = self.carrier.send(&mut self.session);
+            self.check_carrier(result);
+        }
+    }
+
+    fn check_carrier(&mut self, result: io::Result<()>) {
+        if let Err(error) = result {
+            error!("The connection of the match failed: {error}");
+            self.carrier_error = Some(error);
+            self.session.leave();
+        }
+    }
+
+    /// Keeps the setup as soon as there is one: the session forgets it when it ends.
+    fn note_agreement(&mut self) {
+        if self.agreed.is_some() {
+            return;
+        }
+        let (Phase::Loading(setup) | Phase::Playing(setup)) = self.session.phase() else {
+            return;
+        };
+        self.agreed = self.session.local_slot().map(|local| Agreed {
+            setup: setup.clone(),
+            local,
+        });
+    }
+
+    /// Passes on a command that was checked when it was given.
+    pub(crate) fn submit(&mut self, command: PlayerCommand) -> Result<(), SubmitError> {
+        self.session.submit(command)
+    }
+
+    /// The next tick's commands, or `None` when no tick runs now, for the reason in
+    /// [`Self::wait`].
+    pub(crate) fn next_turn(&mut self) -> Option<Turn> {
+        match self.session.next_tick() {
+            Step::Run(turn) => {
+                self.wait = None;
+                Some(turn)
+            }
+            Step::Wait(wait) => {
+                self.wait = Some(wait);
+                None
+            }
+        }
+    }
+
+    /// Reports the tick of the last [`Self::next_turn`] run. The session may end here, if the two
+    /// worlds differ.
+    pub(crate) fn finish_tick(
+        &mut self,
+        bundle: &TickBundle,
+        checksum: u64,
+    ) -> Result<(), CallError> {
+        self.ran.push(RanTick {
+            bundle: bundle.clone(),
+            checksum,
+        });
+        self.session.finish_tick(checksum)
+    }
+
+    /// How far, from 0 to 1, the time between the last tick and the next has passed, or `None`
+    /// while the match stands still by intent: paused, not begun on both sides, or over.
+    pub(crate) fn tick_fraction(&self) -> Option<f32> {
+        match self.wait {
+            Some(Wait::Loading | Wait::Paused { .. } | Wait::NoMatch | Wait::Unfinished) => None,
+            None | Some(Wait::NotDue | Wait::Peer(_)) => {
+                let passed = self.session.unused_time()?;
+                Some((passed.as_secs_f32() / TICK_PERIOD.as_secs_f32()).min(1.0))
+            }
+        }
+    }
+}
+
+impl Drop for NetMatch {
+    fn drop(&mut self) {
+        self.hang_up();
+    }
+}
+
+/// Takes in what the network brought, before the frame's ticks. Uses real time, which a slow
+/// frame does not shorten, so that limits on the peer's silence hold.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn receive_net_match(time: Res<'_, Time<Real>>, net: Option<ResMut<'_, NetMatch>>) {
+    if let Some(mut net) = net {
+        net.receive(time.delta());
+    }
+}
+
+/// Ends the match when the program closes, by whatever way, so that the other player hears of it.
+/// Dropping [`NetMatch`] would do so too, but no platform promises that an application that has
+/// closed its window is ever dropped.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn hang_up_at_exit(exits: EventReader<'_, '_, AppExit>, net: Option<ResMut<'_, NetMatch>>) {
+    if let Some(mut net) = net.filter(|_| !exits.is_empty()) {
+        net.hang_up();
+    }
+}
+
+/// Sends what the frame's ticks and orders made due.
+pub fn send_net_match(net: Option<ResMut<'_, NetMatch>>) {
+    if let Some(mut net) = net {
+        net.send();
+    }
+}

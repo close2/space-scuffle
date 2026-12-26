@@ -14,6 +14,7 @@ use super::commands::{
 };
 use super::driver::{CommandNotice, PipelineError};
 use super::timeline::BattleFrameState;
+use crate::net_match::NetMatch;
 
 /// One validated scenario participant's immutable presentation identity.
 #[derive(Clone, Debug)]
@@ -33,6 +34,9 @@ pub struct CommittedBattleMetadata {
     pub map_title: String,
     /// Validated participant labels, sorted by owner.
     pub players: Vec<ParticipantMetadata>,
+    /// The person at the screen ([`crate::runtime_battle::BattleScenarioFile::local_player_id`]),
+    /// one of `players`; `None` means the first of them.
+    pub local_player: Option<PlayerId>,
     /// The factions of the players' start loadouts: what the session's media working set is
     /// made of ([`crate::media_working_set`]; plan `2026-12-16-flipbook-media-memory` D-4).
     pub factions: std::collections::BTreeSet<sim_types::FactionId>,
@@ -66,9 +70,16 @@ impl CommittedBattleMetadata {
             });
         }
         players.sort_by_key(|player| player.owner);
+        let local_player = definition.scenario.local_player_id();
+        if local_player.is_some_and(|local| players.iter().all(|player| player.owner != local)) {
+            return Err(PipelineError::Metadata(
+                "the local player is not one of the players",
+            ));
+        }
         Ok(Self {
             map_title: definition.document.metadata.title.clone(),
             players,
+            local_player,
             factions,
         })
     }
@@ -174,7 +185,10 @@ pub struct BattleSession {
     /// `2026-12-21-scripted-opponent` D-11).
     pub(super) opponents: Vec<opponent::Opponent>,
     pub(super) input: TickBundle,
+    /// The local submissions among `input`'s commands, in order.
     pub(super) sequences: Vec<SubmissionSequence>,
+    /// Index in `input` of the first of them; the rest follow it.
+    pub(super) first_local: usize,
     pub(super) ready: bool,
     pub(super) presentation_blocked: bool,
 }
@@ -212,6 +226,7 @@ impl Default for BattleSession {
                 state_checksum: None,
             },
             sequences: Vec::new(),
+            first_local: 0,
             ready: false,
             presentation_blocked: false,
         }
@@ -393,11 +408,35 @@ impl BattleSession {
             &sim_types::RenderSnapshot,
         ) -> Result<(), crate::media::ClientMediaError>,
     ) -> Result<(), PipelineError> {
+        self.drive_committed(|session, world| {
+            session.advance(world, elapsed, active, paused, speed, validate_media)
+        })
+    }
+
+    /// Advances the committed world by the turns `net` has ready, and republishes it when a tick
+    /// executed ([`Self::advance_net`]).
+    ///
+    /// # Errors
+    /// As [`Self::advance_committed`].
+    pub(super) fn advance_committed_net(
+        &mut self,
+        net: &mut NetMatch,
+        validate_media: impl FnMut(
+            &sim_types::RenderSnapshot,
+        ) -> Result<(), crate::media::ClientMediaError>,
+    ) -> Result<(), PipelineError> {
+        self.drive_committed(|session, world| session.advance_net(world, net, validate_media))
+    }
+
+    fn drive_committed(
+        &mut self,
+        advance: impl FnOnce(&mut Self, &mut SimWorld) -> Result<(), PipelineError>,
+    ) -> Result<(), PipelineError> {
         // The world leaves `self` only because `advance` borrows both, and it always returns.
         let Some(mut world) = self.world.take() else {
             return Ok(());
         };
-        let result = self.advance(&mut world, elapsed, active, paused, speed, validate_media);
+        let result = advance(self, &mut world);
         if let Some(published) = &mut self.published {
             if published.tick != world.current_tick {
                 published.refresh(&world);

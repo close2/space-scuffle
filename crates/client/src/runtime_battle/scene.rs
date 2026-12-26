@@ -294,14 +294,15 @@ pub fn clear_effects_of_replaced_battle(
     *seen = generation;
 }
 
-/// Points every RTS camera at the first player's start approach, if there is one, and forgets the
+/// Points every RTS camera at the local player's start approach, if there is one, and forgets the
 /// bookmarks of the match before.
 fn focus_battle_cameras(
     cameras: &mut Query<'_, '_, &mut RtsCamera>,
+    local_player: Option<PlayerId>,
     approaches: &BTreeMap<PlayerId, SimVec2>,
     map: &sim_map::GameMap,
 ) {
-    if let Some(focus) = approaches.values().next() {
+    if let Some(focus) = local_player.and_then(|local| approaches.get(&local)) {
         for mut camera in cameras {
             camera.target = Vec2::new(focus.x.to_f32(), focus.y.to_f32());
             camera.look_at_y = map.terrain_altitude_scalar(*focus).to_f32() + 1.2;
@@ -623,7 +624,12 @@ impl BattleStage<'_, '_> {
             &mut self.materials,
         );
         self.old.retire(commands);
-        focus_battle_cameras(&mut self.cameras, &prepared.approaches, map);
+        focus_battle_cameras(
+            &mut self.cameras,
+            prepared.session.metadata.local_player,
+            &prepared.approaches,
+            map,
+        );
         commit_battle(
             &mut self.lab,
             &mut self.session,

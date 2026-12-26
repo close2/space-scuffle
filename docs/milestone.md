@@ -2,24 +2,28 @@
 
 Charter §8: work serves the milestone named here, or fixes something the owner reported.
 
-## Milestone 1: a skirmish against a computer opponent
+## Milestone 2: a match between two people over a network
 
-**Done when** the owner can start the client, pick a faction and a map, and play a full skirmish against a scripted
-computer opponent that builds an economy, produces an army and attacks, to a victory or defeat screen.
+**Done when** two people on two computers play a full match against each other, from hosting and joining to the result
+screen on both.
 
-- The opponent issues `PlayerCommand`s like a player; the simulation gains no special cases for it.
-- Its build orders are data under `assets/`, not Rust (charter §3.3).
-- One week, one visible step: first an opponent that mines and builds workers, then production, then attacks.
+- One player hosts, the other joins by address (Q0282). Both clients run the same simulation in lockstep (plan
+  `docs/plans/2026-12-22-lockstep-multiplayer.md`, crate `lockstep`).
+- Built and on `main` since 2026-12-25: hosting, joining, the match itself, pause, surrender, leaving, a lost connection
+  and the result. Played between two client windows on one machine.
 
-**Also in scope:** finishing the cleanroom ground movement, without further measurement trials. The movement code it
-replaced is deleted (2026-12-22, WP-C10).
+**Untested, and what is left to do:**
 
-**Not in scope until this is done:** searching for differences from StarCraft II, new media work, and new gate or
-process tooling.
+- two computers, over a home network and over the internet;
+- a router with a forwarded port, and the system's firewall prompt;
+- the client on Windows and macOS (CI builds only the simulation crates there).
 
-## Next: multiplayer over deterministic lockstep
+**Not in scope until this is done:** searching for differences from StarCraft II, new media work the owner has not asked
+for, new gate or process tooling, and other ways for two players to find each other (Q0282 leaves them for later).
 
-Two clients play the same match over a network. Not started.
+## Done
+
+- **Milestone 1, a skirmish against a computer opponent:** done 2026-12-25, called by the owner (Q0290).
 
 ## Later (owner's to-do list, not now)
 

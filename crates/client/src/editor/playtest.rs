@@ -212,6 +212,7 @@ pub fn playtest_metadata(
     Ok(CommittedBattleMetadata {
         map_title: doc.metadata.title.clone(),
         players: participants,
+        local_player: None,
         factions,
     })
 }

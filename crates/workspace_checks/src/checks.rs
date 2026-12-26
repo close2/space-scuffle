@@ -25,11 +25,12 @@ use std::path::{Path, PathBuf};
 pub const SIMULATION_CRATES: [&str; 3] = ["sim_types", "sim_map", "sim_core"];
 
 /// The library crates that must return typed errors (charter §1.1).
-pub const LIBRARY_CRATES: [&str; 5] = [
+pub const LIBRARY_CRATES: [&str; 6] = [
     "sim_types",
     "sim_map",
     "sim_core",
     "opponent",
+    "lockstep",
     "asset_baker",
 ];
 

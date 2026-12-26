@@ -110,6 +110,10 @@ SuiteCatalog(
         // Whole matches between scripted opponents (plan 2026-12-21-scripted-opponent); not yet
         // timed on CI, 166 s on the dev server.
         "opponent/match_tests": (class: Slow, shard: Some(3)),
+        // Two real worlds over a simulated network, and nonsense orders against real worlds (plan
+        // 2026-12-22-lockstep-multiplayer): about 35 s and 27 s on the dev server.
+        "lockstep/match_tests": (class: Slow),
+        "lockstep/hostile_tests": (class: Slow),
         // One of every structure raised on each two-player map with each start loadout: twelve
         // matches at once, 45 s on the dev server.
         "opponent/construction_tests": (class: Slow),
@@ -146,6 +150,14 @@ SuiteCatalog(
         "client/render_pool_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
         "client/battle_input_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
         "client/battle_result_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
+        // The person at the screen on either slot: each test boots the production client on the
+        // shipped skirmish.
+        "client/local_player_tests": (class: Slow, test_threads: Some(2)),
+        // Two whole clients a test, at the pace of the clock while they load.
+        "client/net_session_tests": (class: Slow, test_threads: Some(2)),
+        // The setup screen into a match with another player and back: two of its four tests load a
+        // whole match.
+        "client/skirmish_network_tests": (class: Slow, test_threads: Some(2)),
         // The setup screen into a match and back (not yet timed on CI; 91 s on the dev server).
         "client/skirmish_setup_tests": (class: Slow, test_threads: Some(2), shard: Some(1), triggers: [
             "crates/client/src/{skirmish/**,runtime_battle/**,battle_hud/result.rs,battle_hud/panels.rs}",
@@ -1211,6 +1223,8 @@ SuiteCatalog(
             "sim_map/@fast",
             "sim_core/@fast",
             "opponent/@fast",
+            // Its encoding must keep up with every order a player can give.
+            "lockstep/@fast",
             "sim_fixtures/@fast",
             "client/headless_tests",
             "client/pipeline_presentation_tests",
@@ -1234,6 +1248,8 @@ SuiteCatalog(
             // The opponent plays whole matches through the public views and commands.
             "opponent/@fast",
             "opponent/@slow",
+            // A peer's orders reach the simulation unchecked: they must not break it.
+            "lockstep/@slow",
             "asset_baker/runtime_catalog_tests",
             "client/pipeline_presentation_tests",
             "client/player_presentation_tests",
