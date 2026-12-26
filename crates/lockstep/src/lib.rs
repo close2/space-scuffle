@@ -14,6 +14,7 @@
 //! - `play`: the turns of a running match, pauses, waiting and desync detection.
 //! - `session`: [`Lockstep`], one side of a match from the handshake to the goodbye.
 //! - `door`: who asks a host for a match, and what its player answers.
+//! - `again`: [`MatchKey`] and [`Whereabouts`], for two players who may play once more.
 //! - `link`: the numbered updates to and from the accepted peer.
 //! - `farewell`: [`Farewell`], the goodbye of an ended session until the peer has confirmed it.
 //! - `udp`: [`UdpLink`], a session's datagrams over a UDP socket, and the farewells of earlier ones.
@@ -31,6 +32,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod again;
 mod door;
 mod farewell;
 mod identity;
@@ -44,6 +46,7 @@ mod stream;
 mod udp;
 mod wire;
 
+pub use again::{MatchKey, Whereabouts};
 pub use door::{LastGuest, Question, MAX_PER_ADDRESS, QUESTION_SILENCE};
 pub use farewell::Farewell;
 pub use identity::{Identity, Label, LabelError, MatchSetup, RulesDigest, Seat, Slug};

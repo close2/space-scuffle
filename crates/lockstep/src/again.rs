@@ -1,0 +1,84 @@
+//! What two players know of each other between a match and the next one.
+//!
+//! # Responsibility
+//! [`MatchKey`] proves to the host of a match that a guest is the one it has just played with, and
+//! [`Whereabouts`] is what each side tells the other after a match that was played to its end.
+//!
+//! # How it fits
+//! ```text
+//! verdict shown        each side: set_whereabouts(Result); every update carries it
+//! a player goes on     Setup, Again, Elsewhere or Closed, told by the match's farewell
+//! guest --Hello-->     with the proof of the last match's key, from a new socket
+//!       <--Busy---     while the host has not hosted again, also from its setup screen (`udp`)
+//!       <--Offer--     at once, if the host waits for that very guest (`Lockstep::again_after`)
+//! ```
+//!
+//! # Invariants
+//! - The key is made of both tokens of the match, so only somebody who read its handshake could
+//!   prove it. It is no stronger than the tag of a datagram (`message`).
+//! - The key itself is never sent, and a proof fits one session of the guest only.
+
+use rand_chacha::rand_core::{RngCore, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+
+/// Tells one match from every other, and is known to its two sides only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MatchKey(u64);
+
+impl MatchKey {
+    /// The key of the match whose host and guest drew these tokens.
+    #[must_use]
+    pub fn of(host_token: u64, guest_token: u64) -> Self {
+        Self(mix(host_token, guest_token))
+    }
+
+    /// What a guest whose new session has `token` shows to the host of the match of this key.
+    pub(crate) fn proof(self, token: u64) -> u64 {
+        mix(self.0, token)
+    }
+}
+
+/// A number that tells nothing of the two it is made of.
+fn mix(first: u64, second: u64) -> u64 {
+    let mut seed = [0; 32];
+    seed[..8].copy_from_slice(&first.to_le_bytes());
+    seed[8..16].copy_from_slice(&second.to_le_bytes());
+    ChaCha8Rng::from_seed(seed).next_u64()
+}
+
+/// Where a player is after a match that was played to its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whereabouts {
+    /// Still at the result of the match.
+    Result,
+    /// On the setup screen.
+    Setup,
+    /// Waiting for the other one to play again.
+    Again,
+    /// In another match, or on the way to one with somebody else.
+    Elsewhere,
+    /// The player has closed the game.
+    Closed,
+}
+
+impl Whereabouts {
+    /// Whether the player has parted from the other one, so that no news of them follows.
+    #[must_use]
+    pub const fn is_final(self) -> bool {
+        matches!(self, Self::Elsewhere | Self::Closed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proof_fits_one_match_and_one_session() {
+        let key = MatchKey::of(1, 2);
+        assert_eq!(key, MatchKey::of(1, 2), "both sides make the same");
+        assert_ne!(key, MatchKey::of(2, 1));
+        assert_ne!(key.proof(3), key.proof(4));
+        assert_ne!(key.proof(3), MatchKey::of(1, 3).proof(3));
+    }
+}

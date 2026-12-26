@@ -27,8 +27,8 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use lockstep::{
-    Desync, EndReason, GuestConfig, HostConfig, Identity, Lockstep, Phase, RulesDigest, Seat, Slug,
-    UdpLink,
+    Desync, EndReason, GuestConfig, HostConfig, Identity, Lockstep, MatchKey, Phase, RulesDigest,
+    Seat, Slug, UdpLink,
 };
 
 use super::view::SessionReport;
@@ -109,6 +109,14 @@ pub struct SessionLink {
     detail: Option<String>,
 }
 
+/// `session` as the next one after the match of `key`, if there is one.
+fn after(session: Lockstep, key: Option<MatchKey>) -> Lockstep {
+    match key {
+        Some(key) => session.again_after(key),
+        None => session,
+    }
+}
+
 /// Opens what `request` asks for. Runs on its own thread.
 fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Opened, OpenError>> {
     Some(match request {
@@ -127,7 +135,7 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
                 map: request.map,
                 seed: fresh_seed(),
             };
-            let session = Lockstep::host(config, fresh_seed())?;
+            let session = after(Lockstep::host(config, fresh_seed())?, request.last_match);
             let everywhere = SocketAddr::from((Ipv4Addr::UNSPECIFIED, request.port));
             let address = trial.host_address.unwrap_or(everywhere);
             Ok(Opened {
@@ -147,7 +155,7 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
             let socket = UdpLink::join((address.host.as_str(), address.port))
                 .map_err(|error| OpenError::Address(address.to_string(), error))?;
             Ok(Opened {
-                session: Lockstep::join(config, fresh_seed()),
+                session: after(Lockstep::join(config, fresh_seed()), request.last_match),
                 place: Place::Joined(socket),
                 identity,
             })

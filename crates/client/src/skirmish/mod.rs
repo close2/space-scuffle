@@ -330,7 +330,13 @@ impl Plugin for SkirmishPlugin {
                         .chain()
                         .before(finish_match_load)
                         .in_set(BattleSet::CommitSession),
-                    network::link::report_session.in_set(BattleSet::PreparePresentation),
+                    (
+                        network::link::report_session,
+                        network::again::follow_last_match
+                            .after(crate::battle_hud::result::refresh_result_screen),
+                    )
+                        .chain()
+                        .in_set(BattleSet::PreparePresentation),
                     preload_textures
                         .run_if(|setup: Res<'_, SkirmishSetup>, load: Res<'_, MatchLoad>| {
                             setup.covers_window() || load.covers_window()

@@ -43,8 +43,8 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use lockstep::{
-    CallError, EndReason, LastGuest, Lockstep, MatchSetup, Phase, Question, Seat, Step,
-    SubmitError, Turn, UdpLink, Wait, TICK_PERIOD,
+    CallError, EndReason, LastGuest, Lockstep, MatchKey, MatchSetup, Phase, Question, Seat, Step,
+    SubmitError, Turn, UdpLink, Wait, Whereabouts, TICK_PERIOD,
 };
 use sim_types::{PlayerCommand, PlayerSlot, TickBundle};
 
@@ -298,10 +298,53 @@ impl NetMatch {
         self.session.decline();
     }
 
-    /// Leaves, and says goodbye several times at once, for a caller with no frames left to do it
-    /// in. Dropping the match does this.
+    /// The key of the agreed match ([`Lockstep::match_key`]).
+    #[must_use]
+    pub fn match_key(&self) -> Option<MatchKey> {
+        self.session.match_key()
+    }
+
+    /// Tells the other player of the decided match of `key`, this one or an earlier one on the same
+    /// socket, where this side's player is.
+    pub(crate) fn tell_whereabouts(&mut self, key: MatchKey, place: Whereabouts) {
+        if self.session.match_key() == Some(key) {
+            self.session.set_whereabouts(place);
+        }
+        if let Some(socket) = self.socket() {
+            socket.tell_whereabouts(key, place);
+        }
+    }
+
+    /// Where the other player of the decided match of `key` is, if this socket hears of them.
+    pub(crate) fn peer_whereabouts(&mut self, key: MatchKey) -> Option<Whereabouts> {
+        if self.session.match_key() == Some(key) {
+            return self.session.peer_whereabouts();
+        }
+        self.socket()?.peer_whereabouts(key)
+    }
+
+    fn socket(&mut self) -> Option<&mut UdpLink> {
+        self.carrier.as_mut()?.socket()
+    }
+
+    /// Leaves because the program closes, and says goodbye several times at once, since no frames
+    /// are left to do it in. Dropping the match does this.
     pub fn hang_up(&mut self) {
-        self.session.leave();
+        self.session.close();
+        self.say_goodbye();
+        let Some(socket) = self.socket() else {
+            return;
+        };
+        socket.tell_closed();
+        for _ in 0..PARTING_GOODBYES {
+            // Nothing is left to be done about a socket that fails now.
+            if socket.linger(TICK_PERIOD).is_err() {
+                return;
+            }
+        }
+    }
+
+    fn say_goodbye(&mut self) {
         for _ in 0..PARTING_GOODBYES {
             if self.carrier_error.is_some() {
                 return;
@@ -313,7 +356,8 @@ impl NetMatch {
 
     /// Leaves, and gives the socket on if the peer may not have heard of it.
     fn into_farewell(mut self) -> Option<UdpLink> {
-        self.hang_up();
+        self.session.leave();
+        self.say_goodbye();
         let carrier = self.carrier.take()?;
         if self.carrier_error.is_some() {
             return None;

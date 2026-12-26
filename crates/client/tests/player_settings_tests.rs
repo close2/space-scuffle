@@ -21,7 +21,7 @@ use client::battle_hud::HudGeometry;
 use client::bubble_look::BubbleLook;
 use client::net_match::trial::NetTrial;
 use client::skirmish::network::entry::Entry;
-use client::skirmish::network::NetScreens;
+use client::skirmish::network::{NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::settings::{PlayerStart, Remembered, SettingsFile};
 use client::skirmish::{Choices, SetupPhase, SkirmishSetup};
@@ -127,6 +127,7 @@ fn what_was_used_is_there_at_the_next_start_and_a_look_for_one_run_is_not() {
     assert_eq!(file.load().bubble_look, None, "the look was not chosen");
     assert_eq!(file.load().unit_haze, None, "nor was the haze");
     assert_eq!(file.load().name, None);
+    assert_eq!(file.load().page.as_deref(), Some("computer"));
     wear(&mut first, BubbleLook::Tinted);
     assert_eq!(file.load().bubble_look.as_deref(), Some("tinted"));
     assert_eq!(file.load().unit_haze, None);
@@ -166,6 +167,7 @@ fn what_was_used_is_there_at_the_next_start_and_a_look_for_one_run_is_not() {
     let hosted = file.load();
     assert_eq!(hosted.name.as_deref(), Some("Ann"));
     assert_eq!(hosted.port.as_deref(), Some("7301"));
+    assert_eq!(hosted.page.as_deref(), Some("host"));
     assert_eq!(hosted.address, None, "nobody was joined");
     second.app.world_mut().resource_mut::<NetScreens>().leave();
     second.step(2);
@@ -179,6 +181,8 @@ fn what_was_used_is_there_at_the_next_start_and_a_look_for_one_run_is_not() {
     let third = boot(folder.path(), Some(BubbleLook::Video), Some(UnitHaze::Off));
     assert_eq!(haze(&third), UnitHaze::Off);
     assert_eq!(look(&third), BubbleLook::Video);
+    let pane = third.app.world().resource::<NetScreens>().pane;
+    assert_eq!(pane, Pane::Join, "the page used last");
     let typed = entry(&third);
     let typed = [&typed.name, &typed.port, &typed.address];
     assert_eq!(typed, ["Ann", "7301", "127.0.0.1:9"]);

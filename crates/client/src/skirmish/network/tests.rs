@@ -208,6 +208,10 @@ fn a_host_nobody_reaches_and_its_guest_read_the_same_causes() -> TestResult {
     net.observe(&quiet(QUIET_NOTICE));
     let after = net.lobby_sign(&content()).ok_or("a sign")?.lines;
     assert_eq!(after.len(), before.len() + 1);
+    assert!(
+        after[before.len()].contains("if both pressed Host"),
+        "{after:?}"
+    );
     let address = JoinAddress::parse("192.168.1.20")?;
     let (_, guest) = end_words(&EndReason::NoAnswer, None, "", &address, None);
     for line in [&after[before.len()], &guest[0]] {

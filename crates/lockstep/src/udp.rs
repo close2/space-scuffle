@@ -15,14 +15,17 @@
 //!   writes to one address only. It changes when a datagram from another one proves to be the
 //!   peer's ([`Lockstep::receive_from_elsewhere`]). No other sender is believed, and none is
 //!   answered but a guest that asks for a match ([`Lockstep::answer_elsewhere`]).
+//! - Without a session nobody is answered but the peers of the farewells, among them a guest that
+//!   asks its last host for another match and shows that it is the one.
 //! - A datagram of an earlier session goes to its farewell and never reaches the current one. The
 //!   session's tag tells them apart, not the address.
 //! - No call blocks, and each reads a bounded number of datagrams.
 //! - UDP may lose any datagram, so an error of the socket is one more loss unless the socket can
 //!   never work again ([`is_final`]). The session's limits on silence judge the rest.
 
+use crate::again::{MatchKey, Whereabouts};
 use crate::farewell::{Farewell, Reception};
-use crate::message::MAX_DATAGRAM;
+use crate::message::{Message, MAX_DATAGRAM, OPEN_KEY};
 use crate::session::{Lockstep, Phase};
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
@@ -191,16 +194,68 @@ impl UdpLink {
     }
 
     /// Goes on with the farewells alone, in place of [`Self::receive`] and [`Self::send`] while
-    /// there is no session. What arrives for no farewell is dropped unanswered.
+    /// there is no session. A guest of one of those matches that asks for another one hears that
+    /// this host has not hosted it yet. Anything else is dropped unanswered.
     ///
     /// # Errors
     /// As [`Self::receive`].
     pub fn linger(&mut self, elapsed: Duration) -> io::Result<()> {
         let mut buffer = [0; MAX_DATAGRAM + 1];
         let mut reads = 0;
-        while self.read(&mut buffer, &mut reads)?.is_some() {}
+        while let Some((length, sender)) = self.read(&mut buffer, &mut reads)? {
+            if let Some(answer) = self.answer_last_guest(&buffer[..length]) {
+                send_to(&self.socket, &answer, sender).ok();
+            }
+        }
         self.tend_farewells(elapsed);
         Ok(())
+    }
+
+    /// The answer to a hello of the guest of an earlier session, shorter than the hello.
+    fn answer_last_guest(&self, datagram: &[u8]) -> Option<Vec<u8>> {
+        let Ok(Message::Hello {
+            token,
+            again: Some(proof),
+            ..
+        }) = Message::decode(datagram, OPEN_KEY)
+        else {
+            return None;
+        };
+        let mut farewells = self.farewells.iter();
+        farewells
+            .any(|(_, farewell)| farewell.link.key.proof(token) == proof)
+            .then(|| Message::Busy.encode(token))
+    }
+
+    /// Tells the peer of the earlier match of `key` where this side's player is, and those of all
+    /// others, as far as they are still told anything, that the player has parted from them.
+    pub fn tell_whereabouts(&mut self, key: MatchKey, place: Whereabouts) {
+        for (_, farewell) in &mut self.farewells {
+            if farewell.link.key == key {
+                farewell.set_place(place);
+            } else if farewell.link.place.is_some_and(|told| !told.is_final()) {
+                farewell.set_place(Whereabouts::Elsewhere);
+            }
+        }
+    }
+
+    /// Tells every peer of an earlier match that was told where this side's player is that the
+    /// program closes.
+    pub fn tell_closed(&mut self) {
+        for (_, farewell) in &mut self.farewells {
+            if farewell.link.place.is_some() {
+                farewell.set_place(Whereabouts::Closed);
+            }
+        }
+    }
+
+    /// Where the other player of the earlier match of `key` is
+    /// ([`Lockstep::peer_whereabouts`]).
+    #[must_use]
+    pub fn peer_whereabouts(&self, key: MatchKey) -> Option<Whereabouts> {
+        let mut farewells = self.farewells.iter();
+        let (_, farewell) = farewells.find(|(_, farewell)| farewell.link.key == key)?;
+        farewell.peer_place()
     }
 
     /// Sends everything `session` has to say.
