@@ -47,7 +47,7 @@ pub const ROOT_MARKER: &str = ".frame_budget_fixture";
 const COPIED_DIRECTORIES: [&str; 4] = ["catalog", "maps", "scenarios", "shaders"];
 
 /// Directories of the real assets root that are mirrored by hard link: read, never extended.
-const LINKED_DIRECTORIES: [&str; 2] = ["textures", "effects"];
+const LINKED_DIRECTORIES: [&str; 3] = ["textures", "effects", "models"];
 
 /// Start loadout catalog, relative to an assets root.
 const LOADOUTS_FILE: &str = "catalog/start_loadouts.ron";

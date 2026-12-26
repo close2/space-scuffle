@@ -1,0 +1,30 @@
+// The 3D look of the bubbles (client::unit_models): which unit wears which model, how large it is
+// and how its clips are timed. The files are made by tools/unit_models/reduce.py.
+//
+// scale: radii of the unit's bubble that a metre of the model takes.
+// travel: metres of the model that one loop of its walk covers (STRIDE / DUTY of its source).
+// attack: seconds of the attack clip: the stance between two strikes, the strike, the stance again.
+(
+    format_version: 1,
+    style: (
+        exposure_stops: -0.8,
+        saturation: 1.3,
+        self_light: 0.15,
+        rim: 0.4,
+        rim_power: 3.0,
+        most_steps: 2.4,
+        fade_seconds: 0.12,
+        hidden: 0.5,
+        ring: (radius: 1.0, width: 0.09, min_pixels: 1.75, fill: 0.5, contact: 0.3, nose: 0.2),
+    ),
+    models: {
+        "razor_mantis": (media: "models/razor_mantis", scale: 1.3, travel: 0.71, attack: (from: 0.0, strike: 0.44, to: 1.0), exposure_stops: 0.0),
+        "nectar_worker": (media: "models/nectar_worker", scale: 1.1, travel: 0.68, attack: (from: 0.0, strike: 0.45, to: 1.0), exposure_stops: 0.0),
+        "psi_grey": (media: "models/psi_grey", scale: 1.4, travel: 1.03, attack: (from: 0.0, strike: 0.42, to: 1.0), exposure_stops: 0.0),
+        "warp_strider": (media: "models/warp_strider", scale: 0.95, travel: 0.47, attack: (from: 0.0, strike: 0.27, to: 1.0), exposure_stops: 0.0),
+        "pulse_bot": (media: "models/pulse_bot", scale: 1.35, travel: 0.83, attack: (from: 0.21, strike: 0.31, to: 0.44), exposure_stops: 0.0),
+        "shock_golem": (media: "models/shock_golem", scale: 0.85, travel: 0.9, attack: (from: 0.21, strike: 0.38, to: 0.8), exposure_stops: 0.0),
+        "ghoul_thrall": (media: "models/ghoul_thrall", scale: 1.4, travel: 0.97, attack: (from: 0.0, strike: 0.4, to: 1.0), exposure_stops: 0.0),
+        "crypt_stalker": (media: "models/crypt_stalker", scale: 1.5, travel: 1.68, attack: (from: 0.0, strike: 0.4, to: 1.0), exposure_stops: 0.0),
+    },
+)

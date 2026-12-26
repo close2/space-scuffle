@@ -80,7 +80,7 @@ pub struct CliArgs {
     pub media_tier: Option<String>,
 
     /// How the bubbles look: `video`, or a still picture in `clear` glass, in `tinted` glass or on
-    /// a `solid` token. The match menu switches it during a match.
+    /// a `solid` token, or 3D `models` for the units that have one. The match menu switches it during a match.
     #[arg(long, default_value = "video")]
     pub bubble_look: BubbleLook,
 

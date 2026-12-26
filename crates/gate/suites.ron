@@ -215,9 +215,9 @@ SuiteCatalog(
             "crates/client/src/bubble_shader.rs",
             "assets/catalog/map_entity_visuals.ron",
         ]),
-        // The looks with a still picture beside the videos: two offscreen children.
+        // The looks with a still picture beside the videos, and the 3D models: two offscreen children.
         "client/bubble_look_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
-            "crates/client/src/{bubble_look.rs,bubble_shader.rs,indicators.rs}",
+            "crates/client/src/{bubble_look.rs,bubble_shader.rs,indicators.rs,unit_models/**}",
             "assets/{shaders/bubble_dome.wgsl,shaders/bubble_still.wgsl,catalog/bubble_stills.ron}",
         ]),
         // A unit behind the edge of higher ground (Q0287): two offscreen children, two shots each.
@@ -1038,6 +1038,22 @@ SuiteCatalog(
                 // WP12: the looks of mode switches made by key come from the vocabulary's defaults.
                 "client/skirmish_match_tests",
                 "client_diagnostics/showcase_storyboard_tests",
+            ],
+        ),
+        (
+            // The 3D look's models: their provenance, their loading and timing, and a picture.
+            name: "unit models",
+            paths: [
+                "assets/models/**",
+                "assets/catalog/unit_models.ron",
+                "assets/shaders/unit_*.wgsl",
+                "tools/unit_models/**",
+            ],
+            targets: [
+                "asset_baker/unit_model_tests",
+                "client/lib",
+                "client/unit_model_tests",
+                "client/bubble_look_gpu_tests",
             ],
         ),
         (

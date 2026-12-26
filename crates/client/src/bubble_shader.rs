@@ -96,6 +96,10 @@ pub const FLAG_LOOK_SHIFT: u32 = 12;
 /// The two bits of a bubble's look.
 pub const FLAG_LOOK_MASK: u32 = 0b11 << FLAG_LOOK_SHIFT;
 
+/// Feature bitflag: the bubble's unit wears a 3D model ([`crate::unit_models`]), so of the bubble
+/// only the flame or blade of its shots is drawn.
+pub const FLAG_MODEL: u32 = 1 << 14;
+
 /// Default active optical features.
 pub const DEFAULT_FEATURE_FLAGS: u32 = FLAG_GLARE
     | FLAG_FRESNEL
