@@ -173,6 +173,8 @@ pub struct IndicatorAssets {
     pub shield_cyan_mat: Handle<StandardMaterial>,
     /// Dark HUD bar background material.
     pub bar_bg_mat: Handle<StandardMaterial>,
+    /// The air shadow's translucent black.
+    pub air_shadow_mat: Handle<StandardMaterial>,
 }
 
 // PERFORMANCE RATIONALE:
@@ -220,6 +222,13 @@ pub fn setup_indicator_assets_system(
         ..default()
     });
 
+    let air_shadow_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.0, 0.0, 0.0, 0.6),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        ..default()
+    });
+
     let assets = IndicatorAssets {
         selection_plane_mesh: meshes.add(Plane3d::default().mesh().size(1.0, 1.0)),
         shadow_disc_mesh: meshes.add(Cylinder::new(0.9, 0.02)),
@@ -233,6 +242,7 @@ pub fn setup_indicator_assets_system(
         hp_red_mat,
         shield_cyan_mat,
         bar_bg_mat,
+        air_shadow_mat,
     };
     commands.insert_resource(assets);
 }
@@ -456,7 +466,7 @@ pub fn attach_bubble_indicators(
 // Why: A render pool can reuse any parked bubble only if all bubbles have the same children.
 // What: Every bubble carries the air shadow and tether, hidden on the ground (and tether hidden
 //       for raised units).
-// Trade-off: Two hidden entities and two retained materials per ground bubble.
+// Trade-off: Two hidden entities per ground bubble.
 #[expect(
     clippy::too_many_arguments,
     reason = "matches attach_bubble_indicators plus optional RaisedLooks"
@@ -472,13 +482,7 @@ pub fn attach_bubble_indicators_with_looks(
     looks: Option<&RaisedLooks>,
 ) {
     let pose = IndicatorPose::of(instance, style, looks);
-    let team_mat = materials.add(team_material(pose.team_color));
-    let shadow_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.0, 0.0, 0.0, 0.6),
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        ..default()
-    });
+    let team_mat = shared_team_material(materials, pose.team_color);
     let ring_mat_handle = ring_materials.add(SelectionRingMaterial {
         uniform: pose.ring_uniform,
     });
@@ -523,7 +527,7 @@ pub fn attach_bubble_indicators_with_looks(
         // 3. Air Drop Shadow & Tether Line, hidden unless airborne (tether hidden for raised)
         builder.spawn((
             Mesh3d(assets.shadow_disc_mesh.clone()),
-            MeshMaterial3d(shadow_mat),
+            MeshMaterial3d(assets.air_shadow_mat.clone()),
             pose.shadow,
             pose.shadow_visibility,
             AirShadowMarker,
@@ -576,7 +580,7 @@ fn set_if_neq<T: PartialEq + Copy>(value: &mut Mut<'_, T>, target: T) {
 impl IndicatorWriter<'_, '_> {
     /// Writes every child of `children` (a bubble's) and the bar's grandchildren to `pose`:
     /// transforms, visibilities, the reticle's uniform, the HP bar's full green material and the
-    /// tether's team colour. Each material is modified only if it differs.
+    /// tether's team material. Each is written only if it differs.
     pub fn restyle(
         &mut self,
         children: &Children,
@@ -608,8 +612,8 @@ impl IndicatorWriter<'_, '_> {
                 if let Some(ring) = ring {
                     write_ring(ring_materials, &ring.0, pose.ring_uniform);
                 }
-                if let (true, Some(team)) = (is_tether, team) {
-                    write_team_colour(materials, &team.0, pose.team_color);
+                if let (true, Some(mut team)) = (is_tether, team) {
+                    wear_team_colour(materials, &mut team, pose.team_color);
                 }
                 for (slot, grandchild) in bar_children
                     .iter_mut()
@@ -660,20 +664,38 @@ fn write_ring(
     }
 }
 
-/// Writes the team colour `color` into the tether material `handle` if it differs.
-fn write_team_colour(
+/// The one tether material of the team colour `color`, added to `materials` on its first use.
+///
+/// Bubbles share it: a `StandardMaterial` binds six samplers, and wgpu's Direct3D 12 backend has room
+/// for 2048 in all, so a material per bubble ended a battle of some 300 units. The handle is made
+/// from the colour's bits, so it needs no table, and the materials number as many as the players'
+/// colours.
+fn shared_team_material(
     materials: &mut Assets<StandardMaterial>,
-    handle: &Handle<StandardMaterial>,
+    color: Color,
+) -> Handle<StandardMaterial> {
+    /// Tells these handles from others made from a number.
+    const TETHER_HANDLES: u128 = 0x7e74_e25a << 96;
+    let srgba = color.to_srgba();
+    let bits = [srgba.red, srgba.green, srgba.blue]
+        .iter()
+        .fold(0_u128, |bits, part| bits << 32 | u128::from(part.to_bits()));
+    let handle = Handle::weak_from_u128(TETHER_HANDLES | bits);
+    if !materials.contains(&handle) {
+        materials.insert(&handle, team_material(color));
+    }
+    handle
+}
+
+/// Gives a tether the shared material of the team colour `color` unless it wears it.
+fn wear_team_colour(
+    materials: &mut Assets<StandardMaterial>,
+    worn: &mut Mut<'_, MeshMaterial3d<StandardMaterial>>,
     color: Color,
 ) {
-    let target = team_material(color);
-    if materials.get(handle).is_some_and(|material| {
-        material.base_color != target.base_color || material.emissive != target.emissive
-    }) {
-        if let Some(material) = materials.get_mut(handle) {
-            material.base_color = target.base_color;
-            material.emissive = target.emissive;
-        }
+    let wanted = shared_team_material(materials, color);
+    if worn.0 != wanted {
+        worn.0 = wanted;
     }
 }
 
@@ -840,10 +862,10 @@ pub fn update_indicators_system(
     mut owners: crate::player_presentation::PresentationContext<'_>,
     mut exit: EventWriter<'_, AppExit>,
     mut materials: ResMut<'_, Assets<StandardMaterial>>,
-    tether_query: Query<
+    mut tether_query: Query<
         '_,
         '_,
-        &MeshMaterial3d<StandardMaterial>,
+        &mut MeshMaterial3d<StandardMaterial>,
         (With<AirTetherMarker>, Without<OverheadHpBarMarker>),
     >,
     lab_state: Option<Res<'_, LabState>>,
@@ -889,15 +911,8 @@ pub fn update_indicators_system(
         let on_tile = u32::from(is_selected && still && is_dome);
 
         for &child in children {
-            if let Ok(handle) = tether_query.get(child) {
-                if let Some(material) = materials.get(&handle.0) {
-                    if material.base_color != style.color() {
-                        if let Some(material_mut) = materials.get_mut(&handle.0) {
-                            material_mut.base_color = style.color();
-                            material_mut.emissive = LinearRgba::from(style.color()) * 1.5;
-                        }
-                    }
-                }
+            if let Ok(mut worn) = tether_query.get_mut(child) {
+                wear_team_colour(&mut materials, &mut worn, style.color());
             }
             // 1. Update Holographic Ground Reticle Transform, Uniform & Visibility
             if let Ok((ring_mat_handle, mut ring_vis, mut ring_tf)) = ring_query.get_mut(child) {

@@ -528,8 +528,12 @@ pub struct BubbleDomeMaterial {
     #[uniform(0)]
     pub uniform: BubbleUniformGpu,
     /// `Texture2DArray` carrying all animation frames.
+    ///
+    /// The material binds no sampler. Every unit has a material and every change of one binds it
+    /// anew, while wgpu's Direct3D 12 backend has room for 2048 bound samplers in all: a sampler
+    /// here would end a battle of two large armies. The shader reads the atlas through the view's
+    /// lookup-table sampler, which filters as [`atlas_sampler`](crate::media::atlas_sampler) does.
     #[texture(1, dimension = "2d_array")]
-    #[sampler(2)]
     pub video_texture: Option<Handle<Image>>,
     /// The shared flipbook clock buffer, always [`FLIPBOOK_CLOCK_BUFFER`].
     #[storage(3, read_only, visibility(fragment))]
