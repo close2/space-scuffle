@@ -37,3 +37,5 @@ For the agent who carries it out: `/home/spacescuffle/scratch/haze-ask/patches/`
 
 ## Answer
 
+Make it configurable (a client setting so the player can toggle/choose trailing movement haze; off by default is fine) (2026-12-26).
+

@@ -37,3 +37,5 @@ and a computer with Smart App Control switched on refuses it altogether. `README
 click. Signing would remove this and costs money; tell me if you want that looked into.
 
 ## Answer
+
+(b) GitHub builds the Windows and macOS packages and keeps them as workflow artifacts for download (2026-12-26).
