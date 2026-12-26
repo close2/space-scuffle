@@ -918,6 +918,8 @@ fn mode_atlas_pose_child() {
     )
     .expect("the shipped assets must start the client");
     shot_ready::install(&mut app);
+    // The videos are the look that plays a mode's enter morph.
+    app.insert_resource(client::bubble_look::BubbleLook::Video);
     app.insert_resource(Staging {
         directory: Path::new(&directory).to_path_buf(),
         ..Staging::default()

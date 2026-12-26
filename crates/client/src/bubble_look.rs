@@ -2,9 +2,10 @@
 //! ([`crate::unit_models`]).
 //!
 //! # Responsibility
-//! - [`BubbleLook`] is the player's choice, a resource: the video look (the default), or a still
-//!   picture in clear glass, in tinted half-transparent glass or on a solid token. The match menu
-//!   and `--bubble-look` write it; nothing else does.
+//! - [`BubbleLook`] is the player's choice, a resource: the videos, a still picture in clear glass,
+//!   in tinted half-transparent glass or on a solid token (the default), or 3D models. The match
+//!   menu and `--bubble-look` write it; nothing else does. It holds from match to match until the
+//!   client is closed, and is not stored.
 //! - [`BubbleStills`] is the authored data of the still looks, `assets/catalog/bubble_stills.ron`:
 //!   the parameters of each look ([`StillLook`]) and, per atlas, which frame is its still and the
 //!   circle of that frame the bubble shows ([`StillView`]).
@@ -83,13 +84,14 @@ const HIT_FLASH_TICKS: f32 = 8.0;
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BubbleLook {
     /// The unit's videos play in clear glass.
-    #[default]
     Video,
     /// A still picture in clear glass.
     Clear,
     /// A still picture in half-transparent glass of the owner's colour.
     Tinted,
-    /// A still picture on a solid token.
+    /// A still picture on a solid token: the look a match starts in unless the player names another
+    /// (Q0291).
+    #[default]
     Solid,
     /// A 3D model on the ground where the unit has one ([`crate::unit_models`]), else the solid look.
     Models,

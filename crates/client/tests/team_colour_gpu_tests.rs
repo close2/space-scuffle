@@ -5,7 +5,8 @@
 //! flat ground: a row of the viewer's units and, above it, the same row of the enemy's (the
 //! smallest, the smallest armed and the largest ground unit, a flyer, a burrowed unit, the smallest and the
 //! largest structure, all chosen by catalog property). It captures the scene at a close and at the
-//! farthest distance a match allows. The parent reads each unit's outline (see [`outline_colour`])
+//! farthest distance a match allows, in the video look and in the solid look, the one a match starts
+//! in. The parent reads each unit's outline (see [`outline_colour`])
 //! and holds:
 //! - the outline is the owner's palette colour, the one the minimap's dots use, within
 //!   [`PALETTE_LEVELS`];
@@ -49,6 +50,7 @@ use std::path::{Path, PathBuf};
 
 use battle_harness::{Harness, LOCAL_PLAYER};
 use bevy::prelude::*;
+use client::bubble_look::BubbleLook;
 use client::bubble_shader::BubbleInstance;
 use client::camera::MATCH_OPENING_DISTANCE;
 use client::player_presentation::PlayerPalette;
@@ -88,8 +90,17 @@ const ROW_OFFSET: f32 = 2.25;
 
 /// Sectors an outline is read in.
 const SECTORS: usize = 36;
-/// The band of a disc the outline is sought in, in radii.
+/// The band of a disc the outline of the video look is sought in, in radii.
 const BAND: (f32, f32) = (0.80, 1.02);
+/// The same in the solid look: a building's tile is flatter than its disc, so its edge lies further
+/// in.
+const SOLID_BAND: (f32, f32) = (0.65, 1.02);
+/// Least width of the solid look's ring in pixels (`edge.min_pixels` of `bubble_stills.ron`): on a
+/// unit a few pixels wide the ring reaches further in than [`SOLID_BAND`].
+const SOLID_RING_PIXELS: f32 = 2.5;
+/// The role of the burrowed unit. The solid look draws its outline in dashes with ground between
+/// them, which has no mean colour to hold.
+const BURROWED: &str = "burrowed unit";
 
 /// Largest distance of an outline from its owner's palette colour, in levels of 255 (Euclidean).
 const PALETTE_LEVELS: f32 = 80.0;
@@ -113,8 +124,11 @@ struct Outline {
     centre: [f32; 2],
     /// The projected radius, in pixels.
     radius: f32,
-    /// Whether only the upper half of the disc stands above the ground: a dome or a burrowed unit.
+    /// Whether only the upper half of the disc stands above the ground: a dome or a burrowed unit
+    /// of the video look. The solid look draws both whole.
     sunk: bool,
+    /// The band of the disc its outline lies in, in radii.
+    band: (f32, f32),
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -131,7 +145,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// ground, the glass and its art hold there.
 fn outline_colour(image: &image::RgbImage, unit: &Outline) -> [f32; 3] {
     let mut best: [Option<[f32; 3]>; SECTORS] = [None; SECTORS];
-    let reach = (unit.radius * BAND.1).ceil() as i32 + 1;
+    let reach = (unit.radius * unit.band.1).ceil() as i32 + 1;
     let (x0, y0) = (unit.centre[0] as i32, unit.centre[1] as i32);
     for y in (y0 - reach)..=(y0 + reach) {
         for x in (x0 - reach)..=(x0 + reach) {
@@ -147,7 +161,7 @@ fn outline_colour(image: &image::RgbImage, unit: &Outline) -> [f32; 3] {
                 y as f32 + 0.5 - unit.centre[1],
             );
             let r = offset.length() / unit.radius;
-            if r < BAND.0 || r > BAND.1 || (unit.sunk && offset.y > -0.2 * unit.radius) {
+            if r < unit.band.0 || r > unit.band.1 || (unit.sunk && offset.y > -0.2 * unit.radius) {
                 continue;
             }
             let turn = offset.y.atan2(offset.x) / std::f32::consts::TAU + 0.5;
@@ -384,14 +398,18 @@ fn stage(
     staged
 }
 
-/// Records where `staged` stands in the capture `shot`.
+/// Records where `staged` stands in the capture `shot` of the look worn.
 fn record(
     harness: &mut Harness,
     shot: &str,
     staged: &[(EntityId, &'static str, bool)],
     out: &mut Vec<Outline>,
 ) {
+    let solid = *harness.app.world().resource::<BubbleLook>() == BubbleLook::Solid;
     for (id, role, own) in staged {
+        if solid && *role == BURROWED {
+            continue;
+        }
         let world = harness.app.world_mut();
         let (centre, radius, sunk, owner) = world
             .query_filtered::<(&GlobalTransform, &BubbleInstance), With<LiveBattleBubble>>()
@@ -414,14 +432,22 @@ fn record(
         // Bevy x runs along the screen's horizontal under the RTS camera.
         let middle = harness.screen_position(centre);
         let edge = harness.screen_position(centre + Vec3::X * radius);
+        let radius = middle.distance(edge);
+        let band = if solid {
+            let inner = 1.0 - SOLID_RING_PIXELS / radius;
+            (inner.min(SOLID_BAND.0), SOLID_BAND.1)
+        } else {
+            BAND
+        };
         out.push(Outline {
             shot: shot.to_owned(),
             role: (*role).to_owned(),
             own: *own,
             palette: style.srgb.map(|channel| channel * 255.0),
             centre: middle.to_array(),
-            radius: middle.distance(edge),
-            sunk,
+            radius,
+            sunk: sunk && !solid,
+            band,
         });
     }
 }
@@ -456,17 +482,20 @@ fn team_colour_child() {
     for (ground, corner) in grounds {
         let staged = stage(&mut harness, corner, &cast);
         gpu_battle::run_ticks(&mut harness, 2);
-        for (name, distance) in DISTANCES {
-            {
-                let world = harness.app.world_mut();
-                let mut camera = world.query::<&mut client::RtsCamera>().single_mut(world);
-                camera.target = corner.as_vec2() + FIELD.as_vec2() * 0.5;
-                camera.distance = distance;
+        for look in [BubbleLook::Video, BubbleLook::Solid] {
+            *harness.app.world_mut().resource_mut::<BubbleLook>() = look;
+            for (name, distance) in DISTANCES {
+                {
+                    let world = harness.app.world_mut();
+                    let mut camera = world.query::<&mut client::RtsCamera>().single_mut(world);
+                    camera.target = corner.as_vec2() + FIELD.as_vec2() * 0.5;
+                    camera.distance = distance;
+                }
+                harness.step(SETTLE_FRAMES);
+                let shot = format!("{ground}-{name}-{}", look.name());
+                record(&mut harness, &shot, &staged, &mut outlines);
+                gpu_battle::capture(&mut harness, &directory, &shot);
             }
-            harness.step(SETTLE_FRAMES);
-            let shot = format!("{ground}-{name}");
-            record(&mut harness, &shot, &staged, &mut outlines);
-            gpu_battle::capture(&mut harness, &directory, &shot);
         }
     }
     std::fs::write(
