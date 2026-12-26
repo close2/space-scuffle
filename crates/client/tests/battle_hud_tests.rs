@@ -583,6 +583,18 @@ fn a_death_moves_no_square_until_the_player_selects_again() {
     let left: Vec<_> = crew.iter().copied().filter(|id| *id != lost).collect();
     choose(&mut harness, &left);
     assert!(model(&harness).places().iter().all(Option::is_some));
+
+    // Playtest 10, T7: when all of them are dead, no empty square stays either.
+    for id in &left {
+        let unit = harness.world_mut().entities.get_mut(id);
+        unit.expect("alive").hp = SimScalar::ZERO;
+    }
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(model(&harness).places(), []);
+    assert_eq!(model(&harness).kinds(), []);
+    let geometry = hud(&harness);
+    assert_eq!((geometry.first_tile, geometry.last_tile), (None, None));
 }
 
 #[test]

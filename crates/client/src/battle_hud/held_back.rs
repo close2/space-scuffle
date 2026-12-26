@@ -83,7 +83,8 @@ pub struct PowerLosses {
 }
 
 /// Says which of the viewer's structures lost power since the last report: one feed line, naming
-/// the structure or counting them, and one ring on the minimap at the first.
+/// the structure or counting them, and one ring on the minimap at the first. Says nothing once the
+/// match is decided.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -105,7 +106,7 @@ pub fn report_power_losses(
     let (Some(world), Some(_)) = (session.world(), model.viewer) else {
         return;
     };
-    if losses.told == model.unpowered {
+    if model.settled || losses.told == model.unpowered {
         return;
     }
     let mut lost = model

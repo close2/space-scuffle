@@ -44,7 +44,7 @@ use lockstep::{
     EndReason, GuestConfig, HostConfig, Identity, Label, LastGuest, Lockstep, Phase, Refusal,
     RulesDigest, Seat, Slug, UdpLink,
 };
-use sim_types::{PlayerCommand, PlayerSlot, SimScalar, SimVec2, UnitOrder};
+use sim_types::{PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, UnitOrder};
 
 #[allow(
     dead_code,
@@ -862,6 +862,15 @@ fn assert_plays_again(ada: &mut Harness, ben: &mut Harness, place: SocketAddr) {
     for (client, name) in [(&*ada, "Ben"), (&*ben, "Ada")] {
         assert_eq!(net(client).players().unwrap().peer.shown(), name);
         assert_eq!(verdict(client), None);
+    }
+    // The panel of the last match stood still at its end; this one's follows the world.
+    for client in [&*ada, &*ben] {
+        let model = client.app.world().resource::<HudModel>();
+        assert!(!model.settled);
+        let slot = model.viewer.and_then(PlayerId::slot).unwrap();
+        let bank = client.world().player_resources[slot];
+        let shown = model.view.status;
+        assert_eq!((shown.minerals, shown.gas), (bank.minerals, bank.gas));
     }
 }
 

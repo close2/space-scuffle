@@ -45,6 +45,7 @@ use client::battle_pipeline::commands::SubmissionError;
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{CONTROL_GROUP_KEYS, HOLD_POSITION_KEY, STOP_KEY};
 use client::input_policy::{InputOwnership, UiGeometry};
+use client::minimap::alerts::AlertLog;
 use client::runtime_battle::{BattleDefinition, BattleInitialOrder, SKIRMISH_SCENARIO};
 use client::{ClientMode, LabState};
 use sim_core::catalog::{MatchRules, StalemateRule};
@@ -441,6 +442,67 @@ fn the_world_keeps_ticking_behind_the_window() {
     assert!(harness.world().current_tick > tick, "D-12: the world ticks");
     assert_eq!(screen(&harness).length_line(), line, "the length is final");
     assert_shows(&harness, ViewerResult::Victory);
+}
+
+/// Playtest 10, T7, and playtest-net-2, F8: the clock stood, but the bank, the feed and the alerts
+/// went on behind the result window.
+#[test]
+fn the_panel_stands_still_with_the_clock_until_the_next_match() {
+    let mut harness = skirmish();
+    let crew = workers(&harness);
+    harness.resume();
+    harness.step(3);
+    refuse(&mut harness, &SubmissionError::NoDestination);
+    end_match(&mut harness, &[ENEMY]);
+    let shown = |harness: &Harness| {
+        let model = model(harness);
+        let status = model.view.status;
+        (
+            (model.resource_line.clone(), model.clock_line.clone()),
+            (status.supply_used, status.supply_max),
+            model.idle_workers.line().map(str::to_owned),
+            feed_lines(harness),
+        )
+    };
+    let alerts = |harness: &Harness| harness.app.world().resource::<AlertLog>().alerts().len();
+    let before = shown(&harness);
+    assert!(before.2.is_some(), "the crew has nothing to do");
+    assert_eq!(before.3.len(), 1, "the refusal is shown");
+
+    // Income, a worker that dies, one that is struck, a refusal, and more time than a line lives.
+    let raised = alerts(&harness);
+    let tick = harness.world().current_tick;
+    harness.world_mut().player_resources[PlayerSlot::ALL[0]].minerals += 77;
+    let lost = harness.world_mut().entities.get_mut(&crew[1]);
+    lost.expect("alive").hp = SimScalar::ZERO;
+    harness.damage(crew[0], "pulse_bot");
+    refuse(&mut harness, &SubmissionError::MatchOver);
+    harness.step(3);
+    assert!(alerts(&harness) <= raised, "no alert is raised");
+    harness.resume();
+    harness.step(250);
+    harness.pause();
+    assert!(harness.world().current_tick > tick + 200);
+    assert!(!harness.world().entities.contains_key(&crew[1]));
+    assert_eq!(shown(&harness), before);
+
+    arm(&mut harness);
+    harness.play_again();
+    harness.step(3);
+    assert_eq!(feed_lines(&harness), Vec::<String>::new());
+    harness.world_mut().player_resources[PlayerSlot::ALL[0]].minerals += 77;
+    let lost = workers(&harness)[1];
+    let lost = harness.world_mut().entities.get_mut(&lost);
+    lost.expect("alive").hp = SimScalar::ZERO;
+    let opening = shown(&harness);
+    harness.resume();
+    harness.step(30);
+    refuse(&mut harness, &SubmissionError::NoDestination);
+    let live = shown(&harness);
+    assert_ne!(live.0, opening.0, "the bank and the clock");
+    assert_ne!(live.1, opening.1, "the supply");
+    assert_ne!(live.2, opening.2, "the idle workers");
+    assert_eq!(live.3.len(), 1, "the feed");
 }
 
 #[test]
