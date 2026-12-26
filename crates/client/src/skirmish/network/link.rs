@@ -300,6 +300,7 @@ pub(in crate::skirmish) fn report_session(
             screens.observe(&SessionReport {
                 phase: Phase::Ended(&EndReason::Left),
                 wait: None,
+                outage_left: None,
                 pause_left: Duration::ZERO,
                 peer_pause_left: Duration::ZERO,
                 last_refusal: None,
@@ -330,6 +331,7 @@ pub(in crate::skirmish) fn report_session(
     screens.observe(&SessionReport {
         phase: net.phase(),
         wait: net.wait(),
+        outage_left: net.outage_left(),
         pause_left: net.pause_left().unwrap_or_default(),
         peer_pause_left: net.peer_pause_left().unwrap_or_default(),
         last_refusal: net.last_refusal(),

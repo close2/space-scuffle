@@ -64,6 +64,7 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
     SessionReport {
         phase,
         wait,
+        outage_left: None,
         pause_left: Duration::from_secs(100),
         peer_pause_left: Duration::from_millis(60_500),
         last_refusal: None,
@@ -187,14 +188,6 @@ fn a_standing_match_says_whom_it_waits_for_and_can_be_left() -> TestResult {
         (late(500), Some(("Waiting for Ben", "", leave))),
         (late(2_999), Some(("Waiting for Ben", "", leave))),
         (
-            late(3_000),
-            Some(("Waiting for Ben", "ends in 27 s", leave)),
-        ),
-        (
-            late(29_001),
-            Some(("Waiting for Ben", "ends in 1 s", leave)),
-        ),
-        (
             Some(Wait::Loading),
             Some(("Waiting for Ben", "not accepted yet", leave)),
         ),
@@ -229,6 +222,38 @@ fn a_standing_match_says_whom_it_waits_for_and_can_be_left() -> TestResult {
         assert_eq!((sign.title.as_str(), sign.buttons), (title, buttons));
         assert!(text.contains(part), "{wait:?}: {text}");
         assert_eq!(part.is_empty(), text.is_empty(), "{wait:?}: {text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> TestResult {
+    let agreed = setup("pit")?;
+    let late = Wait::Peer(Duration::from_secs(5));
+    let paused = Wait::Paused {
+        by_us: false,
+        by_peer: true,
+    };
+    for (wait, title) in [(late, "Waiting for Ben"), (paused, "Paused")] {
+        let mut net = playing(Some(wait))?;
+        assert!(net.leaving_loses(), "{wait:?}");
+        net.observe(&SessionReport {
+            outage_left: Some(Duration::from_millis(594_100)),
+            ..report(Phase::Playing(&agreed), Some(wait))
+        });
+        assert!(!net.leaving_loses(), "{wait:?}");
+        let sign = net.match_sign().ok_or("a sign")?;
+        assert_eq!(sign.title, title);
+        assert_eq!(sign.buttons, [NetButton::Leave]);
+        let text = sign.lines.join("\n");
+        for part in [
+            "Ben is interrupted",
+            "goes on by itself",
+            "9:55",
+            "no winner",
+        ] {
+            assert!(text.contains(part), "{part} in {text}");
+        }
     }
     Ok(())
 }

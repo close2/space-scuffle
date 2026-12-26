@@ -23,7 +23,7 @@ use sim_types::Tick;
 use xxhash_rust::xxh64::xxh64;
 
 /// Version of the wire format and of the rules of this crate that both sides must share.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// Longest datagram, in bytes. IPv6 promises 1,280 bytes on every link, headers included.
 pub const MAX_DATAGRAM: usize = 1_200;

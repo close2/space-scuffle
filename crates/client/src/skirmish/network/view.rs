@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use lockstep::{
     EndReason, Label, MatchSetup, Phase, Refusal, Seat, Wait, LOADING_LIMIT, PROTOCOL_VERSION,
-    STALL_LIMIT,
 };
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 
@@ -32,15 +31,15 @@ pub const SURRENDER_WAITS_NOTE: &str = "Your surrender counts when the match goe
 /// whether the guest still reads the offer or has accepted and builds the match.
 pub const NOT_STARTED_NOTE: &str = "They have not accepted yet, or their game is still loading.";
 
+/// The line of an interrupted match about leaving it.
+pub const LEAVE_NOTE: &str = "If you leave now, the match has no winner.";
+
 /// What two players whose games do not simulate alike can do about it.
 pub const SAME_VERSION_NOTE: &str =
     "Both players need the same version: get the newest one on both computers, then try again.";
 
 /// How long turns may be late before the screen says so.
 pub const LATE_NOTICE: Duration = Duration::from_millis(500);
-
-/// How long turns may be late before the screen counts down to the end of the match.
-pub const COUNTDOWN_NOTICE: Duration = Duration::from_secs(3);
 
 /// Which side of the handshake this machine is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +57,8 @@ pub struct SessionReport<'a> {
     pub phase: Phase<'a>,
     /// Why no further tick ran on this frame, if one of these is why.
     pub wait: Option<Wait>,
+    /// How long an interrupted match still waits for the other side.
+    pub outage_left: Option<Duration>,
     /// Time this side may still pause.
     pub pause_left: Duration,
     /// Time the other side may still pause.
@@ -80,8 +81,8 @@ pub enum Stand {
     PeerLoads,
     /// The other side's turns are late.
     Late {
-        /// Whole seconds until the match ends, once it is time to say so.
-        ends_in: Option<u64>,
+        /// Whole seconds the match still waits, once it counts as interrupted.
+        outage_left: Option<u64>,
     },
     /// A player has paused it.
     Paused {
@@ -91,20 +92,20 @@ pub enum Stand {
         by_peer: bool,
         /// Whole seconds until it goes on by itself.
         left: u64,
+        /// Whole seconds the match still waits for the other side, if it is interrupted too.
+        outage_left: Option<u64>,
     },
 }
 
 impl Stand {
     /// What `report` means for a match that has begun here.
     pub(super) fn of(report: &SessionReport<'_>) -> Self {
+        let outage_left = report.outage_left.map(whole_seconds);
         match report.wait {
             None | Some(Wait::NotDue | Wait::Unfinished | Wait::NoMatch) => Self::Running,
             Some(Wait::Loading) => Self::PeerLoads,
             Some(Wait::Peer(late)) if late < LATE_NOTICE => Self::Running,
-            Some(Wait::Peer(late)) => Self::Late {
-                ends_in: (late >= COUNTDOWN_NOTICE)
-                    .then(|| whole_seconds(STALL_LIMIT.saturating_sub(late))),
-            },
+            Some(Wait::Peer(_)) => Self::Late { outage_left },
             Some(Wait::Paused { by_us, by_peer }) => {
                 let own = report.pause_left * u32::from(by_us);
                 let theirs = report.peer_pause_left * u32::from(by_peer);
@@ -112,8 +113,17 @@ impl Stand {
                     by_us,
                     by_peer,
                     left: whole_seconds(own.max(theirs)),
+                    outage_left,
                 }
             }
+        }
+    }
+
+    /// Whole seconds an interrupted match still waits, or `None` while it is not interrupted.
+    pub(super) const fn outage_left(self) -> Option<u64> {
+        match self {
+            Self::Late { outage_left } | Self::Paused { outage_left, .. } => outage_left,
+            Self::Running | Self::PeerLoads => None,
         }
     }
 }
@@ -391,6 +401,19 @@ pub(super) fn offer_sign(setup: &MatchSetup, map_differs: bool, content: &Skirmi
     }
 }
 
+/// Says that the connection to `peer` is interrupted.
+fn interruption(peer: &str) -> String {
+    format!("The connection to {peer} is interrupted.")
+}
+
+/// Says that an interrupted match waits `seconds` more.
+fn patience(seconds: u64) -> String {
+    let mut line = String::from("The match waits for ");
+    write_clock(&mut line, seconds);
+    line.push_str(" more.");
+    line
+}
+
 /// The sign of a match that stands still, or `None` while it runs.
 pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
     let waiting = |lines| Sign {
@@ -401,14 +424,19 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
     Some(match stand {
         Stand::Running => return None,
         Stand::PeerLoads => waiting(vec!["Their game is still loading.".into()]),
-        Stand::Late { ends_in: None } => waiting(Vec::new()),
-        Stand::Late {
-            ends_in: Some(seconds),
-        } => waiting(vec![format!("The match ends in {seconds} s.")]),
+        Stand::Late { outage_left } => waiting(outage_left.map_or_else(Vec::new, |left| {
+            vec![
+                interruption(peer),
+                format!("The match goes on by itself when {peer} is back."),
+                patience(left),
+                LEAVE_NOTE.into(),
+            ]
+        })),
         Stand::Paused {
             by_us,
             by_peer,
             left,
+            outage_left,
         } => {
             let who = match (by_us, by_peer) {
                 (true, true) => format!("You and {peer} paused the match."),
@@ -417,9 +445,13 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
             };
             let mut time = String::from("It goes on by itself in ");
             write_clock(&mut time, left);
+            let mut lines = vec![who, time];
+            if let Some(left) = outage_left {
+                lines.extend([interruption(peer), patience(left), LEAVE_NOTE.into()]);
+            }
             Sign {
                 title: "Paused".into(),
-                lines: vec![who, time],
+                lines,
                 buttons: if by_us {
                     &[NetButton::Resume, NetButton::Leave]
                 } else {

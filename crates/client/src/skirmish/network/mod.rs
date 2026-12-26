@@ -213,10 +213,15 @@ impl NetScreens {
         matches!(self.view, NetView::Playing(_)) && !self.pause_left.is_zero()
     }
 
-    /// Whether leaving now gives the match away: it has begun on both sides and is not over.
+    /// Whether leaving now gives the match away: it has begun on both sides, is not over and is
+    /// not interrupted.
     #[must_use]
     pub const fn leaving_loses(&self) -> bool {
-        matches!(self.view, NetView::Playing(stand) if !matches!(stand, Stand::PeerLoads))
+        matches!(
+            self.view,
+            NetView::Playing(stand)
+                if !matches!(stand, Stand::PeerLoads) && stand.outage_left().is_none()
+        )
     }
 
     /// Takes in what the session says on this frame. Allocates nothing while a match runs.
