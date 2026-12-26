@@ -44,7 +44,7 @@ use sim_core::UnitArchetype;
 use sim_map::ResourceKind;
 use sim_types::{
     CommandSubject, EntityId, MatchResult, PlayerId, PlayerSlot, ResourceNodeId, ShapeKind,
-    SimScalar, Tick, UnitOrder, UnitTypeId,
+    SimScalar, SimVec2, Tick, UnitOrder, UnitTypeId,
 };
 
 #[allow(
@@ -378,6 +378,101 @@ fn a_click_on_a_grid_square_selects_its_unit_and_shift_takes_it_out() {
     assert_eq!(harness.selection().ids(), [first]);
     harness.step(2);
     assert_eq!(hud(&harness).first_tile, None, "one unit shows its bars");
+}
+
+/// Selects `units` as a box would and draws the panel.
+fn choose(harness: &mut Harness, units: &[EntityId]) {
+    let mut selection = harness.app.world_mut().resource_mut::<BattleSelection>();
+    selection.clear();
+    selection.extend(units.iter().copied());
+    harness.step(3);
+}
+
+/// With Ctrl, or as a double click, a click on a square takes its kind out of the selection: not
+/// the units of that kind that were not selected, and no job of the queue that the first click of
+/// the two brought under the pointer.
+#[test]
+fn ctrl_and_double_click_on_a_square_leave_only_its_kind_selected() {
+    let mut harness = skirmish();
+    let crew = workers(&harness, LOCAL_PLAYER);
+    let base = structure_of(&harness, LOCAL_PLAYER);
+    let (chosen, spare) = crew.split_at(crew.len() - 1);
+    let all: Vec<_> = chosen.iter().copied().chain([base]).collect();
+    // The hall costs most and stands first, a worker last.
+    choose(&mut harness, &all);
+    let (hall, worker) = {
+        let geometry = hud(&harness);
+        (geometry.first_tile.unwrap(), geometry.last_tile.unwrap())
+    };
+    let (hall, worker) = (point(hall), point(worker));
+
+    harness.with_key_held(KeyCode::ControlLeft, |harness| {
+        harness.click(MouseButton::Left, worker);
+    });
+    assert_eq!(harness.selection().ids(), chosen, "Ctrl");
+    assert!(!harness.selection().contains(spare[0]));
+
+    choose(&mut harness, &all);
+    harness.click(MouseButton::Left, worker);
+    assert_eq!(harness.selection().ids().len(), 1, "one click, one unit");
+    harness.click(MouseButton::Left, worker);
+    assert_eq!(harness.selection().ids(), chosen, "a double click");
+
+    choose(&mut harness, &all);
+    harness.with_key_held(KeyCode::ControlLeft, |harness| {
+        harness.with_key_held(KeyCode::ShiftLeft, |harness| {
+            harness.click(MouseButton::Left, worker);
+        });
+    });
+    assert_eq!(
+        harness.selection().ids(),
+        [base],
+        "Shift takes the kind out"
+    );
+
+    choose(&mut harness, &all);
+    harness.click(MouseButton::Left, hall);
+    harness.click(MouseButton::Left, hall);
+    assert_eq!(harness.selection().ids(), [base]);
+    assert_eq!(harness.pending_orders(), 0);
+}
+
+/// An army too large for a square each shows a square per kind, which is clicked like the others.
+#[test]
+fn a_click_on_the_square_of_a_kind_selects_that_kind() {
+    let mut harness = skirmish();
+    let crew = workers(&harness, LOCAL_PLAYER);
+    let base = structure_of(&harness, LOCAL_PLAYER);
+    let (kind, at) = {
+        let entity = &harness.world().entities[&crew[0]];
+        (entity.unit_type_id, entity.position)
+    };
+    let mut army = crew;
+    for index in 0..200 {
+        let place = at + SimVec2::from_i32(index % 20, index / 20);
+        army.extend(harness.world_mut().spawn_unit(kind, LOCAL_PLAYER, place));
+    }
+    run_ticks(&mut harness, 2);
+    army.sort_unstable();
+    let all: Vec<_> = army.iter().copied().chain([base]).collect();
+    choose(&mut harness, &all);
+    let kinds = model(&harness).kinds().len();
+    assert_eq!(kinds, 2);
+    let last = hud(&harness).last_tile.expect("the workers' square");
+    harness.with_key_held(KeyCode::ShiftLeft, |harness| {
+        harness.click(MouseButton::Left, point(last));
+    });
+    assert_eq!(harness.selection().ids(), [base], "Shift takes them out");
+
+    choose(&mut harness, &all);
+    harness.click(MouseButton::Left, point(last));
+    assert_eq!(harness.selection().ids(), army);
+    harness.click(MouseButton::Left, point(last));
+    assert_eq!(
+        harness.selection().ids(),
+        army,
+        "nor does a second click pick one"
+    );
 }
 
 /// Playtest 9, F3: a death moved every later square and could resize them all, so that a click in a

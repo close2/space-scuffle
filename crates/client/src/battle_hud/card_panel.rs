@@ -18,7 +18,7 @@
 //! | pressed | a dark plate, picture and words one point lower |
 //! | armed | an accent edge on a warm plate |
 //! | unaffordable | an unlit plate, a dimmed picture, the missing price in red |
-//! | locked | a flat dark plate, a lock under the key, the picture behind a veil, grey words |
+//! | locked | a flat dark plate, a lock under the key, a grey picture as bright as every other, grey words |
 //! | autocast on | an accent edge with thick corners |
 //!
 //! # Invariants
@@ -116,8 +116,6 @@ struct Face {
     name: Color32,
     /// What the picture is multiplied with.
     picture: Color32,
-    /// What lies over the picture.
-    veil: Color32,
     /// How far picture and words are pressed in, in egui points.
     sunk: f32,
 }
@@ -130,8 +128,7 @@ impl Face {
                 plate: [rgb(27, 30, 33), rgb(21, 24, 27)],
                 edge: Stroke::new(1.0_f32, rgb(50, 56, 60)),
                 name: LOCKED_NAME,
-                picture: Color32::from_gray(150),
-                veil: Color32::from_rgba_premultiplied(16, 18, 20, 125),
+                picture: Color32::from_gray(205),
                 sunk: 0.0,
             };
         }
@@ -140,7 +137,6 @@ impl Face {
             edge: Stroke::new(1.0_f32, rgb(112, 126, 134)),
             name: look::BRIGHT,
             picture: Color32::WHITE,
-            veil: Color32::TRANSPARENT,
             sunk: 0.0,
         };
         if !affordable {
@@ -189,7 +185,14 @@ pub(super) fn draw_slot(
     let painter = ui.painter().with_clip_rect(rect.expand(1.0));
     look::shaded(&painter, rect, look::CUT, face.plate);
     let product = product_of(slot.label);
-    let still = product.and_then(|unit| art.pictures?.still(unit));
+    let still = product.and_then(|unit| {
+        let pictures = art.pictures?;
+        if slot.enabled {
+            pictures.still(unit)
+        } else {
+            pictures.locked_still(unit)
+        }
+    });
     let pressed = rect.translate(egui::vec2(0.0, face.sunk));
     if let Some(still) = still {
         draw_picture(
@@ -228,7 +231,6 @@ fn draw_picture(painter: &egui::Painter, rect: Rect, still: Picture, face: &Face
     let corner = egui::pos2(rect.center().x - side / 2.0, rect.top() + 0.5);
     let square = Rect::from_min_size(corner, egui::Vec2::splat(side));
     look::picture(painter, square, still, face.picture);
-    painter.rect_filled(rect, 0.0, face.veil);
     let foot = Rect::from_min_max(
         egui::pos2(rect.left(), rect.bottom() - FOOT_HEIGHT),
         rect.max,

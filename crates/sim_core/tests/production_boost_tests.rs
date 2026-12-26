@@ -15,8 +15,8 @@
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AbilityEffectSpec, EntityId, PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, Tick,
-    TickBundle, UnitOrder, UnitTypeId,
+    AbilityEffectSpec, EntityId, PlayerCommand, PlayerId, PlayerSlot, PlayerView, SimScalar,
+    SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -330,5 +330,37 @@ fn refused_targets_cost_nothing() -> TestResult {
     field.boost(gateway)?;
     assert!(field.is_boosted(gateway), "the same target with the energy");
     assert!(field.world.entities[&field.nexus].energy < SimScalar::ONE);
+    Ok(())
+}
+
+/// The command panel counts a boost down: its owner's view gives the ticks left until the very tick
+/// it ends, a second boost starts them again, and the other player's view tells nothing.
+#[test]
+fn the_owners_view_counts_the_boost_down() -> TestResult {
+    let mut field = Field::new()?;
+    let nexus = field.nexus;
+    let view = |field: &Field, viewer| {
+        let mut view = PlayerView::default();
+        field.world.write_player_view(viewer, &mut view);
+        view
+    };
+    let left = |field: &Field| {
+        let mine = view(field, ME);
+        let times = mine.status_times_of(nexus).to_vec();
+        times.first().map(|time| time.remaining_ticks)
+    };
+    assert_eq!(left(&field), None);
+    field.boost(nexus)?;
+    let first = left(&field).ok_or("the boost is listed")?;
+    assert!(first <= BOOST && first + 1 >= BOOST, "{first}");
+    field.idle(100)?;
+    assert_eq!(left(&field), Some(first - 100));
+    assert_eq!(view(&field, FOE).status_times, []);
+    field.boost(nexus)?;
+    assert_eq!(left(&field), Some(first), "refreshed");
+    field.idle(first - 1)?;
+    assert_eq!((left(&field), field.is_boosted(nexus)), (Some(1), true));
+    field.idle(1)?;
+    assert_eq!((left(&field), field.is_boosted(nexus)), (None, false));
     Ok(())
 }
