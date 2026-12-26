@@ -32,7 +32,7 @@ use super::card::CardAction;
 use super::card_panel::{is_whole, socket};
 use super::look::{self, HudArt};
 use super::model::{FocusedUnit, HudModel};
-use super::panels::{visible, CommandSurfaces};
+use super::panels::{panel_top, visible, CommandSurfaces};
 use super::queue::{item_label, QueuePanel, QUEUE_ROWS};
 use super::square_clicks::Square;
 use super::squares::SelectionTile;
@@ -379,9 +379,8 @@ fn draw_grid(
         if response.clicked() {
             intent.square = Some(Square::Unit(tile.id));
         }
-        response.on_hover_ui(|ui| {
-            look::tooltip(ui, &surfaces.art, model.catalog.label(tile.unit_type), []);
-        });
+        let name = model.catalog.label(tile.unit_type);
+        look::tooltip(response, panel_top(ui), &surfaces.art, name, []);
     }
 }
 
@@ -489,9 +488,8 @@ fn draw_kind_grid(
         if response.clicked() {
             intent.square = Some(Square::Kind(kind.unit_type));
         }
-        response.on_hover_ui(|ui| {
-            look::tooltip(ui, art, model.catalog.label(kind.unit_type), []);
-        });
+        let name = model.catalog.label(kind.unit_type);
+        look::tooltip(response, panel_top(ui), art, name, []);
     }
 }
 
@@ -719,9 +717,8 @@ fn draw_jobs(
         if click.clicked() {
             intent.cancel_job = Some((structure, row.job_index));
         }
-        click.on_hover_ui(|ui| {
-            look::tooltip(ui, art, item_label(model, row.item), ["Click to cancel"]);
-        });
+        let name = item_label(model, row.item);
+        look::tooltip(click, panel_top(ui), art, name, ["Click to cancel"]);
     }
     if !panel.overflow.is_empty() {
         let at = (

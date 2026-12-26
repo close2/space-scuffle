@@ -646,8 +646,8 @@ pub(super) fn close_match_menu(
     }
 }
 
-/// Draws the menu of a running match while it is open. The match goes on behind it, and takes no
-/// key and no click on the world, the minimap or the command panel.
+/// Draws the menu of a running match while it is open. A match against the computer stands meanwhile and a
+/// network match goes on (`advance_battle_ticks`); either takes no key and no click on the world, the minimap or the command panel.
 ///
 /// [`close_match_menu`] closes it on a key, and so does the end of the match, because the result
 /// window offers the same way back.
