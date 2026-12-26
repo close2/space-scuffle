@@ -23,8 +23,8 @@
 //! # Invariants
 //! - The verdict follows the presented snapshot, so it appears with the displayed tick, not a tick
 //!   early, and the world keeps ticking behind it (D-12).
-//! - The screen says who won in the viewer's terms and how long the match took, which the viewer
-//!   is told anyway. It reads no other player's slot, so it reveals nothing fog hides.
+//! - The screen says who won in the viewer's terms and how long the match took, and in a network
+//!   match who won by name, all of which the viewer is told anyway. It reads no other player's slot, so it reveals nothing fog hides.
 //! - A failure banner replaces the window: a battle that stopped cannot offer its verdict.
 //! - A frame on which the verdict did not change rewrites nothing and allocates nothing.
 
@@ -40,13 +40,19 @@ use super::look::{self, Weight};
 use super::model::{clock_seconds, write_clock, HudModel};
 use super::panels::visible;
 use super::HudGeometry;
+use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::session::BattleSession;
+use crate::player_presentation::PlayerPalette;
 use crate::runtime_battle::MatchLoad;
+use crate::skirmish::network::names::Players;
 use crate::skirmish::network::NetScreens;
 use crate::skirmish::SkirmishSetup;
 
 /// Width of the result window, in egui points.
 pub const RESULT_WINDOW_WIDTH: f32 = 300.0;
+
+/// Width of the result window of a network match, in egui points: room for the longest name.
+pub const NAMED_WINDOW_WIDTH: f32 = 400.0;
 
 /// Text size of the verdict, in egui points.
 const VERDICT_SIZE: f32 = 46.0;
@@ -144,6 +150,56 @@ impl ViewerResult {
     }
 }
 
+/// A part of the line that says by name how a network match ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// The viewer's name.
+    Own,
+    /// The other player's name.
+    Peer,
+    /// Words between the names.
+    Words(&'static str),
+}
+
+/// The line that says by name what `verdict` means for a match of two players. `surrendered` says
+/// whether whoever lost gave the match up.
+const fn named_outcome(verdict: ViewerResult, surrendered: bool) -> &'static [Part] {
+    use Part::{Own, Peer, Words};
+    match (verdict, surrendered) {
+        (ViewerResult::Victory, true) => &[Peer, Words(" surrendered.\n"), Own, Words(" won.")],
+        (ViewerResult::Victory, false) => &[Own, Words(" won against "), Peer, Words(".")],
+        (ViewerResult::Defeat, true) => &[Own, Words(" surrendered.\n"), Peer, Words(" won.")],
+        (ViewerResult::Defeat, false) => &[Peer, Words(" won against "), Own, Words(".")],
+        (ViewerResult::Draw, _) => &[Words("Neither "), Own, Words(" nor "), Peer, Words(" won.")],
+        (ViewerResult::Eliminated, _) => &[],
+    }
+}
+
+/// [`named_outcome`] with the names of `players`, each in its colour of `palette`.
+fn outcome_line(
+    forms: &Forms<'_>,
+    parts: &[Part],
+    players: &Players,
+    palette: Option<&PlayerPalette>,
+) -> egui::text::LayoutJob {
+    let mut line = egui::text::LayoutJob::default();
+    for part in parts {
+        let (text, color) = match part {
+            Part::Own | Part::Peer => {
+                let named = if *part == Part::Own {
+                    &players.own
+                } else {
+                    &players.peer
+                };
+                (named.shown(), look::owner_color(palette, named.player))
+            }
+            Part::Words(words) => (*words, look::TEXT),
+        };
+        line.append(text, 0.0, forms.strong_format(forms::HEAD_SIZE, color));
+    }
+    line
+}
+
 /// What `result` means to `viewer`, or `None` while the viewer is still playing.
 ///
 /// `players` is indexed by player slot, and only `viewer`'s own slot is read. A viewer outside the
@@ -183,6 +239,10 @@ pub struct ResultScreen {
     /// Tick `length_line` was written for.
     written: Option<Tick>,
     length_line: String,
+    /// The match `gave_up` is about.
+    generation: Option<SessionGeneration>,
+    /// Who has given the match up, one bit per player slot.
+    gave_up: u64,
 }
 
 impl ResultScreen {
@@ -190,6 +250,37 @@ impl ResultScreen {
     #[must_use]
     pub const fn verdict(&self) -> Option<ViewerResult> {
         self.verdict
+    }
+
+    /// Remembers who gave up in the latest frame of the match `generation`: the verdict may be
+    /// presented some frames after the surrender.
+    fn note_surrenders(&mut self, generation: Option<SessionGeneration>, players: &[PlayerId]) {
+        if self.generation != generation {
+            self.generation = generation;
+            self.gave_up = 0;
+        }
+        for slot in players.iter().filter_map(|player| player.slot()) {
+            self.gave_up |= 1 << slot.index();
+        }
+    }
+
+    /// Whether `player` has given the match up.
+    fn has_surrendered(&self, player: PlayerId) -> bool {
+        let slot = player.slot();
+        slot.is_some_and(|slot| self.gave_up & (1 << slot.index()) != 0)
+    }
+
+    /// The parts of the line that says who of `players` won, or nothing while that is open.
+    fn named_outcome(&self, players: &Players) -> &'static [Part] {
+        let Some(verdict) = self.verdict else {
+            return &[];
+        };
+        let loser = if verdict == ViewerResult::Victory {
+            &players.peer
+        } else {
+            &players.own
+        };
+        named_outcome(verdict, self.has_surrendered(loser.player))
     }
 
     /// The cached match length. Empty while a match goes on, which an eliminated viewer sees.
@@ -251,6 +342,7 @@ pub fn refresh_result_screen(
     model: Res<'_, HudModel>,
     mut screen: ResMut<'_, ResultScreen>,
 ) {
+    screen.note_surrenders(session.commands.generation(), &session.surrenders);
     let Some(viewer) = model.viewer else {
         screen.clear();
         return;
@@ -289,10 +381,11 @@ pub fn battle_result_system(
     mut exit: EventWriter<'_, AppExit>,
     time: Res<'_, Time<Real>>,
     mouse: Res<'_, ButtonInput<MouseButton>>,
-    (mut arming, net, dress): (
+    (mut arming, net, dress, palette): (
         Local<'_, ResultArming>,
         Res<'_, NetScreens>,
         ScreenDress<'_>,
+        Option<Res<'_, PlayerPalette>>,
     ),
 ) {
     let (Some(verdict), None) = (screen.verdict(), geometry.failure) else {
@@ -306,14 +399,13 @@ pub fn battle_result_system(
     let mouse_down =
         mouse.get_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
     geometry.result_ready = arming.advance(verdict, time.delta(), mouse_down);
-    match draw_result_window(
-        ctx,
-        &dress.forms(),
-        verdict,
-        screen.length_line(),
-        !net.is_on(),
-        &mut geometry,
-    ) {
+    let forms = dress.forms();
+    let names = net.players().map(|players| {
+        let parts = screen.named_outcome(players);
+        outcome_line(&forms, parts, players, palette.as_deref())
+    });
+    let lines = (names, screen.length_line());
+    match draw_result_window(ctx, &forms, verdict, lines, !net.is_on(), &mut geometry) {
         Some(ResultChoice::PlayAgain) => load.request_rematch(),
         Some(ResultChoice::Setup) => setup.request_open(),
         Some(ResultChoice::Exit) => {
@@ -323,31 +415,40 @@ pub fn battle_result_system(
     }
 }
 
-/// Draws the window in the middle of the world rectangle, and returns what was pressed. Another
+/// Draws the window in the middle of the world rectangle, and returns what was pressed. `names`
+/// says who won a network match. Another
 /// match is offered only if `again`: over a network it would take the other player's consent.
 fn draw_result_window(
     ctx: &egui::Context,
     forms: &Forms<'_>,
     verdict: ViewerResult,
-    length_line: &str,
+    (names, length_line): (Option<egui::text::LayoutJob>, &str),
     again: bool,
     geometry: &mut HudGeometry,
 ) -> Option<ResultChoice> {
     let mut choice = None;
+    let width = if names.is_some() {
+        NAMED_WINDOW_WIDTH
+    } else {
+        RESULT_WINDOW_WIDTH
+    };
     let window = egui::Window::new("battle_result")
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .movable(false)
-        .default_width(RESULT_WINDOW_WIDTH)
+        .default_width(width)
         .constrain_to(ctx.available_rect())
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
             forms.sheet(ui, verdict.color(), |ui| {
-                ui.set_width(RESULT_WINDOW_WIDTH);
+                ui.set_width(width);
                 ui.vertical_centered(|ui| {
                     ui.label(forms.strong(verdict.title(), VERDICT_SIZE, verdict.color()));
+                    if let Some(names) = names.filter(|names| !names.is_empty()) {
+                        geometry.result_names = Some(ui.label(names).rect);
+                    }
                     if !length_line.is_empty() {
                         ui.label(forms.words(length_line, forms::HEAD_SIZE, look::TEXT));
                     }
@@ -384,6 +485,7 @@ fn draw_result_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skirmish::network::view::Role;
 
     const VIEWER: PlayerId = PlayerId(2);
     const OTHER: PlayerId = PlayerId(5);
@@ -568,6 +670,109 @@ mod tests {
         screen.update(MatchResult::InProgress, &players(&[]), VIEWER);
         assert_eq!(screen.verdict(), None);
         assert_eq!(screen.length_line(), "");
+    }
+
+    /// Ada, the viewer, in slot 2 against `other` in slot 5.
+    fn against(other: &str) -> Result<Players, Box<dyn std::error::Error>> {
+        use lockstep::{Label, MatchSetup, RulesDigest, Seat, Slug};
+        let seat = |player: PlayerId, name| -> Result<Seat, Box<dyn std::error::Error>> {
+            Ok(Seat {
+                slot: player.slot().ok_or("a slot")?,
+                name: Label::new(name)?,
+                loadout: Slug::new("reds")?,
+            })
+        };
+        let setup = MatchSetup {
+            map: Slug::new("pit")?,
+            map_digest: RulesDigest(1),
+            seed: 9,
+            host: seat(VIEWER, "Ada")?,
+            guest: seat(OTHER, other)?,
+        };
+        Ok(Players::of(&setup, Role::Host))
+    }
+
+    fn line_of(screen: &ResultScreen, players: &Players) -> egui::text::LayoutJob {
+        let fonts = look::HudFonts::default();
+        let forms = Forms::over_a_match(look::HudArt {
+            fonts: &fonts,
+            pictures: None,
+        });
+        outcome_line(&forms, screen.named_outcome(players), players, None)
+    }
+
+    #[test]
+    fn a_network_match_says_by_name_who_won_and_who_gave_up(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let names = against("Ben")?;
+        let victory = |winner| MatchResult::Victory { winner, tick: END };
+        let draw = MatchResult::Draw { tick: END };
+        for (result, gave_up, expected) in [
+            (MatchResult::InProgress, None, ""),
+            (victory(VIEWER), None, "Ada won against Ben."),
+            (victory(VIEWER), Some(OTHER), "Ben surrendered.\nAda won."),
+            (victory(OTHER), None, "Ben won against Ada."),
+            (victory(OTHER), Some(VIEWER), "Ada surrendered.\nBen won."),
+            (draw, None, "Neither Ada nor Ben won."),
+        ] {
+            let mut screen = ResultScreen::default();
+            // The surrender is told on one frame only, before its result is presented.
+            screen.note_surrenders(None, gave_up.as_slice());
+            screen.note_surrenders(None, &[]);
+            screen.update(result, &players(&[]), VIEWER);
+            assert_eq!(line_of(&screen, &names).text, expected);
+            // A surrender says nothing about the next match.
+            let next = Some(SessionGeneration::FIRST);
+            screen.note_surrenders(next, &[]);
+            assert!(!line_of(&screen, &names).text.contains("surrendered"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn names_of_every_kind_stay_plain_text_inside_the_window(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        for name in [
+            "WWWWWWWWWWWWWWWWWWWWWWWW",
+            "<b>Ben</b>",
+            "\u{9F8D}\u{9F8D}\u{9F8D}",
+        ] {
+            let names = against(name)?;
+            let mut screen = ResultScreen::default();
+            screen.note_surrenders(None, &[OTHER]);
+            let won = MatchResult::Victory {
+                winner: VIEWER,
+                tick: END,
+            };
+            screen.update(won, &players(&[]), VIEWER);
+            let line = line_of(&screen, &names);
+            assert_eq!(line.text, format!("{name} surrendered.\nAda won."));
+            let mut geometry = HudGeometry::default();
+            let context = egui::Context::default();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 720.0),
+                    )),
+                    ..egui::RawInput::default()
+                };
+                let _ = context.run(input, |context| {
+                    let fonts = look::HudFonts::default();
+                    let forms = Forms::over_a_match(look::HudArt {
+                        fonts: &fonts,
+                        pictures: None,
+                    });
+                    let lines = (Some(line.clone()), "Match length 1:01");
+                    let verdict = ViewerResult::Victory;
+                    draw_result_window(context, &forms, verdict, lines, false, &mut geometry);
+                });
+            }
+            let window = geometry.result.ok_or("the window")?;
+            let words = geometry.result_names.ok_or("the names")?;
+            assert!(window.contains_rect(words), "{words:?} in {window:?}");
+        }
+        Ok(())
     }
 
     #[test]

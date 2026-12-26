@@ -358,6 +358,17 @@ fn a_surrender_through_the_menu_decides_the_match_on_both_sides_alike() {
     let (mut ada, mut ben) = playing();
     surrender(&mut ben);
     assert_decided(&mut ada, &mut ben);
+    // Both sides name both players over the match, and say by name who won.
+    for client in [&mut ada, &mut ben] {
+        // The window is drawn on the frame after the verdict.
+        client.step(1);
+        assert!(hud(client).names.is_some());
+        assert!(hud(client).result_names.is_some());
+        let players = net(client).players().unwrap();
+        let mut names = [players.own.shown(), players.peer.shown()];
+        names.sort_unstable();
+        assert_eq!(names, ["Ada", "Ben"]);
+    }
 }
 
 /// The look is one client's own choice: it changes nothing of the match, which runs on behind the
