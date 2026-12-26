@@ -111,7 +111,7 @@ pub fn setup_rally_markers(
                 radius: 1.0,
                 is_selected: 1,
                 pulse_speed: RETICLE_PULSE_SPEED,
-                padding: 0.0,
+                on_tile: 0,
             },
         })
     };

@@ -322,8 +322,26 @@ impl SimWorld {
             self.record_morph_larva_and_warp(entity, arch, out);
             self.record_forming_and_prep(entity, arch, out);
         }
+        self.record_status_times(entity.id, out);
         if entity.is_completed {
             out.completed_types.push(entity.unit_type_id);
+        }
+    }
+
+    /// Adds the ticks left of each status `entity` bears to `out`. The effect engine keeps its
+    /// statuses sorted by `(entity, status)` and `record_entity` is called in entity order, so the
+    /// list is sorted.
+    fn record_status_times(&self, entity: EntityId, out: &mut PlayerView) {
+        for active in self.effects.statuses_of(entity) {
+            let elapsed = self.current_tick.wrapping_sub(active.applied_tick.0);
+            let left = active
+                .expires_at
+                .saturating_sub(SimScalar::from_num(elapsed));
+            out.status_times.push(sim_types::StatusTimeView {
+                entity,
+                status: active.status,
+                remaining_ticks: whole_ticks(left).max(1),
+            });
         }
     }
 
