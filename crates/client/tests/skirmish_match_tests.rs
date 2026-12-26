@@ -96,6 +96,7 @@ use client::battle_pipeline::fog::BattleFog;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
 use client::battle_presentation::BattlePresentation;
+use client::bubble_look::BubbleLook;
 use client::bubble_shader::BubbleInstance;
 use client::effects::catalog::{EffectCatalog, EffectId, ModeEffectIds, UnitEffectTables};
 use client::effects::stance::{channel_progress, StanceTrack};
@@ -1019,6 +1020,8 @@ fn windowed_skirmish_child() {
     )
     .expect("the shipped assets must start the client");
     child_heartbeat::install(&mut app, &PHASE_NAMES);
+    // The dome of the video look is the subject; a still look draws a building site as a plan.
+    app.insert_resource(BubbleLook::Video);
     app.add_plugins(SkirmishPilotPlugin {
         goal: PilotGoal::FoundationRaised,
     })
@@ -1259,6 +1262,8 @@ fn windowed_construction_look_child() {
     )
     .expect("the shipped assets must start the client");
     child_heartbeat::install(&mut app, &PHASE_NAMES);
+    // The dome of the video look is the subject; a still look draws a building site as a plan.
+    app.insert_resource(BubbleLook::Video);
     app.add_plugins(SkirmishPilotPlugin {
         goal: PilotGoal::FoundationRaised,
     })
