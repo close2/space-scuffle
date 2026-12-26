@@ -103,6 +103,8 @@ class StartAndArchive(unittest.TestCase):
             with zipfile.ZipFile(archive) as packed:
                 modes = {entry.filename: entry.external_attr >> 16 & 0o777 for entry in packed.infolist()}
             self.assertEqual(modes, {f"a package/{name}": 0o755 for name in (start, package.NAME)})
+            longest = f"a package/{package.NAME}"
+            self.assertIn(f"longest path inside: {len(longest)} characters, {longest}", package.summary(archive))
             printed = package.run([str(folder / start), "--bubble-look", "clear"], cwd="/")
             where, arguments = json.loads(printed)
             self.assertTrue(os.path.samefile(where, folder))

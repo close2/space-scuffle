@@ -1,7 +1,7 @@
-# Does the client build, agree with other systems and draw a frame from its package on Windows and macOS?
+# Does the client build, play the same game as on Linux and draw a frame from its package on Windows and macOS?
 #
 # Started by hand (`gh workflow run client-platforms.yml`), never by a push: the runners are shared with the
-# owner's other repositories, and the two jobs take long. Run it before a release for those systems or after a
+# owner's other repositories, and the Windows and macOS jobs take long. Run it before a release for those systems or after a
 # change of the engine or the window code. It publishes nothing; everything it finds is in its log.
 name: Client on Windows and macOS
 
@@ -30,6 +30,37 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  # What a package's content identity has to equal: the one of this commit on Linux.
+  identity:
+    name: Content identity (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    outputs:
+      lines: ${{ steps.identity.outputs.lines }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+
+      - name: Install what the client needs to build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev libx11-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libwayland-dev libxkbcommon-dev
+
+      - name: Print the content identity
+        id: identity
+        run: |
+          cargo run --locked -p client --bin client -- --content-identity | tee identity.txt
+          { echo "lines<<END"; cat identity.txt; echo END; } >> "$GITHUB_OUTPUT"
+
   client:
     name: Client (${{ matrix.name }})
     runs-on: ${{ startsWith(matrix.name, 'Windows') && 'windows-latest' || 'macos-15' }}
@@ -38,6 +69,9 @@ jobs:
       fail-fast: false
       matrix:
         name: ${{ fromJSON(inputs.system == 'windows' && '["Windows x86_64"]' || inputs.system == 'macos' && '["macOS ARM64"]' || '["Windows x86_64", "macOS ARM64"]') }}
+    outputs:
+      Windows: ${{ steps.identity.outputs.Windows }}
+      macOS: ${{ steps.identity.outputs.macOS }}
     defaults:
       run:
         shell: bash
@@ -57,17 +91,48 @@ jobs:
         uses: dtolnay/rust-toolchain@1.100.0
 
       # No cache: the repository's cache space is full, and a run by hand is not worth evicting CI's.
-      # It prints the content identity: compare those lines between the systems and with
-      # `cargo run -p client -- --content-identity`. The archive stays on the runner.
+      # The archive stays on the runner; the log names its size and its longest path.
       - name: Make the package for a player without the repository
         run: python3 tools/package/package.py --out package
 
+      # As Explorer's "Extract All" does it, into a folder named after the archive, below a user whose name
+      # holds a blank and an umlaut.
       - name: Unpack it elsewhere
         run: |
-          mkdir "$RUNNER_TEMP/player"
-          unzip -q package/*.zip -d "$RUNNER_TEMP/player"
+          zip=$(echo package/*.zip)
+          into="$RUNNER_TEMP/Jürgen Müller/Downloads/$(basename "$zip" .zip)"
+          mkdir -p "$into"
+          unzip -q "$zip" -d "$into"
           rm -r package
-          ls -l "$RUNNER_TEMP"/player/*
+          python3 -c 'import os, sys; sys.exit("J\u00fcrgen M\u00fcller" not in os.listdir(os.environ["RUNNER_TEMP"]))'
+          player=$(cd "$into"/* && pwd)
+          ls -l "$player"
+          echo "PLAYER=$player" >> "$GITHUB_ENV"
+
+      - name: Read the content identity from the unpacked package
+        id: identity
+        run: |
+          "$PLAYER/space-scuffle" --content-identity | tr -d '\r' | tee identity.txt
+          { echo "$RUNNER_OS<<END"; cat identity.txt; echo END; } >> "$GITHUB_OUTPUT"
+
+      # A fresh Windows has no Visual C++ runtime, so it has to be part of the program.
+      - name: The program needs no library a fresh Windows lacks
+        if: runner.os == 'Windows'
+        run: |
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          dumpbin=$("$vswhere" -latest -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | head -n 1)
+          "$dumpbin" //nologo //dependents "$(cygpath -w "$PLAYER/space-scuffle.exe")" | tee imports.txt
+          grep -qi 'kernel32.dll' imports.txt
+          if grep -Ei 'vcruntime|msvcp|concrt|api-ms-win-crt' imports.txt; then exit 1; fi
+
+      - name: The start file alone, as opened from inside the zip, says what to do
+        if: runner.os == 'Windows'
+        run: |
+          mkdir "$RUNNER_TEMP/alone"
+          cp "$PLAYER/play.bat" "$RUNNER_TEMP/alone/"
+          if said=$(cmd //c "$(cygpath -w "$RUNNER_TEMP/alone/play.bat")" < /dev/null); then exit 1; fi
+          echo "$said"
+          grep -q 'Unpack the whole archive' <<< "$said"
 
       - name: Test what a match over a network needs and no GPU
         if: inputs.tests
@@ -96,13 +161,36 @@ jobs:
             "$@" --screenshot-out "$PWD/frame.png" < /dev/null || failed=1
             python3 tools/ci/frame_summary.py frame.png || failed=1
           }
-          # `cd` turns the backslashes of Windows into what the pattern needs.
-          player=$(cd "$RUNNER_TEMP/player" && echo "$PWD"/*)
           if [ "$RUNNER_OS" = Windows ]; then
-            try cmd //c "$(cygpath -w "$player/play.bat")" --max-frames 30
+            try cmd //c "$(cygpath -w "$PLAYER/play.bat")" --max-frames 30
           else
-            try "$player/play.command" --max-frames 30
+            try "$PLAYER/play.command" --max-frames 30
           fi
-          try "$player/space-scuffle" --skirmish --max-frames 30
-          try "$player/space-scuffle" --battle --scenario scenarios/showcase_effects.ron --max-frames 900
+          try "$PLAYER/space-scuffle" --skirmish --max-frames 30
+          try "$PLAYER/space-scuffle" --battle --scenario scenarios/showcase_effects.ron --max-frames 900
+          exit $failed
+
+  # Two computers can play each other when these lines are equal.
+  same-game:
+    name: Same game as on Linux
+    needs: [identity, client]
+    if: ${{ !cancelled() && needs.identity.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Compare the content identities
+        shell: bash
+        env:
+          SYSTEM: ${{ inputs.system }}
+          LINUX: ${{ needs.identity.outputs.lines }}
+          WINDOWS: ${{ needs.client.outputs.Windows }}
+          MACOS: ${{ needs.client.outputs.macOS }}
+        run: |
+          failed=0
+          echo "$LINUX"
+          compare() {
+            if diff <(echo "$LINUX") <(echo "$2"); then echo "$1: equal to Linux"; else echo "$1 differs"; failed=1; fi
+          }
+          if [ "$SYSTEM" != macos ]; then compare Windows "$WINDOWS"; fi
+          if [ "$SYSTEM" != windows ]; then compare macOS "$MACOS"; fi
           exit $failed
