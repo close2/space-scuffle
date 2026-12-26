@@ -214,6 +214,28 @@ fn the_terrain_shader_matches_its_uniform_and_holds_the_map_look_functions() {
     }
 }
 
+/// Windows' shader compiler, FXC, refuses a loop that writes a vector's component by a computed
+/// index, and the client then stops when a match starts; Vulkan drivers take it.
+#[test]
+fn no_shipped_shader_writes_a_computed_vector_component() {
+    for file in shipped_shader_files() {
+        let shader = production_module(&file);
+        assert_eq!(
+            shader.functions_writing_a_computed_component(),
+            Vec::<String>::new(),
+            "{file}: write the whole vector with `select` instead"
+        );
+    }
+    let faulty = shipped_source("terrain.wgsl").replacen(
+        "remaining = select(",
+        "remaining[info.x] = 0.0; remaining = select(",
+        1,
+    );
+    let shader = compose_and_validate("terrain.wgsl", &faulty, SHADER_VARIANTS[0])
+        .expect("the faulty shader is valid WGSL");
+    assert_eq!(shader.functions_writing_a_computed_component().len(), 1);
+}
+
 /// Metal refuses a pipeline with more than 16 samplers in a stage, and the client then stops when a
 /// match starts on a Mac; Vulkan drivers take many more, so no picture test on Linux notices.
 #[test]
