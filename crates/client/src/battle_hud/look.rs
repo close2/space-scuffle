@@ -493,13 +493,46 @@ pub fn pressable(ui: &mut egui::Ui, rect: Rect, enabled: bool) -> egui::Response
     place.allocate_rect(rect, egui::Sense::click())
 }
 
-/// The words of a tooltip: a title, then `lines`, of which the empty ones are left out.
+/// Greatest width of a tooltip's words, in egui points.
+const TOOLTIP_WIDTH: f32 = 380.0;
+
+/// Shows the words of `widget`'s tooltip while it is pointed at, enabled or not: a title, then
+/// `lines`, of which the empty ones are left out. It stands above the panel the widget is in, whose
+/// upper edge is at `above`, so that it covers none of the widget's neighbours.
 pub fn tooltip<'a>(
+    mut widget: egui::Response,
+    above: f32,
+    art: &HudArt<'_>,
+    title: &str,
+    lines: impl IntoIterator<Item = &'a str>,
+) {
+    if !widget
+        .ctx
+        .rect_contains_pointer(widget.layer_id, widget.rect)
+    {
+        return;
+    }
+    // egui puts a tooltip below its widget's rectangle, or above it where there is no room below.
+    // To it the widget is as tall as its panel, whose foot is the window's.
+    widget.rect.min.y = above;
+    widget.rect.max.y = widget.ctx.screen_rect().bottom();
+    if widget.enabled() {
+        widget.on_hover_ui(|ui| tooltip_words(ui, art, title, lines));
+    } else {
+        widget.on_disabled_hover_ui(|ui| tooltip_words(ui, art, title, lines));
+    }
+}
+
+/// Writes the words of a [`tooltip`].
+fn tooltip_words<'a>(
     ui: &mut egui::Ui,
     art: &HudArt<'_>,
     title: &str,
     lines: impl IntoIterator<Item = &'a str>,
 ) {
+    // egui offers a tooltip the width the last one of the same widget had, and a place of the card
+    // is one widget on all its pages: after "Repair" a building's words would stand in its width.
+    ui.set_max_width(TOOLTIP_WIDTH);
     let title = egui::RichText::new(title).font(art.fonts.strong(15.0));
     ui.label(title.color(BRIGHT));
     for line in lines.into_iter().filter(|line| !line.is_empty()) {

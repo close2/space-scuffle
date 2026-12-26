@@ -18,9 +18,13 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Duration;
 
 use bevy::prelude::*;
-use bevy_egui::egui;
+use bevy::time::TimeUpdateStrategy;
+use bevy_egui::egui::{self, Order};
+use bevy_egui::EguiContext;
+use client::battle_hud::card::{CardLabel, CardPage, CommandCard};
 use client::battle_hud::feed::BattleFeed;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::{ResultScreen, ViewerResult};
@@ -35,7 +39,7 @@ use client::bubble_shader::BubbleInstance;
 use client::effects::catalog::{EffectCatalog, EffectId};
 use client::effects::pool::EffectHandle;
 use client::effects::runtime::{EffectRuntime, SpawnRequest};
-use client::input_bindings::{CANCEL_KEY, CONTROL_GROUP_KEYS, STOP_KEY};
+use client::input_bindings::{BUILD_KEY, CANCEL_KEY, CONTROL_GROUP_KEYS, STOP_KEY};
 use client::input_policy::{InputOwnership, UiGeometry};
 use client::runtime_battle::{
     BattleDefinition, BattleScenarioFile, BattleSceneRoot, MapPresentation, MatchLoad,
@@ -62,6 +66,9 @@ mod battle_harness;
 use battle_harness::{assets, Harness, LOCAL_PLAYER};
 
 const ENEMY: PlayerId = PlayerId(1);
+
+/// Turns to the next page of the build list.
+const MORE_KEY: KeyCode = KeyCode::KeyB;
 
 /// Frames allowed for a staged end to reach the screen.
 const END_FRAMES: usize = 200;
@@ -610,7 +617,7 @@ fn the_match_menu_switches_the_bubbles_look() {
     assert!(next.iter().all(|(look, _)| *look == chosen));
 }
 
-/// The open menu takes the keys and the clicks meant for the battle, which runs on behind it, and
+/// The open menu takes the keys and the clicks meant for the battle, and
 /// Escape closes it, after what an armed mode needs it for.
 #[test]
 fn the_match_menu_shuts_the_battle_out_until_it_closes() {
@@ -663,6 +670,131 @@ fn the_match_menu_shuts_the_battle_out_until_it_closes() {
     harness.tap_key(CANCEL_KEY);
     harness.step(1);
     assert!(hud(&harness).menu_window.is_none());
+}
+
+/// A match against the computer stands while its menu is open. Closing the menu lets it go on,
+/// unless the player had paused it before. (`net_session_tests.rs` has the network match, which
+/// goes on under the menu.)
+#[test]
+fn the_open_menu_holds_a_match_against_the_computer() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let ticks_in = |harness: &mut Harness, frames| {
+        let before = harness.world().current_tick;
+        harness.step(frames);
+        harness.world().current_tick - before
+    };
+    for paused_before in [false, true] {
+        if paused_before {
+            harness.pause();
+        } else {
+            harness.resume();
+        }
+        assert_eq!(ticks_in(&mut harness, 10) > 0, !paused_before);
+        open_menu(&mut harness);
+        assert_eq!(ticks_in(&mut harness, 10), 0, "{paused_before}");
+        harness.tap_key(CANCEL_KEY);
+        harness.step(1);
+        assert!(hud(&harness).menu_window.is_none());
+        assert_eq!(ticks_in(&mut harness, 10) > 0, !paused_before);
+    }
+}
+
+/// The place of the one tooltip on screen, in egui points.
+fn tooltip(harness: &mut Harness) -> Option<egui::Rect> {
+    let world = harness.app.world_mut();
+    let mut contexts = world.query::<&mut EguiContext>();
+    let mut context = contexts.single_mut(world);
+    context.get_mut().memory(|memory| {
+        let shown = memory.areas().visible_layer_ids();
+        let mut tips = shown.iter().filter(|area| area.order == Order::Tooltip);
+        let tip = tips.next()?;
+        assert!(tips.next().is_none(), "one at a time");
+        memory.area_rect(tip.id)
+    })
+}
+
+/// Lets every further frame take `milliseconds`.
+fn frames_of(harness: &mut Harness, milliseconds: u64) {
+    let frame = Duration::from_millis(milliseconds);
+    let clock = TimeUpdateStrategy::ManualDuration(frame);
+    harness.app.insert_resource(clock);
+}
+
+/// Rests the pointer on every button of the card in turn and checks the place of its tooltip.
+/// Returns how many buttons there were.
+fn check_tooltips(harness: &mut Harness, window: Vec2, page: &str) -> usize {
+    let geometry = hud(harness);
+    let panel = geometry.bottom.expect("the panel is drawn");
+    let buttons: Vec<_> = geometry.card.iter().chain(&geometry.card_fixed).collect();
+    let buttons: Vec<_> = buttons.into_iter().copied().flatten().collect();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(window.x, window.y));
+    for (index, button) in buttons.iter().enumerate() {
+        harness.move_cursor(window / 2.0);
+        let center = button.center();
+        harness.move_cursor(Vec2::new(center.x, center.y));
+        // egui sees the pointer move in short frames only, and shows a tooltip half a second later.
+        harness.step(3);
+        frames_of(harness, 250);
+        harness.step(4);
+        frames_of(harness, 40);
+        let place = tooltip(harness);
+        let tip = place.unwrap_or_else(|| panic!("{page}: button {index} has no tooltip"));
+        let case = format!("{page}, {window}: button {index}, tooltip {tip}");
+        assert!(screen.contains_rect(tip), "{case}");
+        assert!(tip.bottom() <= panel.top(), "{case}: over the panel");
+        assert!(tip.width() > tip.height(), "{case}: a column");
+    }
+    buttons.len()
+}
+
+/// Every tooltip of every faction's worker stands whole on the screen above the panel, on the first
+/// page of the card and then, where the same places hold other buttons, on both build pages.
+#[test]
+fn every_tooltip_of_the_build_menus_stands_whole_above_the_panel() {
+    let mut harness = Harness::boot_setup(&assets());
+    let factions = setup(&harness).content.factions.len();
+    assert!(factions > 1);
+    for own in 0..factions {
+        choose(&mut harness, own, 0, 0);
+        start(&mut harness);
+        harness.pause();
+        for size in [Vec2::new(1280.0, 720.0), Vec2::new(1920.0, 1080.0)] {
+            let window = harness.window();
+            let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
+            window.resolution.set(size.x, size.y);
+            harness.step(3);
+            let viewer = harness.app.world().resource::<HudModel>().viewer;
+            let units = harness.world().entities.values();
+            let mut workers = units.filter(|unit| Some(unit.owner) == viewer && !unit.is_immobile);
+            let worker = workers.next().expect("a worker").id;
+            let position = harness.simulated_position(worker);
+            harness.look_at(position);
+            harness.select(worker);
+            harness.step(2);
+            assert!(check_tooltips(&mut harness, size, &format!("{own} home")) > 2);
+            harness.tap_key(BUILD_KEY);
+            harness.step(2);
+            for page in 0.. {
+                let card = harness.app.world().resource::<CommandCard>();
+                assert_eq!(card.page, CardPage::Build { page });
+                let mut slots = card.slots.iter().flatten();
+                let more = slots.any(|slot| slot.label == CardLabel::More);
+                let name = format!("{own} build {page}");
+                assert!(check_tooltips(&mut harness, size, &name) > 2);
+                if !more {
+                    break;
+                }
+                harness.tap_key(MORE_KEY);
+                harness.step(2);
+            }
+            harness.tap_key(CANCEL_KEY);
+            harness.step(2);
+        }
+        open_menu(&mut harness);
+        let button = hud(&harness).menu_setup;
+        press(&mut harness, button);
+        harness.step(2);
+    }
 }
 
 /// Opens the match menu.
@@ -814,7 +946,7 @@ fn the_setup_screen_fits_a_small_window_and_folds_its_controls_away() {
         if pictured(&harness) {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(5));
         harness.step(1);
     }
     assert!(pictured(&harness), "every faction has its picture");
@@ -1061,7 +1193,7 @@ fn an_atlas_found_damaged_in_play_leaves_the_way_back_open() {
     let begun = std::time::Instant::now();
     while hud(&harness).failure_setup.is_none() {
         assert!(begun.elapsed().as_secs() < 180, "the damage must be found");
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(1));
         harness.app.update();
     }
     assert!(session(&harness).world().is_some(), "the match had begun");
