@@ -1,9 +1,10 @@
-//! The notices of the rules that end a match nobody can finish by hand.
+//! The notices at the top of the world: the rules that end a match, and the first hint.
 //!
 //! # Responsibility
 //! Owns the lines at the top of the world that say a stalemate's countdown and why the match was
 //! then a draw, and that a player without a town hall is, or is about to be, revealed
-//! (`sim_core::match_state`), and draws them.
+//! (`sim_core::match_state`), and draws them. Below them stands the line that tells a newcomer how
+//! to mine, while [`first_hint`](super::first_hint) finds it due.
 //!
 //! # How it fits
 //! ```text
@@ -26,12 +27,14 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use sim_types::{MatchResult, PlayerId, RenderSnapshot};
 
+use super::first_hint::{FirstHint, Hint};
 use super::look::{HudArt, HudFonts};
 use super::model::{write_clock, HudModel};
 use super::panels::message;
 use super::HudGeometry;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::session::BattleSession;
+use crate::net_match::NetMatch;
 
 /// Gap between the top of the world and the notices, in egui points. It leaves room above for the
 /// note on a refused site.
@@ -43,8 +46,8 @@ const NOTICE_BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(190);
 /// Colour of a notice.
 const NOTICE_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 210, 130);
 
-/// Most notices at once: one of the stalemate rule and one of the reveal rule.
-const NOTICES: usize = 2;
+/// Most notices at once: one of the stalemate rule, one of the reveal rule and the first hint.
+const NOTICES: usize = 3;
 
 /// How long the line about a revealed opponent stays after the reveal begins, in seconds of
 /// real time, as the feed's lines age.
@@ -63,6 +66,8 @@ enum Notice {
     Revealed,
     /// Another player's structures are revealed.
     OpponentRevealed,
+    /// How to send the first workers to mine.
+    Hint(Hint),
 }
 
 impl Notice {
@@ -88,6 +93,7 @@ impl Notice {
             Self::OpponentRevealed => {
                 line.push_str("An opponent has no town hall: their buildings are revealed");
             }
+            Self::Hint(hint) => hint.write(line),
         }
     }
 }
@@ -98,10 +104,14 @@ fn seconds_left(ticks: u32) -> u64 {
     (u64::from(ticks) * period).div_ceil(1_000)
 }
 
-/// What `frame` has to tell `viewer`: the stalemate rule's notice, then the reveal rule's.
+/// What `frame` has to tell `viewer`: the stalemate rule's notice, the reveal rule's, then `hint`.
 ///
-/// A viewer who is out of the match is told of neither countdown nor reveals.
-fn notices(frame: &RenderSnapshot, viewer: PlayerId) -> [Option<Notice>; NOTICES] {
+/// A viewer who is out of the match is told of none of them.
+fn notices(
+    frame: &RenderSnapshot,
+    viewer: PlayerId,
+    hint: Option<Hint>,
+) -> [Option<Notice>; NOTICES] {
     let own = viewer.slot().map(|slot| frame.players[slot.index()]);
     let Some(own) = own.filter(|own| !own.defeated) else {
         return [None; NOTICES];
@@ -109,7 +119,7 @@ fn notices(frame: &RenderSnapshot, viewer: PlayerId) -> [Option<Notice>; NOTICES
     match frame.match_result {
         MatchResult::Victory { .. } => return [None; NOTICES],
         // A stalemate defeats nobody; a draw by falling together defeats the viewer too.
-        MatchResult::Draw { .. } => return [Some(Notice::Stalemate), None],
+        MatchResult::Draw { .. } => return [Some(Notice::Stalemate), None, None],
         MatchResult::InProgress => {}
     }
     let stalemate = frame
@@ -124,7 +134,7 @@ fn notices(frame: &RenderSnapshot, viewer: PlayerId) -> [Option<Notice>; NOTICES
         let revealed = frame.players.iter().any(|player| player.revealed);
         revealed.then_some(Notice::OpponentRevealed)
     };
-    [stalemate, reveal]
+    [stalemate, reveal, hint.map(Notice::Hint)]
 }
 
 /// The players other than `viewer` whom `frame` shows revealed, one bit per player slot.
@@ -148,6 +158,7 @@ pub struct MatchNotices {
     revealed: u64,
     /// When the line about a revealed opponent goes, in seconds since the app started.
     revealed_until: f32,
+    first_hint: FirstHint,
 }
 
 impl MatchNotices {
@@ -159,15 +170,21 @@ impl MatchNotices {
             .filter(|line| !line.is_empty())
     }
 
-    /// Shows what `frame` has to tell `viewer` at `now`, seconds since the app started; no
-    /// viewer is told nothing.
-    fn follow(&mut self, frame: &RenderSnapshot, viewer: Option<PlayerId>, now: f32) {
+    /// Shows what `frame` has to tell `viewer` at `now`, seconds since the app started, and `hint`;
+    /// no viewer is told nothing.
+    fn follow(
+        &mut self,
+        frame: &RenderSnapshot,
+        viewer: Option<PlayerId>,
+        hint: Option<Hint>,
+        now: f32,
+    ) {
         let revealed = viewer.map_or(0, |viewer| revealed_opponents(frame, viewer));
         if revealed & !self.revealed != 0 {
             self.revealed_until = now + OPPONENT_REVEALED_SECONDS;
         }
         self.revealed = revealed;
-        let mut wanted = viewer.map_or([None; NOTICES], |viewer| notices(frame, viewer));
+        let mut wanted = viewer.map_or([None; NOTICES], |viewer| notices(frame, viewer, hint));
         if now >= self.revealed_until {
             for notice in &mut wanted {
                 notice.take_if(|notice| *notice == Notice::OpponentRevealed);
@@ -200,13 +217,19 @@ pub fn refresh_match_notices(
     session: Res<'_, BattleSession>,
     model: Res<'_, HudModel>,
     time: Res<'_, Time>,
+    net: Option<Res<'_, NetMatch>>,
     mut shown: ResMut<'_, MatchNotices>,
 ) {
-    shown.follow(
-        session.frames.presented(),
-        model.viewer,
-        time.elapsed_secs(),
-    );
+    let frame = session.frames.presented();
+    let generation = session.commands.generation();
+    let hint = if net.is_some_and(|net| net.drives(generation)) {
+        None
+    } else {
+        shown
+            .first_hint
+            .follow(generation, &model, &frame.resource_nodes)
+    };
+    shown.follow(frame, model.viewer, hint, time.elapsed_secs());
 }
 
 /// Draws the notices at the top of the world, on an area that takes no input.
@@ -261,7 +284,7 @@ mod tests {
 
     fn shown(frame: &RenderSnapshot) -> Vec<String> {
         let mut screen = MatchNotices::default();
-        screen.show(notices(frame, VIEWER));
+        screen.show(notices(frame, VIEWER, None));
         screen.lines().map(str::to_owned).collect()
     }
 
@@ -310,7 +333,7 @@ mod tests {
         let mut screen = MatchNotices::default();
         let mut frame = RenderSnapshot::default();
         let mut at = |frame: &RenderSnapshot, now: f32| {
-            screen.follow(frame, Some(VIEWER), now);
+            screen.follow(frame, Some(VIEWER), None, now);
             screen.lines().map(str::to_owned).collect::<Vec<_>>()
         };
         assert_eq!(at(&frame, 100.0), [""; 0]);

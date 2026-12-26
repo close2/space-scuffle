@@ -1,7 +1,7 @@
 //! What a player typed and chose, from one client to the next, through the real client plugin.
 //!
 //! # Responsibility
-//! Proves that values that were used are the next client's defaults, that a look named for one run
+//! Proves that values that were used are the next client's defaults, that a look or haze named for one run
 //! is not kept, that settings of another build leave the setup screen as on a fresh installation,
 //! and that a client which is given no file touches none, not even the player's own.
 //!
@@ -25,6 +25,7 @@ use client::skirmish::network::NetScreens;
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::settings::{PlayerStart, Remembered, SettingsFile};
 use client::skirmish::{Choices, SetupPhase, SkirmishSetup};
+use client::unit_haze::UnitHaze;
 
 #[allow(
     dead_code,
@@ -39,9 +40,10 @@ use battle_harness::{assets, Harness};
 const FOLDER_VARIABLES: [&str; 3] = ["XDG_CONFIG_HOME", "APPDATA", "HOME"];
 
 /// Boots the client as `--play` does, with the settings in `folder`.
-fn boot(folder: &Path, look: Option<BubbleLook>) -> Harness {
+fn boot(folder: &Path, look: Option<BubbleLook>, haze: Option<UnitHaze>) -> Harness {
     let start = PlayerStart {
         look,
+        haze,
         file: Some(SettingsFile::within(folder)),
     };
     Harness::boot_setup_with(&assets(), |app| start.apply(app))
@@ -57,6 +59,10 @@ fn entry(harness: &Harness) -> &Entry {
 
 fn look(harness: &Harness) -> BubbleLook {
     *harness.app.world().resource::<BubbleLook>()
+}
+
+fn haze(harness: &Harness) -> UnitHaze {
+    *harness.app.world().resource::<UnitHaze>()
 }
 
 fn press(harness: &mut Harness, control: Option<egui::Rect>) {
@@ -97,25 +103,40 @@ fn wear(harness: &mut Harness, look: BubbleLook) {
     harness.step(2);
 }
 
+/// Chooses a haze in the match menu, which is open.
+fn trail(harness: &mut Harness, haze: UnitHaze) {
+    let index = UnitHaze::ALL.iter().position(|&other| other == haze);
+    let choices = harness.app.world().resource::<HudGeometry>().menu_haze;
+    press(harness, choices[index.unwrap()]);
+    harness.step(2);
+}
+
 #[test]
 fn what_was_used_is_there_at_the_next_start_and_a_look_for_one_run_is_not() {
     let folder = tempfile::tempdir().unwrap();
     let file = SettingsFile::within(folder.path());
 
-    let mut first = boot(folder.path(), Some(BubbleLook::Clear));
+    let mut first = boot(folder.path(), Some(BubbleLook::Clear), Some(UnitHaze::Dust));
     assert_eq!(look(&first), BubbleLook::Clear);
+    assert_eq!(haze(&first), UnitHaze::Dust);
     assert!(!file.path().exists(), "nothing was used yet");
     let fresh = choices(&first).clone();
     start_with_the_last_of_everything(&mut first);
     let picked = choices(&first).clone();
     assert_ne!(picked, fresh);
     assert_eq!(file.load().bubble_look, None, "the look was not chosen");
+    assert_eq!(file.load().unit_haze, None, "nor was the haze");
     assert_eq!(file.load().name, None);
     wear(&mut first, BubbleLook::Tinted);
     assert_eq!(file.load().bubble_look.as_deref(), Some("tinted"));
+    assert_eq!(file.load().unit_haze, None);
+    trail(&mut first, UnitHaze::Coloured);
+    assert_eq!(file.load().unit_haze.as_deref(), Some("coloured"));
+    assert_eq!(file.load().bubble_look.as_deref(), Some("tinted"));
     drop(first);
 
-    let mut second = boot(folder.path(), None);
+    let mut second = boot(folder.path(), None, None);
+    assert_eq!(haze(&second), UnitHaze::Coloured);
     assert_eq!(choices(&second), &picked);
     assert_eq!(look(&second), BubbleLook::Tinted);
     assert_eq!(entry(&second), &Entry::default());
@@ -154,14 +175,16 @@ fn what_was_used_is_there_at_the_next_start_and_a_look_for_one_run_is_not() {
     second.step(1);
     drop(second);
 
-    // A look for this run wins, and is gone in the next.
-    let third = boot(folder.path(), Some(BubbleLook::Video));
+    // A look and a haze for this run win, and are gone in the next.
+    let third = boot(folder.path(), Some(BubbleLook::Video), Some(UnitHaze::Off));
+    assert_eq!(haze(&third), UnitHaze::Off);
     assert_eq!(look(&third), BubbleLook::Video);
     let typed = entry(&third);
     let typed = [&typed.name, &typed.port, &typed.address];
     assert_eq!(typed, ["Ann", "7301", "127.0.0.1:9"]);
     assert_eq!(choices(&third), &picked);
     drop(third);
+    assert_eq!(file.load().unit_haze.as_deref(), Some("coloured"));
     assert_eq!(file.load().bubble_look.as_deref(), Some("tinted"));
 }
 
@@ -175,20 +198,22 @@ fn settings_of_another_build_leave_the_screen_as_on_a_fresh_installation() {
         opponent: gone(),
         strength: gone(),
         map: Some("../gone.ron".into()),
+        unit_haze: gone(),
         ..Remembered::default()
     };
     let file = SettingsFile::within(folder.path());
     file.remember(settings.clone()).unwrap();
-    let harness = boot(folder.path(), None);
+    let harness = boot(folder.path(), None, None);
+    assert_eq!(haze(&harness), UnitHaze::Off);
     let setup = harness.app.world().resource::<SkirmishSetup>();
     assert_eq!(setup.phase(), SetupPhase::Open);
     assert_eq!(setup.failure, None);
     assert_eq!(choices(&harness), choices(&fresh));
-    assert_eq!(
-        file.load(),
-        settings,
-        "nothing was used, so nothing written"
-    );
+    let kept = Remembered {
+        unit_haze: None,
+        ..settings
+    };
+    assert_eq!(file.load(), kept, "nothing was used, so nothing written");
 }
 
 /// Plays in a process whose environment leads to a settings file of a player, and finds the file

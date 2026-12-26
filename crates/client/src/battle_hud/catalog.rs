@@ -441,6 +441,9 @@ fn summary_of(
 ) -> String {
     let capabilities = &archetype.capabilities;
     let mut lines = vec![archetype.lore_description.clone()];
+    if capabilities.harvester.is_some() {
+        lines.push("Right-click a crystal or a gas building to gather.".into());
+    }
     if !archetype.supply_provided.is_zero() {
         lines.push(format!(
             "Raises your supply limit by {}.",
@@ -855,6 +858,10 @@ mod tests {
             let says = |words: &str| commands.summary.contains(words);
             assert_eq!(says("supply limit"), !archetype.supply_provided.is_zero());
             assert_eq!(says("gas node"), archetype.capabilities.is_gas_extractor);
+            assert_eq!(
+                says("to gather."),
+                archetype.capabilities.harvester.is_some()
+            );
             assert_eq!(says("\nTrains "), !commands.trains.is_empty());
         }
         Ok(())

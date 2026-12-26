@@ -86,6 +86,7 @@ pub mod skirmish;
 pub mod smog;
 pub mod terrain;
 pub mod transparent_order;
+pub mod unit_haze;
 pub mod unit_models;
 pub mod user_folders;
 pub mod vfx;
@@ -1065,6 +1066,7 @@ fn insert_headless_resources(app: &mut App) -> Result<(), String> {
     app.init_resource::<SmogConfig>();
     app.init_resource::<SmogStats>();
     app.init_resource::<smog::SmogGpuFrame>();
+    app.init_resource::<unit_haze::UnitHaze>();
     app.insert_resource(
         SmogGrid3d::new(smog::LAB_VOLUME_MIN, smog::LAB_VOLUME_MAX)
             .map_err(|error| error.to_string())?,

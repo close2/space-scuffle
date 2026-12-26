@@ -23,8 +23,11 @@ friend outside your home needs one setting in the host's router (step 4).
 
 If the router cannot forward ports, let the other player host.
 
-The game remembers your name, port, the address joined last and your picks in the file settings.ron; deleting it resets
-everything. It lies in `~/.config/space-scuffle` (Linux), `%APPDATA%\space-scuffle` (Windows) or
+The *Menu* of a match also sets how it looks, for you alone: the *Bubbles*, and the *Haze behind units* that move (off at
+first, pale dust, or coloured).
+
+The game remembers these two, your name, port, the address joined last and your picks in the file settings.ron; deleting
+it resets everything. It lies in `~/.config/space-scuffle` (Linux), `%APPDATA%\space-scuffle` (Windows) or
 `~/Library/Application Support/space-scuffle` (macOS).
 
 ## Getting the game

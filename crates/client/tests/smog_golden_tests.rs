@@ -806,6 +806,7 @@ fn production_smog_app(lab: client::LabState) -> Result<App, Box<dyn std::error:
     app.insert_resource(lab);
     app.add_systems(Startup, client::bubble_shader::setup_bubble_assets_system);
     app.add_plugins(SmogPlugin);
+    app.insert_resource(client::unit_haze::UnitHaze::Coloured);
     app.edit_schedule(Update, |schedule| {
         schedule.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
     });

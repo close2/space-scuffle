@@ -813,6 +813,9 @@ fn every_consumer_leaves_a_parked_bubble_alone() {
         ClientMode::Skirmish,
         client::runtime_battle::SKIRMISH_SCENARIO,
     );
+    harness
+        .app
+        .insert_resource(client::unit_haze::UnitHaze::Coloured);
     ready(&mut harness);
     let assets = battle_harness::assets();
     let kinds = Kinds::find(harness.world_mut(), &assets);

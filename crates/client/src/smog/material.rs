@@ -143,13 +143,14 @@ mod gpu_layout {
         pub volume_min: Vec4,
         /// World-space maximum corner of the 3D smog volume (XYZ) + global extinction scale (W).
         pub volume_max: Vec4,
-        /// Base ambient smog tint (RGB) + animation time in seconds (W).
+        /// Light of smog that has one colour, linear (RGB), read while `control_params.w` is 2 + animation time in seconds (W).
         pub base_tint_time: Vec4,
         /// Warm scattering highlight tint (RGB) + Henyey-Greenstein phase anisotropy g (W).
         pub warm_tint_anisotropy: Vec4,
         /// Primary directional light direction (XYZ) + normalized light intensity (W).
         pub light_dir_intensity: Vec4,
-        /// Control parameters: X = active bubble count, Y = bow-wave rim strength, Z = cavity strength, W = enabled.
+        /// Control parameters: X = active bubble count, Y = bow-wave rim strength, Z = cavity strength,
+        /// W = where the colour is from: 0 draws nothing, 1 the density texture, 2 `base_tint_time`.
         pub control_params: Vec4,
         /// XYZ = bubble world center, W = bubble radius (for up to 16 bubbles).
         pub bubble_pos_radius: [Vec4; MAX_SMOG_SHADER_BUBBLES],

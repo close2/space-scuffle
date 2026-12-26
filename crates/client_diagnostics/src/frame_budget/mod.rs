@@ -236,6 +236,11 @@ pub struct FrameBudgetOptions {
     /// the tool runs the sandbox as before.
     #[arg(long, value_enum)]
     pub fog_of_war: Option<FogOfWarRun>,
+
+    /// The haze behind moving units: `off`, `dust` or `coloured`. The default is the costliest, which
+    /// every report before this flag was measured with.
+    #[arg(long, default_value = client::unit_haze::UnitHaze::Coloured.name())]
+    pub unit_haze: client::unit_haze::UnitHaze,
 }
 
 /// Smallest window side `--resolution` accepts, in physical pixels.
@@ -596,6 +601,7 @@ pub fn run(options: &FrameBudgetOptions) -> Result<report::FrameBudgetReport, Fr
     )?;
     configure_window(&mut app, options.resolution)?;
     app.insert_resource(client::bubble_look::BubbleLook::Video);
+    app.insert_resource(options.unit_haze);
     if options.render_diagnostics {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
