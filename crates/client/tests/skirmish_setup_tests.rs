@@ -607,10 +607,10 @@ fn paints_the_window(harness: &mut Harness) -> bool {
             return false;
         };
         // A plate is two triangles, one after the other in the mesh.
-        let triangles: Vec<&[u32]> = mesh.indices.chunks_exact(3).collect();
+        let (triangles, _) = mesh.indices.as_chunks::<3>();
         triangles.windows(2).any(|pair| {
             let has = |x: f32, y: f32| {
-                pair.iter().copied().flatten().any(|&index| {
+                pair.iter().flatten().any(|&index| {
                     let v = mesh.vertices[index as usize];
                     (v.pos.x - x).abs() < 1.0 && (v.pos.y - y).abs() < 1.0 && v.color.a() == 255
                 })
