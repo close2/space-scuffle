@@ -58,7 +58,7 @@ struct PictureUniform {
     layers: [u32; 3],
     blend: f32,
     margin: f32,
-    alpha: u32,
+    flags: u32,
     gain: f32,
     crop: f32,
 }
@@ -74,7 +74,7 @@ impl From<&PictureDraw> for PictureUniform {
             layers: draw.layers,
             blend: draw.blend,
             margin: draw.margin,
-            alpha: u32::from(shown) | u32::from(fit) << 1,
+            flags: u32::from(shown) | u32::from(fit) << 1 | u32::from(draw.locked) << 2,
             gain: draw.gain,
             crop: draw.crop,
         }
@@ -133,9 +133,7 @@ fn extract_pictures(
     if extracted.generation != pictures.generation {
         extracted.generation = pictures.generation;
         extracted.cells.clear();
-        extracted
-            .cells
-            .extend(pictures.cells.iter().map(|cell| cell.draw));
+        extracted.cells.extend(pictures.sheet_draws());
     }
 }
 
