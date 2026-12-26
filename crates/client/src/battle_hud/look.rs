@@ -14,14 +14,19 @@
 //! # Invariants
 //! - Nothing here reads input.
 //! - Until egui has loaded the HUD's letters, on its first frame, its own stand in for them.
+//! - Letters neither has, which only a player's name holds, are borrowed from this computer's fonts
+//!   ([`borrowed_letters`](super::borrowed_letters)).
 
 use std::path::Path;
 use std::sync::Arc;
 
 use bevy::prelude::{error, AppExit, EventWriter, Res, ResMut, Resource};
 use bevy_egui::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
+use sim_types::PlayerId;
 
+use super::borrowed_letters::{needs_shaping, Borrowing};
 use crate::hud_pictures::{HudPictures, Picture};
+use crate::player_presentation::PlayerPalette;
 use crate::ResolvedAssetsRoot;
 
 /// The letters of labels, prices and lines, and those of names, keys and numbers, beneath the assets
@@ -122,11 +127,16 @@ pub const CHOSEN_PLATE: [Color32; 2] = [
 pub const CUT: f32 = 5.0;
 
 /// The two families of the HUD's letters.
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug)]
 pub struct HudFonts {
     text: egui::FontFamily,
     strong: egui::FontFamily,
     ready: bool,
+    /// Everything egui was given, once the HUD's letters are among it.
+    given: Option<egui::FontDefinitions>,
+    borrowing: Borrowing,
+    /// Whether egui takes up borrowed letters on its next frame.
+    grown: bool,
 }
 
 impl Default for HudFonts {
@@ -135,16 +145,21 @@ impl Default for HudFonts {
             text: egui::FontFamily::Proportional,
             strong: egui::FontFamily::Proportional,
             ready: false,
+            given: None,
+            borrowing: Borrowing::default(),
+            grown: false,
         }
     }
 }
 
 impl HudFonts {
     /// Hands `files` to `ctx` when they are there, and takes the letters up once egui has them.
-    /// Returns whether they changed on this call.
+    /// Hands over borrowed letters too. Returns whether what egui has changed since the last call.
     pub fn load(&mut self, ctx: &egui::Context, files: &mut HudFontFiles) -> bool {
         if self.ready {
-            return false;
+            let grown = std::mem::take(&mut self.grown);
+            self.lend(ctx);
+            return grown;
         }
         let families = ["hud-text", "hud-strong"].map(|name| egui::FontFamily::Name(name.into()));
         if let Some(read) = files.0.take() {
@@ -159,7 +174,8 @@ impl HudFonts {
                 order.extend(others.iter().flatten().cloned());
                 fonts.families.insert(family.clone(), order);
             }
-            ctx.set_fonts(fonts);
+            ctx.set_fonts(fonts.clone());
+            self.given = Some(fonts);
             return false;
         }
         let known = ctx.fonts(egui::text::Fonts::families);
@@ -169,6 +185,59 @@ impl HudFonts {
         [self.text, self.strong] = families;
         self.ready = true;
         true
+    }
+
+    /// Hands the letters a search has found to `ctx`, which has them from its next frame on.
+    fn lend(&mut self, ctx: &egui::Context) {
+        let found = self.borrowing.take_found();
+        let Some(given) = self.given.as_mut().filter(|_| !found.is_empty()) else {
+            return;
+        };
+        for font in found {
+            let name = format!("borrowed-{}", given.font_data.len());
+            given.font_data.insert(name.clone(), Arc::new(font));
+            for family in [&self.text, &self.strong] {
+                let order = given.families.entry(family.clone()).or_default();
+                order.push(name.clone());
+            }
+        }
+        ctx.set_fonts(given.clone());
+        self.grown = true;
+    }
+
+    /// Whether `letter` can be drawn so that it can be read.
+    #[must_use]
+    pub fn draws(&self, ctx: &egui::Context, letter: char) -> bool {
+        // The two families have the same letters, and every size has.
+        let font = self.text(super::forms::LINE_SIZE);
+        let mut bytes = [0; 4];
+        let letter_text: &str = letter.encode_utf8(&mut bytes);
+        letter.is_whitespace()
+            || (!needs_shaping(letter) && ctx.fonts(|fonts| fonts.has_glyphs(&font, letter_text)))
+    }
+
+    /// Looks on this computer for the letters of `text` that cannot be drawn, each once. What is
+    /// found can be drawn some frames later.
+    pub fn seek(&mut self, ctx: &egui::Context, text: &str) {
+        if !self.ready || self.grown || text.chars().all(|letter| self.draws(ctx, letter)) {
+            return;
+        }
+        let missing: Vec<char> = text
+            .chars()
+            .filter(|&letter| !needs_shaping(letter) && !self.draws(ctx, letter))
+            .collect();
+        self.borrowing.seek(missing.into_iter());
+    }
+
+    /// Whether `text` has letters that cannot be drawn although they were looked for.
+    #[must_use]
+    pub fn lacks(&self, ctx: &egui::Context, text: &str) -> bool {
+        let settled = self.ready && !self.grown && !self.borrowing.is_on();
+        settled
+            && text.chars().any(|letter| {
+                (needs_shaping(letter) || self.borrowing.has_asked(letter))
+                    && !self.draws(ctx, letter)
+            })
     }
 
     /// Letters of labels, prices and lines, `size` points high.
@@ -182,6 +251,13 @@ impl HudFonts {
     pub fn strong(&self, size: f32) -> egui::FontId {
         egui::FontId::new(size, self.strong.clone())
     }
+}
+
+/// The colour of `owner` for words about them.
+#[must_use]
+pub fn owner_color(palette: Option<&PlayerPalette>, owner: PlayerId) -> Color32 {
+    let style = palette.and_then(|palette| palette.resolve(owner).ok());
+    style.map_or(TEXT, |style| style.ui)
 }
 
 /// What the painters of the HUD draw with.

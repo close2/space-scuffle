@@ -41,6 +41,9 @@ pub enum EntryError {
     /// The name is too long for a name to show.
     #[error("Your name may have at most {NAME_CHARACTERS} letters.")]
     LongName,
+    /// The name has few enough letters, but those take more bytes than are sent.
+    #[error("Your name is too long to be sent. Take a few letters off.")]
+    LargeName,
     /// The name cannot be sent.
     #[error("Your name cannot be used: {0}.")]
     Name(#[from] LabelError),
@@ -74,6 +77,9 @@ pub enum EntryError {
 pub struct Entry {
     /// The player's name.
     pub name: String,
+    /// Whether this computer has no letters for a part of the name, which the field then shows as
+    /// boxes.
+    pub lacks_letters: bool,
     /// The address to join, with or without a port.
     pub address: String,
     /// The port to host on.
@@ -84,6 +90,7 @@ impl Default for Entry {
     fn default() -> Self {
         Self {
             name: String::new(),
+            lacks_letters: false,
             address: String::new(),
             port: DEFAULT_PORT.to_string(),
         }
@@ -174,7 +181,10 @@ pub(in crate::skirmish) fn parse_name(text: &str) -> Result<Label, EntryError> {
     if text.chars().count() > NAME_CHARACTERS {
         return Err(EntryError::LongName);
     }
-    Ok(Label::new(text)?)
+    Label::new(text).map_err(|error| match error {
+        LabelError::Length(_) => EntryError::LargeName,
+        LabelError::Character(_) => error.into(),
+    })
 }
 
 /// Everything needed to host a match, checked.
@@ -322,9 +332,13 @@ mod tests {
             Err(EntryError::Name(LabelError::Character(_)))
         ));
         // Few characters can still be too many bytes to send.
-        assert!(matches!(
+        assert_eq!(
             parse_name(&"\u{1F600}".repeat(NAME_CHARACTERS)),
-            Err(EntryError::Name(LabelError::Length(_)))
-        ));
+            Err(EntryError::LargeName)
+        );
+        assert_eq!(
+            parse_name(" 李小龍 ").as_ref().map(Label::as_str),
+            Ok("李小龍")
+        );
     }
 }
