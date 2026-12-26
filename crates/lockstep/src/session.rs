@@ -693,7 +693,7 @@ impl Link {
     fn take(&mut self, update: &Update) -> Result<(), Fault> {
         if update.sequence > self.newest {
             self.newest = update.sequence;
-            self.play.observe(update.paused, update.spare);
+            self.play.observe(update.paused, update.way);
         }
         if !self.play.outgoing.confirm(update.received) {
             return Err(Violation::Confirmation.into());
@@ -709,7 +709,7 @@ impl Link {
                 sequence: self.sent,
                 received: self.play.received(),
                 paused: self.play.is_paused_here(),
-                spare: self.play.spare(),
+                way: self.play.way(),
                 goodbye,
                 offset,
                 chunk: chunk.to_vec(),
