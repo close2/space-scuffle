@@ -11,7 +11,8 @@
 //! Host or Join pressed  -> NetRequest::Host or Join, view Hosting or Joining
 //! Phase::Loading        -> view Agreed; the host's match loads at once, the guest's on Accept
 //! battle committed      -> `link` begins it, view Playing
-//! Phase::Ended          -> before the match began: back to the setup screen with the reason;
+//! Phase::Ended          -> before the match began: back to the setup screen with the reason, and a
+//!                          host whose guest is gone waits for the next one there;
 //!                          afterwards a window over the match that says so
 //! leaving in any way    -> NetRequest::Leave or Decline, view Off
 //! ```
@@ -31,7 +32,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use bevy::prelude::*;
-use lockstep::Phase;
+use lockstep::{EndReason, Phase};
 
 use super::content::SkirmishContent;
 use super::{Choices, SetupPhase, SkirmishSetup};
@@ -74,6 +75,8 @@ pub enum NetRequest {
     Host(HostRequest),
     /// Ask a host.
     Join(JoinRequest),
+    /// Tell the host that the offered match is played.
+    Accept,
     /// Pause the match, or end the local player's pause.
     SetPaused(bool),
     /// End the session because the agreed match is not played here.
@@ -93,6 +96,10 @@ pub struct NetScreens {
     view: NetView,
     /// Whether the guest accepted the offered match.
     accepted: bool,
+    /// What this machine hosts, to wait for another guest with.
+    hosted: Option<HostRequest>,
+    /// Why the last guest is gone, once the host is to wait for another.
+    host_again: Option<String>,
     /// The other player's name as shown.
     peer: String,
     /// The address a guest asked.
@@ -139,14 +146,50 @@ impl NetScreens {
     /// Says what the player has to change. Nothing was asked then.
     pub fn host(&mut self, choices: &Choices, content: &SkirmishContent) -> Result<(), EntryError> {
         let request = self.entry.host(choices, content)?;
+        self.wait_for_guest(request, None);
+        Ok(())
+    }
+
+    /// Hosts the match of `request`. `last_guest` says why the one before is gone.
+    fn wait_for_guest(&mut self, request: HostRequest, last_guest: Option<String>) {
         let view = NetView::Hosting {
             port: request.port,
             addresses: host_addresses(request.port),
             turned_away: None,
+            last_guest,
             quiet: false,
         };
+        self.hosted = Some(request.clone());
         self.begin(Role::Host, view, NetRequest::Host(request));
-        Ok(())
+    }
+
+    /// Hosts the same match again if the last guest went away before it began and the player has
+    /// done nothing else since.
+    fn resume_hosting(&mut self) {
+        if let (false, Some(why), Some(request)) =
+            (self.is_on(), self.host_again.take(), self.hosted.clone())
+        {
+            self.wait_for_guest(request, Some(why));
+        }
+    }
+
+    /// Whether the session ended because the guest went away before the match began, which is no
+    /// reason for the host to stop waiting.
+    const fn lost_its_guest(&self) -> bool {
+        matches!(self.role, Some(Role::Host))
+            && matches!(
+                self.view,
+                NetView::Ended {
+                    played: false,
+                    reason: EndReason::PeerLeft
+                        | EndReason::PeerGaveUp
+                        | EndReason::PeerUnplayable
+                        | EndReason::Unanswered
+                        | EndReason::NotLoaded
+                        | EndReason::TimedOut,
+                    ..
+                }
+            )
     }
 
     /// Asks the typed address for a match.
@@ -167,6 +210,7 @@ impl NetScreens {
         self.role = Some(role);
         self.view = view;
         self.accepted = false;
+        self.host_again = None;
         self.peer.clear();
         self.pause_left = Duration::ZERO;
         self.surrender_waits = false;
@@ -176,6 +220,9 @@ impl NetScreens {
     /// Accepts the offered match, which then loads.
     pub fn accept(&mut self) {
         self.accepted = matches!(self.view, NetView::Agreed { .. });
+        if self.accepted {
+            self.requests.push_back(NetRequest::Accept);
+        }
     }
 
     /// Ends the session, if one is on, because the agreed match is not played here.
@@ -224,7 +271,7 @@ impl NetScreens {
         matches!(
             self.view,
             NetView::Playing(stand)
-                if !matches!(stand, Stand::PeerLoads) && stand.outage_left().is_none()
+                if !matches!(stand, Stand::PeerLoads { .. }) && stand.outage_left().is_none()
         )
     }
 
@@ -269,7 +316,7 @@ impl NetScreens {
                 *view = NetView::Ended {
                     reason: reason.clone(),
                     // A match the other side never came to has not begun: nobody won it.
-                    played: matches!(view, NetView::Playing(stand) if *stand != Stand::PeerLoads),
+                    played: matches!(view, NetView::Playing(stand) if !matches!(stand, Stand::PeerLoads { .. })),
                     detail: report.detail.map(str::to_owned),
                 };
             }
@@ -284,13 +331,13 @@ impl NetScreens {
                 port,
                 addresses,
                 turned_away,
+                last_guest,
                 quiet,
-            } => Some(view::hosting_sign(
-                *port,
-                addresses,
-                turned_away.as_ref(),
-                *quiet,
-            )),
+            } => {
+                let mut sign = view::hosting_sign(*port, addresses, turned_away.as_ref(), *quiet);
+                sign.lines.splice(0..0, last_guest.clone());
+                Some(sign)
+            }
             NetView::Joining { address } => Some(view::joining_sign(address)),
             NetView::Agreed { setup, map_differs } if self.role == Some(Role::Guest) => {
                 Some(view::offer_sign(setup, *map_differs, content))
@@ -298,8 +345,7 @@ impl NetScreens {
             // Shown until the match loads, which the host's does at once.
             NetView::Agreed { .. } => Some(Sign {
                 title: format!("{} joins", self.peer),
-                lines: Vec::new(),
-                buttons: &[],
+                ..Sign::default()
             }),
             _ => None,
         }
@@ -317,10 +363,6 @@ impl NetScreens {
         match &self.view {
             NetView::Playing(stand) => {
                 let mut sign = view::stand_sign(*stand, &self.peer)?;
-                // The guest is here only once it has accepted; the host is here from its offer on.
-                if *stand == Stand::PeerLoads && self.role == Some(Role::Host) {
-                    sign.lines = vec![view::NOT_STARTED_NOTE.into()];
-                }
                 if self.surrender_waits {
                     sign.lines.push(view::SURRENDER_WAITS_NOTE.into());
                 }
@@ -332,6 +374,7 @@ impl NetScreens {
                     title,
                     lines,
                     buttons: &[view::NetButton::Setup, view::NetButton::Exit],
+                    ..Sign::default()
                 })
             }
             _ => None,
@@ -366,6 +409,9 @@ impl NetScreens {
         } else {
             &self.peer
         };
+        if (reason, self.role) == (&EndReason::Unanswered, Some(Role::Guest)) {
+            return Some(view::unanswered_words(peer));
+        }
         let words = view::end_words(reason, *played, peer, &self.address, detail.as_deref());
         Some(words)
     }
@@ -382,13 +428,22 @@ pub(super) fn follow_session(
     mut setup: ResMut<'_, SkirmishSetup>,
     load: Res<'_, MatchLoad>,
 ) {
+    if setup.phase == SetupPhase::Open {
+        net.resume_hosting();
+    }
     // A match that is loading is brought to its end first.
     if !net.is_on() || load.covers_window() || load.has_outcome() {
         return;
     }
     if let Some(failure) = net.failure() {
+        let waits_on = net.lost_its_guest();
         net.leave();
-        setup.failure = Some(failure);
+        if waits_on {
+            // Taken up once the screen is open and the match of the last guest is put away.
+            net.host_again = Some(failure);
+        } else {
+            setup.failure = Some(failure);
+        }
         setup.request_open();
         return;
     }

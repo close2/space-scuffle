@@ -35,6 +35,7 @@ use super::card_panel::{
     WIDE_FOOT_SIZE,
 };
 use super::feed::{BattleFeed, FeedTone};
+use super::forms::Forms;
 use super::look::{self, HudArt, HudFontFiles, HudFonts};
 use super::model::{HudModel, RESOURCE_SEPARATOR};
 use super::placement::PlacementPreview;
@@ -157,7 +158,8 @@ const MILESTONE_COLOR: egui::Color32 = egui::Color32::from_rgb(140, 230, 150);
 fn warm_glyphs(
     ctx: &egui::Context,
     files: &mut HudFontFiles,
-    (fonts, warmed): &mut (HudFonts, Option<f32>),
+    fonts: &mut HudFonts,
+    warmed: &mut Option<f32>,
 ) {
     let scale = ctx.pixels_per_point();
     if !fonts.load(ctx, files) && *warmed == Some(scale) {
@@ -191,8 +193,9 @@ pub struct HudDress<'w, 's> {
     pictures: Option<Res<'w, HudPictures>>,
     palette: Option<Res<'w, PlayerPalette>>,
     font_files: ResMut<'w, HudFontFiles>,
-    /// The letters, and the window's scale their glyphs were last drawn for.
-    letters: Local<'s, (HudFonts, Option<f32>)>,
+    fonts: ResMut<'w, HudFonts>,
+    /// The window's scale the glyphs were last drawn for.
+    warmed: Local<'s, Option<f32>>,
 }
 
 /// Draws the HUD of the `Player` profile.
@@ -250,11 +253,12 @@ pub fn battle_hud_system(
         pictures,
         palette,
         mut font_files,
-        mut letters,
+        mut fonts,
+        mut warmed,
     } = dress;
-    warm_glyphs(ctx, &mut font_files, &mut letters);
+    warm_glyphs(ctx, &mut font_files, &mut fonts, &mut warmed);
     let art = HudArt {
-        fonts: &letters.0,
+        fonts: &fonts,
         pictures: pictures.as_deref(),
     };
 
@@ -323,7 +327,12 @@ pub fn battle_hud_system(
         ) {
             *target = minimap_panel::read_intent(response, frame, press);
         }
-        let paused = lab.battle_paused && !net.is_on() && !failed && model.verdict_tick.is_none();
+        // The match menu stands in the same place and hides the sign.
+        let paused = lab.battle_paused
+            && !net.is_on()
+            && !failed
+            && !setup.menu_open
+            && model.verdict_tick.is_none();
         draw_messages(ctx, &feed, (paused, preview.refusal()), &art, &mut geometry);
         if setup.menu_open {
             drop_battle_clicks(&mut intent, minimap_intent.as_deref_mut());
@@ -835,13 +844,9 @@ fn draw_paused(ctx: &egui::Context, art: &HudArt<'_>, geometry: &mut HudGeometry
         .fixed_pos(at)
         .interactable(false)
         .show(ctx, |ui| {
-            message_frame().show(ui, |ui| {
-                ui.add(message_sized(
-                    "Paused",
-                    egui::Color32::WHITE,
-                    PAUSED_TEXT_SIZE,
-                    art,
-                ));
+            let forms = Forms::over_a_match(*art);
+            forms.sheet(ui, look::RIM, |ui| {
+                ui.add(message_sized("Paused", look::BRIGHT, PAUSED_TEXT_SIZE, art));
             });
         });
     geometry.paused = Some(area.response.rect);

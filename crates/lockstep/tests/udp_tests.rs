@@ -54,6 +54,68 @@ fn a_match_runs_over_local_sockets_and_strangers_are_ignored() -> TestResult {
     Ok(())
 }
 
+/// The host leaves while the line is cut and hosts again on its port. The old guest comes back to
+/// that port, and a new one, too.
+#[test]
+fn a_host_that_hosts_again_on_its_port_still_says_goodbye_to_the_last_guest() -> TestResult {
+    let mut host_link = UdpLink::host("127.0.0.1:0")?;
+    let address = host_link.local_address()?;
+    let mut old_link = UdpLink::join(address)?;
+    let mut host = Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?;
+    let mut old = Lockstep::join(guest_config("b")?, 2_222);
+    let frame = |link: &mut UdpLink, session: &mut Lockstep| -> TestResult {
+        link.receive(session, FRAME)?;
+        if offered(session).is_some() {
+            session.begin(0)?;
+        }
+        play_due(session, |_, turn| Ok(u64::from(turn.bundle.tick.0)))?;
+        Ok(link.send(session)?)
+    };
+    for _ in 0..500 {
+        frame(&mut host_link, &mut host)?;
+        frame(&mut old_link, &mut old)?;
+    }
+    assert!(old.tick().is_some_and(|tick| tick.0 > 0));
+    // The guest hears nothing, and what it says is lost.
+    for _ in 0..300 {
+        frame(&mut host_link, &mut host)?;
+    }
+    host.leave();
+    while host.outgoing().is_some() {}
+    host_link.part(host.take_farewell());
+    assert!(host_link.has_farewells());
+
+    let mut host = Lockstep::host(host_config(["a", "b"], 6)?, 3_333)?;
+    let mut new_link = UdpLink::join(address)?;
+    let mut new = Lockstep::join(guest_config("b")?, 4_444);
+    let stranger = UdpSocket::bind("127.0.0.1:0")?;
+    stranger.set_nonblocking(true)?;
+    for _ in 0..500 {
+        stranger.send_to(b"SL\x04\x00\x04 goodbye", address)?;
+        frame(&mut host_link, &mut host)?;
+        frame(&mut old_link, &mut old)?;
+        frame(&mut new_link, &mut new)?;
+    }
+    assert_eq!(old.phase(), Phase::Ended(&EndReason::PeerGaveUp));
+    assert!(!host_link.has_farewells(), "the old guest confirmed it");
+    assert!(new.tick().is_some_and(|tick| tick.0 > 50));
+    assert!(matches!(host.phase(), Phase::Playing(_)));
+    let answer = stranger.recv_from(&mut [0; MAX_DATAGRAM]);
+    assert!(answer.is_err(), "a stranger is not answered");
+
+    // Without a next session the farewell goes on alone.
+    new.leave();
+    while new.outgoing().is_some() {}
+    new_link.part(new.take_farewell());
+    for _ in 0..500 {
+        new_link.linger(FRAME)?;
+        frame(&mut host_link, &mut host)?;
+    }
+    assert_eq!(host.phase(), Phase::Ended(&EndReason::PeerLeft));
+    assert!(!new_link.has_farewells());
+    Ok(())
+}
+
 /// A router between the two that gives the guest a new port, while a stranger sends copies of
 /// what it passes on.
 #[test]

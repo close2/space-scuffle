@@ -25,13 +25,15 @@
 //!   committed for the match is still at its first tick when it starts.
 //! - It drives only the battle it was started with. When that battle is replaced, released or
 //!   fails, this side leaves.
-//! - A session that is dropped while it runs says goodbye first.
+//! - A session that is dropped while it runs says goodbye first. One the player leaves goes on
+//!   saying it until it is heard, in [`farewells`].
 //!
 //! [`advance_battle_ticks`]: crate::battle_pipeline::driver::advance_battle_ticks
 //! [`BattleCommandQueue`]: crate::battle_pipeline::commands::BattleCommandQueue
 //! [`BattleSet::AdvanceTicks`]: crate::battle_pipeline::BattleSet::AdvanceTicks
 
 mod carrier;
+pub mod farewells;
 pub mod hidden_window;
 pub mod trial;
 
@@ -41,7 +43,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use lockstep::{
     CallError, EndReason, Lockstep, MatchSetup, Phase, Refusal, Seat, Step, SubmitError, Turn,
-    Wait, TICK_PERIOD,
+    UdpLink, Wait, TICK_PERIOD,
 };
 use sim_types::{PlayerCommand, PlayerSlot, TickBundle};
 
@@ -49,13 +51,11 @@ use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::session::BattleSession;
 
 pub use carrier::Carrier;
+use farewells::Farewells;
 
 /// Goodbyes sent at once by [`NetMatch::hang_up`], so that one lost datagram does not leave the
 /// other player waiting.
 const PARTING_GOODBYES: u32 = 5;
-
-/// How long an ended session still tells the peer so.
-const FAREWELL: Duration = Duration::from_millis(250);
 
 /// Why a battle was not started as this match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -92,15 +92,14 @@ struct Agreed {
 #[derive(Resource)]
 pub struct NetMatch {
     session: Lockstep,
-    carrier: Box<dyn Carrier>,
+    /// Gone once [`Self::into_farewell`] has taken it.
+    carrier: Option<Box<dyn Carrier>>,
     carrier_error: Option<io::Error>,
     agreed: Option<Agreed>,
     /// The battle this match is played in, once started.
     battle: Option<SessionGeneration>,
     /// Why the last frame ran no further tick; `None` when it only reached its limit.
     wait: Option<Wait>,
-    /// Real time since the session ended.
-    ended_for: Duration,
     ran: Vec<RanTick>,
 }
 
@@ -110,12 +109,11 @@ impl NetMatch {
     pub fn new(session: Lockstep, carrier: impl Carrier) -> Self {
         let mut net = Self {
             session,
-            carrier: Box::new(carrier),
+            carrier: Some(Box::new(carrier)),
             carrier_error: None,
             agreed: None,
             battle: None,
             wait: None,
-            ended_for: Duration::ZERO,
             ran: Vec::new(),
         };
         net.note_agreement();
@@ -283,16 +281,20 @@ impl NetMatch {
         self.session.leave();
     }
 
+    /// Whether the other player plays the agreed match. See [`Lockstep::peer_accepted`].
+    #[must_use]
+    pub fn peer_accepted(&self) -> bool {
+        self.session.peer_accepted()
+    }
+
+    /// Guest: tells the host that this player plays the offered match, which then loads.
+    pub fn accept(&mut self) {
+        self.session.accept();
+    }
+
     /// Ends the match because the offered one cannot be built here.
     pub fn decline(&mut self) {
         self.session.decline();
-    }
-
-    /// Whether the peer has been told of the end, so that the resource may go. Removing it
-    /// earlier does no harm: see [`Self::hang_up`].
-    #[must_use]
-    pub fn is_farewell_over(&self) -> bool {
-        self.end_reason().is_some() && self.ended_for >= FAREWELL
     }
 
     /// Leaves, and says goodbye several times at once, for a caller with no frames left to do it
@@ -308,14 +310,21 @@ impl NetMatch {
         }
     }
 
+    /// Leaves, and gives the socket on if the peer may not have heard of it.
+    fn into_farewell(mut self) -> Option<UdpLink> {
+        self.hang_up();
+        let carrier = self.carrier.take()?;
+        if self.carrier_error.is_some() {
+            return None;
+        }
+        carrier.part(self.session.take_farewell())
+    }
+
     /// Takes in what arrived and lets `elapsed` real time pass.
     pub(crate) fn receive(&mut self, elapsed: Duration) {
         self.ran.clear();
-        if self.end_reason().is_some() {
-            self.ended_for += elapsed;
-        }
-        if self.carrier_error.is_none() {
-            let result = self.carrier.receive(&mut self.session, elapsed);
+        if let (None, Some(carrier)) = (&self.carrier_error, &mut self.carrier) {
+            let result = carrier.receive(&mut self.session, elapsed);
             self.check_carrier(result);
         }
         self.note_agreement();
@@ -323,8 +332,8 @@ impl NetMatch {
 
     /// Sends what is due.
     pub(crate) fn send(&mut self) {
-        if self.carrier_error.is_none() {
-            let result = self.carrier.send(&mut self.session);
+        if let (None, Some(carrier)) = (&self.carrier_error, &mut self.carrier) {
+            let result = carrier.send(&mut self.session);
             self.check_carrier(result);
         }
     }
@@ -423,10 +432,18 @@ pub fn receive_net_match(time: Res<'_, Time<Real>>, net: Option<ResMut<'_, NetMa
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
-pub fn hang_up_at_exit(exits: EventReader<'_, '_, AppExit>, net: Option<ResMut<'_, NetMatch>>) {
-    if let Some(mut net) = net.filter(|_| !exits.is_empty()) {
+pub fn hang_up_at_exit(
+    exits: EventReader<'_, '_, AppExit>,
+    net: Option<ResMut<'_, NetMatch>>,
+    mut farewells: ResMut<'_, Farewells>,
+) {
+    if exits.is_empty() {
+        return;
+    }
+    if let Some(mut net) = net {
         net.hang_up();
     }
+    farewells.hang_up();
 }
 
 /// Sends what the frame's ticks and orders made due.

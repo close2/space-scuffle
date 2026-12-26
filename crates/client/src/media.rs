@@ -54,6 +54,7 @@
 mod companion;
 mod playback;
 mod residency;
+pub mod still;
 
 pub use playback::{PlaybackRates, PlaybackRatesError, MAX_RATE_PERCENT, PLAYBACK_RATES_PATH};
 pub use residency::{apply_media_residency_system, ResidencyRequests};

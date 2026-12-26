@@ -1,0 +1,93 @@
+//! Sockets whose match is over but whose other player may not know.
+//!
+//! # Responsibility
+//! [`Farewells`] keeps the [`UdpLink`] of a match this player has left until the other player has
+//! confirmed the goodbye, or cannot be waiting any more. Whoever leaves while the line is cut can
+//! tell the other player only when it is back.
+//!
+//! # Invariants
+//! - It never stands in the way of the next match: a host that wants a port kept here gets the
+//!   socket itself ([`Farewells::host`]), over which the goodbyes go on.
+//! - It holds a bounded number of sockets, and none once everybody knows.
+
+use std::io;
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use bevy::prelude::*;
+use lockstep::{UdpLink, TICK_PERIOD};
+
+use super::{NetMatch, PARTING_GOODBYES};
+
+/// Most sockets kept; the oldest goes first.
+const MAX_LINKS: usize = 8;
+
+/// The sockets that still say goodbye. See the [module docs](self).
+#[derive(Resource, Default)]
+pub struct Farewells {
+    links: Vec<UdpLink>,
+}
+
+impl Farewells {
+    /// Whether every other player knows.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.links.is_empty()
+    }
+
+    /// Keeps the socket of a match this player is done with as long as it is needed.
+    fn keep(&mut self, link: UdpLink) {
+        if link.has_farewells() {
+            self.links.push(link);
+        }
+        if self.links.len() > MAX_LINKS {
+            self.links.remove(0);
+        }
+    }
+
+    /// Opens `address` for a guest to join, over the socket kept here if it has that address.
+    ///
+    /// # Errors
+    /// As [`UdpLink::host`].
+    pub fn host(&mut self, address: SocketAddr) -> io::Result<UdpLink> {
+        let has_it = |link: &UdpLink| link.local_address().is_ok_and(|own| own == address);
+        match self.links.iter().position(has_it) {
+            Some(index) => Ok(self.links.remove(index)),
+            None => UdpLink::host(address),
+        }
+    }
+
+    /// Lets `elapsed` real time pass. A socket that can never work again goes.
+    fn linger(&mut self, elapsed: Duration) {
+        self.links
+            .retain_mut(|link| link.linger(elapsed).is_ok() && link.has_farewells());
+    }
+
+    /// Says goodbye several times at once, for a program with no frames left.
+    pub(super) fn hang_up(&mut self) {
+        for _ in 0..PARTING_GOODBYES {
+            self.linger(TICK_PERIOD);
+        }
+    }
+}
+
+/// Ends the match for this player, if there is one, and lets its socket say goodbye.
+pub fn part_from_match(world: &mut World) {
+    let link = world
+        .remove_resource::<NetMatch>()
+        .and_then(NetMatch::into_farewell);
+    if let Some(link) = link {
+        world.get_resource_or_init::<Farewells>().keep(link);
+    }
+}
+
+/// Goes on saying goodbye, whatever the screens show.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn tend_farewells(time: Res<'_, Time<Real>>, mut farewells: ResMut<'_, Farewells>) {
+    if !farewells.is_empty() {
+        farewells.linger(time.delta());
+    }
+}

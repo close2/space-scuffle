@@ -35,6 +35,8 @@ use bevy_egui::{egui, EguiContexts};
 use sim_types::snapshot::PlayerStatusView;
 use sim_types::{MatchResult, PlayerId, Tick, MAX_PLAYERS};
 
+use super::forms::{self, Forms, ScreenDress};
+use super::look::{self, Weight};
 use super::model::{clock_seconds, write_clock, HudModel};
 use super::panels::visible;
 use super::HudGeometry;
@@ -44,13 +46,13 @@ use crate::skirmish::network::NetScreens;
 use crate::skirmish::SkirmishSetup;
 
 /// Width of the result window, in egui points.
-pub const RESULT_WINDOW_WIDTH: f32 = 240.0;
+pub const RESULT_WINDOW_WIDTH: f32 = 300.0;
 
 /// Text size of the verdict, in egui points.
-const VERDICT_SIZE: f32 = 34.0;
+const VERDICT_SIZE: f32 = 46.0;
 
-/// Smallest size of the window's buttons, in egui points.
-const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(160.0, 28.0);
+/// Size of the window's buttons, in egui points.
+const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(230.0, 38.0);
 
 /// Real time the window shows its buttons disabled after it appears, or after its verdict
 /// changes, so a press aimed at the battle chooses nothing.
@@ -287,7 +289,11 @@ pub fn battle_result_system(
     mut exit: EventWriter<'_, AppExit>,
     time: Res<'_, Time<Real>>,
     mouse: Res<'_, ButtonInput<MouseButton>>,
-    (mut arming, net): (Local<'_, ResultArming>, Res<'_, NetScreens>),
+    (mut arming, net, dress): (
+        Local<'_, ResultArming>,
+        Res<'_, NetScreens>,
+        ScreenDress<'_>,
+    ),
 ) {
     let (Some(verdict), None) = (screen.verdict(), geometry.failure) else {
         *arming = ResultArming::default();
@@ -302,6 +308,7 @@ pub fn battle_result_system(
     geometry.result_ready = arming.advance(verdict, time.delta(), mouse_down);
     match draw_result_window(
         ctx,
+        &dress.forms(),
         verdict,
         screen.length_line(),
         !net.is_on(),
@@ -320,6 +327,7 @@ pub fn battle_result_system(
 /// match is offered only if `again`: over a network it would take the other player's consent.
 fn draw_result_window(
     ctx: &egui::Context,
+    forms: &Forms<'_>,
     verdict: ViewerResult,
     length_line: &str,
     again: bool,
@@ -334,36 +342,39 @@ fn draw_result_window(
         .default_width(RESULT_WINDOW_WIDTH)
         .constrain_to(ctx.available_rect())
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    egui::RichText::new(verdict.title())
-                        .size(VERDICT_SIZE)
-                        .color(verdict.color()),
-                );
-                if !length_line.is_empty() {
-                    ui.label(length_line);
-                }
-                ui.add_space(8.0);
-                let ready = geometry.result_ready;
-                let button = |words| egui::Button::new(words).min_size(BUTTON_SIZE);
-                if again {
-                    let again = ui.add_enabled(ready, button("Play again"));
-                    geometry.play_again = visible(&again, ui.clip_rect());
-                    if again.clicked() {
+            forms.sheet(ui, verdict.color(), |ui| {
+                ui.set_width(RESULT_WINDOW_WIDTH);
+                ui.vertical_centered(|ui| {
+                    ui.label(forms.strong(verdict.title(), VERDICT_SIZE, verdict.color()));
+                    if !length_line.is_empty() {
+                        ui.label(forms.words(length_line, forms::HEAD_SIZE, look::TEXT));
+                    }
+                    ui.add_space(8.0);
+                    let ready = geometry.result_ready;
+                    let button = |ui: &mut egui::Ui, words, weight| {
+                        let button = forms.button(ui, words, BUTTON_SIZE, weight, ready);
+                        let place = visible(&button, ui.clip_rect());
+                        (button.clicked(), place)
+                    };
+                    let (mut clicked, mut setup) = (false, Weight::Main);
+                    if again {
+                        (clicked, geometry.play_again) = button(ui, "Play again", Weight::Main);
+                        setup = Weight::Plain;
+                    }
+                    if clicked {
                         choice = Some(ResultChoice::PlayAgain);
                     }
-                }
-                let setup = ui.add_enabled(ready, button("Match setup"));
-                geometry.setup = visible(&setup, ui.clip_rect());
-                if setup.clicked() {
-                    choice = Some(ResultChoice::Setup);
-                }
-                let exit = ui.add_enabled(ready, button("Exit"));
-                geometry.exit = visible(&exit, ui.clip_rect());
-                if exit.clicked() {
-                    choice = Some(ResultChoice::Exit);
-                }
+                    (clicked, geometry.setup) = button(ui, "Match setup", setup);
+                    if clicked {
+                        choice = Some(ResultChoice::Setup);
+                    }
+                    (clicked, geometry.exit) = button(ui, "Exit", Weight::Plain);
+                    if clicked {
+                        choice = Some(ResultChoice::Exit);
+                    }
+                });
             });
         });
     geometry.result = window.map(|shown| shown.response.rect);

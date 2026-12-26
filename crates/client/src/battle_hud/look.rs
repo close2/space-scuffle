@@ -16,9 +16,9 @@
 //! - Until egui has loaded the HUD's letters, on its first frame, its own stand in for them.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use bevy::prelude::{error, AppExit, EventWriter, Res, ResMut, Resource};
-use bevy_egui::egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
 use bevy_egui::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 use crate::hud_pictures::{HudPictures, Picture};
@@ -104,16 +104,25 @@ const PLATE_POINTS: f32 = 288.0;
 /// What shows where the plate's texture is not loaded yet.
 const PLATE_FLAT: Color32 = Color32::from_rgb(31, 35, 39);
 /// Floor of a well.
-const WELL: Color32 = Color32::from_rgba_premultiplied(6, 8, 11, 214);
-/// Edge that catches the light, and edge in the shade.
-const EDGE_LIT: Color32 = Color32::from_rgb(98, 111, 118);
-const EDGE_SHADE: Color32 = Color32::from_rgb(7, 9, 11);
+pub const WELL: Color32 = Color32::from_rgba_premultiplied(6, 8, 11, 214);
+/// Edge that catches the light.
+pub const EDGE_LIT: Color32 = Color32::from_rgb(98, 111, 118);
+/// The bright line of the rim between metal and world.
+pub const RIM: Color32 = Color32::from_rgb(132, 122, 98);
+/// Edge in the shade.
+pub const EDGE_SHADE: Color32 = Color32::from_rgb(7, 9, 11);
+
+/// Plate of an armed command and of the picked one of several, top and bottom.
+pub const CHOSEN_PLATE: [Color32; 2] = [
+    Color32::from_rgb(140, 106, 46),
+    Color32::from_rgb(66, 51, 28),
+];
 
 /// How much of a well's and a button's corners is cut off.
 pub const CUT: f32 = 5.0;
 
 /// The two families of the HUD's letters.
-#[derive(Debug, Clone)]
+#[derive(Resource, Debug, Clone)]
 pub struct HudFonts {
     text: egui::FontFamily,
     strong: egui::FontFamily,
@@ -139,16 +148,18 @@ impl HudFonts {
         }
         let families = ["hud-text", "hud-strong"].map(|name| egui::FontFamily::Name(name.into()));
         if let Some(read) = files.0.take() {
+            let mut fonts = egui::FontDefinitions::default();
+            // A player's name may hold letters the HUD's own lack; egui's then stand in for them.
+            let others = fonts.families.get(&egui::FontFamily::Proportional).cloned();
             for (family, bytes) in families.iter().zip(read) {
-                ctx.add_font(FontInsert::new(
-                    &family.to_string(),
-                    egui::FontData::from_owned(bytes),
-                    vec![InsertFontFamily {
-                        family: family.clone(),
-                        priority: FontPriority::Highest,
-                    }],
-                ));
+                let name = family.to_string();
+                let data = egui::FontData::from_owned(bytes);
+                fonts.font_data.insert(name.clone(), Arc::new(data));
+                let mut order = vec![name];
+                order.extend(others.iter().flatten().cloned());
+                fonts.families.insert(family.clone(), order);
             }
+            ctx.set_fonts(fonts);
             return false;
         }
         let known = ctx.fonts(egui::text::Fonts::families);
@@ -199,10 +210,12 @@ fn chamfered(rect: Rect, cut: f32) -> Vec<Pos2> {
 
 /// An outline of `rect` with cut corners.
 pub fn outline(painter: &egui::Painter, rect: Rect, cut: f32, stroke: impl Into<Stroke>) {
-    painter.add(egui::Shape::closed_line(
-        chamfered(rect, cut),
-        stroke.into(),
-    ));
+    painter.add(outline_shape(rect, cut, stroke));
+}
+
+/// [`outline`] as a shape.
+pub fn outline_shape(rect: Rect, cut: f32, stroke: impl Into<Stroke>) -> egui::Shape {
+    egui::Shape::closed_line(chamfered(rect, cut), stroke.into())
 }
 
 /// `rect` with cut corners, shaded from `top` to `bottom`.
@@ -223,15 +236,20 @@ pub fn shaded(painter: &egui::Painter, rect: Rect, cut: f32, [top, bottom]: [Col
 
 /// The metal the bars and the panel are cut from.
 pub fn plate(painter: &egui::Painter, rect: Rect, art: &HudArt<'_>) {
+    painter.add(plate_shape(rect, art));
+}
+
+/// [`plate`] as a shape, for a surface whose size is known only once its content is laid out.
+pub fn plate_shape(rect: Rect, art: &HudArt<'_>) -> egui::Shape {
+    let flat = egui::Shape::rect_filled(rect, 0.0, PLATE_FLAT);
     let Some(metal) = art.pictures.and_then(HudPictures::plate) else {
-        painter.rect_filled(rect, 0.0, PLATE_FLAT);
-        return;
+        return flat;
     };
     // In window points, so that the metal of the bar and of the panel is one sheet.
     let tile = |at: Pos2| egui::pos2(at.x / PLATE_POINTS, at.y / PLATE_POINTS);
     let uv = Rect::from_min_max(tile(rect.min), tile(rect.max));
-    painter.rect_filled(rect, 0.0, PLATE_FLAT);
-    painter.image(metal.texture, rect, uv, PLATE_TINT);
+    let image = egui::Shape::image(metal.texture, rect, uv, PLATE_TINT);
+    egui::Shape::Vec(vec![flat, image])
 }
 
 /// The rim between the metal and the world, along `rect`'s top or bottom.
@@ -243,7 +261,7 @@ pub fn rim(painter: &egui::Painter, rect: Rect, at_top: bool) {
     };
     for (step, color) in [
         (0.5, EDGE_SHADE),
-        (1.5, Color32::from_rgb(132, 122, 98)),
+        (1.5, RIM),
         (2.5, Color32::from_rgb(58, 56, 50)),
         (3.5, EDGE_SHADE),
     ] {
@@ -354,7 +372,7 @@ pub fn bar(painter: &egui::Painter, rect: Rect, share: f32, color: Color32) {
 pub fn lettered(
     painter: &egui::Painter,
     at: Pos2,
-    galley: std::sync::Arc<egui::Galley>,
+    galley: Arc<egui::Galley>,
     color: Color32,
 ) -> Rect {
     let shadow = Color32::from_black_alpha(220);
@@ -414,6 +432,17 @@ pub fn tooltip<'a>(
     }
 }
 
+/// How much a button stands out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    /// One of several.
+    Plain,
+    /// The picked one of several, or an armed command.
+    Chosen,
+    /// What most players press next on this screen.
+    Main,
+}
+
 /// A plain lettered button in `rect`.
 pub fn button(
     ui: &mut egui::Ui,
@@ -423,24 +452,75 @@ pub fn button(
     art: &HudArt<'_>,
 ) -> egui::Response {
     let response = pressable(ui, rect, enabled);
+    let color = button_face(ui.painter(), rect, &response, Weight::Plain);
+    let place = (rect.center(), egui::Align2::CENTER_CENTER);
+    line(ui.painter(), place, words, art.fonts.strong(13.0), color);
+    response
+}
+
+/// Paints the face of the button `response` stands for, and returns the colour of its words.
+#[expect(
+    clippy::must_use_candidate,
+    reason = "it draws; the colour is a by-product"
+)]
+pub fn button_face(
+    painter: &egui::Painter,
+    rect: Rect,
+    response: &egui::Response,
+    weight: Weight,
+) -> Color32 {
     let rgb = Color32::from_rgb;
-    let (plate, edge, color) = if !enabled {
-        ([rgb(28, 32, 35); 2], rgb(48, 54, 58), LOCKED)
-    } else if response.is_pointer_button_down_on() {
-        ([rgb(24, 28, 32), rgb(38, 45, 51)], EDGE_LIT, BRIGHT)
-    } else if response.hovered() {
-        (
-            [rgb(84, 92, 98), rgb(56, 63, 69)],
-            rgb(190, 204, 210),
-            BRIGHT,
-        )
+    let held = response.is_pointer_button_down_on();
+    let (plate, edge, color) = if response.enabled() {
+        match (weight, held, response.hovered()) {
+            (Weight::Plain, true, _) => ([rgb(24, 28, 32), rgb(38, 45, 51)], EDGE_LIT, BRIGHT),
+            (Weight::Plain, _, true) => (
+                [rgb(84, 92, 98), rgb(56, 63, 69)],
+                rgb(190, 204, 210),
+                BRIGHT,
+            ),
+            (Weight::Plain, ..) => ([rgb(58, 66, 73), rgb(33, 39, 45)], EDGE_LIT, TEXT),
+            (Weight::Chosen, ..) => (CHOSEN_PLATE, ACCENT, BRIGHT),
+            (Weight::Main, true, _) => ([rgb(150, 106, 34), rgb(178, 130, 50)], ACCENT, BRIGHT),
+            (Weight::Main, _, true) => (
+                [rgb(236, 184, 88), rgb(182, 130, 46)],
+                rgb(255, 230, 170),
+                Color32::WHITE,
+            ),
+            (Weight::Main, ..) => (
+                [rgb(206, 154, 64), rgb(146, 101, 32)],
+                ACCENT,
+                Color32::WHITE,
+            ),
+        }
     } else {
-        ([rgb(58, 66, 73), rgb(33, 39, 45)], EDGE_LIT, TEXT)
+        ([rgb(28, 32, 35); 2], rgb(48, 54, 58), LOCKED)
     };
-    let painter = ui.painter();
     shaded(painter, rect, 4.0, plate);
     outline(painter, rect.shrink(0.5), 4.0, Stroke::new(1.0_f32, edge));
-    let place = (rect.center(), egui::Align2::CENTER_CENTER);
-    line(painter, place, words, art.fonts.strong(13.0), color);
-    response
+    color
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "a failed test is a panic")]
+mod tests {
+    use super::*;
+
+    /// A player's name is drawn in the HUD's letters, which are Latin only.
+    #[test]
+    fn letters_the_hud_lacks_are_borrowed() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let mut files = HudFontFiles::read(&assets).expect("invariant: the letters ship");
+        let context = egui::Context::default();
+        let mut letters = HudFonts::default();
+        for _ in 0..2 {
+            let _ = context.run(egui::RawInput::default(), |context| {
+                letters.load(context, &mut files);
+            });
+        }
+        assert!(letters.ready);
+        for font in [letters.text(15.0), letters.strong(15.0)] {
+            assert!(context.fonts(|fonts| fonts.has_glyphs(&font, "Zoë Жанна Ελένη")));
+        }
+    }
 }

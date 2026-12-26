@@ -13,23 +13,21 @@
 use std::time::Duration;
 
 use lockstep::{
-    EndReason, Label, MatchSetup, Phase, Refusal, Seat, Wait, LOADING_LIMIT, PROTOCOL_VERSION,
+    EndReason, Label, MatchSetup, Phase, Refusal, Seat, Wait, LOADING_LIMIT, OFFER_LIMIT,
+    PROTOCOL_VERSION,
 };
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
+use sim_types::UnitTypeId;
 
 use super::addresses::HostAddress;
 use super::entry::{JoinAddress, NAME_CHARACTERS};
 use crate::battle_hud::model::write_clock;
 use crate::content_identity::{build_label, map_slug};
 use crate::runtime_battle::BattleScenarioFile;
-use crate::skirmish::content::{MapChoice, SkirmishContent};
+use crate::skirmish::content::{FactionChoice, MapChoice, SkirmishContent};
 
 /// The line of a sign over a match that stands still while this player's surrender waits.
 pub const SURRENDER_WAITS_NOTE: &str = "Your surrender counts when the match goes on.";
-
-/// The line of the host's sign while the guest has sent no first turn. Nothing tells the host
-/// whether the guest still reads the offer or has accepted and builds the match.
-pub const NOT_STARTED_NOTE: &str = "They have not accepted yet, or their game is still loading.";
 
 /// The line of an interrupted match about leaving it.
 pub const LEAVE_NOTE: &str = "If you leave now, the match has no winner.";
@@ -71,6 +69,8 @@ pub struct SessionReport<'a> {
     pub waited: Duration,
     /// Why the host last turned a guest away.
     pub last_refusal: Option<&'a Refusal>,
+    /// Whether the other player plays the agreed match.
+    pub peer_accepted: bool,
     /// Whether the agreed map is here, but is not the one the host has.
     pub map_differs: bool,
     /// What else to say about the end: where a desync is written down, or what failed here.
@@ -83,8 +83,11 @@ pub enum Stand {
     /// It runs, or waits too briefly to mention.
     #[default]
     Running,
-    /// The other side still builds its world.
-    PeerLoads,
+    /// The other side is not ready to begin.
+    PeerLoads {
+        /// Whether its player has accepted the match, so that it builds its world.
+        accepted: bool,
+    },
     /// The other side's turns are late.
     Late {
         /// Whole seconds the match still waits, once it counts as interrupted.
@@ -109,7 +112,9 @@ impl Stand {
         let outage_left = report.outage_left.map(whole_seconds);
         match report.wait {
             None | Some(Wait::NotDue | Wait::Unfinished | Wait::NoMatch) => Self::Running,
-            Some(Wait::Loading) => Self::PeerLoads,
+            Some(Wait::Loading) => Self::PeerLoads {
+                accepted: report.peer_accepted,
+            },
             Some(Wait::Peer(late)) if late < LATE_NOTICE => Self::Running,
             Some(Wait::Peer(_)) => Self::Late { outage_left },
             Some(Wait::Paused { by_us, by_peer }) => {
@@ -129,7 +134,7 @@ impl Stand {
     pub(super) const fn outage_left(self) -> Option<u64> {
         match self {
             Self::Late { outage_left } | Self::Paused { outage_left, .. } => outage_left,
-            Self::Running | Self::PeerLoads => None,
+            Self::Running | Self::PeerLoads { .. } => None,
         }
     }
 }
@@ -153,6 +158,8 @@ pub enum NetView {
         addresses: Vec<HostAddress>,
         /// Why the last guest was turned away.
         turned_away: Option<Refusal>,
+        /// Why the last guest's match did not begin, if there was one.
+        last_guest: Option<String>,
         /// Whether this has taken [`QUIET_NOTICE`].
         quiet: bool,
     },
@@ -221,7 +228,7 @@ impl NetButton {
 }
 
 /// The words and buttons of one case.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Sign {
     /// What is going on, in a few words.
     pub title: String,
@@ -229,6 +236,11 @@ pub struct Sign {
     pub lines: Vec<String>,
     /// What the player can do.
     pub buttons: &'static [NetButton],
+    /// The addresses in `lines` that one player reads out to the other, which are drawn largest.
+    pub aloud: Vec<String>,
+    /// The lines that say what a side plays, by index, each with the town hall of that faction,
+    /// whose picture is drawn with it.
+    pub sides: Vec<(usize, Option<UnitTypeId>)>,
 }
 
 /// `name` as the screens show it: one line of at most [`NAME_CHARACTERS`] characters.
@@ -328,12 +340,13 @@ fn find_map<'a>(setup: &MatchSetup, content: &'a SkirmishContent) -> Option<&'a 
     content.maps.iter().find(named)
 }
 
+fn offered_faction<'a>(seat: &Seat, content: &'a SkirmishContent) -> Option<&'a FactionChoice> {
+    let mut factions = content.factions.iter();
+    factions.find(|faction| faction.loadout_slug == seat.loadout.as_str())
+}
+
 fn faction_label<'a>(seat: &Seat, content: &'a SkirmishContent) -> Option<&'a str> {
-    let named = content
-        .factions
-        .iter()
-        .find(|faction| faction.loadout_slug == seat.loadout.as_str());
-    named.map(|faction| faction.label.as_str())
+    offered_faction(seat, content).map(|faction| faction.label.as_str())
 }
 
 /// The addresses of `all` that belong to a VPN or virtual machines, or those that do not, as a
@@ -412,6 +425,11 @@ pub(super) fn hosting_sign(
         title: "Waiting for a player".into(),
         lines,
         buttons: &[NetButton::Cancel],
+        aloud: addresses
+            .iter()
+            .map(|known| known.address.to_string())
+            .collect(),
+        ..Sign::default()
     }
 }
 
@@ -421,6 +439,8 @@ pub(super) fn joining_sign(address: &str) -> Sign {
         title: "Asking the host".into(),
         lines: vec![format!("Waiting for an answer from {address}")],
         buttons: &[NetButton::Cancel],
+        aloud: vec![address.to_owned()],
+        ..Sign::default()
     }
 }
 
@@ -433,6 +453,7 @@ pub(super) fn offer_sign(setup: &MatchSetup, map_differs: bool, content: &Skirmi
             title,
             lines: vec![problem, "You cannot play this match.".into()],
             buttons: &[NetButton::Decline],
+            ..Sign::default()
         };
     }
     let mut lines = Vec::new();
@@ -442,16 +463,23 @@ pub(super) fn offer_sign(setup: &MatchSetup, map_differs: bool, content: &Skirmi
         lines.push(map.description.clone());
     }
     let faction = |seat| faction_label(seat, content).unwrap_or_default();
+    let hall = |seat| offered_faction(seat, content).and_then(|faction| faction.hall);
+    let sides = vec![
+        (lines.len(), hall(&setup.host)),
+        (lines.len() + 1, hall(&setup.guest)),
+    ];
     lines.push(format!("{host} plays {}", faction(&setup.host)));
     lines.push(format!("You play {}", faction(&setup.guest)));
     lines.push(format!(
         "The host waits for your answer for {} minutes at most.",
-        LOADING_LIMIT.as_secs() / 60
+        OFFER_LIMIT.as_secs() / 60
     ));
     Sign {
         title,
         lines,
         buttons: &[NetButton::Decline, NetButton::Accept],
+        sides,
+        ..Sign::default()
     }
 }
 
@@ -474,10 +502,14 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
         title: format!("Waiting for {peer}"),
         lines,
         buttons: &[NetButton::Leave],
+        ..Sign::default()
     };
     Some(match stand {
         Stand::Running => return None,
-        Stand::PeerLoads => waiting(vec!["Their game is still loading.".into()]),
+        Stand::PeerLoads { accepted: true } => waiting(vec!["Their game is still loading.".into()]),
+        Stand::PeerLoads { accepted: false } => {
+            waiting(vec!["They have not accepted the match yet.".into()])
+        }
         Stand::Late { outage_left } => waiting(outage_left.map_or_else(Vec::new, |left| {
             vec![
                 interruption(peer),
@@ -511,9 +543,21 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
                 } else {
                     &[NetButton::Leave]
                 },
+                ..Sign::default()
             }
         }
     })
+}
+
+/// The words for a guest whose time to accept the match of `host` is over.
+pub(super) fn unanswered_words(host: &str) -> (String, Vec<String>) {
+    let minutes = OFFER_LIMIT.as_secs() / 60;
+    (
+        format!("The offer of {host} has run out"),
+        vec![format!(
+            "It was not accepted within {minutes} minutes. Join again to get a new one."
+        )],
+    )
 }
 
 /// The words for the end of a session: a short title and what follows from it. `address` is the
@@ -542,6 +586,19 @@ pub(super) fn end_words(
             let why = "They declined it, or their game does not have the same map.";
             return (format!("{peer} does not play this match"), vec![why.into()]);
         }
+        EndReason::PeerGaveUp => {
+            let mut lines = vec!["The connection was interrupted when they did.".to_owned()];
+            lines.extend(no_winner());
+            lines.extend(detail.map(str::to_owned));
+            return (format!("{peer} left the match"), lines);
+        }
+        EndReason::Unanswered => return (format!("{peer} did not accept the match"), Vec::new()),
+        EndReason::NotLoaded => {
+            let minutes = LOADING_LIMIT.as_secs() / 60;
+            let why = format!("One of the two games was still loading after {minutes} minutes.");
+            return ("The match did not start".into(), vec![why]);
+        }
+        EndReason::TimedOut if !played => return (format!("The connection to {peer} was lost"), Vec::new()),
         EndReason::TimedOut => ("Connection lost", no_winner()),
         EndReason::NoAnswer => (
             "Nobody answers at this address",

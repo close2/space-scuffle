@@ -3,7 +3,7 @@
 //! # Responsibility
 //! Owns [`SkirmishSetup`], which says whether the setup screen or a match is on, and the systems
 //! that move between the two. [`content`] finds what can be chosen, [`match_up`] turns the
-//! choices into a match definition, [`network`] arranges and accompanies one against a player on
+//! choices into a match definition, [`faces`] holds the factions' pictures, [`network`] arranges and accompanies one against a player on
 //! another machine, [`screen`] draws and [`loading_screen`] covers the window until
 //! the match can be seen. The match itself is the ordinary battle: [`MatchLoad`] prepares it in the
 //! background and commits it as [`manage_battle_scene`] commits a scenario file's.
@@ -31,6 +31,7 @@
 //! - The systems run only under [`BattleProfile::Player`].
 
 pub mod content;
+pub mod faces;
 pub mod loading_screen;
 pub mod match_up;
 pub mod network;
@@ -46,6 +47,7 @@ use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
 use crate::input_policy::{self, UiGeometry};
 use crate::media::ClientMediaStatus;
+use crate::net_match::farewells::Farewells;
 use crate::net_match::hang_up_at_exit;
 use crate::net_match::hidden_window::rest_hidden_window;
 use crate::net_match::trial::NetTrial;
@@ -250,7 +252,9 @@ impl Plugin for SkirmishPlugin {
             .init_resource::<network::draw::NetGeometry>()
             .init_resource::<network::link::SessionLink>()
             .init_resource::<NetTrial>()
+            .init_resource::<Farewells>()
             .init_resource::<screen::SetupGeometry>()
+            .init_resource::<faces::FactionFaces>()
             .init_resource::<loading_screen::LoadingGeometry>()
             .init_resource::<TexturePreload>()
             .add_systems(
@@ -260,6 +264,10 @@ impl Plugin for SkirmishPlugin {
                         .chain()
                         .after(crate::battle_hud::result::battle_result_system)
                         .before(crate::lab_ui_system)
+                        .in_set(BattleSet::CollectIntent),
+                    faces::load_faces
+                        .run_if(|setup: Res<'_, SkirmishSetup>| setup.covers_window())
+                        .before(screen::skirmish_setup_screen)
                         .in_set(BattleSet::CollectIntent),
                     network::draw::match_sign_system
                         .after(crate::battle_hud::result::battle_result_system)
@@ -531,6 +539,7 @@ mod tests {
                 .map(|slug| FactionChoice {
                     loadout_slug: (*slug).into(),
                     label: (*slug).into(),
+                    hall: None,
                 })
                 .collect(),
             maps: maps
