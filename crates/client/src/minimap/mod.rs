@@ -12,7 +12,8 @@
 //! [`crate::battle_input::minimap_orders`]). The camera's view is drawn as its ground trapezoid
 //! ([`frustum`]). Damage to the viewer's units raises "under attack" alerts with red pings, the
 //! player pings with Alt + left click, and Space jumps to the latest alert ([`alerts`]). The look
-//! is data, `assets/catalog/minimap.ron` ([`style`]).
+//! is data, `assets/catalog/minimap.ron` ([`style`]). The same renderer draws a map that no battle
+//! is played on yet, for the setup screen ([`picture`]).
 //!
 //! # How it fits
 //! ```text
@@ -47,6 +48,7 @@ pub mod layout;
 pub mod marks;
 pub mod panel;
 pub mod pick;
+pub mod picture;
 pub mod render;
 pub mod style;
 pub mod terrain;
@@ -487,7 +489,7 @@ pub fn ensure_minimap_image(
     clippy::cast_sign_loss,
     reason = "the product is positive and far below u32::MAX: a window's size in pixels"
 )]
-fn physical_side(side_points: f32, pixels_per_point: f32) -> u32 {
+pub(crate) fn physical_side(side_points: f32, pixels_per_point: f32) -> u32 {
     (side_points * pixels_per_point).round().max(1.0) as u32
 }
 

@@ -33,7 +33,7 @@ const HOST_NOTE: &str = "Press Host to see the address for the other player, and
      outside your home needs.";
 
 /// Height of the row that picks the kind of match, in points.
-pub(in crate::skirmish) const PANE_HEIGHT: f32 = 36.0;
+const PANE_HEIGHT: f32 = 36.0;
 
 /// Longest text the address field takes, in characters; more than any address has.
 const ADDRESS_CHARACTERS: usize = 260;

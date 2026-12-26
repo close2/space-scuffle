@@ -143,10 +143,15 @@ impl Harness {
     /// Boots the production client into the setup screen on the assets root `directory`, as
     /// `--play` does.
     pub fn boot_setup(directory: &Path) -> Self {
+        Self::boot_setup_with(directory, |_| {})
+    }
+
+    /// Boots as [`Self::boot_setup`], letting `configure` change the client before its first update.
+    pub fn boot_setup_with(directory: &Path, configure: impl FnOnce(&mut App)) -> Self {
         let root = ResolvedAssetsRoot::from_directory(directory).expect("assets root");
         let mut app = App::new();
         client::skirmish::insert_rules(&mut app, &root).expect("rules and palette");
-        Self::boot_app(app, &root, client::ClientMode::SkirmishSetup, |_| {})
+        Self::boot_app(app, &root, client::ClientMode::SkirmishSetup, configure)
     }
 
     /// Finishes booting `app`, which holds what its mode starts from: a battle or the rules.

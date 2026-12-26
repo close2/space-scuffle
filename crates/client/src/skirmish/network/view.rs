@@ -327,7 +327,10 @@ impl AgreedMatch {
     }
 }
 
-fn find_map<'a>(setup: &MatchSetup, content: &'a SkirmishContent) -> Option<&'a MapChoice> {
+pub(in crate::skirmish) fn find_map<'a>(
+    setup: &MatchSetup,
+    content: &'a SkirmishContent,
+) -> Option<&'a MapChoice> {
     let named = |map: &&MapChoice| map_slug(&map.path).as_ref() == Some(&setup.map);
     content.maps.iter().find(named)
 }
