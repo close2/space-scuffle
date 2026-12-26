@@ -11,7 +11,8 @@
 //!   and hardly the far side.
 //!
 //! A second child holds that the overhead bar of a unit, a flyer and a building, each with a mesh that
-//! reaches beyond its outline, is whole in every look at three heights of the view.
+//! reaches beyond its outline, and of every unit with a 3D model, is whole in every look at three
+//! heights of the view.
 //!
 //! # How it fits
 //! The child runs under `support/gpu_run.rs` (charter §7) on `support/gpu_battle.rs`. The lanes
@@ -52,6 +53,7 @@ use client::battle_selection::BattleSelection;
 use client::bubble_look::BubbleLook;
 use client::player_presentation::PlayerPalette;
 use client::runtime_battle::SKIRMISH_SCENARIO;
+use client::unit_models::data::UnitModelsData;
 use image::RgbImage;
 use serde::{Deserialize, Serialize};
 use sim_types::{AttackSwing, EntityId, MoverType, PlayerId, ResourceKind, ShapeKind, SimScalar};
@@ -65,7 +67,7 @@ const BARS_CHILD_TEST: &str = "bars_child";
 /// File that child writes its [`BarPoints`] to.
 const BARS_FILE: &str = "bars.ron";
 /// Heights of the view, in world units towards its foot, at which the bars are drawn.
-const BAR_HEIGHTS: [f32; 3] = [-7.0, 0.0, 6.0];
+const BAR_HEIGHTS: [f32; 3] = [-6.0, 0.0, 6.0];
 /// File the child writes its [`Staged`] to.
 const REPORT_FILE: &str = "staged.ron";
 /// File the child writes the foundation's [`Staged`] to.
@@ -74,6 +76,9 @@ const FOUNDATION_FILE: &str = "foundation.ron";
 const SIZE: UVec2 = UVec2::new(1280, 720);
 /// The camera's distance in world units: a close look, so the bubble has pixels to read.
 const DISTANCE: f32 = 9.0;
+/// Where the units with a 3D model stand about the hall while the bars are drawn: the middle of their
+/// row, behind everything else staged, and the step from one to the next.
+const MODEL_ROW: (Vec2, f32) = (Vec2::new(0.0, -4.6), 2.0);
 /// The camera's distance in world units while it draws the bars: they are some pixels high.
 const BARS_DISTANCE: f32 = 18.0;
 /// Frames the camera's look height gets to settle.
@@ -279,6 +284,7 @@ fn bars_child() {
     for (mover, side) in [(MoverType::Ground, -6.0), (MoverType::Air, 6.0)] {
         staged.push(stage_laden(&mut harness, mover, at + Vec2::new(side, 0.0)));
     }
+    staged.extend(stage_models(&mut harness, at));
     gpu_battle::run_ticks(&mut harness, 2);
     let mut selection = harness.app.world_mut().resource_mut::<BattleSelection>();
     selection.clear();
@@ -291,7 +297,7 @@ fn bars_child() {
             camera.target = at - Vec2::new(0.0, offset);
             camera.distance = BARS_DISTANCE;
         }
-        harness.step(SETTLE_FRAMES);
+        settle(&mut harness);
         for look in BubbleLook::ALL {
             wear(&mut harness, look);
             gpu_battle::capture(
@@ -348,6 +354,37 @@ fn stage_laden(harness: &mut Harness, mover: MoverType, at: Vec2) -> EntityId {
         amount: 5,
     });
     id
+}
+
+/// Stages one unit of every type with a 3D model about `at`, in [`MODEL_ROW`].
+fn stage_models(harness: &mut Harness, at: Vec2) -> Vec<EntityId> {
+    let models = UnitModelsData::load(&battle_harness::assets()).expect("the shipped models");
+    let (middle, step) = MODEL_ROW;
+    let first = at + middle - Vec2::X * step * (models.models.len() - 1) as f32 / 2.0;
+    let world = harness.world_mut();
+    let staged = models.models.keys().enumerate().map(|(place, slug)| {
+        let kind = world.catalog.id_by_slug(slug).expect("a unit's slug");
+        let spot = first + Vec2::X * step * place as f32;
+        world
+            .spawn_unit(kind, LOCAL_PLAYER, battle_harness::sim_position(spot))
+            .expect("room behind the hall")
+    });
+    staged.collect()
+}
+
+/// Steps until the camera's look height rests, [`SETTLE_FRAMES`] at most: a frame of `lavapipe` on a busy
+/// machine takes seconds.
+fn settle(harness: &mut Harness) {
+    let mut height = f32::NAN;
+    for _ in 0..SETTLE_FRAMES {
+        harness.step(1);
+        let world = harness.app.world_mut();
+        let now = world.query::<&client::RtsCamera>().single(world).look_at_y;
+        if (now - height).abs() < 1e-4 {
+            break;
+        }
+        height = now;
+    }
 }
 
 /// Wears `look` and draws it.

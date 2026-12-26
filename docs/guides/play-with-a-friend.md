@@ -1,0 +1,30 @@
+# Playing a match with a friend
+
+One player hosts, the other joins by address. The game asks no outside service and does not talk to your router, so a
+friend outside your home needs one setting in the host's router (step 4).
+
+1. **Both:** get the same newest version of the game from the same place and start it with `--play`. Switch off any VPN.
+2. **Host:** choose *Host a match*, pick a faction and a map, type your name and leave the port at 7250. Press *Host*,
+   and allow the game if the system's firewall asks. The screen *Waiting for a player* shows the address to read out:
+   - "In your home network, the other player joins 192.168.1.20:7250": this one. With several, try them in that order.
+   - "Only inside the same VPN or virtual network: …": of use only if your friend is in the same VPN.
+3. **Guest in the same home:** choose *Join a match*, pick a faction, type your name and that address without
+   `http://`, press *Join*, then *Accept*.
+4. **Guest elsewhere:** the host first forwards UDP port 7250 in the router to their own computer. The router's page
+   often calls this "port forwarding" and asks for the computer's home address, the one from step 2. The guest then
+   joins the host's internet address with `:7250` after it. The router's page shows that address, or a web search for
+   "what is my IP" on the host's computer, with the VPN off.
+5. **If it does not connect,** the guest reads "Nobody answers at this address" after about 15 seconds, and the host
+   "Nobody has asked to join yet" after 30. Both screens name what to check, in this order:
+   1. the address the guest typed, and that the host is still waiting;
+   2. the firewall of the host's computer, which must let the game in;
+   3. outside the host's home, UDP port 7250 in the host's router.
+
+If the router cannot forward ports, let the other player host.
+
+## Other messages
+
+- "UDP port 7250 is already in use on this computer": the game is perhaps open twice. Close the other one, or type
+  another port; the guest then types that port after the address.
+- "The host has another version of the game" or "The host's game data differs from yours": both get the newest version.
+- "This is an IPv6 address": the host has an IPv4 address too, like 192.168.1.20.

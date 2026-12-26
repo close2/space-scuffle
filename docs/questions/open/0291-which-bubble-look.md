@@ -15,6 +15,8 @@ Bubbles. Or start with `cargo run --release -p client -- --play --bubble-look so
   weak on red.
 - **Still, solid (recommended):** a dark token in a thick ring of the owner's colour. The pictures of all four factions
   stand out on every ground tried.
+- **3D models (experiment):** your eight models stand on the ground on a disc of the owner's colour, walk, strike and
+  cast shadows; every other unit and all buildings show the solid look (`--bubble-look models`).
 
 1. Which one do you like best after playing a match with it?
 2. Should a match start with it?
