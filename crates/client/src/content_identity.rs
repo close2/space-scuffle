@@ -5,7 +5,7 @@
 //! [`rules_digest`] over everything outside the program that decides a match. [`map_digest`] does
 //! the same for one map. The files of the rules are [`rules_files`]: the catalog files the
 //! simulation loads ([`RuntimeCatalogs::FILE_NAMES`]), the start loadouts, and the computer
-//! opponents' levels and scripts.
+//! opponents' levels and scripts. [`report`] writes all of it out for people and for the packager.
 //!
 //! # Invariants
 //! - Presentation files do not count: two players may differ in looks, sounds and decorations.
@@ -160,4 +160,35 @@ pub fn identity(assets_root: &Path) -> Result<Identity, ContentError> {
         build: build_label(),
         rules: rules_digest(assets_root)?,
     })
+}
+
+/// What this machine compares with another one before a match, as text: one line for the build,
+/// one for the rules and one for each map beneath `assets_root`, sorted.
+///
+/// Two computers can play each other when their texts are equal, whatever their systems; where a
+/// line differs, it names what does.
+///
+/// # Errors
+/// [`ContentError`] when a file of the rules or a map cannot be read.
+pub fn report(assets_root: &Path) -> Result<String, ContentError> {
+    let own = identity(assets_root)?;
+    let directory = assets_root.join(MAPS_DIRECTORY);
+    let io = |source| ContentError::Io {
+        path: directory.clone(),
+        source,
+    };
+    let mut maps = Vec::new();
+    for entry in std::fs::read_dir(&directory).map_err(io)? {
+        maps.extend(map_slug(Path::new(&entry.map_err(io)?.file_name())));
+    }
+    maps.sort_unstable();
+    let mut lines = vec![
+        format!("identity build {}", own.build),
+        format!("identity rules {:016x}", own.rules.0),
+    ];
+    for map in maps {
+        let digest = map_digest(assets_root, &map)?;
+        lines.push(format!("identity map {map} {:016x}", digest.0));
+    }
+    Ok(lines.join("\n"))
 }

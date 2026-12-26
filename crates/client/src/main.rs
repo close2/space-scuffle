@@ -54,6 +54,11 @@ pub struct CliArgs {
     #[arg(long, default_value_t = false)]
     pub headless_check: bool,
 
+    /// Print what a network match compares with the other computer, and exit: two computers that
+    /// print the same lines can play each other.
+    #[arg(long, default_value_t = false)]
+    pub content_identity: bool,
+
     /// Exit cleanly after executing the specified number of rendered frames (for GPU CI and automated verification).
     #[arg(long)]
     pub max_frames: Option<u64>,
@@ -161,8 +166,30 @@ impl CliArgs {
     }
 }
 
+/// Prints [`client::content_identity::report`] of the assets the game would play with.
+fn print_content_identity() -> bevy::app::AppExit {
+    let report = client::try_resolve_assets_dir()
+        .map_err(|error| error.to_string())
+        .and_then(|assets| {
+            client::content_identity::report(&assets).map_err(|error| error.to_string())
+        });
+    match report {
+        Ok(report) => {
+            println!("{report}");
+            bevy::app::AppExit::Success
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            bevy::app::AppExit::error()
+        }
+    }
+}
+
 fn main() -> bevy::app::AppExit {
     let args = CliArgs::parse();
+    if args.content_identity {
+        return print_content_identity();
+    }
     let mode = args.mode();
     let scenario = args.scenario_path();
     let media_budget = args.media_budget();

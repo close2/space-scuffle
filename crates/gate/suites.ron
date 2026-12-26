@@ -489,6 +489,13 @@ SuiteCatalog(
             targets: ["workspace_checks/@fast"],
         ),
         (
+            // The tool that packs the game for a player without the repository. Its own tests need no
+            // build and run in CI's last shard; that a package agrees with the checkout is proved here.
+            name: "packaging tool",
+            paths: ["tools/package/**"],
+            targets: ["workspace_checks/@fast", "client/content_identity_tests"],
+        ),
+        (
             // The media verification script (plan 2026-12-09-grey-backdrop-ml-matting, Amendment 7
             // §A7.5): it clones the media repository and runs `asset_baker verify-media`, in CI's
             // `media-verify` job and locally, never in `cargo gate`, which stays offline. The

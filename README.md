@@ -37,7 +37,8 @@ With Git, Rust from [rustup.rs](https://rustup.rs) (it fetches the toolchain pin
 cargo run --release -p client -- --play
 ```
 
-There are no ready-made programs to download. Windows and macOS are tried by hand on GitHub's machines
+There are no ready-made programs to download, but `python3 tools/package/package.py` packs one for the system it
+runs on, for a player with neither Rust nor this repository. Windows and macOS are tried by hand on GitHub's machines
 ([`client-platforms.yml`](.github/workflows/client-platforms.yml)), not on a player's computer yet.
 
 `--play` opens the setup screen: pick your faction, the computer opponent's and its strength, and a map (the one
@@ -46,7 +47,7 @@ fixed scenario at once, and `--skirmish --scenario <file>` the one in `<file>`; 
 from the screen as such a file, seed included.
 
 To play against another person, both start the same version with `--play`; their systems may differ. If a match is
-refused because the versions differ, `cargo run --release -p client --example content_identity` prints on each side
+refused because the versions differ, `cargo run --release -p client -- --content-identity` prints on each side
 what is compared. One picks "Host a
 match" and tells the other the address the screen then shows; the other picks "Join a match" and types it. Over the
 internet the host's router must forward UDP port 7250.
