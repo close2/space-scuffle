@@ -25,9 +25,9 @@ use crate::battle_hud::HudGeometry;
 use crate::runtime_battle::loading::MatchLoad;
 use crate::skirmish::{SetupPhase, SkirmishSetup};
 
-/// What a host must know to play with someone outside the home network.
-pub const ROUTER_NOTE: &str = "To play over the internet, the port must be opened in your router \
-     (UDP), and the other player needs your router's address.";
+/// What a player reads before hosting; the sign of a waiting host says the rest.
+const HOST_NOTE: &str = "Press Host to see the address for the other player, and what a friend \
+     outside your home needs.";
 
 /// Height of the row that picks the kind of match, in egui points.
 const PANE_HEIGHT: f32 = 28.0;
@@ -121,7 +121,7 @@ pub(in crate::skirmish) fn draw_host_fields(
 ) {
     geometry.name = draw_field(ui, "Your name", &mut entry.name, "", NAME_CHARACTERS);
     geometry.port = draw_field(ui, "Port", &mut entry.port, "", PORT_CHARACTERS);
-    ui.label(ROUTER_NOTE);
+    ui.label(HOST_NOTE);
 }
 
 /// Draws what a guest types.

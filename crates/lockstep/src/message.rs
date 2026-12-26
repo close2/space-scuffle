@@ -23,7 +23,7 @@ use sim_types::Tick;
 use xxhash_rust::xxh64::xxh64;
 
 /// Version of the wire format and of the rules of this crate that both sides must share.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// Longest datagram, in bytes. IPv6 promises 1,280 bytes on every link, headers included.
 pub const MAX_DATAGRAM: usize = 1_200;
@@ -80,8 +80,9 @@ pub(crate) struct Update {
     pub(crate) received: u64,
     /// Whether the sender has paused the match.
     pub(crate) paused: bool,
-    /// The fewest turns the sender recently had in hand (`pace`); absent before the first tick.
-    pub(crate) spare: Option<i8>,
+    /// How long the peer's turns were recently under way at most, in quarters of a tick
+    /// by the sender's clock (`pace`); absent before the first tick and while none arrive.
+    pub(crate) way: Option<i8>,
     /// Present when the sender has ended the session.
     pub(crate) goodbye: Option<Goodbye>,
     /// Position of `chunk` in the sender's stream.
@@ -251,9 +252,9 @@ impl Update {
         writer.unsigned(self.sequence);
         writer.unsigned(self.received);
         writer.flag(self.paused);
-        writer.flag(self.spare.is_some());
-        if let Some(spare) = self.spare {
-            writer.signed(i64::from(spare));
+        writer.flag(self.way.is_some());
+        if let Some(way) = self.way {
+            writer.signed(i64::from(way));
         }
         match self.goodbye {
             None => writer.byte(0),
@@ -276,9 +277,9 @@ impl Update {
         let sequence = reader.unsigned()?;
         let received = reader.unsigned()?;
         let paused = reader.flag()?;
-        let spare = if reader.flag()? {
-            let spare = i8::try_from(reader.signed()?);
-            Some(spare.map_err(|_| WireError::OutOfRange("the spare turns"))?)
+        let way = if reader.flag()? {
+            let way = i8::try_from(reader.signed()?);
+            Some(way.map_err(|_| WireError::OutOfRange("a turn's way"))?)
         } else {
             None
         };
@@ -308,7 +309,7 @@ impl Update {
             sequence,
             received,
             paused,
-            spare,
+            way,
             goodbye,
             offset,
             chunk: chunk.to_vec(),
@@ -338,7 +339,7 @@ mod tests {
             sequence: u64::MAX,
             received: u64::MAX,
             paused: true,
-            spare: Some(-128),
+            way: Some(-128),
             goodbye: Some(Goodbye::Desync(Desync {
                 tick: Tick(u32::MAX),
                 ours: 1,
