@@ -10,7 +10,11 @@
 //!   it is projected on world `xz`, so the slope does not stretch it;
 //! - **is fogged like the ground:** with every cell shaded at the fog look's fogged level (haze
 //!   off, so brightness is measurable), the decal's pixels darken by the same ratio as the same
-//!   pixels without the decal, within [`FOG_RATIO_TOLERANCE`], and the decal still shows.
+//!   pixels without the decal, within [`FOG_RATIO_TOLERANCE`], and the decal still shows;
+//! - **does not mirror the sun:** seen in perspective from where flat ground reflects the sun into
+//!   the camera, no shipped decal is brighter than the ground it lies on by more than
+//!   [`GLINT_TOLERANCE`]. A glossy one was a white splat there (playtest 10, T4), and only there,
+//!   so it came and went as the camera moved.
 //!
 //! # How
 //! Four child runs, each one GPU child under the harness lock (`support/gpu_run.rs`): decals
@@ -18,7 +22,8 @@
 //! by the test from data: the look is the shipped decal with the crispest matte (most covered
 //! texels, fewest partial ones), the ramp cell is a cell whose 3×3 block is all ramp, and the
 //! flat cell a cell of the same terrain kind whose 5×5 block is flat ground at one level. No
-//! look, map cell or colour is named in code.
+//! look, map cell or colour is named in code. The sun's test takes two more runs, one close-up of
+//! every decal look with and without the decals.
 //!
 //! # Bars (pre-registered, plan §8 WP4)
 //! Area within 2 %; spread within 2 %; fog ratio within 0.02 of the ground's.
@@ -43,6 +48,8 @@ mod gpu_run;
 use asset_baker::doodads::decal_bake::coverage;
 use asset_baker::doodads::decor::{surface_letter, DecorFile, Placement, DECOR_FORMAT_VERSION};
 use asset_baker::doodads::{DoodadCatalog, DoodadLook, DoodadTheme};
+use asset_baker::TerrainThemeCatalog;
+use bevy::math::{Mat3, Vec2, Vec3};
 use client::fog_of_war::look::FogOfWarLook;
 use client::resolve_assets_dir;
 use image::RgbaImage;
@@ -67,6 +74,14 @@ const AREA_TOLERANCE: f32 = 0.02;
 const SPREAD_TOLERANCE: f32 = 0.02;
 /// Pre-registered bar: the decal's fog ratio within this of the ground's.
 const FOG_RATIO_TOLERANCE: f32 = 0.02;
+/// A decal's mean luminance in the sun's mirror image, over that of the ground it covers: the oil
+/// stain that was a white splat had 1.39, the palest matte look (tracks in dust) has 1.17.
+const GLINT_TOLERANCE: f32 = 1.25;
+/// The preview's close-up camera: its distance from the point it looks at (world units), its pitch
+/// below the horizon and half its vertical field of view (degrees).
+const CLOSEUP_DISTANCE: f32 = 6.0;
+const CLOSEUP_PITCH_DEG: f32 = 55.0;
+const CLOSEUP_HALF_FOV_DEG: f32 = 22.5;
 
 /// The decal look with the crispest matte: most texels above half alpha, after removing
 /// looks whose partial-alpha share exceeds 3 %.
@@ -104,17 +119,15 @@ fn ramp_cell(map: &GameMap, look: &DoodadLook) -> (u32, u32) {
         .expect("the shipped map has a ramp three cells wide the decal may lie on")
 }
 
-/// A cell of the ramp cell's kind whose 5×5 block is flat, non-ramp ground at one level.
-fn flat_cell(map: &GameMap, kind_of: (u32, u32)) -> (u32, u32) {
-    let kind = map
-        .cell(kind_of.0, kind_of.1)
-        .expect("in bounds")
-        .terrain_kind;
+/// A cell that `allowed` takes (by its place and its surface letter) whose 5×5 block is flat, non-ramp
+/// ground of that kind at one level.
+fn flat_cell(map: &GameMap, allowed: impl Fn((u32, u32), char) -> bool) -> (u32, u32) {
     (2..map.height() - 2)
         .flat_map(|y| (2..map.width() - 2).map(move |x| (x, y)))
         .find(|&(x, y)| {
             let centre = map.cell(x, y).expect("in bounds");
-            centre.terrain_kind == kind
+            let kind = centre.terrain_kind;
+            allowed((x, y), surface_letter(kind))
                 && (0..5).all(|dy| {
                     (0..5).all(|dx| {
                         map.cell(x + dx - 2, y + dy - 2).is_ok_and(|c| {
@@ -125,7 +138,7 @@ fn flat_cell(map: &GameMap, kind_of: (u32, u32)) -> (u32, u32) {
                     })
                 })
         })
-        .expect("the shipped map has flat ground of the ramp's kind")
+        .expect("the shipped map has flat ground of an allowed kind")
 }
 
 fn placement(look: &str, (x, y): (u32, u32)) -> Placement {
@@ -139,8 +152,9 @@ fn placement(look: &str, (x, y): (u32, u32)) -> Placement {
     }
 }
 
-/// One preview run with the shared arguments and `extra`; returns its two captures.
-fn capture(out: &Path, centres: &[(f32, f32)], extra: &[&str]) -> [RgbaImage; 2] {
+/// One preview run in `pose` (`topdown` or `closeup`) at `centres`, with the shared arguments and
+/// `extra`; returns its captures.
+fn capture(out: &Path, pose: &str, centres: &[(f32, f32)], extra: &[&str]) -> Vec<RgbaImage> {
     let mut cmd = gpu_run::virtual_gpu_command_on_screen(
         Path::new(env!("CARGO_BIN_EXE_terrain_preview")),
         Some("1600x900x24"),
@@ -148,23 +162,25 @@ fn capture(out: &Path, centres: &[(f32, f32)], extra: &[&str]) -> [RgbaImage; 2]
     cmd.window(WINDOW.0, WINDOW.1);
     cmd.arg("--out").arg(out);
     cmd.arg("--map").arg(MAP);
-    cmd.arg("--pose").arg("topdown");
+    cmd.arg("--pose").arg(pose);
     cmd.arg("--topdown-px-per-unit")
         .arg(PX_PER_UNIT.to_string());
     for (x, z) in centres {
-        cmd.arg("--topdown-at").arg(format!("{x},{z}"));
+        cmd.arg(format!("--{pose}-at")).arg(format!("{x},{z}"));
     }
     for arg in extra {
         cmd.arg(arg);
     }
     cmd.allow_for_hex_tiling_driver_defect();
     cmd.assert_passes_validation("terrain_preview");
-    [0, 1].map(|i| {
-        let path = out.join(format!("topdown_{i}.png"));
-        image::open(&path)
-            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-            .to_rgba8()
-    })
+    (0..centres.len())
+        .map(|i| {
+            let path = out.join(format!("{pose}_{i}.png"));
+            image::open(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+                .to_rgba8()
+        })
+        .collect()
 }
 
 /// Linear luminance of an sRGB pixel.
@@ -180,19 +196,16 @@ fn luminance(p: image::Rgba<u8>) -> f32 {
     0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2])
 }
 
-/// The pixels of the measured region: a square of `ROI_HALF_UNITS` around the image centre.
-fn region() -> Vec<(u32, u32)> {
-    let half = (ROI_HALF_UNITS * PX_PER_UNIT) as u32;
-    let (cx, cy) = (WINDOW.0 / 2, WINDOW.1 / 2);
+/// The pixels of the measured region: a square of `half` pixels to each side of `(cx, cy)`.
+fn region((cx, cy): (u32, u32), half: u32) -> Vec<(u32, u32)> {
     (cy - half..cy + half)
         .flat_map(|y| (cx - half..cx + half).map(move |x| (x, y)))
         .collect()
 }
 
 /// The decal's pixels: where the luminance change from `without` to `with` exceeds
-/// [`MASK_SHARE`] of the region's 99th percentile change.
-fn decal_mask(with: &RgbaImage, without: &RgbaImage) -> Vec<(u32, u32)> {
-    let pixels = region();
+/// [`MASK_SHARE`] of the 99th percentile change in the region `pixels`.
+fn decal_mask(with: &RgbaImage, without: &RgbaImage, pixels: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
     let change = |&(x, y): &(u32, u32)| {
         (luminance(*with.get_pixel(x, y)) - luminance(*without.get_pixel(x, y))).abs()
     };
@@ -241,7 +254,8 @@ fn a_decal_keeps_its_shape_on_a_ramp_and_takes_the_fog_like_the_ground() {
         .expect("the map's theme has doodads");
     let look = crispest_decal(theme, &assets);
     let ramp = ramp_cell(&map, look);
-    let flat = flat_cell(&map, ramp);
+    let ramp_kind = surface_letter(map.cell(ramp.0, ramp.1).expect("in bounds").terrain_kind);
+    let flat = flat_cell(&map, |_, kind| kind == ramp_kind);
 
     let dir = tempfile::tempdir().expect("temp dir");
     let decor = dir.path().join("decals.decor.ron");
@@ -265,15 +279,20 @@ fn a_decal_keeps_its_shape_on_a_ramp_and_takes_the_fog_like_the_ground() {
     let run = |name: &str, extra: &[&str]| {
         let out = dir.path().join(name);
         std::fs::create_dir_all(&out).expect("creates");
-        capture(&out, &centres, extra)
+        let shots = capture(&out, "topdown", &centres, extra);
+        <[RgbaImage; 2]>::try_from(shots).expect("one capture a centre")
     };
     let [flat_on, ramp_on] = run("on", &["--decor", &decor_arg]);
     let [flat_off, ramp_off] = run("off", &["--no-decor"]);
     let [flat_fog_on, _] = run("fog_on", &["--decor", &decor_arg, "--fog-level", &level]);
     let [flat_fog_off, _] = run("fog_off", &["--no-decor", "--fog-level", &level]);
 
-    let flat_mask = decal_mask(&flat_on, &flat_off);
-    let ramp_mask = decal_mask(&ramp_on, &ramp_off);
+    let measured = || {
+        let half = (ROI_HALF_UNITS * PX_PER_UNIT) as u32;
+        region((WINDOW.0 / 2, WINDOW.1 / 2), half)
+    };
+    let flat_mask = decal_mask(&flat_on, &flat_off, measured());
+    let ramp_mask = decal_mask(&ramp_on, &ramp_off, measured());
     let (flat_area, flat_sx, flat_sy) = shape(&flat_mask);
     let (ramp_area, ramp_sx, ramp_sy) = shape(&ramp_mask);
     eprintln!(
@@ -310,5 +329,108 @@ fn a_decal_keeps_its_shape_on_a_ramp_and_takes_the_fog_like_the_ground() {
     assert!(
         fogged_visible.abs() >= 0.5 * ground_ratio * visible.abs(),
         "the decal vanishes in the fog: {fogged_visible} against {visible} unfogged"
+    );
+}
+
+/// Where the close-up camera stands when flat ground at the origin mirrors the sun into it: the
+/// offset of the point it looks at (world `x` and `z`), and the pixel the origin is drawn at with
+/// the scale there, in pixels per world unit.
+fn mirror_view(sun_azimuth_deg: f32, sun_elevation_deg: f32) -> (Vec2, (u32, u32), f32) {
+    // The sun's light travels along -z turned by its elevation and azimuth; the ground turns the
+    // height around and keeps the rest.
+    let travels = Mat3::from_rotation_y(sun_azimuth_deg.to_radians())
+        * Mat3::from_rotation_x(-sun_elevation_deg.to_radians())
+        * Vec3::NEG_Z;
+    let mirrored = travels * Vec3::new(1.0, -1.0, 1.0);
+    let camera_from_target = Mat3::from_rotation_x(-CLOSEUP_PITCH_DEG.to_radians())
+        * Vec3::new(0.0, 0.0, CLOSEUP_DISTANCE);
+    let camera = mirrored * (camera_from_target.y / mirrored.y);
+    let target = camera - camera_from_target;
+    let forward = -camera_from_target.normalize();
+    let up = Vec3::X.cross(forward);
+    let depth = forward.dot(-camera);
+    let scale = WINDOW.1 as f32 / 2.0 / CLOSEUP_HALF_FOV_DEG.to_radians().tan() / depth;
+    let x = WINDOW.0 as f32 / 2.0 - camera.x * scale;
+    let y = WINDOW.1 as f32 / 2.0 + up.dot(camera) * scale;
+    (Vec2::new(target.x, target.z), (x as u32, y as u32), scale)
+}
+
+#[test]
+fn no_decal_outshines_its_ground_in_the_suns_mirror_image() {
+    if gpu_run::gpu_tests_opted_out() {
+        return;
+    }
+    let assets = resolve_assets_dir();
+    let doc = MapFile::load(&assets.join(MAP))
+        .and_then(|f| f.decode())
+        .expect("the shipped map decodes");
+    let map = doc.to_game_map().expect("the shipped map converts");
+    let theme_slug = doc.metadata.theme.clone();
+    let lighting = TerrainThemeCatalog::load(&assets.join("catalog/terrain_themes.ron"))
+        .expect("the terrain themes load")
+        .get(&theme_slug)
+        .expect("the map's theme exists")
+        .lighting
+        .clone();
+    let catalog = DoodadCatalog::load_from_assets(&assets).expect("the doodad catalog loads");
+    let theme = catalog
+        .theme(&theme_slug)
+        .expect("the map's theme has doodads");
+    let (offset, pixel, scale) = mirror_view(lighting.sun_azimuth_deg, lighting.sun_elevation_deg);
+
+    // Every look on flat ground of its own, away from the others.
+    let looks: Vec<&DoodadLook> = theme.decal_layers().into_iter().map(|l| l.look).collect();
+    let mut cells: Vec<(u32, u32)> = Vec::new();
+    for look in &looks {
+        let cell = flat_cell(&map, |(x, y), kind| {
+            look.surfaces.contains(kind)
+                && cells
+                    .iter()
+                    .all(|&(a, b)| a.abs_diff(x).max(b.abs_diff(y)) >= 5)
+        });
+        cells.push(cell);
+    }
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decor = dir.path().join("decals.decor.ron");
+    let file = DecorFile {
+        format_version: DECOR_FORMAT_VERSION,
+        theme: theme_slug,
+        scatter: None,
+        placements: looks
+            .iter()
+            .zip(&cells)
+            .map(|(look, &cell)| placement(&look.slug, cell))
+            .collect(),
+    };
+    std::fs::write(&decor, file.to_ron().expect("serialises")).expect("writes");
+    let targets: Vec<(f32, f32)> = cells
+        .iter()
+        .map(|&(x, y)| (x as f32 + 0.5 + offset.x, y as f32 + 0.5 + offset.y))
+        .collect();
+    let run = |name: &str, extra: &[&str]| {
+        let out = dir.path().join(name);
+        std::fs::create_dir_all(&out).expect("creates");
+        capture(&out, "closeup", &targets, extra)
+    };
+    let with = run("on", &["--decor", &decor.to_string_lossy()]);
+    let without = run("off", &["--no-decor"]);
+
+    let mut outshining = Vec::new();
+    for (i, look) in looks.iter().enumerate() {
+        let half = (0.5 * look.footprint_units * scale) as u32;
+        let mask = decal_mask(&with[i], &without[i], region(pixel, half));
+        let decal = mean_luminance(&with[i], &mask);
+        let ground = mean_luminance(&without[i], &mask);
+        eprintln!(
+            "'{}' at {:?}: luminance {decal:.3}, its ground {ground:.3}",
+            look.slug, cells[i]
+        );
+        if decal > GLINT_TOLERANCE * ground {
+            outshining.push((look.slug.as_str(), decal, ground));
+        }
+    }
+    assert!(
+        outshining.is_empty(),
+        "brighter than the ground they lie on (look, luminance, ground): {outshining:?}"
     );
 }

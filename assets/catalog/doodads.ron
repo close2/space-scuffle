@@ -47,7 +47,8 @@
                 ),
                 (
                     slug: "oil_stain",
-                    kind: Decal(opacity: 0.8, roughness: 0.25, normal_strength: 0.5),
+                    // Glossier, the sun's mirror image in it is a white splat (`DECAL_MIN_ROUGHNESS`).
+                    kind: Decal(opacity: 0.8, roughness: 0.6, normal_strength: 0.5),
                     surfaces: "MD",
                     footprint_units: 1.4,
                     prompt: "A dark iridescent oil and coolant stain with drips. Art style: stylized hand-painted 3D game art, painterly, bold chunky proportions and a clear readable silhouette, clean dark outlines; not photorealistic, not a photo. Seen straight from above, flat, no perspective, no cast shadow, on a transparent background (PNG with alpha channel): only the subject, no backdrop, no ground, no text, no watermark, nothing touching the image border, with a clear empty margin on all sides. Square.",
