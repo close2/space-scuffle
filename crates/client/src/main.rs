@@ -17,6 +17,7 @@ use client::bubble_look::BubbleLook;
 use client::media_budget::BudgetSelection;
 use client::net_match::trial::NetTrial;
 use client::runtime_battle::{DEFAULT_BATTLE_SCENARIO, SKIRMISH_SCENARIO};
+use client::skirmish::settings::{PlayerStart, SettingsFile};
 use client::{run_app_with_media_budget, ClientMode};
 
 /// Command-line arguments configuring the client launch mode.
@@ -86,8 +87,9 @@ pub struct CliArgs {
 
     /// How the bubbles look: `video`, or a still picture in `clear` glass, in `tinted` glass or on
     /// a `solid` token, or 3D `models` for the units that have one. The match menu switches it during a match.
-    #[arg(long, default_value = BubbleLook::default().name())]
-    pub bubble_look: BubbleLook,
+    /// Without this flag it is the look last chosen there, at first `solid`.
+    #[arg(long)]
+    pub bubble_look: Option<BubbleLook>,
 
     /// What a match over a network is tried out with.
     #[command(flatten)]
@@ -154,6 +156,16 @@ impl CliArgs {
         }
     }
 
+    /// Whether this run remembers what the player types and chooses: one a person plays does, one
+    /// that ends by itself, as captures and automatic checks do, does not.
+    fn is_played(&self) -> bool {
+        let played = matches!(
+            self.mode(),
+            ClientMode::SkirmishSetup | ClientMode::Skirmish
+        );
+        played && self.max_frames.is_none() && self.screenshot_out.is_none()
+    }
+
     /// The scenario to load, relative to the assets root. An explicit `--scenario` always wins.
     fn scenario_path(&self) -> PathBuf {
         self.scenario.clone().unwrap_or_else(|| {
@@ -185,6 +197,14 @@ fn print_content_identity() -> bevy::app::AppExit {
     }
 }
 
+/// The player's settings file, or `None` with a line on the error output when there is no place
+/// for one.
+fn settings_file() -> Option<SettingsFile> {
+    SettingsFile::of_player()
+        .inspect_err(|error| eprintln!("Nothing will be remembered for the next start: {error}"))
+        .ok()
+}
+
 fn main() -> bevy::app::AppExit {
     let args = CliArgs::parse();
     if args.content_identity {
@@ -193,6 +213,10 @@ fn main() -> bevy::app::AppExit {
     let mode = args.mode();
     let scenario = args.scenario_path();
     let media_budget = args.media_budget();
+    let start = PlayerStart {
+        look: args.bubble_look,
+        file: args.is_played().then(settings_file).flatten(),
+    };
     run_app_with_media_budget(
         mode,
         args.max_frames,
@@ -200,7 +224,7 @@ fn main() -> bevy::app::AppExit {
         args.screenshot_out,
         &media_budget,
         args.network.trial(),
-        args.bubble_look,
+        start,
     )
 }
 
@@ -280,12 +304,41 @@ mod tests {
     }
 
     #[test]
-    fn the_bubble_look_is_the_solid_token_unless_one_is_named() -> TestResult {
-        assert_eq!(parse(&[])?.bubble_look, BubbleLook::Solid);
+    fn the_bubble_look_is_left_open_unless_one_is_named() -> TestResult {
+        assert_eq!(parse(&[])?.bubble_look, None);
         for look in BubbleLook::ALL {
-            assert_eq!(parse(&["--bubble-look", look.name()])?.bubble_look, look);
+            let args = parse(&["--bubble-look", look.name()])?;
+            assert_eq!(args.bubble_look, Some(look));
         }
         assert!(parse(&["--bubble-look", "wood"]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_run_a_person_plays_remembers_anything() -> TestResult {
+        for flags in [
+            &["--play"][..],
+            &["--skirmish"],
+            &["--play", "--net-loss", "5"],
+        ] {
+            assert!(parse(flags)?.is_played(), "{flags:?}");
+        }
+        for flags in [
+            &[][..],
+            &["--battle"],
+            &["--swarm"],
+            &["--play", "--headless-check"],
+            &["--play", "--max-frames", "60"],
+            &[
+                "--skirmish",
+                "--max-frames",
+                "60",
+                "--screenshot-out",
+                "a.png",
+            ],
+        ] {
+            assert!(!parse(flags)?.is_played(), "{flags:?}");
+        }
         Ok(())
     }
 

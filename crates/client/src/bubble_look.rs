@@ -4,8 +4,8 @@
 //! # Responsibility
 //! - [`BubbleLook`] is the player's choice, a resource: the videos, a still picture in clear glass,
 //!   in tinted half-transparent glass or on a solid token (the default), or 3D models. The match
-//!   menu and `--bubble-look` write it; nothing else does. It holds from match to match until the
-//!   client is closed, and is not stored.
+//!   menu and `--bubble-look` write it; nothing else does. It holds from match to match, and
+//!   [`crate::skirmish::settings`] remembers what the menu chose for the next start.
 //! - [`BubbleStills`] is the authored data of the still looks, `assets/catalog/bubble_stills.ron`:
 //!   the parameters of each look ([`StillLook`]) and, per atlas, which frame is its still and the
 //!   circle of that frame the bubble shows ([`StillView`]).

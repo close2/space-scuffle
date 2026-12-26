@@ -28,6 +28,9 @@ friend outside your home needs one setting in the host's router (step 4).
 
 If the router cannot forward ports, let the other player host.
 
+The game remembers your name, port, the address joined last and your picks in `settings.ron`, in `~/.config/space-scuffle`
+(Linux), `%APPDATA%\space-scuffle` (Windows) or `~/Library/Application Support/space-scuffle` (macOS); deleting it resets everything.
+
 ## Other messages
 
 - "The connection to … is interrupted": the match stands and goes on by itself when the line is back, for up to ten
