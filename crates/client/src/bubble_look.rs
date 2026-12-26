@@ -316,6 +316,8 @@ pub struct StillCues {
     pub hit_plate: f32,
     /// A hit: how far the ball is jolted.
     pub hit_jolt: f32,
+    /// Hit on the hull: half the width, at the rim, of the tear it opens. A hit on the shield opens none.
+    pub hit_tear: f32,
     /// Walking: tilt of the picture to either side, in radians.
     pub tilt: f32,
     /// Walking: height of the bounce.
@@ -373,6 +375,7 @@ impl StillCues {
             ("hit_ink", self.hit_ink, 0.0, 1.0),
             ("hit_plate", self.hit_plate, 0.0, 1.0),
             ("hit_jolt", self.hit_jolt, 0.0, 0.3),
+            ("hit_tear", self.hit_tear, 0.0, 0.3),
             ("tilt", self.tilt, 0.0, 0.5),
             ("bounce", self.bounce, 0.0, 0.3),
             ("stride_seconds", self.stride_seconds, 0.2, 5.0),
@@ -534,7 +537,7 @@ impl StillLook {
             ),
             fire: Vec4::new(cues.flare, cues.burst, cues.recoil, cues.lunge),
             blow: rgb(cues.slash_color, cues.slash),
-            struck: Vec4::new(cues.hit_ink, cues.hit_plate, cues.hit_jolt, 0.0),
+            struck: Vec4::new(cues.hit_ink, cues.hit_plate, cues.hit_jolt, cues.hit_tear),
             motion: Vec4::new(cues.tilt, cues.bounce, cues.stride_seconds, cues.nose),
             work: Vec4::new(cues.nod, cues.nod_seconds, cues.channel_seconds, 0.0),
             crystal: rgb(cues.crystal_color, cues.load),
@@ -762,11 +765,11 @@ const PROGRESS_PULSE_TICKS: u32 = 8;
 /// Height above its ground, in world units, from which a unit counts as flying.
 const FLYING_HEIGHT: f32 = 0.5;
 
-/// What the viewer's own view tells of its own unit's casting beyond the snapshot: an enemy's cast
-/// is published only as a change of mode and as its effects.
+/// What the viewer's view tells of a unit's casting beyond the snapshot. Of another player's unit it
+/// tells that it casts, and not for how much longer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OwnCast {
-    /// Whether it channels a spell or restores a unit.
+    /// Whether it channels a spell or restores a unit; of another player's, or prepares an ability.
     pub channels: bool,
     /// Last tick and length in ticks of the ability it prepares.
     pub prepares: Option<(Tick, u16)>,
@@ -785,7 +788,8 @@ impl OwnCast {
             || view
                 .healings
                 .binary_search_by_key(&unit, |healing| healing.entity)
-                .is_ok();
+                .is_ok()
+            || view.casting_others.binary_search(&unit).is_ok();
         let prepares = view
             .ability_preps
             .binary_search_by_key(&unit, |prep| prep.entity)
@@ -833,7 +837,11 @@ pub fn still_signs(
         ),
         (still_sign::GAS, record.carried == Some(ResourceKind::Gas)),
         (still_sign::ANCHORED, anchored),
-        (still_sign::CHANNEL, cast.channels),
+        (
+            // A change of mode that can be broken off is a channel too, but its ring tells more.
+            still_sign::CHANNEL,
+            cast.channels && record.stance.transition.is_none(),
+        ),
         (still_sign::WORKING, working),
         (
             still_sign::FLYING,
@@ -1289,10 +1297,9 @@ mod tests {
         assert_eq!(track.motion, Some((Tick(16), false)));
     }
 
-    #[test]
-    fn a_change_of_mode_keeps_its_end_and_only_a_finished_one_shows_it() {
-        let (gap, cast) = (9, OwnCast::default());
-        let changing = |remaining_ticks| BubbleRenderInstance {
+    /// A record of a unit whose change of mode of 50 ticks has `remaining_ticks` left.
+    fn changing(remaining_ticks: u16) -> BubbleRenderInstance {
+        BubbleRenderInstance {
             stance: sim_types::StanceView {
                 mode: None,
                 transition: Some(sim_types::ModeTransitionView {
@@ -1302,7 +1309,12 @@ mod tests {
                 }),
             },
             ..record()
-        };
+        }
+    }
+
+    #[test]
+    fn a_change_of_mode_keeps_its_end_and_only_a_finished_one_shows_it() {
+        let (gap, cast) = (9, OwnCast::default());
         let mut track = StillTrack::NEW.observed(&changing(50), cast, Tick(100), gap);
         for elapsed in 1..50 {
             track = track.observed(
@@ -1341,6 +1353,7 @@ mod tests {
                 ability_index: 0,
                 target: EntityId(8),
             }],
+            casting_others: vec![EntityId(9)],
             ..PlayerView::default()
         };
         assert_eq!(
@@ -1349,6 +1362,8 @@ mod tests {
         );
         assert!(OwnCast::of(&view, EntityId(7)).channels);
         assert_eq!(OwnCast::of(&view, EntityId(8)), OwnCast::default());
+        let seen = OwnCast::of(&view, EntityId(9));
+        assert!(seen.channels && seen.prepares.is_none(), "another's");
     }
 
     #[test]
@@ -1363,6 +1378,16 @@ mod tests {
         assert_eq!(
             still_signs(&laden, None, cast),
             still_sign::GAS | still_sign::MELEE
+        );
+        let channels = OwnCast {
+            channels: true,
+            ..cast
+        };
+        assert_eq!(still_signs(&record(), None, channels), still_sign::CHANNEL);
+        assert_eq!(
+            still_signs(&changing(30), None, channels),
+            0,
+            "a change of mode has its ring"
         );
         let units = sim_fixtures::shipped_catalogs().units;
         for kind in units.archetypes() {
