@@ -1,0 +1,111 @@
+"""Tests of package.py that need no build: which files go in, the licence texts, the start file, the archive.
+
+Usage: python3 -m unittest discover -s tools/package
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import package
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def tracked_assets():
+    """The committed files of assets/."""
+    listed = subprocess.run(["git", "ls-files", "-z", "."], cwd=ROOT / "assets", capture_output=True, check=True)
+    return [name for name in listed.stdout.decode().split("\0") if name]
+
+
+class ShippedAssets(unittest.TestCase):
+    """Nothing the client reads is missing, and nothing else weighs the archive down."""
+
+    def test_a_master_picture_goes_only_without_its_gpu_file(self):
+        files = ["textures/a.png", "textures/a.ktx2", "textures/a.flipbook.ron", "textures/b.png"]
+        kept = ["textures/a.flipbook.ron", "textures/a.ktx2", "textures/b.png"]
+        self.assertEqual(package.shipped_assets(files), kept)
+
+    def test_what_decides_a_match_and_every_look_goes_whole(self):
+        tracked = tracked_assets()
+        shipped = set(package.shipped_assets(tracked))
+        whole = ("catalog/", "opponents/", "maps/", "scenarios/", "shaders/", "models/", "effects/", "fonts/")
+        for name in tracked:
+            if name.startswith(whole) or name.endswith(".ktx2"):
+                self.assertIn(name, shipped)
+        # The client reads the list of placeholders and checks it against the required set.
+        self.assertLessEqual({"media/interim_placeholders.ron", "media/required_set.ron"}, shipped)
+
+    def test_every_development_only_rule_still_names_something(self):
+        tracked = tracked_assets()
+        for start in package.DEVELOPMENT_ONLY:
+            self.assertTrue(any(name.startswith(start) for name in tracked), start)
+
+
+class Licences(unittest.TestCase):
+    """Every library's licence goes along, also when its crate forgot the text."""
+
+    def crate(self, directory, name, licence, files):
+        """A crate package `name` holding `files`."""
+        folder = Path(directory) / name
+        for file, text in files.items():
+            (folder / file).parent.mkdir(parents=True, exist_ok=True)
+            (folder / file).write_text(text, encoding="utf-8")
+        folder.mkdir(exist_ok=True)
+        manifest = str(folder / "Cargo.toml")
+        return {"name": name, "version": "1.0.0", "license": licence, "authors": ["Ada"], "manifest_path": manifest}
+
+    def test_texts_stand_once_and_missing_ones_are_filled_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            text = package.crate_licences(
+                [
+                    self.crate(directory, "one", "MIT", {"LICENSE-MIT": "same text"}),
+                    self.crate(directory, "two", "MIT", {"license.md": "same text\n"}),
+                    self.crate(directory, "bare", "MIT", {}),
+                    self.crate(directory, "face", "Apache-2.0 AND OFL-1.1", {"fonts/OFL.txt": "font text"}),
+                ],
+                "apache text",
+            )
+            self.assertEqual(text.count("same text"), 1)
+            self.assertIn("For one 1.0.0, two 1.0.0:", text)
+            self.assertIn("Copyright (c) Ada", text)
+            for expected in ("For face 1.0.0 (OFL.txt):\n\nfont text", "apache text", "bare 1.0.0: MIT"):
+                self.assertIn(expected, text)
+
+    def test_an_unknown_licence_without_a_text_stops_the_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(package.PackageError):
+                package.crate_licences([self.crate(directory, "odd", "ISC", {})], "apache text")
+
+
+class StartAndArchive(unittest.TestCase):
+    """The start file finds the program from any directory, also after a trip through the archive."""
+
+    @unittest.skipIf(os.name == "nt", "runs a shell script")
+    def test_the_unpacked_start_file_plays_from_elsewhere(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "a package"
+            folder.mkdir()
+            start, script, _ = package.START["linux"]
+            (folder / start).write_text(script, encoding="utf-8")
+            echo = f"#!{sys.executable}\nimport json, os, sys\nprint(json.dumps([os.getcwd(), sys.argv[1:]]))\n"
+            (folder / package.NAME).write_text(echo, encoding="utf-8")
+            for name in (start, package.NAME):
+                (folder / name).chmod(0o755)
+            archive = package.write_archive(folder)
+            with zipfile.ZipFile(archive) as packed:
+                modes = {entry.filename: entry.external_attr >> 16 & 0o777 for entry in packed.infolist()}
+            self.assertEqual(modes, {f"a package/{name}": 0o755 for name in (start, package.NAME)})
+            printed = package.run([str(folder / start), "--bubble-look", "clear"], cwd="/")
+            where, arguments = json.loads(printed)
+            self.assertTrue(os.path.samefile(where, folder))
+            self.assertEqual(arguments, ["--play", "--bubble-look", "clear"])
+
+
+if __name__ == "__main__":
+    unittest.main()
