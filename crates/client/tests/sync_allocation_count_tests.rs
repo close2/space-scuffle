@@ -129,7 +129,7 @@ const FRAMES_ENV: &str = "SPACE_SCUFFLE_STEADY_FRAMES";
 /// buffers, schedule initialisation) is outside it.
 const WARM_FRAMES: u32 = 64;
 /// Longest wait for the 3D models, which valgrind reads many times slower.
-const MODELS_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+const MODELS_LIMIT: Duration = Duration::from_secs(300);
 /// The shorter measured window, in frames.
 const SHORT_FRAMES: u32 = 64;
 /// The longer measured window, in frames.
@@ -1955,7 +1955,7 @@ fn await_models(app: &mut App) -> TestResult {
         if begun.elapsed() > MODELS_LIMIT {
             return Err("the 3D models never loaded".into());
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(1));
         app.update();
     }
     app.world_mut()
