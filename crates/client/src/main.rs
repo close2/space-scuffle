@@ -81,7 +81,7 @@ pub struct CliArgs {
 
     /// How the bubbles look: `video`, or a still picture in `clear` glass, in `tinted` glass or on
     /// a `solid` token, or 3D `models` for the units that have one. The match menu switches it during a match.
-    #[arg(long, default_value = "video")]
+    #[arg(long, default_value = BubbleLook::default().name())]
     pub bubble_look: BubbleLook,
 
     /// What a match over a network is tried out with.
@@ -253,8 +253,8 @@ mod tests {
     }
 
     #[test]
-    fn the_bubble_look_is_the_videos_unless_one_is_named() -> TestResult {
-        assert_eq!(parse(&[])?.bubble_look, BubbleLook::Video);
+    fn the_bubble_look_is_the_solid_token_unless_one_is_named() -> TestResult {
+        assert_eq!(parse(&[])?.bubble_look, BubbleLook::Solid);
         for look in BubbleLook::ALL {
             assert_eq!(parse(&["--bubble-look", look.name()])?.bubble_look, look);
         }
