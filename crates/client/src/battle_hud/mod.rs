@@ -47,6 +47,7 @@ pub mod card_names;
 pub mod card_panel;
 pub mod catalog;
 pub mod feed;
+pub mod first_hint;
 pub mod fog;
 pub mod forms;
 pub mod held_back;

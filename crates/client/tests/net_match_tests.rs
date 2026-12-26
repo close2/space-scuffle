@@ -13,6 +13,12 @@
 
 #![allow(clippy::expect_used, clippy::panic)]
 
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/battle_harness.rs"]
+mod battle_harness;
 #[path = "support/memory_link.rs"]
 mod memory_link;
 
@@ -21,6 +27,8 @@ use std::time::Duration;
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
+use client::battle_hud::first_hint::FIRST_HINT_DELAY;
+use client::battle_hud::match_notices::MatchNotices;
 use client::battle_pipeline::commands::{
     RejectedSubmission, SessionGeneration, SubmissionError, SubmissionSequence,
 };
@@ -30,9 +38,9 @@ use client::battle_pipeline::driver::{
 use client::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
 use client::media::{load_registry, AtlasPixels, MediaDevice, MediaFailurePolicy};
 use client::net_match::{receive_net_match, send_net_match, NetMatch, NetMatchError, RanTick};
-use client::runtime_battle::{BattleDefinition, DEFAULT_BATTLE_SCENARIO};
+use client::runtime_battle::{BattleDefinition, DEFAULT_BATTLE_SCENARIO, SKIRMISH_SCENARIO};
 use client::vfx::CombatVisualEvent;
-use client::{LabState, LabTab};
+use client::{ClientMode, LabState, LabTab};
 use lockstep::{
     EndReason, GuestConfig, HostConfig, Identity, Label, Lockstep, Phase, RulesDigest, Seat, Slug,
     Wait,
@@ -626,4 +634,65 @@ fn a_battle_that_has_run_cannot_become_the_match() {
     let ran = duel.clients[0].world().current_tick;
     assert_eq!(duel.clients[0].start(), Err(NetMatchError::AlreadyRun(ran)));
     duel.assert_playing();
+}
+
+/// The line that tells a newcomer how to mine is for a match against the computer. The same battle
+/// at the same tick shows it as soon as it is no network match.
+#[test]
+fn a_network_match_shows_no_first_hint() {
+    let mut harness =
+        battle_harness::Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let mut guest = App::new();
+    guest
+        .add_plugins(MinimalPlugins)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME))
+        .add_systems(Update, (receive_net_match, send_net_match).chain());
+    let (links, _weather) = memory_links(FAR, 77);
+    for ((app, link), session) in [&mut harness.app, &mut guest]
+        .into_iter()
+        .zip(links)
+        .zip(sessions(1))
+    {
+        app.insert_resource(NetMatch::new(session, link));
+    }
+    for _ in 0..200 {
+        harness.step(1);
+        guest.update();
+        let mut net = harness.app.world_mut().resource_mut::<NetMatch>();
+        if let Some(question) = net.question().map(|question| question.id) {
+            net.answer(question, true);
+        }
+        if matches!(net.phase(), Phase::Loading(_)) {
+            break;
+        }
+    }
+    harness
+        .app
+        .world_mut()
+        .resource_scope(|world, mut net: Mut<'_, NetMatch>| {
+            net.start(world.resource::<BattleSession>())
+        })
+        .expect("both agreed");
+
+    // The guest plays no ticks, so the battle is built again as it stands when the line is due.
+    let app = harness.app.world_mut();
+    let definition = app.resource::<BattleDefinition>();
+    let mut world = definition.instantiate().expect("the starting world");
+    let due = FIRST_HINT_DELAY.as_millis() / 40 + 1;
+    world.current_tick = u32::try_from(due).expect("a few seconds");
+    let metadata = CommittedBattleMetadata::from_definition(definition).expect("metadata");
+    let mut session = app.resource_mut::<BattleSession>();
+    let generation = session.commands.generation().expect("a battle");
+    *session = BattleSession::prepare(generation, &mut world, metadata)
+        .expect("a session")
+        .with_world(world);
+    let hinted = |harness: &battle_harness::Harness| {
+        let notices = harness.app.world().resource::<MatchNotices>();
+        notices.lines().next().is_some()
+    };
+    harness.step(3);
+    assert!(!hinted(&harness));
+    harness.app.world_mut().remove_resource::<NetMatch>();
+    harness.step(3);
+    assert!(hinted(&harness));
 }

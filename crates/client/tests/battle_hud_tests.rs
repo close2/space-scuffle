@@ -26,6 +26,8 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use client::battle_hud::catalog::CommandCatalog;
 use client::battle_hud::feed::{BattleFeed, FeedTone, FEED_LINES};
+use client::battle_hud::first_hint::FIRST_HINT_DELAY;
+use client::battle_hud::match_notices::MatchNotices;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::panels::{
     COMMAND_PANEL_HEIGHT, MAX_SIMULATION_SPEED, MIN_SIMULATION_SPEED, RESOURCE_BAR_HEIGHT,
@@ -188,6 +190,73 @@ fn the_idle_worker_button_and_key_walk_the_idle_workers_and_show_each() {
         harness.tap_key(client::input_bindings::IDLE_WORKER_KEY);
         assert_eq!(harness.selection().ids(), [expected]);
     }
+}
+
+/// The lines at the top of the world, after checking that they cover no other part of the HUD.
+fn notices(harness: &Harness) -> Vec<String> {
+    let geometry = hud(harness);
+    if let Some(notice) = geometry.match_notices {
+        for other in [geometry.top, geometry.bottom, geometry.feed]
+            .into_iter()
+            .flatten()
+        {
+            assert!(!notice.intersects(other), "{notice:?} covers {other:?}");
+        }
+    }
+    let shown = harness.app.world().resource::<MatchNotices>();
+    shown.lines().map(str::to_owned).collect()
+}
+
+/// A newcomer is told to select the workers and then where to send them, until the first of them
+/// goes; whoever sends them out at once is told nothing.
+#[test]
+fn a_newcomer_is_told_how_to_mine_until_a_worker_is_sent() {
+    let select = "Select your workers: press I, or drag a box around them";
+    let mut harness = skirmish();
+    let workers = workers(&harness, LOCAL_PLAYER);
+    let delay = u32::try_from(FIRST_HINT_DELAY.as_millis() / 40).unwrap();
+    run_ticks(&mut harness, delay - 10);
+    assert_eq!(notices(&harness), [""; 0], "too early");
+    run_ticks(&mut harness, 12);
+    assert_eq!(notices(&harness), [select]);
+    assert!(hud(&harness).match_notices.is_some());
+
+    let hall = structure_of(&harness, LOCAL_PLAYER);
+    harness.select(hall);
+    harness.step(2);
+    assert_eq!(notices(&harness), [select], "a building does not mine");
+    harness.tap_key(client::input_bindings::IDLE_WORKER_KEY);
+    harness.step(2);
+    assert_eq!(notices(&harness), ["Right-click a crystal to mine"]);
+
+    // Another order is not yet the lesson.
+    let mover = harness.world().entities[&workers[0]].position;
+    submit(
+        &mut harness,
+        LOCAL_PLAYER,
+        &workers[..1],
+        UnitOrder::Move { target: mover },
+    );
+    run_ticks(&mut harness, 2);
+    assert_eq!(notices(&harness).len(), 1);
+
+    let nodes = harness.world().map.resources();
+    let crystal = nodes
+        .iter()
+        .position(|node| node.kind == ResourceKind::Mineral);
+    let target = ResourceNodeId(u32::try_from(crystal.unwrap()).unwrap());
+    submit(
+        &mut harness,
+        LOCAL_PLAYER,
+        &workers[..1],
+        UnitOrder::Harvest { target },
+    );
+    run_ticks(&mut harness, 2);
+    assert_eq!(notices(&harness), [""; 0]);
+    submit(&mut harness, LOCAL_PLAYER, &workers, UnitOrder::Stop);
+    run_ticks(&mut harness, 10);
+    assert!(hud(&harness).idle_workers.is_some());
+    assert_eq!(notices(&harness), [""; 0], "it was learnt");
 }
 
 #[test]
