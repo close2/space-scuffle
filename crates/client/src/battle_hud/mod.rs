@@ -47,6 +47,7 @@ pub mod card_panel;
 pub mod catalog;
 pub mod feed;
 pub mod fog;
+pub mod forms;
 pub mod held_back;
 pub mod idle_workers;
 pub mod look;
@@ -219,6 +220,7 @@ pub struct BattleHudPlugin;
 /// Reads the HUD's letters and the card's short names when the client starts.
 fn read_authored_files(app: &mut App) {
     app.init_resource::<look::HudFontFiles>()
+        .init_resource::<look::HudFonts>()
         .init_resource::<card_names::CardNames>()
         .add_systems(
             Startup,

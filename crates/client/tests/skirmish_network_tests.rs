@@ -303,7 +303,12 @@ fn a_wrong_address_is_refused_and_a_silent_one_leads_back() {
     assert!(matches!(take(&mut harness), Some(NetRequest::Join(_))));
     observe(&mut harness, Phase::Joining, None);
     assert!(net(&harness).is_on());
+    // What the host answers is not left behind the list of controls.
+    let list = controls(&harness).controls;
+    press(&mut harness, list);
+    assert!(controls(&harness).control_list.is_some());
     observe(&mut harness, Phase::Ended(&EndReason::NoAnswer), None);
+    assert!(controls(&harness).control_list.is_none());
     assert!(!net(&harness).is_on());
     let failure = setup(&harness).failure.as_deref().unwrap();
     assert!(failure.starts_with("Nobody answers"), "{failure}");

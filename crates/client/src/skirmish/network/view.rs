@@ -17,13 +17,14 @@ use lockstep::{
     PROTOCOL_VERSION,
 };
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
+use sim_types::UnitTypeId;
 
 use super::addresses::HostAddress;
 use super::entry::{JoinAddress, NAME_CHARACTERS};
 use crate::battle_hud::model::write_clock;
 use crate::content_identity::{build_label, map_slug};
 use crate::runtime_battle::BattleScenarioFile;
-use crate::skirmish::content::{MapChoice, SkirmishContent};
+use crate::skirmish::content::{FactionChoice, MapChoice, SkirmishContent};
 
 /// The line of a sign over a match that stands still while this player's surrender waits.
 pub const SURRENDER_WAITS_NOTE: &str = "Your surrender counts when the match goes on.";
@@ -227,7 +228,7 @@ impl NetButton {
 }
 
 /// The words and buttons of one case.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Sign {
     /// What is going on, in a few words.
     pub title: String,
@@ -235,6 +236,11 @@ pub struct Sign {
     pub lines: Vec<String>,
     /// What the player can do.
     pub buttons: &'static [NetButton],
+    /// The addresses in `lines` that one player reads out to the other, which are drawn largest.
+    pub aloud: Vec<String>,
+    /// The lines that say what a side plays, by index, each with the town hall of that faction,
+    /// whose picture is drawn with it.
+    pub sides: Vec<(usize, Option<UnitTypeId>)>,
 }
 
 /// `name` as the screens show it: one line of at most [`NAME_CHARACTERS`] characters.
@@ -334,12 +340,13 @@ fn find_map<'a>(setup: &MatchSetup, content: &'a SkirmishContent) -> Option<&'a 
     content.maps.iter().find(named)
 }
 
+fn offered_faction<'a>(seat: &Seat, content: &'a SkirmishContent) -> Option<&'a FactionChoice> {
+    let mut factions = content.factions.iter();
+    factions.find(|faction| faction.loadout_slug == seat.loadout.as_str())
+}
+
 fn faction_label<'a>(seat: &Seat, content: &'a SkirmishContent) -> Option<&'a str> {
-    let named = content
-        .factions
-        .iter()
-        .find(|faction| faction.loadout_slug == seat.loadout.as_str());
-    named.map(|faction| faction.label.as_str())
+    offered_faction(seat, content).map(|faction| faction.label.as_str())
 }
 
 /// The addresses of `all` that belong to a VPN or virtual machines, or those that do not, as a
@@ -418,6 +425,11 @@ pub(super) fn hosting_sign(
         title: "Waiting for a player".into(),
         lines,
         buttons: &[NetButton::Cancel],
+        aloud: addresses
+            .iter()
+            .map(|known| known.address.to_string())
+            .collect(),
+        ..Sign::default()
     }
 }
 
@@ -427,6 +439,8 @@ pub(super) fn joining_sign(address: &str) -> Sign {
         title: "Asking the host".into(),
         lines: vec![format!("Waiting for an answer from {address}")],
         buttons: &[NetButton::Cancel],
+        aloud: vec![address.to_owned()],
+        ..Sign::default()
     }
 }
 
@@ -439,6 +453,7 @@ pub(super) fn offer_sign(setup: &MatchSetup, map_differs: bool, content: &Skirmi
             title,
             lines: vec![problem, "You cannot play this match.".into()],
             buttons: &[NetButton::Decline],
+            ..Sign::default()
         };
     }
     let mut lines = Vec::new();
@@ -448,6 +463,11 @@ pub(super) fn offer_sign(setup: &MatchSetup, map_differs: bool, content: &Skirmi
         lines.push(map.description.clone());
     }
     let faction = |seat| faction_label(seat, content).unwrap_or_default();
+    let hall = |seat| offered_faction(seat, content).and_then(|faction| faction.hall);
+    let sides = vec![
+        (lines.len(), hall(&setup.host)),
+        (lines.len() + 1, hall(&setup.guest)),
+    ];
     lines.push(format!("{host} plays {}", faction(&setup.host)));
     lines.push(format!("You play {}", faction(&setup.guest)));
     lines.push(format!(
@@ -458,6 +478,8 @@ pub(super) fn offer_sign(setup: &MatchSetup, map_differs: bool, content: &Skirmi
         title,
         lines,
         buttons: &[NetButton::Decline, NetButton::Accept],
+        sides,
+        ..Sign::default()
     }
 }
 
@@ -480,6 +502,7 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
         title: format!("Waiting for {peer}"),
         lines,
         buttons: &[NetButton::Leave],
+        ..Sign::default()
     };
     Some(match stand {
         Stand::Running => return None,
@@ -520,6 +543,7 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
                 } else {
                     &[NetButton::Leave]
                 },
+                ..Sign::default()
             }
         }
     })

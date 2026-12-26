@@ -19,36 +19,45 @@ use bevy_egui::{egui, EguiContexts};
 use super::entry::{Entry, NAME_CHARACTERS};
 use super::view::{NetButton, Sign, NET_BUTTONS};
 use super::{NetScreens, Pane};
-use crate::battle_hud::panels::{message_frame, visible};
+use crate::battle_hud::forms::{self, Forms, ScreenDress};
+use crate::battle_hud::look::{self, Weight};
+use crate::battle_hud::panels::visible;
 use crate::battle_hud::result::{ResultArming, ResultScreen};
 use crate::battle_hud::HudGeometry;
 use crate::runtime_battle::loading::MatchLoad;
+use crate::skirmish::faces::FactionFaces;
 use crate::skirmish::{SetupPhase, SkirmishSetup};
 
 /// What a player reads before hosting; the sign of a waiting host says the rest.
 const HOST_NOTE: &str = "Press Host to see the address for the other player, and what a friend \
      outside your home needs.";
 
-/// Height of the row that picks the kind of match, in egui points.
-const PANE_HEIGHT: f32 = 28.0;
+/// Height of the row that picks the kind of match, in points.
+pub(in crate::skirmish) const PANE_HEIGHT: f32 = 36.0;
 
 /// Longest text the address field takes, in characters; more than any address has.
 const ADDRESS_CHARACTERS: usize = 260;
 
+/// Text size of what is typed into a field, in points.
+const FIELD_SIZE: f32 = 18.0;
+
 /// Longest text the port field takes, in characters.
 const PORT_CHARACTERS: usize = 5;
 
-/// Text size of a sign's title, in egui points.
-const TITLE_SIZE: f32 = 24.0;
+/// Text size of a sign's title, in points.
+const TITLE_SIZE: f32 = 26.0;
 
-/// Text size of a sign's lines, in egui points.
-const LINE_SIZE: f32 = 15.0;
+/// Widest the lines of a sign grow before they wrap, in points.
+const LINES_WIDTH: f32 = 900.0;
 
-/// Widest a sign over the match grows before its text wraps, in egui points.
-const SIGN_WIDTH: f32 = 420.0;
+/// Widest a sign over the match grows before its text wraps, in points.
+const SIGN_WIDTH: f32 = 440.0;
 
-/// Smallest size of a sign's buttons, in egui points.
-const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(140.0, 32.0);
+/// Smallest size of a sign's buttons, in points.
+const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(170.0, 38.0);
+
+/// Size of the picture of what one side plays, in points.
+const SIDE_SIZE: egui::Vec2 = egui::Vec2::new(230.0, 150.0);
 
 /// How far down the world the middle of a standing match's sign is, as a share of its height:
 /// where the sign of a paused match is.
@@ -78,14 +87,14 @@ pub struct NetGeometry {
 /// Draws the row that picks whom to play against.
 pub(in crate::skirmish) fn draw_panes(
     ui: &mut egui::Ui,
+    forms: &Forms<'_>,
     chosen: &mut Pane,
     geometry: &mut NetGeometry,
 ) {
     ui.columns(Pane::ALL.len(), |columns| {
         for ((ui, pane), rect) in columns.iter_mut().zip(Pane::ALL).zip(&mut geometry.panes) {
-            let size = egui::vec2(ui.available_width(), PANE_HEIGHT);
-            let label = egui::SelectableLabel::new(*chosen == pane, pane.label());
-            let button = ui.add_sized(size, label);
+            let size = egui::vec2(ui.available_width() / forms.scale(), PANE_HEIGHT);
+            let button = forms.option(ui, pane.label(), size, *chosen == pane);
             *rect = visible(&button, ui.clip_rect());
             if button.clicked() {
                 *chosen = pane;
@@ -97,74 +106,147 @@ pub(in crate::skirmish) fn draw_panes(
 /// One line to type in, under `title`. Returns where it is.
 fn draw_field(
     ui: &mut egui::Ui,
+    forms: &Forms<'_>,
     title: &str,
     text: &mut String,
-    hint: &str,
-    characters: usize,
+    (hint, characters): (&str, usize),
 ) -> Option<egui::Rect> {
-    ui.label(title);
+    ui.label(forms.words(title, forms::LINE_SIZE, look::MUTED));
     let field = egui::TextEdit::singleline(text)
         .id_salt(title)
         .hint_text(hint)
         .char_limit(characters)
+        .font(forms.strong_format(FIELD_SIZE, look::BRIGHT).font_id)
+        .text_color(look::BRIGHT)
+        .margin(egui::vec2(forms.points(8.0), forms.points(6.0)))
         .desired_width(f32::INFINITY);
     let field = ui.add(field);
-    ui.add_space(6.0);
+    ui.add_space(forms.points(8.0));
     visible(&field, ui.clip_rect())
 }
 
 /// Draws what a host types.
 pub(in crate::skirmish) fn draw_host_fields(
     ui: &mut egui::Ui,
+    forms: &Forms<'_>,
     entry: &mut Entry,
     geometry: &mut NetGeometry,
 ) {
-    geometry.name = draw_field(ui, "Your name", &mut entry.name, "", NAME_CHARACTERS);
-    geometry.port = draw_field(ui, "Port", &mut entry.port, "", PORT_CHARACTERS);
+    let name = (&mut entry.name, ("", NAME_CHARACTERS));
+    geometry.name = draw_field(ui, forms, "Your name", name.0, name.1);
+    geometry.port = draw_field(ui, forms, "Port", &mut entry.port, ("", PORT_CHARACTERS));
     ui.label(HOST_NOTE);
 }
 
 /// Draws what a guest types.
 pub(in crate::skirmish) fn draw_guest_fields(
     ui: &mut egui::Ui,
+    forms: &Forms<'_>,
     entry: &mut Entry,
     geometry: &mut NetGeometry,
 ) {
-    geometry.name = draw_field(ui, "Your name", &mut entry.name, "", NAME_CHARACTERS);
+    let name = (&mut entry.name, ("", NAME_CHARACTERS));
+    geometry.name = draw_field(ui, forms, "Your name", name.0, name.1);
     geometry.address = draw_field(
         ui,
+        forms,
         "Address of the host",
         &mut entry.address,
-        "192.168.1.20",
-        ADDRESS_CHARACTERS,
+        ("192.168.1.20", ADDRESS_CHARACTERS),
     );
 }
 
-/// Draws `sign`, whose buttons take input if `ready`, and returns the button that was pressed.
+/// How much `kind` stands out on a sign: what most players press next is its main button.
+const fn weight(kind: NetButton) -> Weight {
+    match kind {
+        NetButton::Accept | NetButton::Resume | NetButton::Setup => Weight::Main,
+        NetButton::Cancel | NetButton::Decline | NetButton::Leave | NetButton::Exit => {
+            Weight::Plain
+        }
+    }
+}
+
+/// Draws `line` with the addresses of `aloud` in it on a row of their own, in the largest letters.
+fn draw_line(ui: &mut egui::Ui, forms: &Forms<'_>, (line, size): (&str, f32), aloud: &[String]) {
+    let plain = |ui: &mut egui::Ui, text: &str| {
+        if !text.trim().is_empty() {
+            ui.label(forms.words(text.trim(), size, look::TEXT));
+        }
+    };
+    let next = |text: &str| {
+        let found = aloud.iter().filter(|address| !address.is_empty());
+        found
+            .filter_map(|address| Some((text.find(address.as_str())?, address.len())))
+            .min_by_key(|(at, length)| (*at, std::cmp::Reverse(*length)))
+    };
+    let Some((first, _)) = next(line) else {
+        plain(ui, line);
+        return;
+    };
+    let (before, mut rest) = line.split_at(first);
+    plain(ui, before);
+    let mut row = egui::text::LayoutJob::default();
+    let between = forms.strong_format(forms::HEAD_SIZE, look::MUTED);
+    let address = forms.strong_format(forms::ALOUD_SIZE, look::BRIGHT);
+    while let Some((at, length)) = next(rest) {
+        let room = if at == 0 { 0.0 } else { forms.points(8.0) };
+        row.append(rest[..at].trim(), room, between.clone());
+        row.append(&rest[at..at + length], room, address.clone());
+        rest = &rest[at + length..];
+    }
+    ui.label(row);
+    plain(ui, rest);
+    ui.add_space(forms.points(4.0));
+}
+
+/// Draws the lines that say what a side plays, each under the picture of that faction.
+fn draw_sides(ui: &mut egui::Ui, forms: &Forms<'_>, sign: &Sign, faces: &FactionFaces) {
+    let size = SIDE_SIZE * forms.scale();
+    let gap = ui.spacing().item_spacing.x * 2.0;
+    let count = sign.sides.iter().map(|_| size.x).sum::<f32>();
+    ui.allocate_ui(egui::vec2(count + gap, size.y), |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (line, hall) in &sign.sides {
+                let words = sign.lines.get(*line).map_or("", String::as_str);
+                forms.caption(ui, size, words, faces.of(*hall));
+            }
+        });
+    });
+}
+
+/// Draws `sign` with its lines `size` points high, and returns the button that was pressed. The
+/// buttons take input if `ready`.
 pub(in crate::skirmish) fn draw_sign(
     ui: &mut egui::Ui,
-    sign: &Sign,
+    forms: &Forms<'_>,
+    (sign, size): (&Sign, f32),
+    faces: &FactionFaces,
     ready: bool,
     geometry: &mut NetGeometry,
 ) -> Option<NetButton> {
     geometry.ready = ready;
     let mut pressed = None;
     ui.vertical_centered(|ui| {
-        ui.label(egui::RichText::new(&sign.title).size(TITLE_SIZE).strong());
-        for line in &sign.lines {
-            let color = ui.visuals().strong_text_color();
-            ui.label(egui::RichText::new(line).size(LINE_SIZE).color(color));
+        ui.set_max_width(ui.available_width().min(forms.points(LINES_WIDTH)));
+        ui.label(forms.strong(&sign.title, TITLE_SIZE, look::BRIGHT));
+        for (index, line) in sign.lines.iter().enumerate() {
+            match sign.sides.iter().position(|(side, _)| *side == index) {
+                Some(0) => draw_sides(ui, forms, sign, faces),
+                Some(_) => {}
+                None => draw_line(ui, forms, (line, size), &sign.aloud),
+            }
         }
-        ui.add_space(8.0);
+        ui.add_space(forms.points(8.0));
         let gap = ui.spacing().item_spacing.x;
-        let width = sign.buttons.iter().map(|_| BUTTON_SIZE.x + gap).sum();
-        let row = egui::vec2(width, BUTTON_SIZE.y);
+        let button = BUTTON_SIZE * forms.scale();
+        let width = sign.buttons.iter().map(|_| button.x + gap).sum::<f32>() - gap;
+        let row = egui::vec2(width.max(0.0), button.y);
         // `horizontal` starts at the left edge, so the row is given its own width to be centred.
         ui.allocate_ui(row, |ui| {
             ui.horizontal(|ui| {
                 for &kind in sign.buttons {
-                    let button = egui::Button::new(kind.label()).min_size(BUTTON_SIZE);
-                    let button = ui.add_enabled(ready, button);
+                    let button = forms.button(ui, kind.label(), BUTTON_SIZE, weight(kind), ready);
                     geometry.buttons[kind as usize] = visible(&button, ui.clip_rect());
                     if button.clicked() {
                         pressed = Some(kind);
@@ -172,7 +254,6 @@ pub(in crate::skirmish) fn draw_sign(
                 }
             });
         });
-        ui.add_space(4.0);
     });
     pressed
 }
@@ -198,6 +279,7 @@ pub(in crate::skirmish) fn match_sign_system(
     mut exit: EventWriter<'_, AppExit>,
     time: Res<'_, Time<Real>>,
     mouse: Res<'_, ButtonInput<MouseButton>>,
+    (dress, faces): (ScreenDress<'_>, Res<'_, FactionFaces>),
     mut arming: Local<'_, ResultArming<&'static [NetButton]>>,
 ) {
     let covered = setup.phase() != SetupPhase::Closed
@@ -224,18 +306,18 @@ pub(in crate::skirmish) fn match_sign_system(
     let ready = arming.advance(sign.buttons, time.delta(), mouse_down);
     let world = ctx.available_rect();
     let share = if over { 0.5 } else { STAND_HEIGHT_SHARE };
+    let forms = dress.forms();
     let area = egui::Area::new(egui::Id::new("network_sign"))
         .pivot(egui::Align2::CENTER_CENTER)
         .fixed_pos(world.center_top() + egui::vec2(0.0, world.height() * share))
         .show(ctx, |ui| {
             // Several lines to read, often over a bright base, so nothing shines through.
-            message_frame()
-                .fill(ui.visuals().window_fill())
-                .show(ui, |ui| {
-                    ui.set_width(SIGN_WIDTH.min(world.width()));
-                    draw_sign(ui, &sign, ready, &mut geometry)
-                })
-                .inner
+            let sheet = forms.sheet(ui, look::RIM, |ui| {
+                ui.set_width(SIGN_WIDTH.min(world.width()));
+                let sign = (&sign, forms::LINE_SIZE);
+                draw_sign(ui, &forms, sign, &faces, ready, &mut geometry)
+            });
+            sheet.inner
         });
     geometry.sign = Some(area.response.rect);
     match area.inner {

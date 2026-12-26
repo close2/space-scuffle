@@ -596,7 +596,7 @@ fn a_click_on_the_result_window_reaches_no_world_system() {
 
     // The middle of the window holds its buttons, so stand a unit under the bare part beside them.
     let window = hud(&harness).result.unwrap();
-    let bare = Vec2::new(window.left() + 16.0, window.center().y);
+    let bare = Vec2::new(window.right() - 28.0, window.center().y);
     assert!(!on_a_button(&harness, bare));
     let ground = harness.ground_under(bare);
     let kind = harness.world().entities[&crew[1]].unit_type_id;
@@ -608,7 +608,10 @@ fn a_click_on_the_result_window_reaches_no_world_system() {
     harness.step(3);
     harness.pause();
     let at = harness.unit_on_screen(unit);
-    assert!(window.contains(egui::pos2(at.x, at.y)) && !on_a_button(&harness, at));
+    assert!(
+        window.contains(egui::pos2(at.x, at.y)) && !on_a_button(&harness, at),
+        "stood at {bare}, now at {at}, in {window:?}"
+    );
 
     harness.move_cursor(at);
     assert!(
