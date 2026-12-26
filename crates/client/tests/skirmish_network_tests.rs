@@ -133,6 +133,7 @@ fn observe(harness: &mut Harness, phase: Phase<'_>, wait: Option<Wait>) {
         wait,
         pause_left: Duration::from_secs(180),
         peer_pause_left: Duration::from_secs(180),
+        waited: Duration::ZERO,
         last_refusal: None,
         map_differs: false,
         detail: None,

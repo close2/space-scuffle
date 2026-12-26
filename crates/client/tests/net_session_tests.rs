@@ -631,5 +631,9 @@ fn a_host_that_stops_waiting_is_gone_and_a_port_in_use_is_named() {
     ask(&mut ada, Pane::Host, "Ada", "");
     until(&mut [&mut ada], "the reason", |all| !net(all[0]).is_on());
     let words = failure(&ada);
-    assert!(words.contains(&occupied.to_string()), "{words}");
+    let port = format!("UDP port {} is already in use", occupied.port());
+    assert!(
+        words.contains(&port) && !words.contains("os error"),
+        "{words}"
+    );
 }
