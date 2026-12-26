@@ -557,7 +557,6 @@ fn a_peer_that_leaves_ends_the_match_and_the_battle_stands() {
         host.net().peer_seat().map(|seat| seat.slot),
         Some(PlayerSlot::ALL[1])
     );
-    assert!(host.net().is_farewell_over());
     let tick = host.world().current_tick;
     let unit = host.army()[0];
     let target = point(30, 30);

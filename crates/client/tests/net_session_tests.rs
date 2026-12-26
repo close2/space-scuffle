@@ -25,6 +25,7 @@ use client::battle_pipeline::session::BattleSession;
 use client::bubble_look::BubbleLook;
 use client::command_log::MatchRecord;
 use client::content_identity::{build_label, identity};
+use client::net_match::farewells::Farewells;
 use client::net_match::trial::NetTrial;
 use client::net_match::{NetMatch, RanTick};
 use client::runtime_battle::BattleDefinition;
@@ -141,6 +142,28 @@ fn offer(host: &mut Harness, guest: &mut Harness, target: SocketAddr) {
     until(&mut [host, guest], "an offer", |all| {
         matches!(net(all[1]).view(), NetView::Agreed { .. })
     });
+}
+
+/// Why the last guest of a host that waits for the next one is gone.
+fn last_guest(harness: &Harness) -> Option<&str> {
+    match net(harness).view() {
+        NetView::Hosting { last_guest, .. } => last_guest.as_deref(),
+        _ => None,
+    }
+}
+
+/// Lets the host's client find that its guest is gone and wait for the next one, and returns where.
+fn waits_again(clients: &mut [&mut Harness], why: &str) -> SocketAddr {
+    until(clients, "another wait", |all| {
+        last_guest(all[0]).is_some() && address(all[0]).is_some()
+    });
+    let ada = &clients[0];
+    let words = last_guest(ada).unwrap();
+    assert!(words.starts_with(why), "{words}");
+    assert_eq!(setup(ada).phase(), SetupPhase::Open);
+    let battle = ada.app.world().resource::<BattleSession>();
+    assert!(battle.world().is_none(), "nothing plays behind the screen");
+    address(ada).unwrap()
 }
 
 /// Whether nothing is left of the session: neither the resource nor a socket on `address`.
@@ -563,15 +586,7 @@ fn an_offer_is_declined_by_choice_for_want_of_its_map_and_by_the_host_going() {
     assert!(sign.lines[0].contains("missing here"), "{sign:?}");
     assert_eq!(sign.buttons, [NetButton::Decline]);
     press(&mut ben, NetButton::Decline);
-    until(&mut [&mut ada, &mut ben], "the answer", |all| {
-        setup(all[0]).phase() == SetupPhase::Open && !net(all[0]).is_on()
-    });
-    let words = failure(&ada);
-    assert!(words.starts_with("Ben does not play this match"), "{words}");
-    let battle = ada.app.world().resource::<BattleSession>();
-    assert!(battle.world().is_none(), "nothing plays behind the screen");
-    ada.step(1);
-    assert_closed(&ada, place);
+    let place = waits_again(&mut [&mut ada, &mut ben], "Ben does not play this match");
     assert!(session(&ben).is_none());
 
     // The same map name with another content is found out before the match, too.
@@ -590,7 +605,6 @@ fn an_offer_is_declined_by_choice_for_want_of_its_map_and_by_the_host_going() {
         .units,
     );
     screen.content = content;
-    let place = host(&mut ada);
     offer(&mut ada, &mut ben, place);
     ben.step(1);
     let sign = net(&ben).lobby_sign(&setup(&ben).content).unwrap();
@@ -605,6 +619,56 @@ fn an_offer_is_declined_by_choice_for_want_of_its_map_and_by_the_host_going() {
     until(&mut [&mut ben], "the news", |all| !net(all[0]).is_on());
     assert_eq!(failure(&ben), "Ada left the match.");
     assert!(session(&ben).is_none());
+}
+
+/// A guest's program that is killed says nothing. The harness that is not run plays its part.
+#[test]
+fn a_guest_that_vanishes_from_the_offer_is_missed_and_may_come_back() {
+    let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
+    let place = host(&mut ada);
+    offer(&mut ada, &mut ben, place);
+    let place = waits_again(&mut [&mut ada], "The connection to Ben was lost");
+    until(&mut [&mut ada, &mut ben], "the news", |all| {
+        !net(all[1]).is_on()
+    });
+    assert_eq!(failure(&ben), "The connection to Ada was lost.");
+    ben.app.world_mut().resource_mut::<SkirmishSetup>().failure = None;
+    offer(&mut ada, &mut ben, place);
+}
+
+#[test]
+fn a_host_that_leaves_an_interrupted_match_hosts_again_on_its_port_at_once() {
+    let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
+    let place = host(&mut ada);
+    offer(&mut ada, &mut ben, place);
+    press(&mut ben, NetButton::Accept);
+    play(&mut [&mut ada, &mut ben], 20, usize::MAX);
+    // Ben's computer sleeps.
+    until(&mut [&mut ada], "an interruption", |all| {
+        session(all[0]).unwrap().outage_left().is_some()
+    });
+    ada.app
+        .world_mut()
+        .resource_mut::<SkirmishSetup>()
+        .request_open();
+    ada.step(2);
+    assert!(session(&ada).is_none());
+    let waits = |client: &Harness| !client.app.world().resource::<Farewells>().is_empty();
+    assert!(waits(&ada), "Ben has not heard of it");
+    ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some(place);
+    assert_eq!(host(&mut ada), place);
+
+    until(&mut [&mut ada, &mut ben], "the news", |all| {
+        net(all[1]).is_over()
+    });
+    let sign = net(&ben).match_sign().unwrap();
+    assert_eq!(sign.title, "Ada left the match");
+    assert!(sign.lines.iter().any(|line| line.contains("no winner")));
+    let mut screen = ben.app.world_mut().resource_mut::<SkirmishSetup>();
+    screen.request_open();
+    ben.step(2);
+    offer(&mut ada, &mut ben, place);
+    assert!(!waits(&ada) && !waits(&ben), "everybody knows");
 }
 
 #[test]

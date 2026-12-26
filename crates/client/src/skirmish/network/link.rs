@@ -13,8 +13,9 @@
 //! ```
 //!
 //! # Invariants
-//! - Files are digested, names looked up and sockets opened on a thread of their own, because each
-//!   can take seconds. One that is not wanted any more is dropped with what it opened.
+//! - Files are digested and names looked up on a thread of their own, because each can take
+//!   seconds. One that is not wanted any more is dropped with what it opened.
+//! - A match the player leaves goes on saying goodbye behind the next one ([`Farewells`]).
 //! - Nothing is opened before the player asked for it.
 
 use std::io;
@@ -34,6 +35,7 @@ use super::{NetRequest, NetScreens};
 use crate::battle_pipeline::session::BattleSession;
 use crate::command_log::{log_directory, CommandLog, MatchHeader};
 use crate::content_identity::{identity, map_digest, ContentError};
+use crate::net_match::farewells::{part_from_match, Farewells};
 use crate::net_match::trial::{NetTrial, RoughLink};
 use crate::net_match::NetMatch;
 use crate::runtime_battle::loading::MatchLoad;
@@ -41,10 +43,18 @@ use crate::skirmish::match_up::fresh_seed;
 use crate::skirmish::{SetupPhase, SkirmishSetup};
 use crate::ResolvedAssetsRoot;
 
-/// A session and its socket, ready to be driven.
+/// Where a session's datagrams go.
+enum Place {
+    /// A guest's socket to its host.
+    Joined(UdpLink),
+    /// The address a host is to open. That takes no time, and an earlier match may still have it.
+    Host(SocketAddr),
+}
+
+/// A session ready to be driven.
 struct Opened {
     session: Lockstep,
-    socket: UdpLink,
+    place: Place,
     identity: Identity,
 }
 
@@ -118,11 +128,9 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
             let session = Lockstep::host(config, fresh_seed())?;
             let everywhere = SocketAddr::from((Ipv4Addr::UNSPECIFIED, request.port));
             let address = trial.host_address.unwrap_or(everywhere);
-            let socket =
-                UdpLink::host(address).map_err(|error| OpenError::port(address.port(), error))?;
             Ok(Opened {
                 session,
-                socket,
+                place: Place::Host(address),
                 identity,
             })
         })(),
@@ -138,11 +146,13 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
                 .map_err(|error| OpenError::Address(address.to_string(), error))?;
             Ok(Opened {
                 session: Lockstep::join(config, fresh_seed()),
-                socket,
+                place: Place::Joined(socket),
                 identity,
             })
         })(),
-        NetRequest::SetPaused(_) | NetRequest::Decline | NetRequest::Leave => return None,
+        NetRequest::Accept | NetRequest::SetPaused(_) | NetRequest::Decline | NetRequest::Leave => {
+            return None
+        }
     })
 }
 
@@ -210,6 +220,33 @@ impl SessionLink {
         None
     }
 
+    /// The match of what has been opened, with its socket.
+    fn connect(
+        &mut self,
+        opened: Opened,
+        trial: &NetTrial,
+        farewells: &mut Farewells,
+    ) -> Option<NetMatch> {
+        let socket = match opened.place {
+            Place::Joined(socket) => socket,
+            Place::Host(address) => match farewells.host(address) {
+                Ok(socket) => socket,
+                Err(error) => {
+                    self.detail = Some(OpenError::port(address.port(), error).to_string());
+                    return None;
+                }
+            },
+        };
+        self.identity = Some(opened.identity);
+        self.address = socket.local_address().ok();
+        Some(if trial.is_rough() {
+            let rough = RoughLink::new(socket, trial, fresh_seed());
+            NetMatch::new(opened.session, rough)
+        } else {
+            NetMatch::new(opened.session, socket)
+        })
+    }
+
     /// Begins `net` in the battle that was loaded for it.
     fn start(&mut self, net: &mut NetMatch, battle: &BattleSession) {
         if let Err(error) = net.start(battle) {
@@ -262,11 +299,17 @@ pub(in crate::skirmish) fn serve_requests(
     load: Res<'_, MatchLoad>,
     battle: Res<'_, BattleSession>,
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
+    mut farewells: ResMut<'_, Farewells>,
 ) {
     while let Some(request) = screens.take_request() {
         match request {
             NetRequest::Host(_) | NetRequest::Join(_) => {
                 link.begin(root.as_path().to_path_buf(), trial.clone(), request);
+            }
+            NetRequest::Accept => {
+                if let Some(net) = &mut net {
+                    net.accept();
+                }
             }
             NetRequest::SetPaused(paused) => {
                 if let Some(Err(error)) = net.as_mut().map(|net| net.set_paused(paused)) {
@@ -278,21 +321,16 @@ pub(in crate::skirmish) fn serve_requests(
                     net.decline();
                 }
                 link.close(&trial);
-                // Its end tells the other side, more than once.
-                commands.remove_resource::<NetMatch>();
+                // It tells the other side until that has heard it.
+                commands.queue(part_from_match);
                 net = None;
             }
         }
     }
     if let Some(opened) = link.opened() {
-        link.identity = Some(opened.identity);
-        link.address = opened.socket.local_address().ok();
-        commands.insert_resource(if trial.is_rough() {
-            let rough = RoughLink::new(opened.socket, &trial, fresh_seed());
-            NetMatch::new(opened.session, rough)
-        } else {
-            NetMatch::new(opened.session, opened.socket)
-        });
+        if let Some(net) = link.connect(opened, &trial, &mut farewells) {
+            commands.insert_resource(net);
+        }
         return;
     }
     let Some(net) = &mut net else {
@@ -327,6 +365,7 @@ pub(in crate::skirmish) fn report_session(
                 peer_pause_left: Duration::ZERO,
                 waited: Duration::ZERO,
                 last_refusal: None,
+                peer_accepted: false,
                 map_differs: false,
                 detail: link.detail.as_deref(),
             });
@@ -362,6 +401,7 @@ pub(in crate::skirmish) fn report_session(
         peer_pause_left: net.peer_pause_left().unwrap_or_default(),
         waited: link.waited,
         last_refusal: net.last_refusal(),
+        peer_accepted: net.peer_accepted(),
         map_differs: link.map_differs.unwrap_or_default(),
         detail: link.detail.as_deref(),
     });

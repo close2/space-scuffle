@@ -623,6 +623,7 @@ fn add_battle_pipeline_systems(app: &mut App) {
     .add_systems(
         Update,
         (
+            net_match::farewells::tend_farewells,
             net_match::receive_net_match,
             battle_pipeline::driver::advance_battle_ticks,
             net_match::send_net_match,

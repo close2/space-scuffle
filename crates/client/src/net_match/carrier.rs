@@ -7,7 +7,7 @@
 use std::io;
 use std::time::Duration;
 
-use lockstep::{Lockstep, UdpLink};
+use lockstep::{Farewell, Lockstep, UdpLink};
 
 /// Moves datagrams between a session and the other machine.
 pub trait Carrier: Send + Sync + 'static {
@@ -24,6 +24,15 @@ pub trait Carrier: Send + Sync + 'static {
     /// # Errors
     /// As [`Self::receive`].
     fn send(&mut self, session: &mut Lockstep) -> io::Result<()>;
+
+    /// Parts from a session that is over and gives the socket on, with what `farewell` still has
+    /// to say and what sessions before it have. `None` for a carrier without a socket, whose last
+    /// words were said.
+    #[must_use]
+    fn part(self: Box<Self>, farewell: Option<Farewell>) -> Option<UdpLink> {
+        drop(farewell);
+        None
+    }
 }
 
 impl Carrier for UdpLink {
@@ -33,5 +42,10 @@ impl Carrier for UdpLink {
 
     fn send(&mut self, session: &mut Lockstep) -> io::Result<()> {
         Self::send(self, session)
+    }
+
+    fn part(mut self: Box<Self>, farewell: Option<Farewell>) -> Option<UdpLink> {
+        Self::part(&mut self, farewell);
+        Some(*self)
     }
 }

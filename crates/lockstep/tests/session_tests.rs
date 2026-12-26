@@ -9,8 +9,8 @@ mod network;
 
 use lockstep::{
     CallError, EndReason, GuestConfig, Lockstep, Phase, Refusal, RulesDigest, Step, SubmitError,
-    Turn, Wait, MAX_COMMANDS_PER_TURN, MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT,
-    PAUSE_ALLOWANCE, PROTOCOL_VERSION,
+    Turn, Wait, LOADING_LIMIT, LOADING_SILENCE, MAX_COMMANDS_PER_TURN, MAX_COMMANDS_PER_WINDOW,
+    MIN_DELAY, OFFER_LIMIT, OFFER_SILENCE, OUTAGE_LIMIT, PAUSE_ALLOWANCE, PROTOCOL_VERSION,
 };
 use network::{
     guest_config, host_config, identity, label, offered, play_due, Pair, TestResult, Weather,
@@ -267,7 +267,7 @@ fn a_computer_that_slept_goes_on_without_a_rush() -> TestResult {
 }
 
 #[test]
-fn leaving_an_interrupted_match_is_a_lost_connection() -> TestResult {
+fn whoever_waits_out_an_outage_learns_at_its_end_that_the_other_has_left() -> TestResult {
     let mut pair = pair(Weather::ROUGH)?;
     let mut ledgers = <[Ledger; 2]>::default();
     play(&mut pair, &mut ledgers, 5 * SECOND)?;
@@ -275,15 +275,141 @@ fn leaving_an_interrupted_match_is_a_lost_connection() -> TestResult {
     play(&mut pair, &mut ledgers, 20 * SECOND)?;
     pair.sides[1].leave();
     assert_eq!(end(&pair.sides[1]), Some(&EndReason::Left));
-    play(&mut pair, &mut ledgers, 20 * SECOND)?;
+    play(&mut pair, &mut ledgers, OUTAGE_LIMIT / 2)?;
     assert_eq!(end(&pair.sides[0]), None, "nothing told the host");
-    // The guest's program still answers, from a new address.
+    // The guest's program is still there, at a new address.
     pair.network.weather.cut = false;
     pair.address[1] = 7;
-    play(&mut pair, &mut ledgers, 2 * SECOND)?;
-    pair.address[1] = 1;
-    play(&mut pair, &mut ledgers, 2 * SECOND)?;
-    assert_eq!(end(&pair.sides[0]), Some(&EndReason::TimedOut));
+    play(&mut pair, &mut ledgers, 3 * SECOND)?;
+    assert_eq!(end(&pair.sides[0]), Some(&EndReason::PeerGaveUp));
+    let sent = pair.network.sent;
+    play(&mut pair, &mut ledgers, 10 * SECOND)?;
+    assert_eq!(pair.network.sent, sent, "both know, so both are silent");
+    assert!(pair.sides[1].take_farewell().is_none());
+    Ok(())
+}
+
+/// The peer's datagrams do not reach the leaver, but the leaver's reach the peer once a second.
+#[test]
+fn a_goodbye_nobody_confirms_is_repeated_slowly_and_not_forever() -> TestResult {
+    let mut pair = pair(Weather::CLEAR)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    pair.asleep[0] = true;
+    pair.sides[1].leave();
+    play(&mut pair, &mut ledgers, SECOND)?;
+    let count = |pair: &mut Pair, ledgers: &mut _, duration| {
+        let before = pair.network.sent.1;
+        play(pair, ledgers, duration).map(|()| pair.network.sent.1 - before)
+    };
+    let minute = count(&mut pair, &mut ledgers, 60 * SECOND)?;
+    assert!((50..=61).contains(&minute), "{minute} in a minute");
+    play(&mut pair, &mut ledgers, OUTAGE_LIMIT)?;
+    assert_eq!(count(&mut pair, &mut ledgers, 60 * SECOND)?, 0);
+    Ok(())
+}
+
+/// Someone who read the traffic cannot make a farewell talk with what was read, and someone who
+/// did not cannot say goodbye for a player.
+#[test]
+fn a_strangers_goodbye_ends_nothing_and_a_farewell_answers_no_stranger() -> TestResult {
+    let mut honest = pair(Weather::CLEAR)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut honest, &mut ledgers, 5 * SECOND)?;
+    let mut other = Pair::new(
+        host_config(["a", "b"], 6)?,
+        guest_config("b")?,
+        Weather::CLEAR,
+    )?;
+    // The same two players in another match, with other tokens.
+    other.sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 3_333)?,
+        Lockstep::join(guest_config("b")?, 4_444),
+    ];
+    play(&mut other, &mut ledgers, 5 * SECOND)?;
+    let mut goodbyes = Vec::new();
+    for side in &mut other.sides {
+        side.leave();
+        goodbyes.extend(std::iter::from_fn(|| side.outgoing()));
+    }
+    assert!(goodbyes.len() >= 2);
+    for side in &mut honest.sides {
+        for goodbye in &goodbyes {
+            side.receive(goodbye);
+            assert!(!side.receive_from_elsewhere(goodbye));
+        }
+        assert_eq!(end(side), None);
+    }
+
+    let read = std::iter::from_fn(|| {
+        honest.sides[0].advance(Duration::from_millis(40));
+        honest.sides[0].outgoing()
+    });
+    let read: Vec<_> = read.take(20).collect();
+    let guest = &mut honest.sides[1];
+    guest.receive(&read[19]);
+    guest.leave();
+    while guest.outgoing().is_some() {}
+    for datagram in read.iter().chain(&goodbyes) {
+        guest.receive(datagram);
+        assert!(!guest.receive_from_elsewhere(datagram));
+        guest.advance(Duration::from_millis(1));
+    }
+    assert_eq!(guest.outgoing(), None, "copies and strangers get no answer");
+    Ok(())
+}
+
+#[test]
+fn an_offer_nobody_answers_ends_in_time_and_says_so_on_both_sides() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let host_only = |pair: &mut Pair, duration| {
+        pair.run(duration, |side, session| {
+            if side == 0 && offered(session).is_some() {
+                session.begin(0)?;
+            }
+            Ok(())
+        })
+    };
+    host_only(&mut pair, OFFER_LIMIT.saturating_sub(5 * SECOND))?;
+    assert!(!pair.sides[0].peer_accepted());
+    assert!(pair.sides[1].peer_accepted(), "a host wants its own match");
+    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+    host_only(&mut pair, 7 * SECOND)?;
+    let unanswered = Some(&EndReason::Unanswered);
+    assert_eq!(pair.sides.each_ref().map(end), [unanswered, unanswered]);
+    Ok(())
+}
+
+/// A yes in the last moment leaves the whole time to load, and no more.
+#[test]
+fn an_accepted_match_that_never_loads_is_given_up() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    pair.run(OFFER_LIMIT.saturating_sub(5 * SECOND), |_, _| Ok(()))?;
+    pair.sides[1].accept();
+    pair.run(LOADING_LIMIT.saturating_sub(5 * SECOND), |_, _| Ok(()))?;
+    assert!(pair.sides[0].peer_accepted());
+    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+    pair.run(10 * SECOND, |_, _| Ok(()))?;
+    let late = Some(&EndReason::NotLoaded);
+    assert_eq!(pair.sides.each_ref().map(end), [late, late]);
+    Ok(())
+}
+
+#[test]
+fn a_guest_that_vanishes_is_missed_in_seconds_and_one_that_loads_a_little_later() -> TestResult {
+    for (accepts, limit) in [(false, OFFER_SILENCE), (true, LOADING_SILENCE)] {
+        let mut pair = pair(Weather::ROUGH)?;
+        pair.run(3 * SECOND, |_, _| Ok(()))?;
+        if accepts {
+            pair.sides[1].accept();
+            pair.run(SECOND, |_, _| Ok(()))?;
+        }
+        pair.asleep[1] = true;
+        pair.run(limit.saturating_sub(SECOND), |_, _| Ok(()))?;
+        assert_eq!(end(&pair.sides[0]), None);
+        pair.run(2 * SECOND, |_, _| Ok(()))?;
+        assert_eq!(end(&pair.sides[0]), Some(&EndReason::TimedOut));
+    }
     Ok(())
 }
 
