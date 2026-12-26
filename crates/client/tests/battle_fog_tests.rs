@@ -42,7 +42,7 @@ use client::battle_pipeline::commands::ModeDirection;
 use client::battle_pipeline::fog::BattleFog;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_presentation::{BattlePresentation, PlayerPresentation};
-use client::bubble_optics::BubbleOptics;
+use client::bubble_look::{BubbleLook, BubbleStills};
 use client::bubble_shader::{BubbleDomeMaterial, BubbleInstance};
 use client::effects::catalog::EffectCatalog;
 use client::effects::stance::StanceTrack;
@@ -628,7 +628,10 @@ fn glass_shadow_now(
         .resource::<Assets<BubbleDomeMaterial>>()
         .get(&material.0)
         .expect("the bubble's material is loaded");
-    let optics = world.resource::<BubbleOptics>();
+    let token = world
+        .resource::<BubbleStills>()
+        .look(BubbleLook::Solid)
+        .expect("the look a match starts in has its own shadow");
     // The decal's light is the primary light the bubble's glass shows (`sync_optics` wrote it
     // last frame, from the same scene light the decal reads).
     let instance = &world.get::<BubbleInstance>(entity).expect("a bubble").0;
@@ -636,7 +639,7 @@ fn glass_shadow_now(
         instance,
         shown.uniform.optics_light.truncate(),
         &shown.shell,
-        &optics.glass_shadow,
+        &token.shadow,
     );
     let decal = world
         .get::<GlassShadowChild>(entity)

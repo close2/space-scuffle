@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::Resource;
-use lockstep::{Lockstep, UdpLink};
+use lockstep::{Farewell, Lockstep, UdpLink};
 
 use super::Carrier;
 
@@ -44,7 +44,8 @@ impl NetTrial {
 /// A [`UdpLink`] whose own datagrams are late and sometimes lost.
 #[derive(Debug)]
 pub struct RoughLink {
-    link: UdpLink,
+    /// Gone once it has been given on.
+    link: Option<UdpLink>,
     delay: Duration,
     loss: u8,
     random: u64,
@@ -57,7 +58,7 @@ impl RoughLink {
     #[must_use]
     pub const fn new(link: UdpLink, trial: &NetTrial, seed: u64) -> Self {
         Self {
-            link,
+            link: Some(link),
             delay: trial.delay,
             loss: trial.loss,
             random: seed | 1,
@@ -76,17 +77,28 @@ impl RoughLink {
     /// Lets go of every datagram whose time has come by `now`.
     fn release(&mut self, now: Instant) -> io::Result<()> {
         while self.waiting.front().is_some_and(|(at, _)| *at <= now) {
-            if let Some((_, datagram)) = self.waiting.pop_front() {
-                self.link.send_datagram(&datagram)?;
+            if let (Some((_, datagram)), Some(link)) = (self.waiting.pop_front(), &self.link) {
+                link.send_datagram(&datagram)?;
             }
         }
         Ok(())
+    }
+
+    /// Lets go of everything at once, since no later frame will.
+    fn flush(&mut self) {
+        while let (Some((_, datagram)), Some(link)) = (self.waiting.pop_front(), &self.link) {
+            if link.send_datagram(&datagram).is_err() {
+                return;
+            }
+        }
     }
 }
 
 impl Carrier for RoughLink {
     fn receive(&mut self, session: &mut Lockstep, elapsed: Duration) -> io::Result<()> {
-        self.link.receive(session, elapsed)
+        self.link
+            .as_mut()
+            .map_or(Ok(()), |link| link.receive(session, elapsed))
     }
 
     fn send(&mut self, session: &mut Lockstep) -> io::Result<()> {
@@ -98,16 +110,20 @@ impl Carrier for RoughLink {
         }
         self.release(now)
     }
+
+    /// The goodbyes that follow go straight out.
+    fn part(mut self: Box<Self>, farewell: Option<Farewell>) -> Option<UdpLink> {
+        self.flush();
+        let mut link = self.link.take()?;
+        link.part(farewell);
+        Some(link)
+    }
 }
 
 impl Drop for RoughLink {
     /// The last goodbyes have no later frame to leave in.
     fn drop(&mut self) {
-        while let Some((_, datagram)) = self.waiting.pop_front() {
-            if self.link.send_datagram(&datagram).is_err() {
-                return;
-            }
-        }
+        self.flush();
     }
 }
 

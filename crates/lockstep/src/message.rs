@@ -23,7 +23,7 @@ use sim_types::Tick;
 use xxhash_rust::xxh64::xxh64;
 
 /// Version of the wire format and of the rules of this crate that both sides must share.
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 
 /// Longest datagram, in bytes. IPv6 promises 1,280 bytes on every link, headers included.
 pub const MAX_DATAGRAM: usize = 1_200;
@@ -69,6 +69,14 @@ pub enum Goodbye {
     Violation,
     /// The receiver was silent or stalled for too long.
     TimedOut,
+    /// The player left while the match was interrupted.
+    GaveUp,
+    /// The guest did not accept the offered match in time.
+    Unanswered,
+    /// The match was accepted, but did not start in time.
+    NotLoaded,
+    /// The receiver's goodbye has arrived.
+    Heard,
 }
 
 /// The recurring message of a session: news of the stream and the state of the sender.
@@ -78,6 +86,9 @@ pub(crate) struct Update {
     pub(crate) sequence: u64,
     /// How many bytes of the receiver's stream have arrived.
     pub(crate) received: u64,
+    /// Whether the sender's player plays the agreed match: always from a host, and from a guest
+    /// once it has accepted.
+    pub(crate) accepted: bool,
     /// Whether the sender has paused the match.
     pub(crate) paused: bool,
     /// How long the peer's turns were recently under way at most, in quarters of a tick
@@ -251,6 +262,7 @@ impl Update {
     fn write(&self, writer: &mut Writer) {
         writer.unsigned(self.sequence);
         writer.unsigned(self.received);
+        writer.flag(self.accepted);
         writer.flag(self.paused);
         writer.flag(self.way.is_some());
         if let Some(way) = self.way {
@@ -268,6 +280,10 @@ impl Update {
             }
             Some(Goodbye::Violation) => writer.byte(4),
             Some(Goodbye::TimedOut) => writer.byte(5),
+            Some(Goodbye::GaveUp) => writer.byte(6),
+            Some(Goodbye::Unanswered) => writer.byte(7),
+            Some(Goodbye::NotLoaded) => writer.byte(8),
+            Some(Goodbye::Heard) => writer.byte(9),
         }
         writer.unsigned(self.offset);
         writer.raw(&self.chunk);
@@ -276,6 +292,7 @@ impl Update {
     fn read(mut reader: Reader<'_>) -> Result<Self, WireError> {
         let sequence = reader.unsigned()?;
         let received = reader.unsigned()?;
+        let accepted = reader.flag()?;
         let paused = reader.flag()?;
         let way = if reader.flag()? {
             let way = i8::try_from(reader.signed()?);
@@ -294,6 +311,10 @@ impl Update {
             })),
             4 => Some(Goodbye::Violation),
             5 => Some(Goodbye::TimedOut),
+            6 => Some(Goodbye::GaveUp),
+            7 => Some(Goodbye::Unanswered),
+            8 => Some(Goodbye::NotLoaded),
+            9 => Some(Goodbye::Heard),
             tag => {
                 let what = "goodbye";
                 return Err(WireError::Unknown { what, tag });
@@ -308,6 +329,7 @@ impl Update {
         Ok(Self {
             sequence,
             received,
+            accepted,
             paused,
             way,
             goodbye,
@@ -338,6 +360,7 @@ mod tests {
         Update {
             sequence: u64::MAX,
             received: u64::MAX,
+            accepted: true,
             paused: true,
             way: Some(-128),
             goodbye: Some(Goodbye::Desync(Desync {

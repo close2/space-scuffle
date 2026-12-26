@@ -1,6 +1,8 @@
 //! Checked runtime asset discovery and the shared root used by game asset consumers.
 //!
-//! Graphical startup resolves one canonical directory containing the real shader marker.
+//! Graphical startup resolves one canonical directory containing the real shader marker. In a
+//! package (`crates/packager`) that is the `assets` directory beside the executable; `cargo run`
+//! has none there and finds the checkout's.
 //! Explicit overrides never fall back. Bevy and the bubble loader share that same root;
 //! legacy editor/embedding callers retain their existing discovery until separately migrated.
 
@@ -123,14 +125,21 @@ pub fn texture_assets_dir(root: Option<&ResolvedAssetsRoot>) -> PathBuf {
 
 /// Resolves an absolute asset root from the process environment.
 ///
-/// `SPACE_SCUFFLE_ASSETS`, when present, must validate exactly. Otherwise searches
-/// ancestors of runtime `CARGO_MANIFEST_DIR`, then ancestors of the current directory.
+/// `SPACE_SCUFFLE_ASSETS`, when present, must validate exactly. Otherwise takes the `assets`
+/// directory beside the executable ([`packaged_assets_dir`]), then searches ancestors of runtime
+/// `CARGO_MANIFEST_DIR`, then ancestors of the current directory.
 ///
 /// # Errors
 /// Returns [`AssetsDirError`] for invalid overrides, filesystem errors, or no valid root.
 pub fn try_resolve_assets_dir() -> Result<PathBuf, AssetsDirError> {
     if let Some(path) = std::env::var_os("SPACE_SCUFFLE_ASSETS") {
         return discover_assets_dir(Some(Path::new(&path)), &[]);
+    }
+    // A system that cannot name the executable leaves the search of the directories below.
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(assets) = packaged_assets_dir(&executable)? {
+            return Ok(assets);
+        }
     }
     let mut roots = Vec::new();
     if let Some(path) = std::env::var_os("CARGO_MANIFEST_DIR") {
@@ -140,6 +149,24 @@ pub fn try_resolve_assets_dir() -> Result<PathBuf, AssetsDirError> {
         std::env::current_dir().map_err(|source| AssetsDirError::CurrentDirectory { source })?,
     );
     discover_assets_dir(None, &roots)
+}
+
+/// The `assets` directory of the package whose program is `executable`: the one directly beside
+/// it, symbolic links to the program followed, or `None` when there is none with the marker.
+/// Directories further up are not searched, so a program never takes a stranger's files.
+///
+/// # Errors
+/// Returns [`AssetsDirError`] for unexpected I/O errors.
+pub fn packaged_assets_dir(executable: &Path) -> Result<Option<PathBuf>, AssetsDirError> {
+    // A program whose file is gone, as after a build beside a running game, is in no package.
+    let Ok(real) = std::fs::canonicalize(executable) else {
+        return Ok(None);
+    };
+    match validate_root(&real.with_file_name("assets")) {
+        Ok(path) => Ok(Some(path)),
+        Err(AssetsDirError::InvalidRoot { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Resolves an asset directory from explicit inputs without changing process-global state.

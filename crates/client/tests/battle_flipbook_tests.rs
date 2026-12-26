@@ -97,8 +97,8 @@ fn count_modified(
     }
 }
 
-/// Boots `scenario` paused, installs the modification counter and waits until every live bubble
-/// is drawn with its media.
+/// Boots `scenario` paused in the video look, the one that plays the flipbooks, installs the
+/// modification counter and waits until every live bubble is drawn with its media.
 fn boot(mode: ClientMode, scenario: &str) -> Harness {
     boot_from(&battle_harness::assets(), mode, scenario)
 }
@@ -108,6 +108,7 @@ fn boot_from(directory: &std::path::Path, mode: ClientMode, scenario: &str) -> H
     let mut harness = Harness::boot_root(directory, mode, scenario);
     harness
         .app
+        .insert_resource(client::bubble_look::BubbleLook::Video)
         .init_resource::<Modified>()
         .add_systems(Last, count_modified);
     harness.finish_media();
