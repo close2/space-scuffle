@@ -157,6 +157,8 @@ pub struct HudGeometry {
     pub result: Option<egui::Rect>,
     /// The line of the result window that says by name who won a network match.
     pub result_names: Option<egui::Rect>,
+    /// The line of the result window that says where the other player of a network match is.
+    pub result_note: Option<egui::Rect>,
     /// The button of the result window that starts a new match.
     pub play_again: Option<egui::Rect>,
     /// The button of the result window that returns to the setup screen.

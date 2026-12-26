@@ -3,19 +3,21 @@
 //! # Responsibility
 //! [`Farewells`] keeps the [`UdpLink`] of a match this player has left until the other player has
 //! confirmed the goodbye, or cannot be waiting any more. Whoever leaves while the line is cut can
-//! tell the other player only when it is back.
+//! tell the other player only when it is back. After a decided match it also keeps the two players
+//! in touch until one parts, so that they can play again.
 //!
 //! # Invariants
 //! - It never stands in the way of the next match: a host that wants a port kept here gets the
 //!   socket itself ([`Farewells::host`]), over which the goodbyes go on.
-//! - It holds a bounded number of sockets, and none once everybody knows.
+//! - It holds a bounded number of sockets, and none once everybody knows and nobody may
+//!   come back.
 
 use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use bevy::prelude::*;
-use lockstep::{UdpLink, TICK_PERIOD};
+use lockstep::{MatchKey, UdpLink, Whereabouts, TICK_PERIOD};
 
 use super::{NetMatch, PARTING_GOODBYES};
 
@@ -63,8 +65,25 @@ impl Farewells {
             .retain_mut(|link| link.linger(elapsed).is_ok() && link.has_farewells());
     }
 
+    /// Tells the other player of the decided match of `key` where this side's player is
+    /// ([`UdpLink::tell_whereabouts`]).
+    pub(crate) fn tell_whereabouts(&mut self, key: MatchKey, place: Whereabouts) {
+        for link in &mut self.links {
+            link.tell_whereabouts(key, place);
+        }
+    }
+
+    /// Where the other player of the decided match of `key` is, if a socket here hears of them.
+    pub(crate) fn peer_whereabouts(&self, key: MatchKey) -> Option<Whereabouts> {
+        let mut links = self.links.iter();
+        links.find_map(|link| link.peer_whereabouts(key))
+    }
+
     /// Says goodbye several times at once, for a program with no frames left.
     pub(super) fn hang_up(&mut self) {
+        for link in &mut self.links {
+            link.tell_closed();
+        }
         for _ in 0..PARTING_GOODBYES {
             self.linger(TICK_PERIOD);
         }

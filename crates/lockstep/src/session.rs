@@ -27,9 +27,12 @@
 //!   goes on with the first datagrams that arrive again.
 //! - What speaks for the silent peer's game having been closed is told ([`Lockstep::gone_hint`])
 //!   and ends nothing, since anybody could send it.
+//! - A host's player is asked before anybody gets a match, but for the guest of its last one, if
+//!   it waits for that one ([`Lockstep::again_after`]).
 //! - The peer may move to another address. Only an update with this session's tag that is newer
 //!   than every one before shows where it is ([`Lockstep::receive_from_elsewhere`]).
 
+use crate::again::{MatchKey, Whereabouts};
 use crate::door::{pass_of, Answer, Asking, Door, LastGuest, Question};
 use crate::farewell::{Farewell, Reception};
 use crate::gone::{GoneHint, Suspicion};
@@ -217,6 +220,8 @@ pub struct Lockstep {
     role: Role,
     /// The token that keys what the peer sends to this side.
     token: u64,
+    /// The match before, if this session is to be the next one of the same two players.
+    last_match: Option<MatchKey>,
     stage: Stage,
     outbox: VecDeque<Vec<u8>>,
     /// Whether something is to be sent without waiting for the next repeat.
@@ -247,10 +252,20 @@ impl Lockstep {
         Self::new(Role::Guest(config, Asking::default()), token)
     }
 
+    /// Makes this the next match of the two who played the one of `key`. A guest shows the host
+    /// that it is that guest. A host waits for it: it gets the match without a question, which
+    /// everybody else still has to ask.
+    #[must_use]
+    pub const fn again_after(mut self, key: MatchKey) -> Self {
+        self.last_match = Some(key);
+        self
+    }
+
     fn new(role: Role, token: u64) -> Self {
         Self {
             role,
             token,
+            last_match: None,
             stage: Stage::Open,
             outbox: VecDeque::new(),
             due: true,
@@ -274,6 +289,45 @@ impl Lockstep {
             (Stage::Linked(link), _) if link.play.has_begun() => Phase::Playing(&link.setup),
             (Stage::Linked(link), _) => Phase::Loading(&link.setup),
             (Stage::Ended { reason, .. }, _) => Phase::Ended(reason),
+        }
+    }
+
+    /// The connection to the peer, for as long as the session has one or something to tell it.
+    fn link(&self) -> Option<&Link> {
+        match &self.stage {
+            Stage::Linked(link) => Some(link),
+            Stage::Ended { farewell, .. } => Some(&farewell.as_ref()?.link),
+            Stage::Open => None,
+        }
+    }
+
+    /// The key of the agreed match, until its farewell is taken.
+    #[must_use]
+    pub fn match_key(&self) -> Option<MatchKey> {
+        self.link().map(|link| link.key)
+    }
+
+    /// Tells the peer where this side's player is, from the end of a match on that was played to
+    /// its end. Both sides then stay in touch until one parts ([`Whereabouts::is_final`]).
+    pub fn set_whereabouts(&mut self, place: Whereabouts) {
+        match &mut self.stage {
+            Stage::Linked(link) => link.place = Some(place),
+            Stage::Ended {
+                farewell: Some(farewell),
+                ..
+            } => farewell.set_place(place),
+            Stage::Open | Stage::Ended { farewell: None, .. } => {}
+        }
+    }
+
+    /// Where the other player is after a match that was played to its end, or `None` while they
+    /// have not said so or once they are not heard any more.
+    #[must_use]
+    pub fn peer_whereabouts(&self) -> Option<Whereabouts> {
+        match &self.stage {
+            Stage::Linked(link) => link.peer_place,
+            Stage::Ended { farewell, .. } => farewell.as_ref()?.peer_place(),
+            Stage::Open => None,
         }
     }
 
@@ -484,6 +538,15 @@ impl Lockstep {
         self.outbox.extend(withdrawal);
     }
 
+    /// As [`Self::leave`], for a program that closes. The other player of a match that was played to
+    /// its end hears that as well.
+    pub fn close(&mut self) {
+        if self.link().is_some_and(|link| link.place.is_some()) {
+            self.set_whereabouts(Whereabouts::Closed);
+        }
+        self.leave();
+    }
+
     /// What a guest without an offer tells the host when it goes.
     fn withdrawal(&self, unplayable: bool) -> Vec<Vec<u8>> {
         let token = self.token;
@@ -609,7 +672,9 @@ impl Lockstep {
         match &mut self.stage {
             Stage::Open => {
                 if let Role::Guest(guest, asking) = &self.role {
-                    self.outbox.push_back(hello(self.token, asking.pass, guest));
+                    let again = self.last_match.map(|key| key.proof(self.token));
+                    self.outbox
+                        .push_back(hello(self.token, asking.pass, again, guest));
                 }
             }
             Stage::Linked(link) if !link.answered => {
@@ -625,7 +690,7 @@ impl Lockstep {
                 // question to that host's player, and the host of this match knows its token.
                 if let Role::Guest(guest, _) = &self.role {
                     if link.play.tick() > 0 && link.suspicion.asks(self.silence) {
-                        self.outbox.push_back(hello(self.token, 0, guest));
+                        self.outbox.push_back(hello(self.token, 0, None, guest));
                     }
                 }
             }
@@ -714,32 +779,41 @@ impl Lockstep {
             return false;
         };
         let reply = if version == PROTOCOL_VERSION {
-            let (token, pass, identity, name, loadout) = match Message::decode(datagram, OPEN_KEY) {
-                Ok(Message::Hello {
-                    token,
-                    pass,
-                    identity,
-                    name,
-                    loadout,
-                }) => (token, pass, identity, name, loadout),
-                Ok(Message::Withdraw { token, unplayable }) => {
-                    return door.withdraw(sender, token, unplayable);
-                }
-                _ => return false,
-            };
+            let (token, pass, again, identity, name, loadout) =
+                match Message::decode(datagram, OPEN_KEY) {
+                    Ok(Message::Hello {
+                        token,
+                        pass,
+                        again,
+                        identity,
+                        name,
+                        loadout,
+                    }) => (token, pass, again, identity, name, loadout),
+                    Ok(Message::Withdraw { token, unplayable }) => {
+                        return door.withdraw(sender, token, unplayable);
+                    }
+                    _ => return false,
+                };
             let own_pass = pass_of(self.token, sender);
+            let is_expected = again
+                .is_some_and(|proof| self.last_match.is_some_and(|key| key.proof(token) == proof));
             let answer = if let Some(refusal) = misfit(host, &identity, &loadout) {
                 door.last_guest = Some(LastGuest::TurnedAway(refusal.clone()));
                 Message::Refuse(refusal)
             } else if pass != own_pass {
                 Message::Pass(own_pass)
             } else {
-                match door.hear(sender, token, &name, &loadout) {
+                let answer = if is_expected {
+                    Answer::Yes
+                } else {
+                    door.hear(sender, token, &name, &loadout)
+                };
+                match answer {
                     Answer::None => Message::Asked(setup_with(host, name, loadout)),
                     Answer::No => Message::Refuse(Refusal::Declined),
                     Answer::Yes => {
                         let setup = setup_with(host, name, loadout);
-                        self.connect(Link::new(token, setup, true));
+                        self.connect(Link::new(self.token, token, setup, true));
                         return true;
                     }
                 }
@@ -791,7 +865,7 @@ impl Lockstep {
             }
             Ok(Message::Offer { token, setup }) => {
                 let ours = is_ours(&setup);
-                self.connect(Link::new(token, setup, false));
+                self.connect(Link::new(self.token, token, setup, false));
                 if !ours {
                     let reason = EndReason::Violation(Violation::Offer);
                     self.end(reason, Some(Goodbye::Violation));
@@ -889,11 +963,13 @@ impl Lockstep {
     }
 }
 
-/// The hello of `guest`, whose session has `token` and was given `pass`, or 0.
-fn hello(token: u64, pass: u64, guest: &GuestConfig) -> Vec<u8> {
+/// The hello of `guest`, whose session has `token` and was given `pass`, or 0. `again` shows that
+/// it comes from the last match.
+fn hello(token: u64, pass: u64, again: Option<u64>, guest: &GuestConfig) -> Vec<u8> {
     let hello = Message::Hello {
         token,
         pass,
+        again,
         identity: guest.identity.clone(),
         name: guest.name.clone(),
         loadout: guest.loadout.clone(),

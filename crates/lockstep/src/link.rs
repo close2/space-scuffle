@@ -8,6 +8,7 @@
 //! - Updates are numbered from 1 on without a gap, over the end of the session too, so the newest
 //!   one is known whatever order they arrive in.
 
+use crate::again::{MatchKey, Whereabouts};
 use crate::gone::Suspicion;
 use crate::identity::MatchSetup;
 use crate::message::{Goodbye, Message, Update};
@@ -20,6 +21,8 @@ use std::time::Duration;
 pub(crate) struct Link {
     /// The token that keys what is sent to the peer.
     pub(crate) peer_token: u64,
+    /// Tells this match from others, to both sides alike.
+    pub(crate) key: MatchKey,
     pub(crate) setup: MatchSetup,
     pub(crate) play: Play,
     /// Whether the peer has shown that it knows this side's token.
@@ -34,17 +37,28 @@ pub(crate) struct Link {
     pub(crate) peer_left: bool,
     /// Whether the silent peer's game seems to be closed.
     pub(crate) suspicion: Suspicion,
+    /// Where this side's player is, once the caller says so.
+    pub(crate) place: Option<Whereabouts>,
+    /// Where the other player is, by their newest word.
+    pub(crate) peer_place: Option<Whereabouts>,
 }
 
 impl Link {
-    pub(crate) fn new(peer_token: u64, setup: MatchSetup, hosting: bool) -> Self {
+    /// The connection of the side that drew `token` to the one that drew `peer_token`.
+    pub(crate) fn new(token: u64, peer_token: u64, setup: MatchSetup, hosting: bool) -> Self {
         let (own, peer) = if hosting {
             (setup.host.slot, setup.guest.slot)
         } else {
             (setup.guest.slot, setup.host.slot)
         };
+        let key = if hosting {
+            MatchKey::of(token, peer_token)
+        } else {
+            MatchKey::of(peer_token, token)
+        };
         Self {
             peer_token,
+            key,
             setup,
             play: Play::new(own, peer),
             // An offer is itself an answer.
@@ -54,6 +68,8 @@ impl Link {
             newest: 0,
             peer_left: false,
             suspicion: Suspicion::default(),
+            place: None,
+            peer_place: None,
         }
     }
 
@@ -61,6 +77,7 @@ impl Link {
     pub(crate) fn take(&mut self, update: &Update) -> Result<(), Fault> {
         if update.sequence > self.newest {
             self.newest = update.sequence;
+            self.peer_place = update.place;
             self.play.observe(update.paused, update.way);
         }
         if !self.play.outgoing.confirm(update.received) {
@@ -83,6 +100,7 @@ impl Link {
                 paused: self.play.is_paused_here(),
                 way: self.play.way(),
                 goodbye,
+                place: self.place,
                 offset,
                 chunk: chunk.to_vec(),
             };
@@ -90,7 +108,7 @@ impl Link {
         }
     }
 
-    /// The confirmation of the peer's goodbye. It carries nothing of the stream, so it is no
+    /// The confirmation of the peer's goodbye, and the news of a side that has ended. It carries nothing of the stream, so it is no
     /// longer than what it answers.
     pub(crate) fn write_heard(&mut self) -> Vec<u8> {
         self.sent += 1;
@@ -100,6 +118,7 @@ impl Link {
             paused: false,
             way: None,
             goodbye: Some(Goodbye::Heard),
+            place: self.place,
             offset: 0,
             chunk: Vec::new(),
         };

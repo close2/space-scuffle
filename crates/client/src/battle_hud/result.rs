@@ -13,7 +13,8 @@
 //! background, under the loading screen, and is committed as a new generation, on which every
 //! per-session buffer resets. This screen needs no reset of its own, because it is
 //! derived on each frame from the presented snapshot, and a new session presents a match in
-//! progress. `Match setup` asks [`SkirmishSetup`] for the setup screen, which ends the match.
+//! progress. After a network match `Play again` waits for the other player, who reads so in the same
+//! window ([`NetScreens::play_again`]). `Match setup` asks [`SkirmishSetup`] for the setup screen, which ends the match.
 //!
 //! The window floats over the world and reserves nothing, so the world rectangle cannot protect
 //! it. It is an interactable area, and
@@ -381,9 +382,9 @@ pub fn battle_result_system(
     mut exit: EventWriter<'_, AppExit>,
     time: Res<'_, Time<Real>>,
     mouse: Res<'_, ButtonInput<MouseButton>>,
-    (mut arming, net, dress, palette): (
+    (mut arming, mut net, dress, palette): (
         Local<'_, ResultArming>,
-        Res<'_, NetScreens>,
+        ResMut<'_, NetScreens>,
         ScreenDress<'_>,
         Option<Res<'_, PlayerPalette>>,
     ),
@@ -405,7 +406,24 @@ pub fn battle_result_system(
         outcome_line(&forms, parts, players, palette.as_deref())
     });
     let lines = (names, screen.length_line());
-    match draw_result_window(ctx, &forms, verdict, lines, !net.is_on(), &mut geometry) {
+    let again = if net.is_on() {
+        Again {
+            offered: net.has_decided_match(),
+            possible: net.can_play_again(),
+            note: Some(net.result_note().unwrap_or_default()),
+        }
+    } else {
+        Again {
+            offered: true,
+            possible: true,
+            note: None,
+        }
+    };
+    match draw_result_window(ctx, &forms, verdict, lines, &again, &mut geometry) {
+        Some(ResultChoice::PlayAgain) if net.is_on() => {
+            net.play_again();
+            setup.request_open();
+        }
         Some(ResultChoice::PlayAgain) => load.request_rematch(),
         Some(ResultChoice::Setup) => setup.request_open(),
         Some(ResultChoice::Exit) => {
@@ -415,15 +433,24 @@ pub fn battle_result_system(
     }
 }
 
+/// How the window offers another match.
+struct Again {
+    offered: bool,
+    /// Whether the button takes a press. The other player of a network match may have gone.
+    possible: bool,
+    /// Over a network, what there is to say of the other player. It has its line even while it is
+    /// empty, so that news moves no button under the pointer.
+    note: Option<String>,
+}
+
 /// Draws the window in the middle of the world rectangle, and returns what was pressed. `names`
-/// says who won a network match. Another
-/// match is offered only if `again`: over a network it would take the other player's consent.
+/// says who won a network match.
 fn draw_result_window(
     ctx: &egui::Context,
     forms: &Forms<'_>,
     verdict: ViewerResult,
     (names, length_line): (Option<egui::text::LayoutJob>, &str),
-    again: bool,
+    again: &Again,
     geometry: &mut HudGeometry,
 ) -> Option<ResultChoice> {
     let mut choice = None;
@@ -452,26 +479,33 @@ fn draw_result_window(
                     if !length_line.is_empty() {
                         ui.label(forms.words(length_line, forms::HEAD_SIZE, look::TEXT));
                     }
+                    if let Some(note) = &again.note {
+                        // An empty text has the height of a line too.
+                        let note = forms.strong(note, forms::LINE_SIZE, look::BRIGHT);
+                        geometry.result_note = Some(ui.label(note).rect);
+                    }
                     ui.add_space(8.0);
                     let ready = geometry.result_ready;
-                    let button = |ui: &mut egui::Ui, words, weight| {
+                    let button = |ui: &mut egui::Ui, words, weight, possible| {
+                        let ready = ready && possible;
                         let button = forms.button(ui, words, BUTTON_SIZE, weight, ready);
                         let place = visible(&button, ui.clip_rect());
                         (button.clicked(), place)
                     };
                     let (mut clicked, mut setup) = (false, Weight::Main);
-                    if again {
-                        (clicked, geometry.play_again) = button(ui, "Play again", Weight::Main);
+                    if again.offered {
+                        (clicked, geometry.play_again) =
+                            button(ui, "Play again", Weight::Main, again.possible);
                         setup = Weight::Plain;
                     }
                     if clicked {
                         choice = Some(ResultChoice::PlayAgain);
                     }
-                    (clicked, geometry.setup) = button(ui, "Match setup", setup);
+                    (clicked, geometry.setup) = button(ui, "Match setup", setup, true);
                     if clicked {
                         choice = Some(ResultChoice::Setup);
                     }
-                    (clicked, geometry.exit) = button(ui, "Exit", Weight::Plain);
+                    (clicked, geometry.exit) = button(ui, "Exit", Weight::Plain, true);
                     if clicked {
                         choice = Some(ResultChoice::Exit);
                     }
@@ -765,12 +799,19 @@ mod tests {
                     });
                     let lines = (Some(line.clone()), "Match length 1:01");
                     let verdict = ViewerResult::Victory;
-                    draw_result_window(context, &forms, verdict, lines, false, &mut geometry);
+                    let again = Again {
+                        offered: true,
+                        possible: true,
+                        note: Some(format!("{name}'s game does not answer at the moment.")),
+                    };
+                    draw_result_window(context, &forms, verdict, lines, &again, &mut geometry);
                 });
             }
             let window = geometry.result.ok_or("the window")?;
             let words = geometry.result_names.ok_or("the names")?;
+            let note = geometry.result_note.ok_or("the note")?;
             assert!(window.contains_rect(words), "{words:?} in {window:?}");
+            assert!(window.contains_rect(note), "{note:?} in {window:?}");
         }
         Ok(())
     }

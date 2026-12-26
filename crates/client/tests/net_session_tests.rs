@@ -848,3 +848,154 @@ fn a_host_that_stops_waiting_is_gone_and_a_port_in_use_is_named() {
         "{words}"
     );
 }
+
+/// Ada, who hosts, and Ben at the result of a match that Ben gave up, with buttons that take a
+/// press, and where Ada hosted it.
+fn decided() -> (Harness, Harness, SocketAddr) {
+    let (mut ada, mut ben) = playing();
+    let place = address(&ada).unwrap();
+    ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some(place);
+    surrender(&mut ben);
+    assert_decided(&mut ada, &mut ben);
+    until(&mut [&mut ada, &mut ben], "ready buttons", |all| {
+        all.iter().all(|client| hud(client).result_ready)
+    });
+    for client in [&ada, &ben] {
+        assert_eq!(net(client).result_note(), None);
+        assert!(hud(client).play_again.is_some());
+    }
+    (ada, ben, place)
+}
+
+/// The sign of a client that waits on its setup screen.
+fn waiting(client: &Harness) -> (String, Vec<String>) {
+    let sign = net(client).lobby_sign(&setup(client).content);
+    sign.map_or_else(Default::default, |sign| (sign.title, sign.lines))
+}
+
+/// Waits until the sign of client `side` has `line`.
+fn reads(clients: &mut [&mut Harness], side: usize, line: &str) {
+    until(clients, line, |all| {
+        waiting(all[side]).1.iter().any(|shown| shown == line)
+    });
+}
+
+/// Checks that both are in another match, which begins without a question, of the same two.
+fn assert_plays_again(ada: &mut Harness, ben: &mut Harness, place: SocketAddr) {
+    let begun = Instant::now();
+    while [&*ada, &*ben]
+        .iter()
+        .any(|client| !matches!(net(client).view(), NetView::Playing(_)))
+    {
+        assert!(begun.elapsed() < LIMIT, "{:?}", net(ada).view());
+        assert_eq!(net(ada).question(), None, "nobody is asked");
+        ada.step(1);
+        ben.step(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    play(&mut [ada, ben], 20, usize::MAX);
+    assert_eq!(address(ada), Some(place), "the same port");
+    for (client, name) in [(&*ada, "Ben"), (&*ben, "Ada")] {
+        assert_eq!(net(client).players().unwrap().peer.shown(), name);
+        assert_eq!(verdict(client), None);
+    }
+}
+
+#[test]
+fn a_guest_plays_again_first_and_the_hosts_one_press_is_enough() {
+    let (mut ada, mut ben, place) = decided();
+    click(&mut ben, |hud| hud.play_again);
+    reads(
+        &mut [&mut ada, &mut ben],
+        1,
+        "Ada still reads the result of the last match.",
+    );
+    assert_eq!(waiting(&ben).0, "Waiting for Ada");
+    let note = |client: &Harness| net(client).result_note().unwrap_or_default();
+    until(&mut [&mut ada, &mut ben], "the news", |all| {
+        note(all[0]) == "Ben wants to play again."
+    });
+
+    // A stranger asks meanwhile. Ada reads nothing of it, and Ben is not kept waiting.
+    let stranger = GuestConfig {
+        identity: identity(&assets()).unwrap(),
+        name: label("Eve"),
+        loadout: Slug::new(setup(&ada).choices.own.as_ref().unwrap()).unwrap(),
+    };
+    let mut stranger = Lockstep::join(stranger, 7);
+    let mut link = UdpLink::join(place).unwrap();
+    for _ in 0..50 {
+        link.receive(&mut stranger, FRAME).unwrap();
+        link.send(&mut stranger).unwrap();
+        ada.step(1);
+        ben.step(1);
+        assert_eq!(note(&ada), "Ben wants to play again.");
+    }
+    assert_eq!(stranger.phase(), Phase::Busy);
+    drop(link);
+
+    click(&mut ada, |hud| hud.play_again);
+    assert_plays_again(&mut ada, &mut ben, place);
+}
+
+#[test]
+fn a_host_plays_again_first_and_the_guest_follows_from_the_setup_screen() {
+    let (mut ada, mut ben, place) = decided();
+    click(&mut ada, |hud| hud.play_again);
+    let still = "Ben still reads the result of the last match.";
+    reads(&mut [&mut ada, &mut ben], 0, still);
+    assert_eq!(waiting(&ada).0, "Waiting for Ben");
+    let asked = "Ada wants to play again.";
+    until(&mut [&mut ada, &mut ben], "the news", |all| {
+        net(all[1]).result_note().as_deref() == Some(asked)
+    });
+
+    click(&mut ben, |hud| hud.setup);
+    reads(&mut [&mut ada, &mut ben], 0, "Ben is on the setup screen.");
+    assert_eq!(net(&ben).setup_note().as_deref(), Some(asked));
+    let again = ben.app.world().resource::<SetupGeometry>().again;
+    let center = again.expect("the button beside the news").center();
+    ben.click(MouseButton::Left, Vec2::new(center.x, center.y));
+    assert_plays_again(&mut ada, &mut ben, place);
+}
+
+#[test]
+fn both_play_again_at_once() {
+    let (mut ada, mut ben, place) = decided();
+    click(&mut ada, |hud| hud.play_again);
+    click(&mut ben, |hud| hud.play_again);
+    assert_plays_again(&mut ada, &mut ben, place);
+}
+
+/// The host goes to its setup screen, where it reads that the guest waits, and then either of the
+/// two closes the game. Whoever is left waits for nobody that is gone.
+#[test]
+fn whoever_waits_for_a_player_who_closes_the_game_reads_it() {
+    for host_closes in [true, false] {
+        let (mut ada, mut ben, _) = decided();
+        let close = |client: &mut Harness| {
+            client.app.world_mut().send_event(AppExit::Success);
+            client.app.update();
+            client.app.update();
+        };
+        if host_closes {
+            click(&mut ada, |hud| hud.setup);
+            click(&mut ben, |hud| hud.play_again);
+            reads(&mut [&mut ada, &mut ben], 1, "Ada is on the setup screen.");
+            until(&mut [&mut ada, &mut ben], "the news", |all| {
+                net(all[0]).setup_note().as_deref() == Some("Ben wants to play again.")
+            });
+            close(&mut ada);
+            until(&mut [&mut ben], "the news", |all| !net(all[0]).is_on());
+            assert_eq!(failure(&ben), "Ada has closed the game.");
+        } else {
+            click(&mut ada, |hud| hud.play_again);
+            let still = "Ben still reads the result of the last match.";
+            reads(&mut [&mut ada, &mut ben], 0, still);
+            close(&mut ben);
+            reads(&mut [&mut ada], 0, "Ben has closed the game.");
+            assert_eq!(waiting(&ada).0, "Waiting for a player");
+            assert!(net(&ada).is_on(), "anybody else may come");
+        }
+    }
+}

@@ -105,6 +105,9 @@ const FOOT_GAP: f32 = 8.0;
 /// Size of the other buttons below the wells, in points.
 const FOOT_SIZE: egui::Vec2 = egui::Vec2::new(110.0, 46.0);
 
+/// Size of the button that plays with the player of the last match again, in points.
+const AGAIN_SIZE: egui::Vec2 = egui::Vec2::new(150.0, 46.0);
+
 /// Width of the match menu, in egui points: two columns of controls, in a window 1024 wide.
 const MENU_WIDTH: f32 = 940.0;
 
@@ -145,6 +148,8 @@ pub struct SetupGeometry {
     pub controls: Option<egui::Rect>,
     /// The list of those controls, while it is shown.
     pub control_list: Option<egui::Rect>,
+    /// The button that plays with the player of the last match again, while that one waits.
+    pub again: Option<egui::Rect>,
 }
 
 /// Whether the list of controls stands in place of what is chosen, or of the sign, `over`.
@@ -404,7 +409,10 @@ impl Screen<'_> {
                 }
                 if !self.net.is_on() {
                     let layout = egui::Layout::right_to_left(egui::Align::Center);
-                    ui.with_layout(layout, |ui| self.draw_start(ui));
+                    ui.with_layout(layout, |ui| {
+                        self.draw_start(ui);
+                        self.draw_again(ui);
+                    });
                 }
                 leave.clicked()
             },
@@ -435,6 +443,22 @@ impl Screen<'_> {
             Pane::Join => net.join(&setup.choices),
         };
         setup.failure = asked.err().map(|error| error.to_string());
+    }
+
+    /// Draws, if the other player of the last match waits for this one, who that is and the button
+    /// that plays with them again.
+    fn draw_again(&mut self, ui: &mut egui::Ui) {
+        let Some(note) = self.net.setup_note() else {
+            return;
+        };
+        let forms = self.forms;
+        let again = forms.button(ui, "Play again", AGAIN_SIZE, Weight::Main, true);
+        self.geometry.again = visible(&again, ui.clip_rect());
+        ui.label(forms.strong(note, forms::LINE_SIZE, look::BRIGHT));
+        if again.clicked() {
+            self.setup.failure = None;
+            self.net.play_again();
+        }
     }
 
     /// Draws three wells side by side in `room`: the player, whom they play and the map, which the

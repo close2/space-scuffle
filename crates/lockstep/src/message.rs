@@ -16,6 +16,7 @@
 //!   other apart.
 //! - No datagram is longer than [`MAX_DATAGRAM`], which passes every common link unfragmented.
 
+use crate::again::Whereabouts;
 use crate::identity::{Identity, Label, MatchSetup, RulesDigest, Slug};
 use crate::play::Desync;
 use crate::wire::{Reader, WireError, Writer};
@@ -23,7 +24,7 @@ use sim_types::Tick;
 use xxhash_rust::xxh64::xxh64;
 
 /// Version of the wire format and of the rules of this crate that both sides must share.
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 
 /// Longest datagram, in bytes. IPv6 promises 1,280 bytes on every link, headers included.
 pub const MAX_DATAGRAM: usize = 1_200;
@@ -94,6 +95,8 @@ pub(crate) struct Update {
     pub(crate) way: Option<i8>,
     /// Present when the sender has ended the session.
     pub(crate) goodbye: Option<Goodbye>,
+    /// Where the sender's player is, once the match was played to its end.
+    pub(crate) place: Option<Whereabouts>,
     /// Position of `chunk` in the sender's stream.
     pub(crate) offset: u64,
     /// Bytes of the sender's stream.
@@ -109,6 +112,8 @@ pub(crate) enum Message {
         token: u64,
         /// What the host gave the guest's address ([`Message::Pass`]), or 0.
         pass: u64,
+        /// Shows that the guest played the host's last match (`MatchKey::proof`).
+        again: Option<u64>,
         /// What the guest plays with.
         identity: Identity,
         /// The guest's name.
@@ -177,6 +182,7 @@ impl Message {
             Self::Hello {
                 token,
                 pass,
+                again,
                 identity,
                 name,
                 loadout,
@@ -184,6 +190,10 @@ impl Message {
                 let mut writer = start(HELLO);
                 writer.digest(*token);
                 writer.digest(*pass);
+                writer.flag(again.is_some());
+                if let Some(again) = again {
+                    writer.digest(*again);
+                }
                 identity.build.write(&mut writer);
                 writer.digest(identity.rules.0);
                 name.write(&mut writer);
@@ -248,6 +258,11 @@ impl Message {
             HELLO => Self::Hello {
                 token: reader.digest()?,
                 pass: reader.digest()?,
+                again: if reader.flag()? {
+                    Some(reader.digest()?)
+                } else {
+                    None
+                },
                 identity: Identity {
                     build: Label::read(&mut reader)?,
                     rules: RulesDigest(reader.digest()?),
@@ -329,6 +344,14 @@ impl Update {
             Some(Goodbye::NotLoaded) => writer.byte(7),
             Some(Goodbye::Heard) => writer.byte(8),
         }
+        writer.byte(match self.place {
+            None => 0,
+            Some(Whereabouts::Result) => 1,
+            Some(Whereabouts::Setup) => 2,
+            Some(Whereabouts::Again) => 3,
+            Some(Whereabouts::Elsewhere) => 4,
+            Some(Whereabouts::Closed) => 5,
+        });
         writer.unsigned(self.offset);
         writer.raw(&self.chunk);
     }
@@ -362,6 +385,18 @@ impl Update {
                 return Err(WireError::Unknown { what, tag });
             }
         };
+        let place = match reader.byte()? {
+            0 => None,
+            1 => Some(Whereabouts::Result),
+            2 => Some(Whereabouts::Setup),
+            3 => Some(Whereabouts::Again),
+            4 => Some(Whereabouts::Elsewhere),
+            5 => Some(Whereabouts::Closed),
+            tag => {
+                let what = "place";
+                return Err(WireError::Unknown { what, tag });
+            }
+        };
         let offset = reader.unsigned()?;
         let chunk = reader.rest();
         // The sum of position and length must stay a position.
@@ -374,6 +409,7 @@ impl Update {
             paused,
             way,
             goodbye,
+            place,
             offset,
             chunk: chunk.to_vec(),
         })
@@ -408,6 +444,7 @@ mod tests {
                 ours: 1,
                 theirs: u64::MAX,
             })),
+            place: Some(Whereabouts::Closed),
             offset: u64::MAX - MAX_CHUNK as u64,
             chunk: vec![7; MAX_CHUNK],
         }
@@ -437,6 +474,7 @@ mod tests {
             Message::Hello {
                 token: 9,
                 pass: u64::MAX,
+                again: Some(u64::MAX),
                 identity,
                 name: label("Ann")?,
                 loadout: slug("start")?,
