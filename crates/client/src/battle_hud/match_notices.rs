@@ -6,7 +6,7 @@
 //! then a draw, and that a player without a town hall is, or is about to be, revealed
 //! (`sim_core::match_state`), and draws them. A network match whose connection was interrupted has
 //! a line above them that says for how long. Below them stands the line that tells a newcomer how
-//! to mine, while [`first_hint`](super::first_hint) finds it due.
+//! to mine or what brings more larvae, while [`first_hint`](super::first_hint) finds it due.
 //!
 //! # How it fits
 //! ```text
@@ -32,6 +32,7 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use sim_types::{MatchResult, PlayerId, RenderSnapshot};
 
+use super::catalog::CommandCatalog;
 use super::first_hint::{FirstHint, Hint};
 use super::look::{HudArt, HudFonts};
 use super::model::{write_clock, HudModel};
@@ -80,13 +81,13 @@ enum Notice {
     Revealed,
     /// Another player's structures are revealed.
     OpponentRevealed,
-    /// How to send the first workers to mine.
+    /// What a newcomer needs next.
     Hint(Hint),
 }
 
 impl Notice {
-    /// Appends the notice's words to `line`.
-    fn write(self, line: &mut String) {
+    /// Appends the notice's words, with names from `catalog`, to `line`.
+    fn write(self, line: &mut String, catalog: &CommandCatalog) {
         match self {
             Self::Interrupted(seconds) => {
                 line.push_str("The connection was interrupted for ");
@@ -115,7 +116,7 @@ impl Notice {
             Self::OpponentRevealed => {
                 line.push_str("An opponent has no town hall: their buildings are revealed");
             }
-            Self::Hint(hint) => hint.write(line),
+            Self::Hint(hint) => hint.write(line, catalog),
         }
     }
 }
@@ -223,6 +224,7 @@ impl MatchNotices {
         interruption: Option<Notice>,
         hint: Option<Hint>,
         now: f32,
+        catalog: &CommandCatalog,
     ) {
         let revealed = viewer.map_or(0, |viewer| revealed_opponents(frame, viewer));
         if revealed & !self.revealed != 0 {
@@ -238,11 +240,11 @@ impl MatchNotices {
                 notice.take_if(|notice| *notice == Notice::OpponentRevealed);
             }
         }
-        self.show(wanted);
+        self.show(wanted, catalog);
     }
 
-    /// Shows `wanted`, rewriting only the lines that changed.
-    fn show(&mut self, wanted: [Option<Notice>; NOTICES]) {
+    /// Shows `wanted`, with names from `catalog`, rewriting only the lines that changed.
+    fn show(&mut self, wanted: [Option<Notice>; NOTICES], catalog: &CommandCatalog) {
         for ((shown, line), wanted) in self.shown.iter_mut().zip(&mut self.lines).zip(wanted) {
             if *shown == wanted {
                 continue;
@@ -250,7 +252,7 @@ impl MatchNotices {
             *shown = wanted;
             line.clear();
             if let Some(notice) = wanted {
-                notice.write(line);
+                notice.write(line, catalog);
             }
         }
     }
@@ -276,10 +278,11 @@ pub fn refresh_match_notices(
     } else {
         shown
             .first_hint
-            .follow(generation, &model, &frame.resource_nodes)
+            .follow(generation, &model, frame, time.elapsed_secs())
     };
     let interruption = net.and_then(interruption);
-    shown.follow(frame, model.viewer, interruption, hint, time.elapsed_secs());
+    let now = time.elapsed_secs();
+    shown.follow(frame, model.viewer, interruption, hint, now, &model.catalog);
 }
 
 /// Draws the notices at the top of the world, on an area that takes no input.
@@ -334,7 +337,7 @@ mod tests {
 
     fn shown(frame: &RenderSnapshot) -> Vec<String> {
         let mut screen = MatchNotices::default();
-        screen.show(notices(frame, VIEWER, None));
+        screen.show(notices(frame, VIEWER, None), &CommandCatalog::default());
         screen.lines().map(str::to_owned).collect()
     }
 
@@ -383,7 +386,14 @@ mod tests {
         let mut screen = MatchNotices::default();
         let mut frame = RenderSnapshot::default();
         let mut at = |frame: &RenderSnapshot, now: f32| {
-            screen.follow(frame, Some(VIEWER), None, None, now);
+            screen.follow(
+                frame,
+                Some(VIEWER),
+                None,
+                None,
+                now,
+                &CommandCatalog::default(),
+            );
             screen.lines().map(str::to_owned).collect::<Vec<_>>()
         };
         assert_eq!(at(&frame, 100.0), [""; 0]);
@@ -417,6 +427,7 @@ mod tests {
                 Some(Notice::Interrupted(seconds)),
                 None,
                 0.0,
+                &CommandCatalog::default(),
             );
             let lines: Vec<&str> = screen.lines().collect();
             assert_eq!(lines.len(), 2);
@@ -435,6 +446,7 @@ mod tests {
             Some(Notice::Interrupted(4)),
             None,
             0.0,
+            &CommandCatalog::default(),
         );
         assert_eq!(screen.lines().next(), None);
     }

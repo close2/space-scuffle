@@ -346,6 +346,31 @@ fn the_view_lists_spawners_their_larva_and_their_inject() -> TestResult {
     Ok(())
 }
 
+/// Playtest 11, F3: the view tells when a hall grows its next larva, and that none is on the way
+/// while its cap stands.
+#[test]
+fn the_view_times_a_spawners_next_larva() -> TestResult {
+    let mut field = Field::new()?;
+    let hatchery = field.structure("Hatchery", ME, (28, 38))?;
+    field.step(Vec::new())?;
+    let listed = |field: &Field| {
+        let view = field.view();
+        view.larva_spawner(hatchery).copied().ok_or("listed")
+    };
+    let first = listed(&field)?;
+    assert_eq!(first.spawn_total_ticks, 268, "267.86, rounded up");
+    assert!((1..=268).contains(&first.spawn_remaining_ticks));
+    field.step(Vec::new())?;
+    let next = listed(&field)?;
+    assert_eq!(next.spawn_remaining_ticks + 1, first.spawn_remaining_ticks);
+    for _ in 0..first.natural_cap {
+        assert!(listed(&field)?.spawn_remaining_ticks > 0);
+        field.world.spawn_larva(hatchery)?.ok_or("a place")?;
+    }
+    assert_eq!(listed(&field)?.spawn_remaining_ticks, 0);
+    Ok(())
+}
+
 /// WP8 (D-5, D-9; AB3-1): an egg is listed hatching its product, a Zergling analogue's egg two
 /// of them, a cocoon becoming its target; the whole ticks count down and the record leaves
 /// when the morph ends.

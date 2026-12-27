@@ -264,6 +264,8 @@ mod tests {
                 natural_cap: 3,
                 injects: 0,
                 inject_larva: 0,
+                spawn_remaining_ticks: 0,
+                spawn_total_ticks: 268,
                 inject_remaining_ticks: 0,
                 releasing: 0,
             }],

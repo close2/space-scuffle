@@ -42,7 +42,7 @@ use crate::battle_input::command_mode::CommandMode;
 use crate::battle_input::controls_open;
 use crate::battle_pipeline::commands::{BattleCommandQueue, CastOrder, SubmissionError};
 use crate::battle_pipeline::session::BattleSession;
-use crate::battle_pipeline::status::GATE_RECHARGING_REASON;
+use crate::battle_pipeline::status::{GATE_RECHARGING_REASON, NO_LARVA_REASON};
 use crate::battle_selection::BattleSelection;
 use crate::input_bindings::{
     any_pressed, ALT_MODIFIERS, CANCEL_KEY, CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS,
@@ -323,10 +323,11 @@ fn press_key(key: KeyCode, queued: bool, ctx: &mut CardContext<'_>) {
         apply_card_action(&action, queued, ctx);
     } else {
         // The first line is the reason; what follows describes the entry. A recharging gate's
-        // entry gives the simulation's sentence instead of its short one.
+        // entry and one without a larva give the simulation's sentence instead of their short one.
         let tooltip = &text.tooltip;
         let reason = match slot.lock {
             Some(CardLock::Recharging) => GATE_RECHARGING_REASON,
+            Some(CardLock::NoLarva) => NO_LARVA_REASON,
             _ => tooltip.lines().next().unwrap_or_default(),
         };
         let refusal = SubmissionError::CardLocked(reason.to_owned());

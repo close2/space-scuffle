@@ -52,6 +52,8 @@ use battle_harness::{assets, Harness, LOCAL_PLAYER};
 use bevy::prelude::*;
 use client::battle_hud::card::{CardAction, CardLabel, CommandCard};
 use client::battle_hud::feed::BattleFeed;
+use client::battle_hud::first_hint::LARVA_HINT_SECONDS;
+use client::battle_hud::match_notices::MatchNotices;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::planned_sites::PlannedSiteMarker;
 use client::battle_input::command_mode::CommandMode;
@@ -224,6 +226,43 @@ fn queen(harness: &Harness) -> (UnitTypeId, u8) {
     )
 }
 
+/// Playtest 11, F3: a player whose minerals pile up while no larva is left is told once what brings
+/// more.
+#[test]
+fn a_player_without_larva_is_told_once_what_brings_more() {
+    let told = |harness: &Harness| {
+        let shown = harness.app.world().resource::<MatchNotices>();
+        shown
+            .lines()
+            .any(|line| line.starts_with("No larva is left"))
+    };
+    let clear = |harness: &mut Harness, hall: EntityId| {
+        for larva in standing_larva(harness, hall) {
+            let larva = harness.world_mut().entities.get_mut(&larva);
+            larva.expect("a larva").hp = SimScalar::ZERO;
+        }
+        run_ticks(harness, 1);
+    };
+    let mut harness = swarm();
+    let hall = hall(&harness);
+    run_ticks(&mut harness, 1);
+    clear(&mut harness, hall);
+    assert!(!told(&harness), "nothing has piled up yet");
+    fund(&mut harness);
+    run_ticks(&mut harness, 2);
+    assert!(told(&harness));
+    // Past its time, at the harness's frame length.
+    let elapsed = |harness: &Harness| harness.app.world().resource::<Time>().elapsed_secs();
+    let gone = elapsed(&harness) + LARVA_HINT_SECONDS;
+    while elapsed(&harness) < gone {
+        harness.step(1);
+    }
+    harness.step(1);
+    assert!(!told(&harness));
+    clear(&mut harness, hall);
+    assert!(!told(&harness), "once a match");
+}
+
 /// D-11, P-16: the town hall's larva line and inject timer, the placeholder line, conjoined
 /// larva selection, a hatch from the larva selection and the egg's card, on the shipped Swarm
 /// start; creep round the hall from the start.
@@ -304,11 +343,10 @@ fn the_swarm_town_hall_larva_and_eggs_play_live() {
     // The hall's focus: its larva line with the inject timer and its placeholder line.
     click(&mut harness, hall);
     assert_eq!(harness.selection().ids(), [hall]);
-    let line = model(&harness).larva_line.clone();
-    assert!(
-        line.starts_with(&format!("Larva {LARVA} · inject +")),
-        "the larva line: {line}"
-    );
+    let shown = model(&harness);
+    assert_eq!(shown.larva_count, format!("Larva {LARVA}"));
+    let line = shown.larva_line.clone();
+    assert!(line.starts_with("Inject +"), "the inject line: {line}");
     // The placeholder line follows the shipped list (D-6): a listed hall names its donor, and a
     // hall with its own atlas (the Swarm's g3 hand-in, grey matting WP-H4d) shows none.
     let focus = model(&harness).focus.expect("the hall is focused");
