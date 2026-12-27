@@ -15,5 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.100.0 --profile minimal
       - run: cargo test --locked -p lockstep --test old_udp_tests --no-run
-      - name: The delay, 20 times
-        run: for i in $(seq 20); do cargo test -q --locked -p lockstep --test old_udp_tests probe_delay -- --nocapture 2>&1 | grep -E "PROBE|panicked|test result" || true; done
+      - name: The trace, 20 times
+        run: for i in $(seq 20); do cargo test -q --locked -p lockstep --test old_udp_tests probe_trace -- --nocapture 2>&1 | grep -E "PROBE|panicked|test result" || true; done
+      - name: The old test as it was, 10 times
+        run: for i in $(seq 10); do cargo test -q --locked -p lockstep --test old_udp_tests a_program_that -- --nocapture 2>&1 | grep -E "PROBE|panicked|test result" || true; done

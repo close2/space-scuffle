@@ -229,6 +229,72 @@ fn probe_delay() -> TestResult {
     Ok(())
 }
 
+/// A killed program says no goodbye, but its computer says that its port is closed. One that only
+/// stands still keeps its port.
+#[test]
+fn probe_trace() -> TestResult {
+    use lockstep::trace;
+    use std::time::Instant;
+    for (variant, gone) in ["exact", "spin200us", "socket", "paced", "spin200us", "exact"].into_iter().flat_map(|v| [(v, 0), (v, 1)]) {
+        let host_link = UdpLink::host("127.0.0.1:0")?;
+        let address = host_link.local_address()?;
+        let mut links = [Some(host_link), Some(UdpLink::join(address)?)];
+        let mut sides = [
+            Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+            Lockstep::join(guest_config("b")?, 2_222),
+        ];
+        let run = |links: &mut [Option<UdpLink>; 2], sides: &mut [Lockstep; 2]| -> TestResult {
+            for _ in 0..500 {
+                for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+                    let Some(link) = link else {
+                        continue;
+                    };
+                    link.receive(session, FRAME)?;
+                    welcome(session);
+                    if offered(session).is_some() {
+                        session.begin(0)?;
+                    }
+                    play_due(session, |_, turn| Ok(u64::from(turn.bundle.tick.0)))?;
+                    link.send(session)?;
+                }
+            }
+            Ok(())
+        };
+        run(&mut links, &mut sides)?;
+        let left = 1 - gone;
+        let still = links[gone].take();
+        run(&mut links, &mut sides)?;
+        assert!(sides[left].outage_left().is_some());
+        assert_eq!(sides[left].gone_hint(), None, "its port is open");
+        let _other = if variant == "socket" { Some(UdpSocket::bind("0.0.0.0:0")?) } else { None };
+        if variant == "spin200us" {
+            let spin = Instant::now();
+            while spin.elapsed() < Duration::from_micros(200) {}
+        }
+        trace::take(Instant::now());
+        let start = Instant::now();
+        drop(still);
+        if variant != "paced" {
+            run(&mut links, &mut sides)?;
+        }
+        let fast = (sides[left].gone_hint(), start.elapsed());
+        println!("PROBE trace {variant} gone {gone}: fast {fast:?} | {}", trace::take(start));
+        if fast.0.is_none() {
+            let start = Instant::now();
+            let mut frames = 0;
+            while sides[left].gone_hint().is_none() && frames < 200 {
+                std::thread::sleep(FRAME);
+                frames += 1;
+                let link = links[left].as_mut().ok_or("gone")?;
+                link.receive(&mut sides[left], FRAME)?;
+                link.send(&mut sides[left])?;
+            }
+            println!("PROBE trace {variant} gone {gone}:   then paced {:?} after {frames} frames {:?} | {}", sides[left].gone_hint(), start.elapsed(), trace::take(start));
+        }
+    }
+    Ok(())
+}
+
 /// A router between the two that gives the guest a new port, while a stranger sends copies of
 /// what it passes on.
 #[test]

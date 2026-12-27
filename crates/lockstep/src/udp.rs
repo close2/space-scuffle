@@ -33,6 +33,31 @@ use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
+/// Probe only: per event its count, and the first and last time.
+#[allow(missing_docs, clippy::all)]
+pub mod trace {
+    use std::cell::RefCell;
+    use std::time::Instant;
+    pub const NAMES: [&str; 8] = ["knock.recv would", "knock.recv refused", "knock.recv other", "knock.send ok", "knock.send refused", "knock.send other", "own.recv datagram", "own.recv error"];
+    thread_local!(pub static T: RefCell<[(u32, Option<Instant>, Option<Instant>, Option<i32>); 8]> = const { RefCell::new([(0, None, None, None); 8]) });
+    pub fn note(i: usize, code: Option<i32>) {
+        T.with(|t| {
+            let e = &mut t.borrow_mut()[i];
+            let now = Instant::now();
+            e.0 += 1;
+            e.1.get_or_insert(now);
+            e.2 = Some(now);
+            e.3 = code;
+        });
+    }
+    pub fn take(since: Instant) -> String {
+        T.with(|t| {
+            let all = std::mem::replace(&mut *t.borrow_mut(), [(0, None, None, None); 8]);
+            NAMES.iter().zip(all).filter(|(_, e)| e.0 > 0).map(|(n, e)| format!("{n} x{} {:?}..{:?} {:?}", e.0, e.1.unwrap().saturating_duration_since(since), e.2.unwrap().saturating_duration_since(since), e.3)).collect::<Vec<_>>().join("; ")
+        })
+    }
+}
+
 /// Most datagrams read in one call, so that a flood cannot hold up the frame.
 const MAX_READS: usize = 256;
 
@@ -91,12 +116,23 @@ impl Knock {
                 )
             })
         };
-        let mut closed = refused(self.socket.recv(&mut [0; 1]));
+        let class = |result: &io::Result<usize>, base: usize| match result {
+            Err(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset) => trace::note(base + 1, e.raw_os_error()),
+            Err(e) if base == 0 && e.kind() == ErrorKind::WouldBlock => trace::note(0, None),
+            Ok(_) if base == 3 => trace::note(3, None),
+            Err(e) => trace::note(base + 2, e.raw_os_error()),
+            Ok(_) => trace::note(base + 2, None),
+        };
+        let heard = self.socket.recv(&mut [0; 1]);
+        class(&heard, 0);
+        let mut closed = refused(heard);
         self.since += elapsed;
         if self.since >= KNOCK_AGAIN {
             self.since = Duration::ZERO;
             // The system reports a refusal once, to whichever call comes next.
-            closed |= refused(self.socket.send(&[0]));
+            let sent = self.socket.send(&[0]);
+            class(&sent, 3);
+            closed |= refused(sent);
         }
         closed
     }
@@ -233,10 +269,16 @@ impl UdpLink {
         while *reads < MAX_READS {
             *reads += 1;
             let (length, sender) = match self.socket.recv_from(buffer) {
-                Ok(received) => received,
+                Ok(received) => {
+                    trace::note(6, None);
+                    received
+                }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) if is_final(System::HERE, error.raw_os_error()) => return Err(error),
-                Err(_) => continue,
+                Err(error) => {
+                    trace::note(7, error.raw_os_error());
+                    continue;
+                }
             };
             // Nobody can be answered at port 0: the attempt would look like a useless socket.
             if sender.port() == 0 {

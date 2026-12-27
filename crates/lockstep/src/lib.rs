@@ -68,3 +68,6 @@ pub use session::{
 };
 pub use udp::UdpLink;
 pub use wire::WireError;
+
+#[allow(missing_docs)]
+pub use udp::trace;
