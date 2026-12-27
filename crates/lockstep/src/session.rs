@@ -29,8 +29,8 @@
 //!   and ends nothing, since anybody could send it.
 //! - A host's player is asked before anybody gets a match, but for the guest of its last one, if
 //!   it waits for that one ([`Lockstep::again_after`]).
-//! - A side whose game was closed can come back with the other's help (`rejoin`). No message carries
-//!   that yet.
+//! - A side whose game was closed can come back with the other's help (`rejoin`), once it has shown
+//!   that it played the match. Nobody else learns that there is one.
 //! - The peer may move to another address. Only an update with this session's tag that is newer
 //!   than every one before shows where it is ([`Lockstep::receive_from_elsewhere`]).
 
@@ -44,11 +44,14 @@ use crate::message::{
     version_notice, version_of, Goodbye, Message, Refusal, OPEN_KEY, PROTOCOL_VERSION,
 };
 use crate::play::{Desync, Fault, Play, Step, SubmitError, Violation, Wait};
-use crate::rejoin::{Handover, RejoinError};
 use sim_types::{PlayerCommand, PlayerSlot, Tick};
 use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::time::Duration;
+
+mod returning;
+
+use returning::Returning;
 
 /// How long a guest asks before it gives up.
 pub const JOIN_LIMIT: Duration = Duration::from_secs(15);
@@ -155,6 +158,8 @@ pub enum EndReason {
     Violation(Violation),
     /// The peer says this side broke the protocol.
     Rejected,
+    /// The match this side wanted to come back into is over, or cannot be entered again.
+    NoMatch,
 }
 
 /// Where a session stands.
@@ -173,6 +178,12 @@ pub enum Phase<'a> {
     Loading(&'a MatchSetup),
     /// The match runs.
     Playing(&'a MatchSetup),
+    /// The game was closed in the middle of a match, and the other side is asked for the record of
+    /// it. See [`Lockstep::coming_back`].
+    Returning,
+    /// The record is here. The caller builds the starting world, runs what
+    /// [`Lockstep::next_recorded`] gives, some ticks a frame, and calls [`Lockstep::rejoin`].
+    Replaying(&'a MatchSetup),
     /// The session is over.
     Ended(&'a EndReason),
 }
@@ -206,6 +217,8 @@ enum Stage {
     /// No peer yet: a host waits, a guest asks.
     Open,
     Linked(Box<Link>),
+    /// On the way back into a match.
+    Returning(Box<Returning>),
     Ended {
         reason: EndReason,
         /// The goodbye to the peer, if there was one.
@@ -291,6 +304,7 @@ impl Lockstep {
             },
             (Stage::Linked(link), _) if link.play.has_begun() => Phase::Playing(&link.setup),
             (Stage::Linked(link), _) => Phase::Loading(&link.setup),
+            (Stage::Returning(back), _) => back.phase(),
             (Stage::Ended { reason, .. }, _) => Phase::Ended(reason),
         }
     }
@@ -299,6 +313,7 @@ impl Lockstep {
     fn link(&self) -> Option<&Link> {
         match &self.stage {
             Stage::Linked(link) => Some(link),
+            Stage::Returning(back) => back.link.as_deref(),
             Stage::Ended { farewell, .. } => Some(&farewell.as_ref()?.link),
             Stage::Open => None,
         }
@@ -319,7 +334,7 @@ impl Lockstep {
                 farewell: Some(farewell),
                 ..
             } => farewell.set_place(place),
-            Stage::Open | Stage::Ended { farewell: None, .. } => {}
+            Stage::Open | Stage::Returning(_) | Stage::Ended { farewell: None, .. } => {}
         }
     }
 
@@ -330,7 +345,7 @@ impl Lockstep {
         match &self.stage {
             Stage::Linked(link) => link.peer_place,
             Stage::Ended { farewell, .. } => farewell.as_ref()?.peer_place(),
-            Stage::Open => None,
+            Stage::Open | Stage::Returning(_) => None,
         }
     }
 
@@ -360,10 +375,13 @@ impl Lockstep {
         self.play().map(|play| Tick(play.tick()))
     }
 
-    /// The slot of the local player, once a match is agreed.
+    /// The slot of the local player, once a match is agreed or its record is asked for.
     #[must_use]
     pub fn local_slot(&self) -> Option<PlayerSlot> {
-        self.play().map(Play::own)
+        match &self.stage {
+            Stage::Ended { .. } => None,
+            _ => self.link().map(|link| link.play.own()),
+        }
     }
 
     /// Time that has passed since the last tick was due and that no tick has used yet: how far a
@@ -387,22 +405,25 @@ impl Lockstep {
 
     /// How long an interrupted match still waits for the other player before it ends. `None`
     /// while it is not interrupted: before its first tick, and until the peer has been silent, or
-    /// its turn late, for [`OUTAGE_NOTICE`].
+    /// its turn late, for [`OUTAGE_NOTICE`]. A match whose other player is on the way back is
+    /// interrupted, and waits anew for each try of theirs.
     #[must_use]
     pub fn outage_left(&self) -> Option<Duration> {
         let play = self.play().filter(|play| play.tick() > 0)?;
         let outage = self.silence.max(play.waited());
-        (outage >= OUTAGE_NOTICE).then(|| OUTAGE_LIMIT.saturating_sub(outage))
+        (outage >= OUTAGE_NOTICE || self.awaits_return())
+            .then(|| OUTAGE_LIMIT.saturating_sub(outage))
     }
 
     /// What speaks for the other player's game having been closed, in which case the interrupted
-    /// match cannot go on. `None` while it is not interrupted or nothing is known.
+    /// match cannot go on. `None` while it is not interrupted or nothing is
+    /// known, and while they come back.
     #[must_use]
     pub fn gone_hint(&self) -> Option<GoneHint> {
         self.outage_left()?;
         match &self.stage {
-            Stage::Linked(link) => link.suspicion.hint(),
-            Stage::Open | Stage::Ended { .. } => None,
+            Stage::Linked(link) if self.coming_back_stage().is_none() => link.suspicion.hint(),
+            _ => None,
         }
     }
 
@@ -511,73 +532,6 @@ impl Lockstep {
         Ok(())
     }
 
-    /// Gets the running match ready for the other player to come back after their game was closed,
-    /// and returns what their new session needs besides the record of the match. Their old session
-    /// is not heard any more. May be called again if they are lost once more.
-    ///
-    /// `token` is this side's from now on and `peer_token` the returning session's. Both must be
-    /// random and new. The caller has made sure that it is the same player.
-    ///
-    /// # Errors
-    /// [`RejoinError::NoMatch`] unless a match runs that is past its first tick, no turn is handed
-    /// out and the other player has not left.
-    pub fn readmit(&mut self, token: u64, peer_token: u64) -> Result<Handover, RejoinError> {
-        let hosting = self.is_host();
-        let Stage::Linked(link) = &mut self.stage else {
-            return Err(RejoinError::NoMatch);
-        };
-        if link.play.tick() == 0 || link.play.is_unfinished() || link.peer_left {
-            return Err(RejoinError::NoMatch);
-        }
-        let standing = link.play.readmit();
-        let setup = link.setup.clone();
-        let mut fresh = Link::new(token, peer_token, setup.clone(), hosting);
-        std::mem::swap(&mut fresh.play, &mut link.play);
-        fresh.answered = true;
-        self.token = token;
-        self.connect(fresh);
-        Ok(Handover { setup, standing })
-    }
-
-    /// Takes this side's place in the running match of `handover` again. The caller has built the
-    /// starting world and run it through the partner's record; `tick` and `checksum` are that
-    /// world's. `peer_token` is the one the partner took in [`Self::readmit`].
-    ///
-    /// The session must have been opened in the role it had in the match.
-    ///
-    /// # Errors
-    /// [`RejoinError::NotOpen`] if this session has or had a match, and the others if the rebuilt
-    /// world is not the partner's. The session is then as before.
-    pub fn rejoin(
-        &mut self,
-        handover: Handover,
-        peer_token: u64,
-        tick: Tick,
-        checksum: u64,
-    ) -> Result<(), RejoinError> {
-        let Handover { setup, standing } = handover;
-        if !matches!(self.stage, Stage::Open) {
-            return Err(RejoinError::NotOpen);
-        }
-        if tick.0 != standing.tick {
-            return Err(RejoinError::WrongTick {
-                rebuilt: tick,
-                partner: Tick(standing.tick),
-            });
-        }
-        if checksum != standing.checksum {
-            return Err(RejoinError::WrongWorld {
-                rebuilt: checksum,
-                partner: standing.checksum,
-            });
-        }
-        let mut link = Link::new(self.token, peer_token, setup, self.is_host());
-        link.play = link.play.resume(standing);
-        link.answered = true;
-        self.connect(link);
-        Ok(())
-    }
-
     const fn is_host(&self) -> bool {
         matches!(self.role, Role::Host(..))
     }
@@ -603,9 +557,12 @@ impl Lockstep {
     /// Leaving an interrupted match ([`Self::outage_left`]) gives nothing away: the peer is told
     /// so when the line is back.
     pub fn leave(&mut self) {
-        let goodbye = match self.outage_left() {
-            Some(_) => Goodbye::GaveUp,
-            None => Goodbye::Left,
+        // Whoever turns back on the way into the match leaves it interrupted.
+        let is_returning = matches!(self.stage, Stage::Returning(_));
+        let goodbye = if is_returning || self.outage_left().is_some() {
+            Goodbye::GaveUp
+        } else {
+            Goodbye::Left
         };
         let withdrawal = self.withdrawal(false);
         self.end(EndReason::Left, Some(goodbye));
@@ -638,7 +595,7 @@ impl Lockstep {
     pub fn take_farewell(&mut self) -> Option<Farewell> {
         match &mut self.stage {
             Stage::Ended { farewell, .. } => farewell.take().filter(|farewell| !farewell.is_over()),
-            Stage::Open | Stage::Linked(_) => None,
+            Stage::Open | Stage::Linked(_) | Stage::Returning(_) => None,
         }
     }
 
@@ -662,6 +619,7 @@ impl Lockstep {
         }
         let link = match std::mem::replace(&mut self.stage, Stage::Open) {
             Stage::Linked(link) => Some(link),
+            Stage::Returning(back) => back.link,
             Stage::Open | Stage::Ended { .. } => None,
         };
         self.stage = Stage::Ended {
@@ -682,7 +640,7 @@ impl Lockstep {
             self.second = (Duration::ZERO, 0);
         }
         let repeat = match &self.stage {
-            Stage::Open => HANDSHAKE_REPEAT,
+            Stage::Open | Stage::Returning(_) => HANDSHAKE_REPEAT,
             Stage::Linked(link) if !link.answered => HANDSHAKE_REPEAT,
             _ => REPEAT,
         };
@@ -704,6 +662,9 @@ impl Lockstep {
             }
             Stage::Linked(link) => {
                 link.play.advance(elapsed);
+                if let Some(shipment) = &mut link.shipment {
+                    shipment.advance(elapsed);
+                }
                 let ending = if link.play.tick() == 0 {
                     link.arranging += elapsed;
                     arrangement_ending(link, silence)
@@ -712,6 +673,11 @@ impl Lockstep {
                     (outage >= OUTAGE_LIMIT).then_some((EndReason::TimedOut, Goodbye::TimedOut))
                 };
                 if let Some((reason, goodbye)) = ending {
+                    self.end(reason, Some(goodbye));
+                }
+            }
+            Stage::Returning(back) => {
+                if let Some((reason, goodbye)) = back.ending(silence) {
                     self.end(reason, Some(goodbye));
                 }
             }
@@ -758,7 +724,11 @@ impl Lockstep {
                 };
                 self.outbox.push_back(offer.encode(link.peer_token));
             }
+            Stage::Returning(back) => self.outbox.push_back(back.speak(self.token)),
             Stage::Linked(link) => {
+                if link.write_pieces(&mut self.outbox) {
+                    return;
+                }
                 link.write_updates(None, &mut self.outbox);
                 // A host that was started again answers a hello. Without a pass it is not yet a
                 // question to that host's player, and the host of this match knows its token.
@@ -780,7 +750,14 @@ impl Lockstep {
     /// this session's handshake. That the update is newer than every one before shows that it is
     /// no copy of an earlier datagram. Anything else is a stranger's and changes nothing.
     pub fn receive_from_elsewhere(&mut self, datagram: &[u8]) -> bool {
+        if self.admit_return(datagram) {
+            return true;
+        }
         let is_peer = match &mut self.stage {
+            Stage::Returning(back) => {
+                let is_newer = back.is_newer(datagram, self.token);
+                is_newer && self.receive_record(datagram)
+            }
             Stage::Linked(link) => {
                 let message = Message::decode(datagram, self.token);
                 let newest = link.newest;
@@ -805,9 +782,13 @@ impl Lockstep {
     /// The answer to a datagram that [`Self::receive_from_elsewhere`] knows nothing about: a guest
     /// who asks for a match while this host has one, running or over, hears that it is
     /// [`Phase::Busy`]. The answer is shorter than any question. If the guest has the name of the
-    /// one in the match, that is a [`GoneHint`]; nothing else changes here.
+    /// one in the match, that is a [`GoneHint`]; nothing else changes here. A player of this match
+    /// who shows that they want back into it ([`Self::coming_back`]) is answered on either side.
     #[must_use]
     pub fn answer_elsewhere(&mut self, datagram: &[u8]) -> Option<Vec<u8>> {
+        if let Some(answer) = self.answer_return(datagram) {
+            return Some(answer);
+        }
         if !matches!(self.role, Role::Host(..)) || matches!(self.stage, Stage::Open) {
             return None;
         }
@@ -831,9 +812,11 @@ impl Lockstep {
     /// others.
     pub fn receive(&mut self, sender: IpAddr, datagram: &[u8]) {
         let understood = match (&mut self.stage, &self.role) {
-            (Stage::Ended { farewell, .. }, _) => farewell
-                .as_mut()
-                .is_some_and(|farewell| farewell.receive(datagram) != Reception::Foreign),
+            (Stage::Ended { farewell, .. }, _) => farewell.as_mut().is_some_and(|farewell| {
+                farewell.receive(datagram) != Reception::Foreign
+                    || farewell.receive_foreign(datagram)
+            }),
+            (Stage::Returning(_), _) => self.receive_record(datagram),
             (Stage::Open, Role::Host(..)) => self.receive_hello(sender, datagram),
             (Stage::Open, Role::Guest(..)) => self.receive_answer(datagram),
             _ => self.receive_update(datagram),
@@ -971,6 +954,7 @@ impl Lockstep {
                 }
                 return true;
             }
+            Ok(Message::Coming(coming)) => return self.receive_coming(coming),
             Ok(_) => return false,
             Err(_) => return self.receive_late_question(datagram),
         };
@@ -984,6 +968,9 @@ impl Lockstep {
         self.silence = Duration::ZERO;
         link.suspicion = Suspicion::default();
         link.answered = true;
+        // Whoever was on the way back plays again.
+        link.asked_at = None;
+        link.shipment = None;
         match link.take(&update) {
             Ok(()) => {}
             Err(Fault::Desync(desync)) => self.end_on_desync(Err(desync)),
@@ -1007,14 +994,18 @@ impl Lockstep {
     }
 
     /// What the guest said before the offer reached it: a repeat of its hello, or that it has gone.
-    /// Another program at its address that asks for a match is answered as from elsewhere.
+    /// Another program at its address that asks for a match is answered as from elsewhere. A player
+    /// of this match who comes back may do so from the address they had.
     fn receive_late_question(&mut self, datagram: &[u8]) -> bool {
+        if self.admit_return(datagram) {
+            return true;
+        }
         let Stage::Linked(link) = &self.stage else {
             return false;
         };
         match Message::decode(datagram, OPEN_KEY) {
             Ok(Message::Hello { token, .. }) if token == link.peer_token => true,
-            Ok(Message::Hello { .. }) => {
+            Ok(Message::Hello { .. } | Message::Return { .. }) => {
                 let answer = self.answer_elsewhere(datagram);
                 let is_answered = answer.is_some();
                 self.outbox

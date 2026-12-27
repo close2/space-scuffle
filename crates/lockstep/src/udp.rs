@@ -18,7 +18,8 @@
 //! - While a match with a peer in the same home network is interrupted, a [`Knock`] finds out
 //!   whether anything listens at the peer's port. What it hears changes no session's course.
 //! - Without a session nobody is answered but the peers of the farewells, among them a guest that
-//!   asks its last host for another match and shows that it is the one.
+//!   asks its last host for another match and shows that it is the one, and a player who wants to
+//!   come back into an earlier match and shows that it was theirs.
 //! - A datagram of an earlier session goes to its farewell and never reaches the current one. The
 //!   session's tag tells them apart, not the address.
 //! - No call blocks, and each reads a bounded number of datagrams.
@@ -249,9 +250,16 @@ impl UdpLink {
                 }
                 reception != Reception::Foreign
             });
-            if !is_earlier {
-                return Ok(Some((length, sender)));
+            if is_earlier {
+                continue;
             }
+            let datagram = &buffer[..length];
+            let mut farewells = self.farewells.iter();
+            let Some(answer) = farewells.find_map(|(_, it)| it.answer_return(datagram)) else {
+                return Ok(Some((length, sender)));
+            };
+            // Whoever wants back into an earlier match hears that it is over, if UDP allows.
+            send_to(&self.socket, &answer, sender).ok();
         }
         Ok(None)
     }

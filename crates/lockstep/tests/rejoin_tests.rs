@@ -1,9 +1,10 @@
 //! A player whose game was closed in the middle of a match comes back into it.
 //!
 //! # Responsibility
-//! One side of two real worlds is thrown away at a random moment, rebuilt from the other side's
-//! record of the match, and plays on to equal checksums. How the record and the handover travel is
-//! not part of it: the test hands them over itself.
+//! One side is thrown away at a random moment. A new session with the match's key asks the partner
+//! for the record over the same poor network, runs it again and plays on to equal checksums. Two
+//! tests use real worlds. The others need many crashes and long records, so there a world is a
+//! number that tells every history from every other.
 //!
 //! # How it fits
 //! `support/world.rs` is the client's part and `support/network.rs` the network's, which goes on
@@ -14,23 +15,69 @@ mod network;
 #[path = "support/world.rs"]
 mod world;
 
-use lockstep::{Lockstep, Phase, RejoinError, Slug};
-use network::{guest_config, host_config, AnyError, Pair, TestResult, Weather};
+use lockstep::{
+    EndReason, HostConfig, Lockstep, MatchKey, Phase, RejoinError, ReturnStage, Slug, Turn,
+    UdpLink, OUTAGE_LIMIT,
+};
+use network::{guest_config, host_config, offered, play_due, AnyError, Pair, TestResult, Weather};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
-use sim_types::{EntityId, PlayerCommand, PlayerId, Tick, UnitOrder};
+use sim_types::{EntityId, PlayerCommand, PlayerId, Tick, TickBundle, UnitOrder};
 use std::time::Duration;
 use world::{frame, Player, Shipped};
 
 const MAP: &str = "showcase_canyon";
 const LOADOUTS: [&str; 2] = ["standard_automaton", "standard_swarm"];
 
-/// Two clients in a match over a poor network.
+/// The other side.
+const fn other(side: usize) -> usize {
+    1 - side
+}
+
+fn slot(side: usize) -> PlayerId {
+    PlayerId(u8::from(side == 1))
+}
+
+/// The session of a restarted game on `side`, on the way back into the match of `key`.
+fn returning(
+    side: usize,
+    host: &HostConfig,
+    key: MatchKey,
+    token: u64,
+) -> Result<Lockstep, AnyError> {
+    let session = if side == 0 {
+        Lockstep::host(host.clone(), token)?
+    } else {
+        Lockstep::join(guest_config(LOADOUTS[1])?, token)
+    };
+    Ok(session.coming_back(key))
+}
+
+/// Orders to a crowd that is not there: a turn of several datagrams, which may arrive in part.
+fn order_crowds(session: &mut Lockstep, side: usize) -> TestResult {
+    for _ in 0..8 {
+        session.submit(PlayerCommand {
+            player_id: slot(side),
+            entities: (0..240).map(|unit| EntityId(900_000 + unit)).collect(),
+            order: UnitOrder::Stop,
+            queue: false,
+        })?;
+    }
+    Ok(())
+}
+
+/// Commands of the player of `side` in `record`.
+fn commands_of(record: &[TickBundle], side: usize) -> usize {
+    let commands = record.iter().flat_map(|run| &run.commands);
+    commands.filter(|it| it.player_id == slot(side)).count()
+}
+
+/// Two clients with real worlds in a match over a poor network.
 struct Match {
     shipped: Shipped,
+    host: HostConfig,
     pair: Pair,
     players: [Option<Box<Player>>; 2],
-    seed: u64,
 }
 
 impl Match {
@@ -41,9 +88,9 @@ impl Match {
         host.map_digest = shipped.digest(&format!("maps/{MAP}.scmap.ron"))?;
         Ok(Self {
             shipped,
-            pair: Pair::new(host, guest_config(LOADOUTS[1])?, Weather::ROUGH)?,
+            pair: Pair::new(host.clone(), guest_config(LOADOUTS[1])?, Weather::ROUGH)?,
+            host,
             players: [None, None],
-            seed,
         })
     }
 
@@ -51,7 +98,7 @@ impl Match {
         let (shipped, players) = (&self.shipped, &mut self.players);
         self.pair
             .run(Duration::from_millis(milliseconds), |side, session| {
-                frame(shipped, &mut players[side], u8::from(side == 1), session)
+                frame(shipped, &mut players[side], slot(side).0, session)
             })
     }
 
@@ -70,120 +117,451 @@ impl Match {
         assert_eq!(host.record[..common], guest.record[..common]);
         Ok(common)
     }
-
-    /// The session of a restarted game on `side`.
-    fn restarted(&self, side: usize, token: u64) -> Result<Lockstep, AnyError> {
-        Ok(if side == 0 {
-            Lockstep::host(host_config(LOADOUTS, self.seed)?, token)?
-        } else {
-            Lockstep::join(guest_config(LOADOUTS[1])?, token)
-        })
-    }
-}
-
-/// Orders to a crowd that is not there: a turn of several datagrams, which may arrive in part.
-fn order_crowds(session: &mut Lockstep, side: usize) -> TestResult {
-    for _ in 0..8 {
-        session.submit(PlayerCommand {
-            player_id: PlayerId(u8::from(side == 1)),
-            entities: (0..240).map(|unit| EntityId(900_000 + unit)).collect(),
-            order: UnitOrder::Stop,
-            queue: false,
-        })?;
-    }
-    Ok(())
-}
-
-/// Commands of the player of `side` among the ticks from `tick` on.
-fn commands_since(player: &Player, side: usize, tick: usize) -> usize {
-    let commands = player.record[tick..].iter().flat_map(|run| &run.commands);
-    commands
-        .filter(|command| command.player_id.0 == u8::from(side == 1))
-        .count()
 }
 
 #[test]
-fn a_side_rebuilt_from_the_others_record_plays_on() -> TestResult {
-    let mut ran_on = 0;
+fn a_real_match_goes_on_after_either_side_was_closed() -> TestResult {
     for (seed, first) in [(51, 1), (52, 0), (53, 1)] {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let mut game = Match::new(seed)?;
-        // Each side once: the second time the record is that of the side that was rebuilt.
-        for (round, lost) in [(0, first), (1, 1 - first)] {
-            let stayed = 1 - lost;
+        // Each side once: the second time the record is that of the side that came back.
+        for (token, lost) in [(10, first), (11, other(first))] {
             game.run(rng.gen_range::<u64, _>(3_000..20_000))?;
             order_crowds(&mut game.pair.sides[lost], lost)?;
             game.run(rng.gen_range::<u64, _>(30..300))?;
-            game.pair.asleep[lost] = true;
+            let key = game.pair.sides[lost].match_key().ok_or("a match")?;
+            let tick = game.player(lost)?.record.len();
+            game.pair.sides[lost] = returning(lost, &game.host, key, token)?;
+            game.pair.address[lost] += 100;
             game.players[lost] = None;
-            // What was sent before still arrives in this time, or only later.
-            game.run(rng.gen_range::<u64, _>(0..200))?;
 
-            let tokens = [10 + round, 20 + round];
-            let handover = game.pair.sides[stayed].readmit(tokens[stayed], tokens[lost])?;
-            let tick = handover.tick().0 as usize;
-            // Meanwhile the partner goes on with the turns it has.
-            game.run(1_000)?;
-            let partner = game.player(stayed)?;
-            ran_on += partner.record.len() - tick;
-            let slot = u8::from(lost == 1);
-            let record = &partner.record[..tick];
-            let back = Player::rebuilt(&game.shipped, handover.setup(), slot, record)?;
-            let mut session = game.restarted(lost, tokens[lost])?;
-            session.rejoin(
-                handover,
-                tokens[stayed],
-                Tick(back.world.current_tick),
-                back.world.last_checksum(),
-            )?;
-            game.pair.sides[lost] = session;
-            game.players[lost] = Some(Box::new(back));
-            game.pair.asleep[lost] = false;
-
-            game.run(24_000)?;
+            game.run(32_000)?;
             let common = game.common()?;
             assert!(common >= tick + 500, "seed {seed}: {tick} to {common}");
             for side in 0..2 {
-                let commands = commands_since(game.player(stayed)?, side, tick + 30);
+                let record = &game.player(other(lost))?.record[tick + 60..];
+                let commands = commands_of(record, side);
                 assert!(commands > 0, "seed {seed}: side {side} gave no command");
             }
         }
     }
-    assert!(ran_on > 0, "no turn was under way in any of the crashes");
     Ok(())
 }
 
 #[test]
-fn a_record_that_does_not_lead_to_the_partners_world_is_refused() -> TestResult {
+fn a_world_that_is_not_the_partners_is_refused() -> TestResult {
     let mut game = Match::new(55)?;
-    let refused = game.pair.sides[0].readmit(10, 20).map(|_| ());
-    assert_eq!(refused, Err(RejoinError::NoMatch));
+    let refused = game.pair.sides[0].rejoin(Tick(0), 0);
+    assert_eq!(refused, Err(RejoinError::NotReplaying));
     game.run(8_000)?;
-    let handover = game.pair.sides[0].readmit(10, 20)?;
-    let tick = handover.tick();
-    let record = &game.player(0)?.record[..tick.0 as usize];
-
-    let shortened = &record[..record.len() - 1];
-    let mut wrong = record.to_vec();
-    let order = wrong.iter_mut().find(|run| !run.commands.is_empty());
-    order.ok_or("somebody gave an order")?.commands.clear();
-    let mut session = game.restarted(1, 20)?;
-    let mut rejoin = |record| -> Result<Result<(), RejoinError>, AnyError> {
-        let world = Player::rebuilt(&game.shipped, handover.setup(), 1, record)?.world;
-        let (tick, checksum) = (Tick(world.current_tick), world.last_checksum());
-        Ok(session.rejoin(handover.clone(), 10, tick, checksum))
+    let key = game.pair.sides[1].match_key().ok_or("a match")?;
+    game.pair.sides[1] = returning(1, &game.host, key, 20)?;
+    game.players[1] = None;
+    let (shipped, partner) = (&game.shipped, &mut game.players[0]);
+    game.pair.run(Duration::from_secs(5), |side, session| {
+        if side == 0 {
+            return frame(shipped, partner, 0, session);
+        }
+        Ok(())
+    })?;
+    let session = &mut game.pair.sides[1];
+    let Phase::Replaying(setup) = session.phase() else {
+        return Err(format!("{session:?}").into());
     };
-    let expected = Err(RejoinError::WrongTick {
-        rebuilt: Tick(tick.0 - 1),
-        partner: tick,
-    });
-    assert_eq!(rejoin(shortened)?, expected);
-    assert!(matches!(
-        rejoin(&wrong)?,
-        Err(RejoinError::WrongWorld { .. })
-    ));
-    // A refusal leaves the session as it was, so the right record is still taken, once.
-    assert_eq!(rejoin(record)?, Ok(()));
-    assert_eq!(rejoin(record)?, Err(RejoinError::NotOpen));
+    let mut world = game.shipped.world(setup)?;
+    let mut snapshot = sim_types::RenderSnapshot::default();
+    let start = (Tick(world.current_tick), world.last_checksum());
+    let is_wrong_tick = matches!(
+        session.rejoin(start.0, start.1),
+        Err(RejoinError::WrongTick { .. })
+    );
+    assert!(is_wrong_tick);
+    // The world without anybody's orders.
+    while let Some(mut turn) = session.next_recorded() {
+        turn.bundle.commands.clear();
+        world.step_into(&turn.bundle, &mut snapshot);
+    }
+    let wrong = session.rejoin(Tick(world.current_tick), world.last_checksum());
+    assert!(matches!(wrong, Err(RejoinError::WrongWorld { .. })));
+    // The right one is still taken, once.
+    let Err(RejoinError::WrongWorld { partner, .. }) = wrong else {
+        return Err("checked above".into());
+    };
+    let tick = Tick(world.current_tick);
+    assert_eq!(session.rejoin(tick, partner), Ok(()));
+    let again = session.rejoin(tick, partner);
+    assert_eq!(again, Err(RejoinError::NotReplaying));
     Ok(())
+}
+
+/// A client whose world is a digest of all it has run.
+#[derive(Default)]
+struct Toy {
+    is_built: bool,
+    digest: u64,
+    record: Vec<TickBundle>,
+}
+
+impl Toy {
+    fn step(&mut self, turn: Turn) -> u64 {
+        assert_eq!(turn.bundle.tick.0 as usize, self.record.len());
+        for command in &turn.bundle.commands {
+            for unit in &command.entities {
+                self.mix(u64::from(command.player_id.0) << 32 | u64::from(unit.0));
+            }
+        }
+        self.mix(u64::MAX);
+        self.record.push(turn.bundle);
+        self.digest
+    }
+
+    fn mix(&mut self, value: u64) {
+        let mixed = (self.digest ^ value).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.digest = mixed.rotate_left(29);
+    }
+
+    /// One frame, in which `replayed` recorded ticks are run at most. Every tenth tick the player
+    /// gives an order.
+    fn frame(&mut self, side: usize, session: &mut Lockstep, replayed: usize) -> TestResult {
+        if offered(session).is_some() {
+            session.begin(self.digest)?;
+            self.is_built = true;
+        }
+        if matches!(session.phase(), Phase::Replaying(_)) {
+            for _ in 0..replayed {
+                let Some(turn) = session.next_recorded() else {
+                    session.rejoin(Tick(u32::try_from(self.record.len())?), self.digest)?;
+                    self.is_built = true;
+                    break;
+                };
+                self.step(turn);
+            }
+        }
+        if !self.is_built {
+            return Ok(());
+        }
+        play_due(session, |session, turn| {
+            let tick = turn.bundle.tick.0;
+            let checksum = self.step(turn);
+            if tick.is_multiple_of(10) {
+                session.submit(PlayerCommand {
+                    player_id: slot(side),
+                    entities: vec![EntityId(tick)],
+                    order: UnitOrder::Stop,
+                    queue: false,
+                })?;
+            }
+            Ok(checksum)
+        })
+    }
+}
+
+/// Two [`Toy`]s in a match.
+struct ToyMatch {
+    host: HostConfig,
+    key: MatchKey,
+    pair: Pair,
+    toys: [Toy; 2],
+    /// Recorded ticks run again in a frame.
+    replayed: usize,
+    /// The token of the last session that came back.
+    token: u64,
+}
+
+impl ToyMatch {
+    /// A match that has run for a little more than `milliseconds`.
+    fn running(seed: u64, weather: Weather, milliseconds: u64) -> Result<Self, AnyError> {
+        let host = host_config(LOADOUTS, seed)?;
+        let mut pair = Pair::new(host.clone(), guest_config(LOADOUTS[1])?, weather)?;
+        let mut toys = <[Toy; 2]>::default();
+        pair.run(Duration::from_secs(3), |side, session| {
+            toys[side].frame(side, session, 0)
+        })?;
+        let mut game = Self {
+            host,
+            key: pair.sides[0].match_key().ok_or("a match")?,
+            pair,
+            toys,
+            replayed: 20,
+            token: 100,
+        };
+        game.run(milliseconds)?;
+        assert_eq!(game.pair.sides[1].match_key(), Some(game.key));
+        Ok(game)
+    }
+
+    fn run(&mut self, milliseconds: u64) -> TestResult {
+        let (toys, replayed) = (&mut self.toys, self.replayed);
+        self.pair
+            .run(Duration::from_millis(milliseconds), |side, session| {
+                toys[side].frame(side, session, replayed)
+            })
+    }
+
+    /// Runs until `side` says that the way back is where `is_there` wants it.
+    fn run_until(&mut self, side: usize, is_there: impl Fn(ReturnStage) -> bool) -> TestResult {
+        for _ in 0..2_000 {
+            if self.pair.sides[side]
+                .coming_back_stage()
+                .is_some_and(&is_there)
+            {
+                return Ok(());
+            }
+            self.run(35)?;
+        }
+        Err(format!("never there: {:?}", self.pair.sides[side].phase()).into())
+    }
+
+    /// Closes the game of `side` and starts it again at `address`.
+    fn restart(&mut self, side: usize, address: u32) -> TestResult {
+        self.token += 1;
+        self.pair.sides[side] = returning(side, &self.host, self.key, self.token)?;
+        self.pair.address[side] = address;
+        self.toys[side] = Toy::default();
+        Ok(())
+    }
+
+    /// Both play, agree, and nobody waits for anybody. Returns the ticks both have run.
+    fn common(&self) -> usize {
+        for side in &self.pair.sides {
+            assert!(matches!(side.phase(), Phase::Playing(_)), "{side:?}");
+            assert_eq!(side.coming_back_stage(), None);
+            assert_eq!(side.outage_left(), None);
+            assert_eq!(side.match_key(), Some(self.key));
+        }
+        let [host, guest] = [&self.toys[0].record, &self.toys[1].record];
+        let common = host.len().min(guest.len());
+        assert_eq!(host[..common], guest[..common]);
+        common
+    }
+
+    fn end(&self, side: usize) -> Option<&EndReason> {
+        match self.pair.sides[side].phase() {
+            Phase::Ended(reason) => Some(reason),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn crashes_at_any_moment_of_the_way_back_are_survived() -> TestResult {
+    let mut ran_on = 0;
+    for seed in 0..24 {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let start = rng.gen_range::<u64, _>(500..30_000);
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, start)?;
+        let lost = usize::from(seed % 2 == 0);
+        for round in 0..2 {
+            let lost = if round == 0 { lost } else { other(lost) };
+            order_crowds(&mut game.pair.sides[lost], lost)?;
+            game.run(rng.gen_range::<u64, _>(30..300))?;
+            let tick = game.toys[lost].record.len();
+            // At the old address or at a new one, and up to three times before it succeeds.
+            let old = game.pair.address[lost];
+            for crash in 0..rng.gen_range::<u32, _>(1..4) {
+                let moved = rng.gen_range::<u32, _>(0..2) * 100 * (crash + 1);
+                game.restart(lost, old + moved)?;
+                game.replayed = usize::try_from(rng.gen_range::<u32, _>(1..20))?;
+                game.run(rng.gen_range::<u64, _>(10..3_000))?;
+            }
+            game.replayed = 20;
+            game.run(30_000)?;
+            let common = game.common();
+            assert!(common >= tick + 500, "seed {seed}: {tick} to {common}");
+            let record = &game.toys[lost].record[common - 300..common];
+            for side in 0..2 {
+                assert!(commands_of(record, side) > 20, "seed {seed}, side {side}");
+            }
+            ran_on += usize::from(game.toys[other(lost)].record.len() > tick);
+        }
+    }
+    assert!(ran_on > 0, "the partner never had a turn left");
+    Ok(())
+}
+
+#[test]
+fn a_slow_replay_is_waited_for_and_both_sides_see_how_far_it_is() -> TestResult {
+    let mut game = ToyMatch::running(3, Weather::ROUGH, 120_000)?;
+    game.replayed = 1;
+    // The second frame of the guest every 35 ms: about 110 s for 3,000 ticks.
+    game.restart(1, 101)?;
+    game.run_until(0, |stage| stage == ReturnStage::Asks)?;
+    game.run_until(0, |stage| stage == ReturnStage::Receives)?;
+    assert_eq!(game.pair.sides[0].gone_hint(), None);
+    let mut last = Tick(0);
+    for part in 1..=4 {
+        game.run_until(
+            0,
+            |stage| matches!(stage, ReturnStage::Replays { done, of } if done.0 >= of.0 * part / 5),
+        )?;
+        assert!(game.pair.sides[0].outage_left().is_some());
+        let own = game.pair.sides[1].coming_back_stage();
+        let Some(ReturnStage::Replays { done, of }) = own else {
+            return Err(format!("the returning side is at {own:?}").into());
+        };
+        assert!(done > last && done < of, "{done:?} of {of:?}");
+        last = done;
+        game.run(15_000)?;
+    }
+    game.run(40_000)?;
+    assert!(game.common() > last.0 as usize + 500);
+    Ok(())
+}
+
+#[test]
+fn a_returning_player_who_falls_silent_is_not_waited_for_forever() -> TestResult {
+    let mut game = ToyMatch::running(4, Weather::CLEAR, 10_000)?;
+    game.replayed = 0;
+    game.restart(1, 101)?;
+    game.run_until(0, |stage| matches!(stage, ReturnStage::Replays { .. }))?;
+    game.pair.asleep[1] = true;
+    let limit = u64::try_from(OUTAGE_LIMIT.as_millis())?;
+    game.run(limit - 5_000)?;
+    assert_eq!(game.end(0), None);
+    game.run(10_000)?;
+    assert_eq!(game.end(0), Some(&EndReason::TimedOut));
+    Ok(())
+}
+
+#[test]
+fn a_record_of_a_megabyte_comes_across_a_poor_line() -> TestResult {
+    let mut game = ToyMatch::running(5, Weather::CLEAR, 100)?;
+    let mut rng = ChaCha8Rng::seed_from_u64(5);
+    let mut bytes = 0;
+    while bytes < 1_000_000 {
+        for (side, session) in game.pair.sides.iter_mut().enumerate() {
+            let command = PlayerCommand {
+                player_id: slot(side),
+                entities: (0..500).map(|_| EntityId(rng.gen::<u32>())).collect(),
+                order: UnitOrder::Stop,
+                queue: false,
+            };
+            let mut encoded = Vec::new();
+            lockstep::encode_command(&command, &mut encoded)?;
+            bytes += encoded.len();
+            session.submit(command)?;
+        }
+        game.run(70)?;
+    }
+    game.run(2_000)?;
+    let tick = game.common();
+    game.pair.network.weather = Weather::ROUGH;
+    game.restart(0, 0)?;
+    game.run_until(1, |stage| matches!(stage, ReturnStage::Replays { .. }))?;
+    game.run(30_000)?;
+    assert!(game.common() >= tick + 500);
+    Ok(())
+}
+
+#[test]
+fn a_stranger_without_the_proof_learns_and_changes_nothing() -> TestResult {
+    let mut game = ToyMatch::running(6, Weather::CLEAR, 5_000)?;
+    for side in 0..2 {
+        let mut stranger = returning(other(side), &game.host, MatchKey::of(1, 2), 77)?;
+        let question = stranger.outgoing().ok_or("it asks")?;
+        let partner = &mut game.pair.sides[side];
+        assert!(!partner.receive_from_elsewhere(&question));
+        assert_eq!(partner.answer_elsewhere(&question), None);
+        assert_eq!(partner.coming_back_stage(), None);
+        stranger.advance(Duration::from_secs(1));
+        // From the peer's own address, as from a program behind the same router.
+        let sender = network::machine(game.pair.address[other(side)]);
+        let repeat = stranger.outgoing().ok_or("it asks again")?;
+        game.pair.sides[side].receive(sender, &repeat);
+        assert_eq!(game.pair.sides[side].coming_back_stage(), None);
+    }
+    let tick = game.common();
+    game.run(2_000)?;
+    assert!(game.common() > tick + 40);
+
+    // The stranger gives up without having heard that there is a match.
+    game.key = MatchKey::of(1, 2);
+    game.restart(1, 105)?;
+    game.run(10_000)?;
+    assert_eq!(game.pair.sides[0].coming_back_stage(), None);
+    assert!(matches!(game.pair.sides[1].phase(), Phase::Returning));
+    game.run(6_000)?;
+    assert_eq!(game.end(1), Some(&EndReason::NoAnswer));
+    assert!(matches!(game.pair.sides[0].phase(), Phase::Playing(_)));
+    Ok(())
+}
+
+#[test]
+fn a_partner_who_leaves_is_missed_at_every_stage() -> TestResult {
+    for seed in 0..6 {
+        let lost = usize::from(seed % 2 == 0);
+        let partner = other(lost);
+        // While nobody asked yet.
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, 5_000)?;
+        game.pair.asleep[lost] = true;
+        game.run(4_000)?;
+        game.pair.sides[partner].leave();
+        game.pair.asleep[lost] = false;
+        game.restart(lost, 101)?;
+        game.run(5_000)?;
+        assert_eq!(game.end(lost), Some(&EndReason::NoMatch), "seed {seed}");
+
+        // While the record is run again.
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, 5_000)?;
+        game.replayed = 0;
+        game.restart(lost, 101)?;
+        game.run_until(partner, |stage| {
+            matches!(stage, ReturnStage::Replays { .. })
+        })?;
+        game.pair.sides[partner].leave();
+        game.run(5_000)?;
+        assert_eq!(game.end(lost), Some(&EndReason::PeerGaveUp), "seed {seed}");
+
+        // And the other way round: the returning player thinks better of it.
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, 5_000)?;
+        game.replayed = 0;
+        game.restart(lost, 101)?;
+        game.run_until(partner, |stage| {
+            matches!(stage, ReturnStage::Replays { .. })
+        })?;
+        game.pair.sides[lost].leave();
+        game.run(5_000)?;
+        assert_eq!(
+            game.end(partner),
+            Some(&EndReason::PeerGaveUp),
+            "seed {seed}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_farewell_without_its_session_says_that_the_match_is_over() -> TestResult {
+    let mut game = ToyMatch::running(7, Weather::CLEAR, 5_000)?;
+    let mut old = UdpLink::host("127.0.0.1:0")?;
+    // The partner's socket has a peer once somebody was heard there.
+    let mut peer = UdpLink::join(old.local_address()?)?;
+    let mut back = returning(1, &game.host, game.key, 500)?;
+    let partner = &mut game.pair.sides[0];
+    let wait = |is_done: &mut dyn FnMut() -> Result<bool, AnyError>| -> TestResult {
+        for _ in 0..3_000 {
+            if is_done()? {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Err("nothing arrived in half a minute".into())
+    };
+    // No session time passes, so only what arrives can end anything.
+    wait(&mut || {
+        peer.send(&mut back)?;
+        old.receive(partner, Duration::ZERO)?;
+        peer.receive(&mut back, Duration::from_millis(1))?;
+        Ok(partner.coming_back_stage() == Some(ReturnStage::Receives))
+    })?;
+    partner.leave();
+    old.part(partner.take_farewell());
+    assert!(old.has_farewells());
+    let mut late = returning(1, &game.host, game.key, 501)?;
+    wait(&mut || {
+        peer.send(&mut late)?;
+        old.linger(Duration::ZERO)?;
+        peer.receive(&mut late, Duration::from_millis(1))?;
+        Ok(late.phase() == Phase::Ended(&EndReason::NoMatch))
+    })
 }

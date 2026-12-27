@@ -389,7 +389,8 @@ impl NetScreens {
         }
         match (report.phase, &mut self.view) {
             (Phase::Waiting, _) => self.observe_guests(report),
-            (Phase::Joining, _) => {}
+            // No screen starts a session that comes back into a match yet.
+            (Phase::Joining | Phase::Returning | Phase::Replaying(_), _) => {}
             (Phase::Busy, view) => *view = NetView::Busy,
             (Phase::Asking(_), NetView::Asking { map_differs, .. }) if !is_news => {
                 *map_differs = report.map_differs;

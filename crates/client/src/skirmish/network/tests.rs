@@ -573,6 +573,7 @@ fn every_end() -> Result<Vec<End>, Box<dyn std::error::Error>> {
             "Ben declined to play",
             "",
         ),
+        (EndReason::NoMatch, "The match is already over", ""),
         (EndReason::NotLoaded, "The match did not start", "loading"),
         (EndReason::TimedOut, "Connection lost", ""),
         (

@@ -24,13 +24,16 @@ use sim_types::Tick;
 use xxhash_rust::xxh64::xxh64;
 
 /// Version of the wire format and of the rules of this crate that both sides must share.
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 7;
 
 /// Longest datagram, in bytes. IPv6 promises 1,280 bytes on every link, headers included.
 pub const MAX_DATAGRAM: usize = 1_200;
 
 /// Most stream bytes one [`Update`] carries; the rest of [`MAX_DATAGRAM`] is headers.
 pub(crate) const MAX_CHUNK: usize = 1_100;
+
+/// Most parts of one package (`transfer`): 4.5 MiB.
+pub(crate) const MAX_PIECES: usize = (9 << 19) / MAX_CHUNK;
 
 const MAGIC: [u8; 2] = *b"SL";
 
@@ -123,9 +126,9 @@ pub(crate) enum Message {
     },
     /// Host to guest: no.
     Refuse(Refusal),
-    /// Host to guest: yes, this match.
+    /// Host to guest: yes, this match. Also the first answer to a [`Message::Return`], either way.
     Offer {
-        /// The token the guest is to key its messages with.
+        /// The token the receiver is to key its messages with.
         token: u64,
         /// The match.
         setup: MatchSetup,
@@ -145,6 +148,43 @@ pub(crate) enum Message {
         /// Whether the match cannot be played there.
         unplayable: bool,
     },
+    /// Either way: my game was closed in the middle of our match, let me back in (`rejoin`).
+    Return {
+        /// The token of the new session.
+        token: u64,
+        /// Shows that the sender played the match (`MatchKey::proof`).
+        proof: u64,
+        /// The token of the offer that answered this, which asks for the record of the match, or 0.
+        pass: u64,
+    },
+    /// To the returning side: the match is over, or cannot be entered again.
+    Over,
+    /// To the returning side: a part of the record.
+    Piece(Piece),
+    /// From the returning side, until it plays again: how far it is.
+    Coming(Coming),
+}
+
+/// One part of a package that is longer than a datagram (`transfer`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Piece {
+    /// Parts of the package, 1 to [`MAX_PIECES`].
+    pub(crate) count: usize,
+    /// Which one this is, from 0.
+    pub(crate) index: usize,
+    /// [`MAX_CHUNK`] bytes; the last part may have fewer, but not none.
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// What the returning side has done so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Coming {
+    /// The first part that is missing: the number of parts once all are there.
+    pub(crate) first: usize,
+    /// Which of the 64 parts behind that one are there, the lowest bit for the next.
+    pub(crate) later: u64,
+    /// Recorded ticks run again.
+    pub(crate) replayed: u32,
 }
 
 const HELLO: u8 = 1;
@@ -155,6 +195,10 @@ const PASS: u8 = 5;
 const ASKED: u8 = 6;
 const BUSY: u8 = 7;
 const WITHDRAW: u8 = 8;
+const RETURN: u8 = 9;
+const PIECE: u8 = 10;
+const COMING: u8 = 11;
+const OVER: u8 = 12;
 
 /// The protocol version a datagram claims, or `None` when it is no datagram of this game.
 pub(crate) fn version_of(datagram: &[u8]) -> Option<u16> {
@@ -227,10 +271,32 @@ impl Message {
                 writer
             }
             Self::Busy => start(BUSY),
+            Self::Over => start(OVER),
             Self::Withdraw { token, unplayable } => {
                 let mut writer = start(WITHDRAW);
                 writer.digest(*token);
                 writer.flag(*unplayable);
+                writer
+            }
+            Self::Return { token, proof, pass } => {
+                let mut writer = start(RETURN);
+                writer.digest(*token);
+                writer.digest(*proof);
+                writer.digest(*pass);
+                writer
+            }
+            Self::Piece(piece) => {
+                let mut writer = start(PIECE);
+                writer.unsigned(piece.count as u64);
+                writer.unsigned(piece.index as u64);
+                writer.raw(&piece.bytes);
+                writer
+            }
+            Self::Coming(coming) => {
+                let mut writer = start(COMING);
+                writer.unsigned(coming.first as u64);
+                writer.digest(coming.later);
+                writer.unsigned(u64::from(coming.replayed));
                 writer
             }
         };
@@ -280,10 +346,23 @@ impl Message {
             PASS => Self::Pass(reader.digest()?),
             ASKED => Self::Asked(MatchSetup::read(&mut reader)?),
             BUSY => Self::Busy,
+            OVER => Self::Over,
             WITHDRAW => Self::Withdraw {
                 token: reader.digest()?,
                 unplayable: reader.flag()?,
             },
+            RETURN => Self::Return {
+                token: reader.digest()?,
+                proof: reader.digest()?,
+                pass: reader.digest()?,
+            },
+            // The part is the rest of the datagram.
+            PIECE => return Piece::read(reader).map(Self::Piece),
+            COMING => Self::Coming(Coming {
+                first: reader.count(MAX_PIECES, "a part's number")?,
+                later: reader.digest()?,
+                replayed: reader.narrow("a tick")?,
+            }),
             tag => {
                 let what = "message";
                 return Err(WireError::Unknown { what, tag });
@@ -317,6 +396,26 @@ fn read_refusal(reader: &mut Reader<'_>) -> Result<Refusal, WireError> {
             return Err(WireError::Unknown { what, tag });
         }
     })
+}
+
+impl Piece {
+    fn read(mut reader: Reader<'_>) -> Result<Self, WireError> {
+        let count = reader.count(MAX_PIECES, "a package's length")?;
+        let index: usize = reader.narrow("a part's number")?;
+        let bytes = reader.rest();
+        let is_last = index.checked_add(1) == Some(count);
+        if index >= count {
+            return Err(WireError::OutOfRange("a part's number"));
+        }
+        if bytes.len() > MAX_CHUNK || bytes.is_empty() || (!is_last && bytes.len() < MAX_CHUNK) {
+            return Err(WireError::OutOfRange("a part's length"));
+        }
+        Ok(Self {
+            count,
+            index,
+            bytes: bytes.to_vec(),
+        })
+    }
 }
 
 impl Update {
@@ -483,6 +582,7 @@ mod tests {
             Message::Refuse(Refusal::Rules),
             Message::Refuse(Refusal::Loadout),
             Message::Refuse(Refusal::Declined),
+            Message::Over,
             Message::Offer {
                 token: 3,
                 setup: setup.clone(),
@@ -495,6 +595,21 @@ mod tests {
                 token: 9,
                 unplayable: true,
             },
+            Message::Return {
+                token: 9,
+                proof: u64::MAX,
+                pass: 0,
+            },
+            Message::Piece(Piece {
+                count: MAX_PIECES,
+                index: MAX_PIECES - 2,
+                bytes: vec![7; MAX_CHUNK],
+            }),
+            Message::Coming(Coming {
+                first: MAX_PIECES,
+                later: u64::MAX,
+                replayed: u32::MAX,
+            }),
         ])
     }
 
@@ -523,6 +638,30 @@ mod tests {
     }
 
     #[test]
+    fn a_part_outside_its_package_is_refused() {
+        for (count, index, length) in [
+            (0, 0, 1),
+            (2, 2, 1),
+            (2, 0, MAX_CHUNK - 1),
+            (2, 1, 0),
+            (1, 0, MAX_CHUNK + 1),
+            (MAX_PIECES + 1, 0, MAX_CHUNK),
+        ] {
+            let bytes = vec![7; length];
+            let piece = Message::Piece(Piece {
+                count,
+                index,
+                bytes,
+            });
+            let read = Message::decode(&piece.encode(KEY), KEY);
+            assert!(
+                matches!(read, Err(WireError::OutOfRange(_))),
+                "{index} of {count}, {length} bytes: {read:?}"
+            );
+        }
+    }
+
+    #[test]
     fn both_players_cannot_sit_on_one_slot() -> Result<(), WireError> {
         for message in samples()? {
             if let Message::Offer { token, mut setup } = message {
@@ -539,7 +678,7 @@ mod tests {
         /// A peer who knows the token and writes nonsense: a valid tag around any body.
         #[test]
         fn a_tagged_body_of_any_bytes_never_panics(
-            kind in 0_u8..10,
+            kind in 0_u8..14,
             body in proptest::collection::vec(any::<u8>(), 0..300),
         ) {
             let mut writer = start(kind);

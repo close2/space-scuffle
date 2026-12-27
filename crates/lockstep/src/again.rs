@@ -16,7 +16,8 @@
 //! # Invariants
 //! - The key is made of both tokens of the match, so only somebody who read its handshake could
 //!   prove it. It is no stronger than the tag of a datagram (`message`).
-//! - The key itself is never sent, and a proof fits one session of the guest only.
+//! - The key itself is never sent, and a proof fits one session of whoever shows it only.
+//! - It stays the match's when a player comes back into it (`rejoin`), who shows it for that too.
 
 use rand_chacha::rand_core::{RngCore, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -32,10 +33,16 @@ impl MatchKey {
         Self(mix(host_token, guest_token))
     }
 
-    /// What a guest whose new session has `token` shows to the host of the match of this key.
+    /// What a player whose new session has `token` shows to the other one of the match of this key.
     pub(crate) fn proof(self, token: u64) -> u64 {
         mix(self.0, token)
     }
+}
+
+/// The token of a side that had `token`, towards a session of its peer with `peer_token` that takes
+/// the place of a lost one (`rejoin`). Nobody else can tell it, and each such session has its own.
+pub(crate) fn renewed(token: u64, peer_token: u64) -> u64 {
+    mix(token, peer_token)
 }
 
 /// A number that tells nothing of the two it is made of.

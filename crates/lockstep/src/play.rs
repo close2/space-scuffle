@@ -20,6 +20,7 @@
 
 use crate::order::{check_command, CommandError};
 use crate::pace::{Pace, MAX_DELAY, PARTS};
+use crate::rejoin::Log;
 use crate::stream::{Incoming, Outgoing, Record, MAX_ENTITIES_PER_TURN};
 use crate::wire::WireError;
 use sim_types::{
@@ -169,7 +170,7 @@ impl From<Violation> for Fault {
 
 /// The limit on commands over successive turns. Both sides count alike: a sender delays what does
 /// not fit, and a receiver treats an excess as a violation.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct Budget {
     /// Commands in each of the last turns, at most a window less one.
     recent: VecDeque<usize>,
@@ -222,18 +223,18 @@ impl Pause {
 }
 
 /// Where a match stands, as the side that stayed tells the one that comes back (`rejoin`).
-#[derive(Clone, Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Standing {
     /// The next tick to run.
     pub(crate) tick: u32,
     /// The checksum of the world at that tick.
     pub(crate) checksum: u64,
     /// The returning player's turns from `tick` on that have arrived whole.
-    sealed: VecDeque<Vec<PlayerCommand>>,
-    /// What the returning player has used of the limit on commands, `sealed` included.
-    budget: Budget,
+    pub(crate) sealed: VecDeque<Vec<PlayerCommand>>,
+    /// What the returning player has used of the limit on commands ([`Budget`]), `sealed` included.
+    pub(crate) spent: VecDeque<usize>,
     /// Time the returning player and the one who stayed may still pause.
-    pause_left: [Duration; 2],
+    pub(crate) pause_left: [Duration; 2],
 }
 
 /// See the [module docs](self).
@@ -275,6 +276,8 @@ pub(crate) struct Play {
     waited: Duration,
     own_pause: Pause,
     peer_pause: Pause,
+    /// Every turn before `tick`.
+    log: Log,
 }
 
 impl Play {
@@ -304,16 +307,26 @@ impl Play {
             waited: Duration::ZERO,
             own_pause: Pause::default(),
             peer_pause: Pause::default(),
+            log: Log::default(),
         }
     }
 
-    /// This new side, moved to where its partner says that the match stands.
-    pub(crate) fn resume(self, standing: Standing) -> Self {
+    /// The record of the match, unless the match has outgrown it.
+    pub(crate) fn log(&self) -> Option<&[u8]> {
+        self.log.bytes()
+    }
+
+    /// This new side, moved to where its partner says that the match stands after the ticks of
+    /// `log`.
+    pub(crate) fn resume(self, standing: Standing, log: Log) -> Self {
         let mut play = Self {
             begun: true,
             tick: standing.tick,
             own_turns: standing.sealed,
-            own_budget: standing.budget,
+            own_budget: Budget {
+                recent: standing.spent,
+            },
+            log,
             ..self
         };
         // The peer's budget starts empty: for a second that lets more pass than it may send.
@@ -336,11 +349,13 @@ impl Play {
         self.peer_way = None;
         self.arrived = None;
         self.waited = Duration::ZERO;
+        // A pause of the lost game went with it.
+        self.peer_pause.on = false;
         Standing {
             tick: self.tick,
             checksum: self.latest,
             sealed: self.peer_turns.clone(),
-            budget: self.peer_budget.clone(),
+            spent: self.peer_budget.recent.clone(),
             pause_left: [self.peer_pause.left, self.own_pause.left],
         }
     }
@@ -370,6 +385,10 @@ impl Play {
 
     pub(crate) const fn own(&self) -> PlayerSlot {
         self.own
+    }
+
+    pub(crate) const fn peer(&self) -> PlayerSlot {
+        self.peer
     }
 
     pub(crate) const fn debt(&self) -> Duration {
@@ -569,7 +588,13 @@ impl Play {
         let ours = self.own_turns.pop_front().unwrap_or_default();
         self.debt -= TICK_PERIOD;
         self.waited = Duration::ZERO;
-        let turn = self.merge(ours, theirs);
+        let is_lower = self.own < self.peer;
+        if is_lower {
+            self.log.push(&ours, &theirs);
+        } else {
+            self.log.push(&theirs, &ours);
+        }
+        let turn = merge(self.tick, is_lower, ours, theirs);
         self.tick += 1;
         self.unfinished = true;
         Step::Run(turn)
@@ -593,27 +618,32 @@ impl Play {
             self.own_turns.push_back(turn);
         }
     }
+}
 
-    /// Both sides' commands for the next tick, in the order both sides use.
-    fn merge(&self, ours: Vec<PlayerCommand>, theirs: Vec<PlayerCommand>) -> Turn {
-        let lower_first = self.tick.is_multiple_of(2);
-        let ours_first = (self.own < self.peer) == lower_first;
-        let count = ours.len();
-        let start = if ours_first { 0 } else { theirs.len() };
-        let (mut commands, second) = if ours_first {
-            (ours, theirs)
-        } else {
-            (theirs, ours)
-        };
-        commands.extend(second);
-        Turn {
-            bundle: TickBundle {
-                tick: Tick(self.tick),
-                commands,
-                state_checksum: None,
-            },
-            local: start..start + count,
-        }
+/// Both sides' commands for `tick`, in the order both sides use. `is_lower` says whether this
+/// side's slot is the lower one.
+pub(crate) fn merge(
+    tick: u32,
+    is_lower: bool,
+    ours: Vec<PlayerCommand>,
+    theirs: Vec<PlayerCommand>,
+) -> Turn {
+    let ours_first = is_lower == tick.is_multiple_of(2);
+    let count = ours.len();
+    let start = if ours_first { 0 } else { theirs.len() };
+    let (mut commands, second) = if ours_first {
+        (ours, theirs)
+    } else {
+        (theirs, ours)
+    };
+    commands.extend(second);
+    Turn {
+        bundle: TickBundle {
+            tick: Tick(tick),
+            commands,
+            state_checksum: None,
+        },
+        local: start..start + count,
     }
 }
 
@@ -801,7 +831,7 @@ mod tests {
             assert!(matches!(step(&mut partner), Step::Run(_)));
             assert_eq!(partner.finish(checksum), Ok(()));
         }
-        let mut back = Play::new(PEER, PlayerSlot::ALL[1]).resume(standing);
+        let mut back = Play::new(PEER, PlayerSlot::ALL[1]).resume(standing, Log::default());
         assert_eq!(back.submit(stop(PEER, 4)), Ok(()));
         let mut worlds = [Vec::new(), Vec::new()];
         for _ in 0..12 {
@@ -848,7 +878,8 @@ mod tests {
         assert_eq!(deliver(&mut partner, &lost), Ok(()));
         partner.observe(true, None);
         partner.advance(Duration::from_secs(9));
-        let mut back = Play::new(PEER, PlayerSlot::ALL[1]).resume(partner.readmit());
+        let standing = partner.readmit();
+        let mut back = Play::new(PEER, PlayerSlot::ALL[1]).resume(standing, Log::default());
         assert_eq!(back.pause_left(), Duration::from_secs(171));
         assert_eq!(back.peer_pause_left(), PAUSE_ALLOWANCE);
         for _ in 0..MAX_COMMANDS_PER_TURN {

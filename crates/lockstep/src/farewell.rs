@@ -23,7 +23,7 @@
 
 use crate::again::Whereabouts;
 use crate::link::Link;
-use crate::message::{Goodbye, Message};
+use crate::message::{Goodbye, Message, OPEN_KEY};
 use crate::session::{LONGEST_STEP, OUTAGE_LIMIT, REPEAT};
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -146,6 +146,28 @@ impl Farewell {
             None => {}
         }
         Reception::New
+    }
+
+    /// The answer to a player of this match who wants to come back into it: it is over. Nobody else
+    /// gets one.
+    pub(crate) fn answer_return(&self, datagram: &[u8]) -> Option<Vec<u8>> {
+        let Ok(Message::Return { token, proof, .. }) = Message::decode(datagram, OPEN_KEY) else {
+            return None;
+        };
+        (self.link.key.proof(token) == proof).then(|| Message::Over.encode(token))
+    }
+
+    /// Takes a datagram of the peer's address that is not of this session. One that wants to come
+    /// back is answered.
+    pub(crate) fn receive_foreign(&mut self, datagram: &[u8]) -> bool {
+        let answer = self.answer_return(datagram);
+        let is_answered = answer.is_some();
+        // What nobody took yet is repeated anyway.
+        if let Some(answer) = answer {
+            self.outbox.clear();
+            self.outbox.push_back(answer);
+        }
+        is_answered
     }
 
     /// Speaks once more, as soon as it may.
