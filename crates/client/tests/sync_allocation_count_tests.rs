@@ -128,8 +128,9 @@ const FRAMES_ENV: &str = "SPACE_SCUFFLE_STEADY_FRAMES";
 /// Frames run before the measured window, so first-use growth (event queues, render-entity
 /// buffers, schedule initialisation) is outside it.
 const WARM_FRAMES: u32 = 64;
-/// Longest wait for the 3D models, which valgrind reads many times slower.
-const MODELS_LIMIT: Duration = Duration::from_secs(300);
+/// Wait for the 3D models that is taken for a hang. Valgrind runs the reading thread and the
+/// frames on one core, many times slower, so only a hang may reach it.
+const MODELS_HANG_LIMIT: Duration = Duration::from_mins(30);
 /// The shorter measured window, in frames.
 const SHORT_FRAMES: u32 = 64;
 /// The longer measured window, in frames.
@@ -1952,8 +1953,15 @@ fn await_models(app: &mut App) -> TestResult {
         .world()
         .contains_resource::<client::unit_models::UnitModels>()
     {
-        if begun.elapsed() > MODELS_LIMIT {
-            return Err("the 3D models never loaded".into());
+        if app.should_exit().is_some() {
+            return Err("the app ended while the 3D models loaded; its log says why".into());
+        }
+        if begun.elapsed() > MODELS_HANG_LIMIT {
+            return Err(format!(
+                "the 3D models never loaded: after {MODELS_HANG_LIMIT:?} there is still no \
+                 UnitModels resource, which the reading thread delivers"
+            )
+            .into());
         }
         std::thread::sleep(Duration::from_millis(1));
         app.update();

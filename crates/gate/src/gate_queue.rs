@@ -195,7 +195,8 @@ pub enum Liveness {
         /// Its start time in clock ticks since boot.
         start_ticks: Option<u64>,
     },
-    /// Nothing can be read (no `/proc`): treated as alive.
+    /// Nothing is known: there is no `/proc`, or the read failed for another reason than the
+    /// process being gone. Treated as alive.
     Unknown,
 }
 
@@ -308,9 +309,26 @@ pub fn read_liveness(pid: u32) -> Liveness {
     if !Path::new("/proc/self/stat").exists() {
         return Liveness::Unknown;
     }
-    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+    liveness_of_read(fs::read_to_string(format!("/proc/{pid}/stat")))
+}
+
+/// Linux's `ESRCH`, "no such process": how reading a `stat` file fails when its process ends
+/// between the open and the read.
+const NO_SUCH_PROCESS: i32 = 3;
+
+/// The liveness one read of a `/proc/<pid>/stat` shows. Only "no such file" and "no such
+/// process" say that the process is gone. Any other failure (no file handle or memory left, not
+/// permitted) is the reader's trouble and says nothing about the process.
+fn liveness_of_read(read: std::io::Result<String>) -> Liveness {
+    match read {
         Ok(stat) => liveness_of_stat(&stat),
-        Err(_) => Liveness::Gone,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(NO_SUCH_PROCESS) =>
+        {
+            Liveness::Gone
+        }
+        Err(_) => Liveness::Unknown,
     }
 }
 
@@ -572,6 +590,23 @@ mod tests {
         assert_eq!(
             liveness_of_stat("short"),
             Liveness::Alive { start_ticks: None }
+        );
+    }
+
+    #[test]
+    fn only_a_missing_process_reads_as_gone() {
+        let failed = |code| liveness_of_read(Err(std::io::Error::from_raw_os_error(code)));
+        // ENOENT and ESRCH.
+        for code in [2, NO_SUCH_PROCESS] {
+            assert_eq!(failed(code), Liveness::Gone, "errno {code}");
+        }
+        // EPERM, EINTR, EIO, ENOMEM, EACCES, ENFILE, EMFILE.
+        for code in [1, 4, 5, 12, 13, 23, 24] {
+            assert_eq!(failed(code), Liveness::Unknown, "errno {code}");
+        }
+        assert_eq!(
+            liveness_of_read(Err(std::io::ErrorKind::InvalidData.into())),
+            Liveness::Unknown
         );
     }
 
