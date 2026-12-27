@@ -244,7 +244,7 @@ armour. `crates/sim_core/tests/coven_catalog_tests.rs` proves every row equal to
 | 71 | **Soul Lantern** (`soul_lantern`) | `amber_pollen_dome` | Overlord |
 | 72 | **Blood Batling** (`blood_batling`) | `brood_mite` | Broodling |
 | 73 | **Soul Ferry** (`soul_ferry`) | `amber_ferry_dome` | Overlord Transport |
-| 74 | **Crypt Grub** (`crypt_grub`) | `grove_larva` | Larva |
+| 74 | **Crypt Larva** (`crypt_grub`) | `grove_larva` | Larva |
 | 75 | **Burial Shroud** (`burial_shroud`) | `grove_larva_egg` | Egg |
 | 76 | **Bloater Shroud** (`blighted_bloater_shroud`) | `baneling_cocoon` | Baneling Cocoon |
 | 77 | **Plague Mortar Shroud** (`necro_mortar_shroud`) | `ravager_cocoon` | Ravager Cocoon |

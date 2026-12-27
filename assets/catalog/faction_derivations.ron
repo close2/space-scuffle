@@ -193,7 +193,7 @@
                     slug: "vampire_matriarch",
                     unit_type_id: 68,
                     display_name: "Vampire Matriarch",
-                    lore: "The coven's mistress of the blood. She tends the citadels, spreads the blight and mends her thralls with her own blood.",
+                    lore: "The coven's mistress of the blood. She raises cairns that spread the creep, and with her own blood she wakes more larvae under the citadels.",
                     sc2_analogue: "Queen (defensive caster that spreads creep and injects larva)",
                     weapon_names: {"Matron Talons": "Blood Talons", "Acid Spores": "Blood Darts"},
                     veo_prompts: {
@@ -219,7 +219,7 @@
                     slug: "spectral_lasher",
                     unit_type_id: 70,
                     display_name: "Chain Wraith",
-                    lore: "A drifting wraith trailing spectral chains. It drags enemies into the coven's reach and blinds them with grave-shroud.",
+                    lore: "A drifting wraith trailing spectral chains. It drags enemies into the coven's reach and blinds them with grave mist.",
                     sc2_analogue: "Viper (support flyer: Abduct and Blinding Cloud)",
                     veo_prompts: {
                         Idle: "Chain Wraith: one floating wraith of layered pale violet rags, a hollow dark hood with two faint eyes, long thin arms, crimson chain-like tendrils curling from its sleeves, hovering above the ground, seen from above at a three-quarter angle looking down on its top, front toward the lower right, whole and centred.",
@@ -266,7 +266,7 @@
                     from: "grove_larva",
                     slug: "crypt_grub",
                     unit_type_id: 74,
-                    display_name: "Crypt Grub",
+                    display_name: "Crypt Larva",
                     lore: "A fat grave maggot that writhes at the foot of a citadel. Every thrall and fiend of the coven begins as one.",
                     sc2_analogue: "Larva (spawns at the hatchery and morphs into units)",
                     // The twin publishes no generation prompt (a morph body).
@@ -277,7 +277,7 @@
                     slug: "burial_shroud",
                     unit_type_id: 75,
                     display_name: "Burial Shroud",
-                    lore: "A grub wrapped in burial cloth while it changes. Something stirs inside.",
+                    lore: "A larva wrapped in burial cloth while it changes. Something stirs inside.",
                     sc2_analogue: "Egg (a larva morphing into a unit)",
                     // The twin publishes no generation prompt (a morph body).
                     veo_prompts: {},
@@ -339,7 +339,7 @@
                     slug: "crypt_citadel",
                     structure_type_id: 148,
                     display_name: "Crypt Citadel",
-                    lore_description: "The heart of a coven: a walled citadel of black stone over the crypts where grubs are born. Thralls bring their ore here.",
+                    lore_description: "The heart of a coven: a walled citadel of black stone over the crypts where larvae are born. Thralls bring their ore here.",
                     sc2_inspiration: "Hatchery (main base that spawns larva)",
                     veo_prompts: {
                         "Idle": "Crypt Citadel: a wide walled gothic citadel of dark grey stone, many thin black spires around its rim, a crypt opening at its centre glowing opaque green and red, iron spikes along its walls, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
@@ -411,7 +411,7 @@
                     slug: "bone_turret",
                     structure_type_id: 154,
                     display_name: "Bone Spine Turret",
-                    lore_description: "A rooted spire of vertebrae that stabs at ground foes. It can uproot and crawl to a new grave.",
+                    lore_description: "A rooted spire of vertebrae that stabs at ground foes from its grave.",
                     sc2_inspiration: "Spine Crawler (mobile ground defence)",
                     weapon_names: {"Impaler Spine": "Bone Spike"},
                     veo_prompts: {
@@ -545,7 +545,7 @@
                     slug: "grave_cairn",
                     structure_type_id: 165,
                     display_name: "Grave Cairn",
-                    lore_description: "A heap of skull-stones that spreads the blight. Burrowed, it sinks to a ring of stones.",
+                    lore_description: "A heap of skull-stones that spreads creep around it. Burrowed, it sinks to a ring of stones.",
                     sc2_inspiration: "Creep Tumor (burrowed creep spreader)",
                     // The twin publishes no generation prompt.
                     veo_prompts: {},
