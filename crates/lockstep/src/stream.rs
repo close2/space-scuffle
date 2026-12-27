@@ -53,12 +53,9 @@ pub(crate) struct Outgoing {
 impl Outgoing {
     /// Appends a turn whose commands all passed `check_command`.
     pub(crate) fn push_turn(&mut self, commands: &[PlayerCommand]) {
-        let mut writer = Writer::default();
-        writer.unsigned(commands.len() as u64);
-        for command in commands {
-            write_command(&mut writer, command);
-        }
-        self.bytes.extend_from_slice(writer.as_bytes());
+        let mut writer = Writer::appending(std::mem::take(&mut self.bytes));
+        write_turn(&mut writer, commands);
+        self.bytes = writer.into_bytes();
     }
 
     pub(crate) fn push_checksum(&mut self, checksum: u64) {
@@ -148,6 +145,25 @@ impl Incoming {
             Err(WireError::Truncated) => Err(WireError::OutOfRange("a turn's length")),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// Writes a turn whose commands all passed `check_command`.
+pub(crate) fn write_turn(writer: &mut Writer, commands: &[PlayerCommand]) {
+    writer.unsigned(commands.len() as u64);
+    for command in commands {
+        write_command(writer, command);
+    }
+}
+
+/// Reads one turn of `player`, within the limits of a sent one.
+pub(crate) fn read_turn(
+    reader: &mut Reader<'_>,
+    player: PlayerId,
+) -> Result<Vec<PlayerCommand>, WireError> {
+    match read_record(reader, player)? {
+        Record::Turn(commands) => Ok(commands),
+        Record::Checksum(_) => Err(WireError::OutOfRange("a turn's command count")),
     }
 }
 

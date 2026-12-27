@@ -90,7 +90,7 @@ pub use ids::{
 };
 pub use larva::{LarvaBodySpec, LarvaSpec};
 pub use locomotion::StanceLocomotion;
-pub use math::{SimAngle, SimScalar, SimVec2};
+pub use math::{integer_sqrt, SimAngle, SimScalar, SimVec2};
 pub use merge::MergeSpec;
 pub use morph::{MorphSpec, DEFAULT_MORPH_REFUND_PERCENT};
 pub use placement::{PlacementFlag, PlacementFlags};

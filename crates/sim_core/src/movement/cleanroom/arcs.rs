@@ -30,7 +30,7 @@ use sim_types::{SimScalar, SimVec2};
 use super::fixed::{
     apply_sign, narrow, normalize_or_fallback, shr_toward_zero, CleanroomMathError, FRACTION_BITS,
 };
-use crate::movement::integer_sqrt;
+use sim_types::integer_sqrt;
 
 /// One quarter turn in raw pseudo-angle units: 2^32 (the pseudo-angle is a Q32.32 number).
 const QUARTER: i64 = 1 << FRACTION_BITS;

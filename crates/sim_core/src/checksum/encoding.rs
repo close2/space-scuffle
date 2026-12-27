@@ -93,6 +93,44 @@ impl Encoder {
         self.filled += bytes.len();
     }
 
+    // PERFORMANCE RATIONALE:
+    // Why: The map, fog and clearance grids are hundreds of thousands of one- and two-byte values
+    // per digest, and one buffer check and one copy per value took a quarter of a tick.
+    // What: Check the space once per run of values of one width and fill the run in one loop,
+    // which the compiler can vectorise.
+    // Trade-off: A second way to write a value, `Canonical::encode_run`, which must give the
+    // bytes of one `encode` after the other (tested).
+    fn write_run<T, const WIDTH: usize>(
+        &mut self,
+        values: &[T],
+        bytes: impl Fn(&T) -> [u8; WIDTH],
+    ) {
+        for run in values.chunks(ENCODER_BUFFER_BYTES / WIDTH) {
+            let size = run.len() * WIDTH;
+            if size > ENCODER_BUFFER_BYTES - self.filled {
+                self.hasher.update(&self.buffer[..self.filled]);
+                self.filled = 0;
+            }
+            let room = &mut self.buffer[self.filled..self.filled + size];
+            for (slot, value) in room.as_chunks_mut::<WIDTH>().0.iter_mut().zip(run) {
+                *slot = bytes(value);
+            }
+            self.filled += size;
+        }
+    }
+
+    /// Encodes two grids of one length cell by cell: the first grid's value, then the second's.
+    pub(super) fn paired_grids(&mut self, first: &[u8], second: &[u8]) {
+        const RUN: usize = 512;
+        for (first, second) in first.chunks(RUN).zip(second.chunks(RUN)) {
+            let mut pairs = [[0_u8; 2]; RUN];
+            for (pair, (&a, &b)) in pairs.iter_mut().zip(first.iter().zip(second)) {
+                *pair = [a, b];
+            }
+            self.write_run(&pairs[..first.len().min(second.len())], |pair| *pair);
+        }
+    }
+
     pub(super) fn finish(mut self) -> u64 {
         self.hasher.update(&self.buffer[..self.filled]);
         self.hasher.digest()
@@ -101,6 +139,17 @@ impl Encoder {
 
 pub(super) trait Canonical {
     fn encode(&self, encoder: &mut Encoder);
+
+    /// Encodes `values` one after the other, without their count. An override only does the same
+    /// faster: the bytes are those of [`Self::encode`] on each value.
+    fn encode_run(values: &[Self], encoder: &mut Encoder)
+    where
+        Self: Sized,
+    {
+        for value in values {
+            value.encode(encoder);
+        }
+    }
 }
 
 macro_rules! integers {
@@ -108,6 +157,10 @@ macro_rules! integers {
         impl Canonical for $ty {
             fn encode(&self, encoder: &mut Encoder) {
                 encoder.write(&self.to_le_bytes());
+            }
+
+            fn encode_run(values: &[Self], encoder: &mut Encoder) {
+                encoder.write_run(values, |value| value.to_le_bytes());
             }
         }
     )+};
@@ -117,6 +170,10 @@ integers!(u8, u16, u32, u64, u128, i8, i16, i32, i64);
 impl Canonical for bool {
     fn encode(&self, encoder: &mut Encoder) {
         u8::from(*self).encode(encoder);
+    }
+
+    fn encode_run(values: &[Self], encoder: &mut Encoder) {
+        encoder.write_run(values, |value| [u8::from(*value)]);
     }
 }
 
@@ -164,7 +221,8 @@ fn sequence<'a, T: Canonical + 'a>(
 
 impl<T: Canonical> Canonical for [T] {
     fn encode(&self, encoder: &mut Encoder) {
-        sequence(self.iter(), encoder);
+        encoder.length(self.len());
+        T::encode_run(self, encoder);
     }
 }
 
@@ -1103,14 +1161,34 @@ fields!(UnitStatDeltas {
     attack_cooldown_delta,
     bonus_damage_delta,
 });
-fields!(MapCell {
-    cliff_level,
-    ramp,
-    terrain_kind,
-    flags,
-    occupying_structure,
-    occupying_resource
-});
+impl Canonical for MapCell {
+    // PERFORMANCE RATIONALE:
+    // Why: A digest encodes every cell of the map, and six fields a cell were six buffer writes.
+    // What: A cell without ramp, structure and resource, nearly every cell, has a fixed size and
+    // is written at once: level, option tag 0, terrain tag, two flag bytes, two option tags 0.
+    // Trade-off: The field order stands here twice; a test compares both with the bytes written by hand.
+    fn encode(&self, encoder: &mut Encoder) {
+        let Self {
+            cliff_level,
+            ramp,
+            terrain_kind,
+            flags,
+            occupying_structure,
+            occupying_resource,
+        } = self;
+        if ramp.is_none() && occupying_structure.is_none() && occupying_resource.is_none() {
+            let [low, high] = flags.bits().to_le_bytes();
+            encoder.write(&[cliff_level.0, 0, terrain_kind.tag(), low, high, 0, 0]);
+            return;
+        }
+        cliff_level.encode(encoder);
+        ramp.encode(encoder);
+        terrain_kind.encode(encoder);
+        flags.encode(encoder);
+        occupying_structure.encode(encoder);
+        occupying_resource.encode(encoder);
+    }
+}
 // Schema 93 (plan `2026-12-15-swarm-playable` §6): the open footprint after the prior flags.
 fields!(PlacedStructure {
     id,
@@ -1181,12 +1259,27 @@ fields!(Watchtower {
 });
 
 // Stable explicit tags do not depend on declaration order or Rust enum layout.
+/// An enum without payload that encodes as one explicit byte.
+trait Tagged {
+    /// The variant's byte.
+    fn tag(&self) -> u8;
+}
+
 macro_rules! tags {
     ($ty:ident { $($variant:ident = $tag:literal),+ $(,)? }) => {
+        impl Tagged for $ty {
+            fn tag(&self) -> u8 {
+                match self { $(Self::$variant => $tag),+ }
+            }
+        }
+
         impl Canonical for $ty {
             fn encode(&self, encoder: &mut Encoder) {
-                let tag: u8 = match self { $(Self::$variant => $tag),+ };
-                tag.encode(encoder);
+                self.tag().encode(encoder);
+            }
+
+            fn encode_run(values: &[Self], encoder: &mut Encoder) {
+                encoder.write_run(values, |value| [value.tag()]);
             }
         }
     };
@@ -3652,6 +3745,80 @@ mod tests {
             digest(&Some(sim_types::EntityId(0x1234_5678))),
             xxh64(&bytes, 0)
         );
+    }
+
+    /// A run of values is a faster way to the same bytes, across the ends of the buffer too: the
+    /// digest is that of the bytes put together by hand.
+    #[test]
+    fn runs_give_the_bytes_of_their_values() {
+        use sim_map::{CellFlags, CliffLevel, MapCell, RampDir, TerrainKind};
+        use sim_types::{EntityId, ResourceNodeId, VisibilityState};
+        let header = |length: u64| {
+            let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 109, 0, 0, 0];
+            bytes.extend(length.to_le_bytes());
+            bytes
+        };
+        for length in [0_u16, 1, 7, 2035, 2036, 2037, 4071, 4072, 4073, 9001] {
+            let count = u64::from(length);
+            let words: Vec<u16> = (0..length).map(|i| i.wrapping_mul(40_503)).collect();
+            let mut bytes = header(count);
+            bytes.extend(words.iter().flat_map(|word| word.to_le_bytes()));
+            assert_eq!(digest(&words), xxh64(&bytes, 0), "{length} words");
+
+            let bits: Vec<bool> = words.iter().map(|word| word % 3 == 0).collect();
+            let mut bytes = header(count);
+            bytes.extend(bits.iter().map(|&bit| u8::from(bit)));
+            assert_eq!(digest(&bits), xxh64(&bytes, 0), "{length} flags");
+
+            let (states, tags): (Vec<_>, Vec<u8>) = words
+                .iter()
+                .map(|word| match word % 3 {
+                    0 => (VisibilityState::Unexplored, 0),
+                    1 => (VisibilityState::Fogged, 1),
+                    _ => (VisibilityState::Visible, 2),
+                })
+                .unzip();
+            let mut bytes = header(count);
+            bytes.extend(&tags);
+            assert_eq!(digest(&states), xxh64(&bytes, 0), "{length} states");
+
+            let mut encoder = Encoder::new("test");
+            encoder.length(tags.len());
+            let other: Vec<u8> = tags.iter().map(|tag| tag + 7).collect();
+            encoder.paired_grids(&tags, &other);
+            let mut bytes = header(count);
+            bytes.extend(tags.iter().zip(&other).flat_map(|(&a, &b)| [a, b]));
+            assert_eq!(encoder.finish(), xxh64(&bytes, 0), "{length} pairs");
+
+            let mut bytes = header(count);
+            let cells: Vec<MapCell> = words
+                .iter()
+                .map(|&word| {
+                    let level = u8::try_from(word % 4).unwrap_or(0);
+                    let flags = CellFlags::from_bits_truncate(word);
+                    let ramp = (word % 5 == 0).then_some(RampDir::West);
+                    let structure = (word % 7 == 0).then_some(EntityId(u32::from(word)));
+                    let resource = (word % 11 == 0).then_some(ResourceNodeId(9));
+                    bytes.push(level);
+                    bytes.extend(ramp.map_or(vec![0], |_| vec![1, 3]));
+                    bytes.push(2);
+                    bytes.extend(flags.bits().to_le_bytes());
+                    bytes.push(u8::from(structure.is_some()));
+                    bytes.extend(structure.iter().flat_map(|id| id.0.to_le_bytes()));
+                    bytes.push(u8::from(resource.is_some()));
+                    bytes.extend(resource.iter().flat_map(|id| id.0.to_le_bytes()));
+                    MapCell {
+                        cliff_level: CliffLevel(level),
+                        ramp,
+                        terrain_kind: TerrainKind::Dirt,
+                        flags,
+                        occupying_structure: structure,
+                        occupying_resource: resource,
+                    }
+                })
+                .collect();
+            assert_eq!(digest(&cells), xxh64(&bytes, 0), "{length} cells");
+        }
     }
 
     #[test]
