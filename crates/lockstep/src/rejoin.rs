@@ -21,6 +21,9 @@
 //!    [`Lockstep::next_recorded`](crate::Lockstep::next_recorded) gives, some ticks a frame.
 //! 3. It calls [`Lockstep::rejoin`](crate::Lockstep::rejoin) with that world's tick and checksum.
 //!
+//! A player who does not want to come back does step 1 and [leaves](crate::Lockstep::leave) at once.
+//! The partner then hears so (`giving_up`) and waits no longer.
+//!
 //! The partner's caller does nothing. [`Lockstep::coming_back_stage`] tells both how far it is.
 //!
 //! [`Lockstep::coming_back_stage`]: crate::Lockstep::coming_back_stage

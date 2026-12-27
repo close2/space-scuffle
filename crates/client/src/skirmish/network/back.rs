@@ -14,8 +14,9 @@
 //!                        the battle has run the match's past again (`battle_pipeline::driver`)
 //! Phase::Playing         as in any match over a network
 //! nobody answers         the ticket stays, and the match is offered again with the reason
-//! any other end, Leave,
-//! Give it up             the ticket goes
+//! any other end          the ticket goes
+//! Leave, Give it up      the ticket goes, and the other player is told in the background, while this
+//!                        one is on the setup screen (`net_match::farewells`)
 //! ```
 //!
 //! # Invariants

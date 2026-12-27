@@ -20,7 +20,8 @@
 //! # Invariants
 //! - Files are digested and names looked up on a thread of their own, because each can take
 //!   seconds. One that is not wanted any more is dropped with what it opened.
-//! - A match the player leaves goes on saying goodbye behind the next one ([`Farewells`]).
+//! - A match the player leaves goes on saying goodbye behind the next one ([`Farewells`]). So does one
+//!   they could go back into and give up, whether the other player was reached yet or not.
 //! - Nothing is opened before the player asked for it.
 
 use std::io;
@@ -462,6 +463,13 @@ impl SessionLink {
     }
 }
 
+/// Has the partner in the match of `ticket` told that this player does not come back.
+fn tell_given_up(ticket: &ReturnTicket, farewells: &mut Farewells) {
+    if let Some(farewell) = ticket.giving_up() {
+        farewells.give_up([ticket.own, ticket.peer], farewell);
+    }
+}
+
 /// Does what the player asked, and moves the session on to its battle.
 #[expect(
     clippy::needless_pass_by_value,
@@ -494,6 +502,7 @@ pub(in crate::skirmish) fn serve_requests(
             },
             NetRequest::GiveUp => {
                 if let Some(held) = back.take() {
+                    tell_given_up(held.ticket(), &mut farewells);
                     held.discard();
                 }
             }
@@ -513,6 +522,10 @@ pub(in crate::skirmish) fn serve_requests(
                 }
                 if link.is_return {
                     back.look_again();
+                }
+                // No session tells the partner of a player who leaves before there was one.
+                if let (None, Some(ticket)) = (&net, link.ticket.unheard()) {
+                    tell_given_up(ticket, &mut farewells);
                 }
                 link.close(&trial);
                 // It tells the other side until that has heard it.

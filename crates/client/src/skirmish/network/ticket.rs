@@ -39,7 +39,7 @@ use std::time::{Duration, SystemTime};
 
 use bevy::prelude::*;
 use lockstep::{
-    CallError, GuestConfig, HostConfig, Identity, Label, Lockstep, MatchKey, MatchSetup,
+    CallError, Farewell, GuestConfig, HostConfig, Identity, Label, Lockstep, MatchKey, MatchSetup,
     RulesDigest, OUTAGE_LIMIT,
 };
 use xxhash_rust::xxh64::xxh64;
@@ -139,6 +139,13 @@ impl ReturnTicket {
             ),
         };
         Ok(session.coming_back(self.key))
+    }
+
+    /// What tells the other player that this one does not come back.
+    pub(super) fn giving_up(&self) -> Option<Farewell> {
+        let mut session = self.session(fresh_seed()).ok()?;
+        session.leave();
+        session.take_farewell()
     }
 
     fn encode(&self) -> Vec<u8> {
@@ -581,6 +588,15 @@ impl TicketKeeper {
                 warn!("After a crash there may be no way back into this match: {error}");
             }
             Err(_) => {}
+        }
+    }
+
+    /// The ticket of the match this player is on the way back into, as long as it is there and the
+    /// other player has not been heard.
+    pub(super) fn unheard(&self) -> Option<&ReturnTicket> {
+        match &self.keeping {
+            Keeping::Held(held) if self.is_carried && self.interrupted => Some(held.ticket()),
+            _ => None,
         }
     }
 

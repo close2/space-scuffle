@@ -22,7 +22,7 @@
 //!   whether anything listens at the peer's port. What it hears changes no session's course.
 //! - Without a session nobody is answered but the peers of the farewells, among them a guest that
 //!   asks its last host for another match and shows that it is the one, and a player who wants to
-//!   come back into an earlier match and shows that it was theirs.
+//!   come back into an earlier match, or give it up, and shows that it was theirs.
 //! - A datagram of an earlier session goes to its farewell and never reaches the current one. The
 //!   session's tag tells them apart, not the address.
 //! - No call blocks, and each reads a bounded number of datagrams.
@@ -330,7 +330,8 @@ impl UdpLink {
             let Some(answer) = farewells.find_map(|(_, it)| it.answer_return(datagram)) else {
                 return Ok(Some((length, sender)));
             };
-            // Whoever wants back into an earlier match hears that it is over, if UDP allows.
+            // Whoever wants back into an earlier match, or gives it up, hears that it is over, if UDP
+            // allows. Whoever waits in one that this side gives up hears that.
             send_to(&self.socket, &answer, sender).ok();
         }
         Ok(None)
@@ -354,9 +355,15 @@ impl UdpLink {
     /// Parts from the current session, whose `farewell` goes on from here if there is one. The
     /// socket is then free for a host's next session.
     pub fn part(&mut self, farewell: Option<Farewell>) {
-        if let Some(pair) = self.peer.take().zip(farewell) {
-            self.farewells.push(pair);
+        if let Some((peer, farewell)) = self.peer.take().zip(farewell) {
+            self.carry(peer, farewell);
         }
+    }
+
+    /// Has `farewell`, of a session that was never on this socket, said to `peer` from here, beside
+    /// whatever else goes on.
+    pub fn carry(&mut self, peer: SocketAddr, farewell: Farewell) {
+        self.farewells.push((peer, farewell));
         if self.farewells.len() > MAX_FAREWELLS {
             self.farewells.remove(0);
         }
@@ -396,9 +403,10 @@ impl UdpLink {
         else {
             return None;
         };
-        let mut farewells = self.farewells.iter();
+        let farewells = self.farewells.iter();
         farewells
-            .any(|(_, farewell)| farewell.link.key.proof(token) == proof)
+            .filter_map(|(_, farewell)| farewell.link())
+            .any(|link| link.key.proof(token) == proof)
             .then(|| Message::Busy.encode(token))
     }
 
@@ -406,9 +414,12 @@ impl UdpLink {
     /// others, as far as they are still told anything, that the player has parted from them.
     pub fn tell_whereabouts(&mut self, key: MatchKey, place: Whereabouts) {
         for (_, farewell) in &mut self.farewells {
-            if farewell.link.key == key {
+            let Some(link) = farewell.link() else {
+                continue;
+            };
+            if link.key == key {
                 farewell.set_place(place);
-            } else if farewell.link.place.is_some_and(|told| !told.is_final()) {
+            } else if link.place.is_some_and(|told| !told.is_final()) {
                 farewell.set_place(Whereabouts::Elsewhere);
             }
         }
@@ -418,7 +429,7 @@ impl UdpLink {
     /// program closes.
     pub fn tell_closed(&mut self) {
         for (_, farewell) in &mut self.farewells {
-            if farewell.link.place.is_some() {
+            if farewell.link().is_some_and(|link| link.place.is_some()) {
                 farewell.set_place(Whereabouts::Closed);
             }
         }
@@ -429,7 +440,8 @@ impl UdpLink {
     #[must_use]
     pub fn peer_whereabouts(&self, key: MatchKey) -> Option<Whereabouts> {
         let mut farewells = self.farewells.iter();
-        let (_, farewell) = farewells.find(|(_, farewell)| farewell.link.key == key)?;
+        let is_of_match = |farewell: &Farewell| farewell.link().is_some_and(|it| it.key == key);
+        let (_, farewell) = farewells.find(|(_, farewell)| is_of_match(farewell))?;
         farewell.peer_place()
     }
 

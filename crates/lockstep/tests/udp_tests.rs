@@ -433,6 +433,42 @@ fn a_host_that_comes_back_finds_its_guest_at_a_new_port() -> TestResult {
     Ok(())
 }
 
+/// The host's game was closed. Its player gives the match up and hosts the next one on the same port
+/// at once, which another guest joins.
+#[test]
+fn a_match_is_given_up_beside_the_next_one_on_the_same_port() -> TestResult {
+    let host_link = UdpLink::host("127.0.0.1:0")?;
+    let address = host_link.local_address()?;
+    let old_link = UdpLink::join(address)?;
+    let old_address = old_link.local_address()?;
+    let mut links = [host_link, old_link];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+        Lockstep::join(guest_config("b")?, 2_222),
+    ];
+    play_beyond(20, &mut links, &mut sides, || Ok(()))?;
+    let key = sides[0].match_key().ok_or("a match")?;
+    let [closed, mut waiting_link] = links;
+    let [_, mut waiting] = sides;
+    drop(closed);
+
+    let mut given_up = returning(0, key, 3_333)?;
+    given_up.leave();
+    let mut host_link = UdpLink::host(address)?;
+    host_link.carry(old_address, given_up.take_farewell().ok_or("a word")?);
+    let mut links = [host_link, UdpLink::join(address)?];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 6)?, 4_444)?,
+        Lockstep::join(guest_config("b")?, 5_555),
+    ];
+    play_beyond(20, &mut links, &mut sides, || {
+        client_frame(&mut waiting_link, &mut waiting)
+    })?;
+    assert_eq!(waiting.phase(), Phase::Ended(&EndReason::PeerGaveUp));
+    assert!(!links[0].has_farewells(), "the old guest answered");
+    Ok(())
+}
+
 /// What a returning side says would give its token and its proof away.
 #[test]
 fn a_host_that_comes_back_without_an_address_says_nothing_to_a_stranger() -> TestResult {

@@ -1,7 +1,8 @@
 //! What an ended session still owes its peer.
 //!
 //! # Responsibility
-//! [`Farewell`] says goodbye until the peer has confirmed it. The peer waits for a silent player
+//! [`Farewell`] is a [`Parting`] or a [`GivingUp`]. A parting says goodbye until the peer has
+//! confirmed it. The peer waits for a silent player
 //! for up to [`OUTAGE_LIMIT`], so whoever leaves while the line is cut must still be there when it
 //! comes back. After a match that was played to its end it goes on telling where its player is
 //! (`again`), so that the two can find together once more. A farewell needs no session: `udp` keeps it beside the next one on the same socket.
@@ -21,7 +22,8 @@
 //! - It never sends more often than every [`REPEAT`], and unasked repeats beyond the first few go
 //!   only to a peer that has answered at its address, so nobody can point it at someone else.
 
-use crate::again::Whereabouts;
+use crate::again::{MatchKey, Whereabouts};
+use crate::giving_up::{gives_up, GivingUp};
 use crate::link::Link;
 use crate::message::{Goodbye, Message, OPEN_KEY};
 use crate::session::{LONGEST_STEP, OUTAGE_LIMIT, REPEAT};
@@ -29,7 +31,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 /// Times a goodbye is sent at once without an answer.
-const GOODBYES: u8 = 5;
+pub(crate) const GOODBYES: u8 = 5;
 
 /// Time between two goodbyes after those. It keeps the way through this side's router open, and
 /// it is how long the peer may wait for the news once the line is back.
@@ -50,9 +52,120 @@ pub(crate) enum Reception {
     New,
 }
 
-/// The goodbye of an ended session to its peer. See `Lockstep::take_farewell`.
+/// What an ended session still has to say to its peer. See `Lockstep::take_farewell`.
 #[derive(Debug)]
 pub struct Farewell {
+    words: Words,
+    /// The answer to the peer's last question.
+    answer: Option<Vec<u8>>,
+}
+
+#[derive(Debug)]
+enum Words {
+    Parting(Parting),
+    GivingUp(GivingUp),
+}
+
+impl Farewell {
+    /// The goodbye of the session with `token` over `link`.
+    pub(crate) fn parting(token: u64, link: Box<Link>, says: Goodbye) -> Self {
+        Self {
+            words: Words::Parting(Parting::new(token, link, says)),
+            answer: None,
+        }
+    }
+
+    /// The word of the session with `token` that its player does not come back into the match of
+    /// `key`.
+    pub(crate) const fn giving_up(token: u64, key: MatchKey) -> Self {
+        Self {
+            words: Words::GivingUp(GivingUp::new(token, key)),
+            answer: None,
+        }
+    }
+
+    /// Whether nothing is left to say: the peer knows, or has given up waiting.
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        match &self.words {
+            Words::Parting(parting) => parting.is_over() && self.answer.is_none(),
+            Words::GivingUp(giving_up) => giving_up.is_over(),
+        }
+    }
+
+    /// The connection of the ended session, if it had one.
+    pub(crate) const fn link(&self) -> Option<&Link> {
+        match &self.words {
+            Words::Parting(parting) => Some(&parting.link),
+            Words::GivingUp(_) => None,
+        }
+    }
+
+    /// Tells the peer where this side's player is from now on, if the two played to the end.
+    pub(crate) fn set_place(&mut self, place: Whereabouts) {
+        if let Words::Parting(parting) = &mut self.words {
+            parting.set_place(place);
+        }
+    }
+
+    /// Where the other player is, or `None` if they never said so or are not heard any more.
+    pub(crate) fn peer_place(&self) -> Option<Whereabouts> {
+        match &self.words {
+            Words::Parting(parting) => parting.peer_place(),
+            Words::GivingUp(_) => None,
+        }
+    }
+
+    /// Takes one datagram from anywhere, and says whether the peer sent it.
+    pub(crate) fn receive(&mut self, datagram: &[u8]) -> Reception {
+        match &mut self.words {
+            Words::Parting(parting) => parting.receive(datagram),
+            Words::GivingUp(giving_up) => giving_up.receive(datagram),
+        }
+    }
+
+    /// The answer to the other player of the match, whose own game was closed or who waits for this
+    /// one. Nobody else gets one.
+    pub(crate) fn answer_return(&self, datagram: &[u8]) -> Option<Vec<u8>> {
+        match &self.words {
+            Words::Parting(parting) => parting.answer_return(datagram),
+            Words::GivingUp(giving_up) => giving_up.answer(datagram),
+        }
+    }
+
+    /// Takes a datagram of the peer's address that is not of this session. One of the other player
+    /// of the match is answered.
+    pub(crate) fn receive_foreign(&mut self, datagram: &[u8]) -> bool {
+        let answer = self.answer_return(datagram);
+        let is_answered = answer.is_some();
+        self.answer = answer.or_else(|| self.answer.take());
+        is_answered
+    }
+
+    /// Lets `elapsed` real time pass since the last call.
+    pub(crate) fn advance(&mut self, elapsed: Duration) {
+        let elapsed = elapsed.min(LONGEST_STEP);
+        match &mut self.words {
+            Words::Parting(parting) => parting.advance(elapsed),
+            Words::GivingUp(giving_up) => giving_up.advance(elapsed),
+        }
+    }
+
+    /// The next datagram for the peer, or nothing until more time has passed.
+    pub(crate) fn outgoing(&mut self) -> Option<Vec<u8>> {
+        if self.answer.is_some() {
+            return self.answer.take();
+        }
+        match &mut self.words {
+            Words::Parting(parting) => parting.outbox.pop_front(),
+            Words::GivingUp(giving_up) => giving_up.outgoing(),
+        }
+    }
+}
+
+/// The goodbye of an ended session to the peer it was connected to.
+#[derive(Debug)]
+pub(crate) struct Parting {
     /// The token that keys what the peer sends to this side.
     token: u64,
     pub(crate) link: Box<Link>,
@@ -68,8 +181,8 @@ pub struct Farewell {
     outbox: VecDeque<Vec<u8>>,
 }
 
-impl Farewell {
-    pub(crate) fn new(token: u64, link: Box<Link>, says: Goodbye) -> Self {
+impl Parting {
+    fn new(token: u64, link: Box<Link>, says: Goodbye) -> Self {
         let mut farewell = Self {
             token,
             link,
@@ -84,9 +197,7 @@ impl Farewell {
         farewell
     }
 
-    /// Whether nothing is left to say: the peer knows, or has given up waiting.
-    #[must_use]
-    pub fn is_over(&self) -> bool {
+    fn is_over(&self) -> bool {
         let is_said = self.left == 0 && self.news == 0 && self.outbox.is_empty();
         let settled = self.says == Goodbye::Heard && is_said && !self.keeps_in_touch();
         settled || self.silence >= OUTAGE_LIMIT
@@ -100,22 +211,19 @@ impl Farewell {
         is_open(self.link.place) && (is_open(self.link.peer_place) || self.silence < NEWS_SILENCE)
     }
 
-    /// Tells the peer where this side's player is from now on.
-    pub(crate) fn set_place(&mut self, place: Whereabouts) {
+    fn set_place(&mut self, place: Whereabouts) {
         if self.link.place != Some(place) {
             self.link.place = Some(place);
             self.news = GOODBYES;
         }
     }
 
-    /// Where the other player is, or `None` if they never said so or are not heard any more.
-    pub(crate) fn peer_place(&self) -> Option<Whereabouts> {
+    fn peer_place(&self) -> Option<Whereabouts> {
         let place = self.link.peer_place?;
         (place.is_final() || self.silence < NEWS_SILENCE).then_some(place)
     }
 
-    /// Takes one datagram from anywhere, and says whether the peer sent it.
-    pub(crate) fn receive(&mut self, datagram: &[u8]) -> Reception {
+    fn receive(&mut self, datagram: &[u8]) -> Reception {
         let update = match Message::decode(datagram, self.token) {
             Ok(Message::Update(update)) => update,
             // A host repeats its offer until it is answered.
@@ -148,26 +256,15 @@ impl Farewell {
         Reception::New
     }
 
-    /// The answer to a player of this match who wants to come back into it: it is over. Nobody else
-    /// gets one.
-    pub(crate) fn answer_return(&self, datagram: &[u8]) -> Option<Vec<u8>> {
-        let Ok(Message::Return { token, proof, .. }) = Message::decode(datagram, OPEN_KEY) else {
-            return None;
+    /// The answer to a player of this match who wants to come back into it, or gives it up: it is
+    /// over.
+    fn answer_return(&self, datagram: &[u8]) -> Option<Vec<u8>> {
+        let key = self.link.key;
+        let token = match Message::decode(datagram, OPEN_KEY) {
+            Ok(Message::Return { token, proof, .. }) if key.proof(token) == proof => token,
+            _ => gives_up(key, datagram)?,
         };
-        (self.link.key.proof(token) == proof).then(|| Message::Over.encode(token))
-    }
-
-    /// Takes a datagram of the peer's address that is not of this session. One that wants to come
-    /// back is answered.
-    pub(crate) fn receive_foreign(&mut self, datagram: &[u8]) -> bool {
-        let answer = self.answer_return(datagram);
-        let is_answered = answer.is_some();
-        // What nobody took yet is repeated anyway.
-        if let Some(answer) = answer {
-            self.outbox.clear();
-            self.outbox.push_back(answer);
-        }
-        is_answered
+        Some(Message::Over.encode(token))
     }
 
     /// Speaks once more, as soon as it may.
@@ -178,9 +275,7 @@ impl Farewell {
         }
     }
 
-    /// Lets `elapsed` real time pass since the last call.
-    pub(crate) fn advance(&mut self, elapsed: Duration) {
-        let elapsed = elapsed.min(LONGEST_STEP);
+    fn advance(&mut self, elapsed: Duration) {
         self.since_sent += elapsed;
         self.silence += elapsed;
         if self.silence >= OUTAGE_LIMIT {
@@ -205,10 +300,5 @@ impl Farewell {
         } else {
             self.link.write_updates(Some(self.says), &mut self.outbox);
         }
-    }
-
-    /// The next datagram for the peer, or nothing until more time has passed.
-    pub(crate) fn outgoing(&mut self) -> Option<Vec<u8>> {
-        self.outbox.pop_front()
     }
 }
