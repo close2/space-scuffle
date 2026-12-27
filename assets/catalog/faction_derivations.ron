@@ -286,7 +286,7 @@
                     from: "baneling_cocoon",
                     slug: "blighted_bloater_shroud",
                     unit_type_id: 76,
-                    display_name: "Bloater Shroud",
+                    display_name: "Blighted Bloater Shroud",
                     lore: "A feral ghoul sewn into a shroud to swell with plague.",
                     sc2_analogue: "Baneling Cocoon (a Zergling morphing into a Baneling)",
                     // The twin publishes no generation prompt (a morph body).
@@ -316,7 +316,7 @@
                     from: "brood_lord_cocoon",
                     slug: "dread_nosferatu_shroud",
                     unit_type_id: 79,
-                    display_name: "Nosferatu Shroud",
+                    display_name: "Dread Nosferatu Shroud",
                     lore: "A dread gargoyle hanging in a cocoon of bat-wing membrane while it becomes a vampire lord.",
                     sc2_analogue: "Brood Lord Cocoon (a Corruptor morphing into a Brood Lord)",
                     // The twin publishes no generation prompt (a morph body).

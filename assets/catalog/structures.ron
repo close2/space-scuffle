@@ -1247,7 +1247,7 @@
             name: "rift_siphon_dome",
             faction: "cosmic_enclave",
             display_name: "Rift Siphon Dome",
-            lore_description: "Phase rift generator siphoning subterranean vespene plasma.",
+            lore_description: "Phase rift generator siphoning raw gas from deep underground.",
             sc2_inspiration: Some("Assimilator"),
             footprint: (3, 3),
             // 5.0.14 Shape: FootprintGeyserRoundedBuilt (liberty:4124), Footprint:960 Offsets.
@@ -2145,7 +2145,7 @@
             name: "ancient_tree_dome",
             faction: "sylvan_swarm",
             display_name: "Ancient Tree Dome",
-            lore_description: "Primordial bio-heart of the grove spawning larvae eggs and spreading creep moss.",
+            lore_description: "Primordial bio-heart of the grove that brings forth larvae and spreads creep moss.",
             sc2_inspiration: Some("Hatchery"),
             footprint: (5, 5),
             // 5.0.14 Shape: Footprint6x5DropOffCreepSourceContour (liberty:8210), Footprint:2262 Offsets.
@@ -2460,7 +2460,7 @@
             name: "spore_vent_dome",
             faction: "sylvan_swarm",
             display_name: "Spore Vent Dome",
-            lore_description: "Organic bio-funnel filtering raw subterranean vespene spores.",
+            lore_description: "Organic bio-funnel filtering raw gas from deep underground.",
             sc2_inspiration: Some("Extractor"),
             footprint: (3, 3),
             // 5.0.14 Shape: FootprintGeyserRoundedBuilt (liberty:8151), Footprint:960 Offsets.
@@ -3307,7 +3307,7 @@
                     // map (:3801); voidmulti Cooldown TimeUse 20 Normal s = 357.14 ticks (357; voidmulti AbilData:
                     // 90-94), the Network's own (evidence R-4). The Worm's footprint refuses Fogged (its row), so the
                     // ability adds no flag.
-                    name: "Summon Nydus Worm",
+                    name: "Summon Tunnel Maw",
                     target_kind: TargetPosition,
                     energy_cost: 0.0,
                     cooldown_ticks: 357,
@@ -3444,7 +3444,7 @@
             placement_requires: [Creep],
             // makeCreep4x4 (liberty UnitData:8549, :8601, :549; BehaviorData:1053-1060).
             creep_source: Some("make_creep_4x4"),
-            // Only Spawn Creep Tumor lays it, and the foundation raises itself (CAbilBuild PeonMaintained 0,
+            // Only Plant Moss Seedpod lays it, and the foundation raises itself (CAbilBuild PeonMaintained 0,
             // liberty AbilData:3650-3664 and :3748-3766; plan D-10).
             placed_by_ability: true,
             // No tumor carries PreventDefeat (liberty UnitData, CreepTumor, CreepTumorQueen and CreepTumorBurrowed), the
@@ -3525,7 +3525,7 @@
                     // AbilData:289-292): Range 10; one Charge (CountMax, CountStart and CountUse 1, no recharge);
                     // Cooldown TimeStart and TimeUse 19 Normal s = 339.29 ticks (339). The footprint CreepTumor
                     // refuses Fogged (Footprint:1119).
-                    name: "Spawn Creep Tumor",
+                    name: "Plant Moss Seedpod",
                     target_kind: TargetPosition,
                     energy_cost: 0.0,
                     cooldown_ticks: 339,
@@ -3560,7 +3560,7 @@
             placement_requires: [],
             // NydusCreepGrowth (voidmulti UnitData:1099, BehaviorData:49-55), replacing makeCreep4x4.
             creep_source: Some("nydus_creep_growth"),
-            // Only Summon Nydus Worm lays it, and the foundation raises itself (BuildNydusCanal, liberty
+            // Only Summon Tunnel Maw lays it, and the foundation raises itself (BuildNydusCanal, liberty
             // AbilData:3799-3807; plan D-7).
             placed_by_ability: true,
             // 5.0.14 engine radius 1.125 = max(Radius 1, liberty UnitData:9149; Footprint3x3IgnoreCreepContour

@@ -1749,7 +1749,7 @@
             name: "runtime",
             tick: 0,
             digests: {
-                "runtime_catalogs": "948a0bc1137e9bc4d0ca06b7f360c1da564f0ac3c9f6454c0dee5465276d62f4",
+                "runtime_catalogs": "288c57d35c5909371b52590b0fe9de92ae029192006bfc2ee560a95c2c089414",
             },
         ),
         (

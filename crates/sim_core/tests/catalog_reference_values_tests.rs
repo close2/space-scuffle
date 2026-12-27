@@ -7677,7 +7677,7 @@ const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 14] = [
     ),
     (
         "Queen",
-        "Spawn Creep Tumor",
+        "Plant Moss Seedpod",
         false,
         false,
         "QueenBuild (CAbilBuild): no flag",
@@ -8511,7 +8511,7 @@ fn neosteel_armor_adds_command_center_slots() {
         }
     }
     targets.sort();
-    let neosteel = "Neosteel Armor".to_owned();
+    let neosteel = "Reinforced Bulkheads".to_owned();
     assert_eq!(
         targets,
         [

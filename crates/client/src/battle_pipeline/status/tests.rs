@@ -541,6 +541,7 @@ fn every_task_event_has_a_presentable_message() {
         let mut text = String::new();
         let place = match kind {
             TaskEventKind::Unreachable(place) => task_place_name(place, None),
+            TaskEventKind::ExtractorLost => "building on the gas",
             _ => "",
         };
         write_task_event(&mut text, &kind, ("a unit", place));
@@ -649,7 +650,7 @@ fn a_gas_node_without_your_extractor_asks_for_an_extractor() {
         &mut text,
         &GameCommandError::ExtractorRequired(ResourceNodeId(3)),
     );
-    assert_eq!(text, "this gas node needs your extractor");
+    assert_eq!(text, "this gas node needs a building of yours on it");
 }
 
 #[test]

@@ -122,7 +122,7 @@ pub const fn site_reason(refusal: SiteRefusal) -> &'static str {
         SiteRefusal::OverlapsRamp => placement_reason(PlacementFailureReason::OverlapsRamp),
         SiteRefusal::KnownStructure => "a structure is in the way",
         SiteRefusal::CoversResource => "the site covers a resource node",
-        SiteRefusal::ExtractorNeedsGas => "an extractor needs a gas node under it",
+        SiteRefusal::ExtractorNeedsGas => "it must be built on a gas node",
         SiteRefusal::NearResources => NEAR_RESOURCES_REASON,
         SiteRefusal::NotVisible => NOT_VISIBLE_REASON,
         SiteRefusal::OnCreep => ON_CREEP_REASON,
@@ -255,7 +255,7 @@ pub fn write_build_rejection(output: &mut String, rejection: &BuildRejection) {
         BuildRejection::Blocked(reason) => placement_reason(*reason),
         BuildRejection::RememberedStructure => "a structure was last seen on this site",
         BuildRejection::CoversResource => "the site covers a resource node",
-        BuildRejection::ExtractorNeedsGas => "an extractor needs a gas node under it",
+        BuildRejection::ExtractorNeedsGas => "it must be built on a gas node",
         BuildRejection::Obstructed => "a unit stands on the site",
         BuildRejection::Unpowered => UNPOWERED_SITE_REASON,
         BuildRejection::FlaggedSite { flag, .. } => match flag {
@@ -408,7 +408,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::ForeignRecipient(_) => "a selected unit belongs to another player",
         GameCommandError::DeadRecipient(_) => "a selected unit was destroyed",
         GameCommandError::LoadedRecipient(_) => "a selected unit is being transported",
-        GameCommandError::HousedRecipient(_) => "a selected unit is inside an extractor",
+        GameCommandError::HousedRecipient(_) => "a selected unit is inside the building on the gas",
         GameCommandError::UnselectableRecipient(_) => "that unit cannot be selected",
         GameCommandError::UntargetableTarget(_) => "that unit cannot be targeted by an order",
         GameCommandError::Build(rejection) => {
@@ -421,7 +421,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::NoCapableHarvester => "no selected unit can harvest",
         GameCommandError::UnknownResourceNode(_) => "that resource node is unavailable",
         GameCommandError::ResourceExhausted(_) => "that resource node is exhausted",
-        GameCommandError::ExtractorRequired(_) => "this gas node needs your extractor",
+        GameCommandError::ExtractorRequired(_) => "this gas node needs a building of yours on it",
         GameCommandError::NoCargo => "no selected unit carries cargo",
         GameCommandError::SingleRecipientRequired => {
             "select exactly one structure to cancel a queued job"
@@ -533,7 +533,8 @@ pub fn task_place_name(place: TaskPlace, name: Option<&str>) -> &str {
 }
 
 /// Appends how a unit's task ended, or which milestone it reached. `unit` and `place` name the unit
-/// and, without its article, where its task was, for the report that it could not get there.
+/// and, without its article, where its task was, for the report that it could not get there or
+/// that the building it gathered from was lost.
 pub fn write_task_event(output: &mut String, kind: &TaskEventKind, (unit, place): (&str, &str)) {
     let text = match kind {
         TaskEventKind::NotCapable => "a unit cannot carry out its order",
@@ -543,8 +544,11 @@ pub fn write_task_event(output: &mut String, kind: &TaskEventKind, (unit, place)
         }
         TaskEventKind::ResourceExhausted => "the resources here have run out",
         TaskEventKind::UnknownResourceNode => "that resource node is unavailable",
-        TaskEventKind::ExtractorLost => "the extractor was lost",
-        TaskEventKind::NoDepot => "no completed depot remains for the cargo",
+        TaskEventKind::ExtractorLost => {
+            let _ = write!(output, "the {place} was lost");
+            return;
+        }
+        TaskEventKind::NoDepot => "there is no finished building left to take the load to",
         TaskEventKind::BuildAbandoned(rejection) => {
             output.push_str("construction abandoned: ");
             write_build_rejection(output, rejection);
