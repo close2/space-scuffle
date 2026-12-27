@@ -1429,6 +1429,73 @@ fn the_generic_paths_still_refuse_a_mode_switch() -> TestResult {
     Ok(())
 }
 
+/// Playtest 12, F3: a cast that lays a structure the player cannot pay for is refused with what
+/// the player lacks, minerals before gas, in the words of a refused training.
+#[test]
+fn a_cast_that_lays_a_structure_names_the_missing_money() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let (kind, index, minerals, gas) = world
+        .catalog
+        .archetypes()
+        .filter(|a| is_dome(a))
+        .find_map(|a| {
+            let mut abilities = a.abilities.iter().zip(0_u8..);
+            abilities.find_map(|(ability, index)| match &ability.effect {
+                AbilityEffectSpec::PlaceStructure(spec) => {
+                    let laid = world.catalog.get_by_slug(&spec.structure)?;
+                    (laid.gas_cost > 0).then_some((
+                        a.unit_type_id,
+                        index,
+                        laid.mineral_cost,
+                        laid.gas_cost,
+                    ))
+                }
+                _ => None,
+            })
+        })
+        .ok_or("a structure that lays a priced one")?;
+    let caster = world.spawn_structure(kind, ME, 20, 20)?;
+    let cast = CastOrder {
+        key: CastKey {
+            holder: kind,
+            ability_index: index,
+        },
+        target_pos: Some(SimVec2::new(
+            SimScalar::from_i32(27),
+            SimScalar::from_i32(22),
+        )),
+        target_entity: None,
+        queued: false,
+    };
+    let slot = ME.slot().ok_or("slot")?;
+    let mut refusal = |minerals, gas| {
+        world.player_resources[slot].minerals = minerals;
+        world.player_resources[slot].gas = gas;
+        let error = queue.submit_cast(&world, ME, &[caster], cast).err();
+        let mut words = String::new();
+        if let Some(error) = &error {
+            super::super::status::write_submission_rejection(&mut words, error);
+        }
+        words
+    };
+    assert_eq!(
+        refusal(minerals - 1, 0),
+        format!(
+            "Order rejected: not enough minerals (need {minerals}, have {})",
+            minerals - 1
+        )
+    );
+    assert_eq!(
+        refusal(minerals, gas - 1),
+        format!(
+            "Order rejected: not enough gas (need {gas}, have {})",
+            gas - 1
+        )
+    );
+    assert!(!refusal(minerals, gas).contains("not enough"));
+    Ok(())
+}
+
 /// A scratch point cast of `zone`, which hits every unit within 1 of the point.
 fn install_scratch_cast(
     world: &mut SimWorld,

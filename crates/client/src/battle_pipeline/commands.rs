@@ -138,6 +138,22 @@ pub enum SubmissionError {
     /// Every caster lacks the energy, spent since the cast was armed.
     #[error("not enough energy")]
     CastEnergy,
+    /// The player lacks the minerals of the structure the cast lays.
+    #[error("not enough minerals (need {required}, have {available})")]
+    CastMinerals {
+        /// The structure's mineral price.
+        required: u32,
+        /// The player's minerals.
+        available: u32,
+    },
+    /// The player lacks the gas of the structure the cast lays.
+    #[error("not enough gas (need {required}, have {available})")]
+    CastGas {
+        /// The structure's gas price.
+        required: u32,
+        /// The player's gas.
+        available: u32,
+    },
     /// An ability for own units alone was aimed at another player's.
     #[error("only an own unit or building takes it")]
     CastNotOwn,
@@ -999,7 +1015,7 @@ pub fn any_attacker(world: &SimWorld, player: PlayerId, selection: &[EntityId]) 
 }
 
 /// Why no holder of the unit ability `ability` in `selection` takes it at `target`: none has the
-/// energy; the ability's filter admits own, finished or producing units alone and the target is
+/// energy; the player cannot pay for the structure it lays; the ability's filter admits own, finished or producing units alone and the target is
 /// not one; an own unit a healer would mend if it missed anything is already at full health or
 /// shields, or has no shields; the casters are buildings without power or out of reach.
 /// Anything else is refused without a reason.
@@ -1024,6 +1040,9 @@ fn refused_cast(
         .all(poor)
     {
         return SubmissionError::CastEnergy;
+    }
+    if let Some(reason) = refused_payment(world, player, ability) {
+        return reason;
     }
     if let Some(reason) = refused_by_filter(world, player, ability, target) {
         return reason;
@@ -1051,6 +1070,30 @@ fn refused_cast(
     refused_shields(world, ability, target)
         .or_else(|| refused_building_caster(world, player, selection, ability, target))
         .unwrap_or(SubmissionError::CastRefused)
+}
+
+/// What `player` lacks of the price of the structure `ability` lays, minerals first as the
+/// simulation asks them.
+fn refused_payment(
+    world: &SimWorld,
+    player: PlayerId,
+    ability: &AbilitySpec,
+) -> Option<SubmissionError> {
+    let AbilityEffectSpec::PlaceStructure(spec) = &ability.effect else {
+        return None;
+    };
+    let structure = world.catalog.get_by_slug(&spec.structure)?;
+    let bank = world.player_resources.get(player)?;
+    if bank.minerals < structure.mineral_cost {
+        return Some(SubmissionError::CastMinerals {
+            required: structure.mineral_cost,
+            available: bank.minerals,
+        });
+    }
+    (bank.gas < structure.gas_cost).then_some(SubmissionError::CastGas {
+        required: structure.gas_cost,
+        available: bank.gas,
+    })
 }
 
 /// Why a healer of shields, `ability`, restores nothing on the own unit `target`: it has no

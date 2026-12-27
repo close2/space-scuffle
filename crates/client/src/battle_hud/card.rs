@@ -32,11 +32,20 @@
 //! cargo with empty hands, what a foundation in the group will train) leaves its place empty, so
 //! no key becomes another command while the selection stays the same types.
 //!
+//! The morphs of mobile units stand outside that order ([`morph_position`]): each has a position of
+//! its own, counted back from the last one every page of entries has, in the catalog's order within
+//! its faction, so it is on one key whatever else is selected. The list fills the positions
+//! around them. A cast that destroys its caster never takes the position of such a morph, of any
+//! faction and on any page, so a key learnt for a morph never blows its unit up. Two things break
+//! the rule, both harmless for that reason: units of two factions in one selection, whose morphs
+//! may want one position, and a type that joins the selection without the player's choice after the
+//! list has taken its position. The morph that finds its position taken goes into the list.
+//!
 //! The places are laid out when the player makes the selection ([`CardLayout`]) and stand until the
 //! player makes another one ([`BattleSelection::choices`]):
 //! what is lost (a type that died out, boarded or was taken) leaves its places empty, on every
 //! page, and what comes without the player's choice (the new type of a unit that morphed or merged)
-//! is put behind all other places. Only a sixteenth place on a card of one page moves keys, since
+//! is put on the first free place. Only a sixteenth place on a card of one page moves keys, since
 //! More and Back need two. A page whose entries are all lost stays open with its Back, so a key
 //! meant for it never reaches the root's commands.
 //!
@@ -366,6 +375,8 @@ pub enum CardLock {
     NoMedia,
     /// The ability needs this upgrade first, if the catalog names one.
     NeedsResearch(Option<u32>),
+    /// The ability needs this upgrade first, and one of the viewer's structures is researching it.
+    ResearchUnderWay(u32),
     /// Every unit that could morph stands in a mode that must be left first; this is the first
     /// one's.
     InMode(ModeId),
@@ -616,10 +627,10 @@ struct Place {
 /// is cleared, so a place never moves.
 #[derive(Debug, Default)]
 struct CardLayout {
-    /// The places of the root, over all its pages.
-    root: Vec<PlaceId>,
+    /// The places of the root, over all its pages; `None` where nothing stands yet.
+    root: Vec<Option<PlaceId>>,
     /// The places of the build list; empty until it is first shown.
-    build: Vec<PlaceId>,
+    build: Vec<Option<PlaceId>>,
 }
 
 impl CardLayout {
@@ -631,9 +642,64 @@ impl CardLayout {
 }
 
 /// The index of `place` in the list `places`: its own, else its stand-in's.
-fn index_of(places: &[PlaceId], place: &Place) -> Option<usize> {
-    let find = |id: PlaceId| places.iter().position(|candidate| *candidate == id);
+fn index_of(places: &[Option<PlaceId>], place: &Place) -> Option<usize> {
+    let find = |id: PlaceId| places.iter().position(|candidate| *candidate == Some(id));
     find(place.id).or_else(|| place.stand_in.and_then(find))
+}
+
+/// The position of the morph of a mobile unit that is number `rank` among those of its faction
+/// ([`CommandCatalog::unit_morph_rank`](super::catalog::CommandCatalog::unit_morph_rank)): counted
+/// back from the last position that is never More or Back, so it is the same on a card with pages
+/// and on one without. `None` past the first position.
+const fn morph_position(rank: usize) -> Option<usize> {
+    MORE_POSITION.checked_sub(rank + 1)
+}
+
+/// Whether a cast that destroys its caster may not stand at `index` of the root's places, because
+/// on some page of some card a unit's morph has that key.
+fn is_a_morphs_key(model: &HudModel, index: usize) -> bool {
+    // Indices of a card without pages differ from this only at 13 and 14, which no morph has.
+    (0..model.catalog.most_unit_morphs())
+        .any(|rank| morph_position(rank) == Some(index % PAGED_ENTRIES))
+}
+
+/// Puts `id` into `places` at `wanted` if that is free, else at the first free index it may take,
+/// and returns its index.
+fn settle(
+    model: &HudModel,
+    places: &mut Vec<Option<PlaceId>>,
+    id: PlaceId,
+    wanted: Option<usize>,
+) -> usize {
+    let destroys = matches!(id, PlaceId::Cast(cast)
+        if model.catalog.cast(cast).is_some_and(|labels| labels.destroys_caster));
+    let free = |index: &usize| places.get(*index).is_none_or(Option::is_none);
+    let index = wanted
+        .filter(free)
+        .or_else(|| {
+            (0..places.len() + COMMAND_CARD_SLOTS)
+                .filter(free)
+                .find(|index| !destroys || !is_a_morphs_key(model, *index))
+        })
+        .unwrap_or(places.len());
+    if places.len() <= index {
+        places.resize(index + 1, None);
+    }
+    places[index] = Some(id);
+    index
+}
+
+/// Gives the morph of every selected mobile type its own position, before the list fills the rest.
+fn settle_unit_morphs(model: &HudModel, facts: &[SelectedFact], places: &mut Vec<Option<PlaceId>>) {
+    for target in kinds(model, facts).flat_map(|archetype| &archetype.morphs) {
+        let Some(rank) = model.catalog.unit_morph_rank(*target) else {
+            continue;
+        };
+        let id = PlaceId::Morph(*target);
+        if !places.contains(&Some(id)) {
+            settle(model, places, id, morph_position(rank));
+        }
+    }
 }
 
 /// One candidate entry, before it has a position.
@@ -1039,6 +1105,18 @@ fn option_lock(model: &HudModel, option: &CommandOptionView) -> Option<CardLock>
     }
 }
 
+/// The lock of an ability that needs `upgrade` first: under way while one of the viewer's
+/// structures researches it.
+fn research_lock(model: &HudModel, upgrade: Option<u32>) -> CardLock {
+    let under_way = upgrade.filter(|upgrade| {
+        model.view.options.iter().any(|option| {
+            option.subject == CommandSubject::Research(*upgrade)
+                && option.lock == Some(OptionLock::Researching)
+        })
+    });
+    under_way.map_or(CardLock::NeedsResearch(upgrade), CardLock::ResearchUnderWay)
+}
+
 fn option_entry(
     model: &HudModel,
     option: &CommandOptionView,
@@ -1077,7 +1155,7 @@ fn overclock_entry(model: &HudModel, facts: &[SelectedFact]) -> Option<CardEntry
     let ready = holders()
         .any(|(unit_type, _)| model.view.overclock_ready.binary_search(&unit_type).is_ok());
     Some(CardEntry {
-        lock: (!ready).then_some(CardLock::NeedsResearch(unlock)),
+        lock: (!ready).then(|| research_lock(model, unlock)),
         ..CardEntry::free(CardAction::Order(UnitOrder::UseStim), CardLabel::Overclock)
     })
 }
@@ -1144,7 +1222,7 @@ fn mode_entry(
     let (first, ..) = contributors().next()?;
     let free = || contributors().filter(|(_, locked, ..)| !locked);
     let lock = if contributors().all(|(_, locked, ..)| locked) {
-        Some(CardLock::NeedsResearch(first.unlock))
+        Some(research_lock(model, first.unlock))
     } else if free().all(|(.., powerless)| powerless) {
         Some(CardLock::Unpowered)
     } else if free().all(|(_, _, channeling, _)| channeling) {
@@ -1291,7 +1369,7 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
         .map(|(fact, command)| (command.spend.energy, energy_of(model, fact.id)))
         .min_by_key(|(need, have)| need.saturating_sub(*have));
     let lock = block.map(|block| match block {
-        CastBlock::Research => CardLock::NeedsResearch(first.unlock),
+        CastBlock::Research => research_lock(model, first.unlock),
         CastBlock::Unpowered => CardLock::Unpowered,
         CastBlock::Arriving => CardLock::Arriving,
         CastBlock::Transforming => CardLock::Transforming,
@@ -1308,6 +1386,11 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
     };
     let entry = CardEntry {
         lock,
+        price: (first.minerals > 0 || first.gas > 0).then_some(CardPrice {
+            minerals: first.minerals,
+            gas: first.gas,
+            supply: Supply::ZERO,
+        }),
         ..CardEntry::free(action, CardLabel::Cast(cast)).with_spend(first.spend)
     };
     // A healer's autocast (Heal, Auto-Repair) rides on its cast entry's right click (plan
@@ -1338,9 +1421,7 @@ fn autocast_entry(model: &HudModel, facts: &[SelectedFact], key: AutocastKey) ->
     }
     let state = autocast_state(model, facts, key)?;
     let action = state.action(key);
-    let lock = state
-        .locked
-        .then_some(CardLock::NeedsResearch(state.unlock));
+    let lock = state.locked.then(|| research_lock(model, state.unlock));
     if model.catalog.autocast_toggle(key).is_some() {
         let label = CardLabel::Toggle { key, on: state.on };
         return Some(CardEntry {
@@ -2220,9 +2301,18 @@ fn write_lock(tooltip: &mut String, lock: CardLock, label: CardLabel, model: &Hu
         CardLock::NeedsResearch(upgrade) => {
             let name = upgrade.and_then(|upgrade| model.catalog.upgrade(upgrade));
             match name {
-                Some(upgrade) => write!(tooltip, "Requires {}", upgrade.label),
-                None => tooltip.write_str("Requires research"),
+                Some(upgrade) => write!(
+                    tooltip,
+                    "Needs the research {} (at the {})",
+                    upgrade.label, upgrade.researched_at
+                ),
+                None => tooltip.write_str("Needs a research"),
             }
+        }
+        CardLock::ResearchUnderWay(upgrade) => {
+            let name = model.catalog.upgrade(upgrade);
+            let label = name.map_or("", |upgrade| upgrade.label.as_str());
+            write!(tooltip, "The research {label} is under way")
         }
     };
 }
@@ -2423,12 +2513,13 @@ pub fn derive_card(model: &HudModel, facts: &[SelectedFact], card: &mut CommandC
     } else {
         &mut layout.root
     };
+    if !building {
+        settle_unit_morphs(model, facts, places);
+    }
     let mut used = 0_usize;
     visit(&mut |place| {
-        let index = index_of(places, &place).unwrap_or_else(|| {
-            places.push(place.id);
-            places.len() - 1
-        });
+        let index =
+            index_of(places, &place).unwrap_or_else(|| settle(model, places, place.id, None));
         if place.entry.is_some() {
             used = used.max(index + 1);
         }
@@ -2640,14 +2731,16 @@ mod tests {
         assert_eq!(tooltip, "25 minerals, 25 gas");
     }
 
+    use std::collections::BTreeMap;
+
     use super::super::catalog::CommandCatalog;
     use super::*;
     use crate::battle_pipeline::commands::ModeDirection;
     use sim_core::entity::Cargo;
     use sim_core::{SimWorld, UnitArchetype};
     use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind};
+    use sim_types::{FactionId, PeonRule, PlayerSlot};
     use sim_types::{MatchResult, PlayerId, ShapeKind, SimScalar, SimVec2, Tick};
-    use sim_types::{PeonRule, PlayerSlot};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
     type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
@@ -3474,10 +3567,9 @@ mod tests {
                         .and_then(|a| a.overclock_unlock)
             })
             .ok_or("no upgrade unlocks it")?;
-        assert_eq!(
-            card.text[position].tooltip,
-            format!("Requires {}", needed.display_name)
-        );
+        let tooltip = &card.text[position].tooltip;
+        let line = format!("Needs the research {} (at the ", needed.display_name);
+        assert!(tooltip.starts_with(&line), "{tooltip}");
 
         model.view.overclock_ready.push(unit_type);
         derive_card(&model, &[fact(&world, unit)], &mut card);
@@ -6527,7 +6619,9 @@ mod tests {
             .ok_or("the research")?
             .label
             .clone();
-        assert_eq!(card.text[index].tooltip, format!("Requires {name}"));
+        let tooltip = &card.text[index].tooltip;
+        let line = format!("Needs the research {name} (at the ");
+        assert!(tooltip.starts_with(&line), "{tooltip}");
 
         // One research unlocks every burrow.
         research_unlocks(&mut world, mover_type)?;
@@ -6666,6 +6760,254 @@ mod tests {
             }));
         }
         shown
+    }
+
+    /// One of every mobile type, by faction.
+    fn mobile_types(world: &mut SimWorld) -> Outcome<BTreeMap<FactionId, Vec<EntityId>>> {
+        let types: Vec<_> = world
+            .catalog
+            .archetypes()
+            .filter(|a| !is_dome(a))
+            .map(|a| (a.faction, a.unit_type_id))
+            .collect();
+        let mut units: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for ((faction, unit_type), slot) in types.into_iter().zip(0_i32..) {
+            let at = SimVec2::new(
+                SimScalar::from_i32(6 + 8 * (slot % 11)),
+                SimScalar::from_i32(6 + 8 * (slot / 11)),
+            );
+            let unit = world.spawn_unit(unit_type, ME, at)?;
+            units.entry(faction).or_default().push(unit);
+        }
+        Ok(units)
+    }
+
+    /// Playtest 12, F2: a morph of a mobile unit is on one key, on the first page, whatever else of
+    /// its faction is selected: alone, with every other mobile type and in the whole army. A cast
+    /// that destroys its caster is on no morph's key, in a selection of any two factions either.
+    #[test]
+    fn a_units_morph_keeps_its_key_and_no_destroying_cast_takes_it() -> TestResult {
+        let mut world = flat_world()?;
+        let armies = mobile_types(&mut world)?;
+        let model = model_of(&world, &[]);
+        let ranked = |target| model.catalog.unit_morph_rank(target).is_some();
+        let morphs = |selected: &[EntityId]| -> Vec<(u8, KeyCode, CardLabel)> {
+            let mut shown = keyed_entries(&world, selected);
+            shown.retain(|(_, _, label)| matches!(label, CardLabel::Morph(into) if ranked(*into)));
+            shown
+        };
+        let mut learnt: BTreeMap<FactionId, Vec<(EntityId, KeyCode)>> = BTreeMap::new();
+        for (faction, units) in &armies {
+            let mut keys = Vec::new();
+            for unit in units {
+                let unit_type = world.entities[unit].unit_type_id;
+                let targets = &model.catalog.archetype(unit_type).ok_or("built")?.morphs;
+                let alone = morphs(&[*unit]);
+                assert_eq!(
+                    alone.len(),
+                    targets.iter().filter(|into| ranked(**into)).count(),
+                    "{unit_type:?} shows its morphs"
+                );
+                for entry in &alone {
+                    assert_eq!(entry.0, 0, "on the first page");
+                    assert!(keys.iter().all(|(_, key)| *key != entry.1), "one key each");
+                    keys.push((*unit, entry.1));
+                }
+                for other in units {
+                    let pair = morphs(&[*unit, *other]);
+                    assert!(alone.iter().all(|entry| pair.contains(entry)), "{pair:?}");
+                }
+                let army = morphs(units);
+                assert!(alone.iter().all(|entry| army.contains(entry)), "{army:?}");
+            }
+            learnt.insert(*faction, keys);
+        }
+        assert!(learnt.values().filter(|keys| keys.len() >= 5).count() >= 2);
+
+        let taken: Vec<KeyCode> = learnt.values().flatten().map(|(_, key)| *key).collect();
+        let mut destroying = 0;
+        let all: Vec<EntityId> = armies.values().flatten().copied().collect();
+        let mut check = |selected: &[EntityId]| {
+            for (_, key, label) in keyed_entries(&world, selected) {
+                let CardLabel::Cast(cast) = label else {
+                    continue;
+                };
+                if model.catalog.cast(cast).is_some_and(|c| c.destroys_caster) {
+                    destroying += 1;
+                    assert!(!taken.contains(&key), "{label:?} on {key:?}: {selected:?}");
+                }
+            }
+        };
+        let destroyers = all.iter().filter(|unit| {
+            let unit_type = world.entities[*unit].unit_type_id;
+            let casts = model.catalog.archetype(unit_type).map(|a| &a.casts);
+            casts.is_some_and(|casts| {
+                let cast = |c: &CastCommand| model.catalog.cast(c.cast);
+                casts
+                    .iter()
+                    .any(|c| cast(c).is_some_and(|c| c.destroys_caster))
+            })
+        });
+        for destroyer in destroyers {
+            for other in &all {
+                check(&[*destroyer, *other]);
+            }
+        }
+        for units in armies.values() {
+            check(units);
+        }
+        check(&all);
+        assert!(destroying > all.len(), "destroying casts were seen");
+        Ok(())
+    }
+
+    /// A destroying cast that would stand on a morph's position goes past all of them, on every
+    /// page, and what comes behind it takes the positions it left.
+    #[test]
+    fn a_destroying_cast_steps_over_the_morphs_positions() -> TestResult {
+        let model = model_of(&flat_world()?, &[]);
+        let ids = |destroys| {
+            let catalog = &model.catalog;
+            let wanted = move |id: &CastId| {
+                catalog
+                    .cast(*id)
+                    .is_some_and(|cast| cast.destroys_caster == destroys)
+            };
+            catalog.cast_ids().filter(wanted).map(PlaceId::Cast)
+        };
+        let destroyer = ids(true).next().ok_or("a destroying cast")?;
+        let positions: Vec<_> = (0..model.catalog.most_unit_morphs())
+            .filter_map(morph_position)
+            .collect();
+        assert!(positions.len() >= 5);
+        let reserved = |index: usize| positions.contains(&(index % PAGED_ENTRIES));
+        for filled in 0..3 * PAGED_ENTRIES {
+            let mut places = vec![Some(PlaceId::Attack); filled];
+            let at = settle(&model, &mut places, destroyer, None);
+            assert!(at >= filled && !reserved(at), "{filled}: {at}");
+            let next = ids(false).next().ok_or("another cast")?;
+            let behind = settle(&model, &mut places, next, None);
+            assert_eq!(behind, if at == filled { filled + 1 } else { filled });
+        }
+        Ok(())
+    }
+
+    /// Playtest 12, F3: an ability that lays a structure with a price says it on its button and in
+    /// its tooltip, as a button that trains does, and one that lays a free structure says none.
+    #[test]
+    fn a_cast_that_lays_a_structure_shows_the_structures_price() -> TestResult {
+        let mut world = flat_world()?;
+        let casters: Vec<_> = world
+            .catalog
+            .archetypes()
+            .flat_map(|a| a.abilities.iter().map(move |ability| (a, ability)))
+            .filter_map(|(a, ability)| match &ability.effect {
+                sim_types::AbilityEffectSpec::PlaceStructure(spec) => Some((
+                    (a.unit_type_id, is_dome(a), ability.name.clone()),
+                    world.catalog.get_by_slug(&spec.structure)?,
+                )),
+                _ => None,
+            })
+            .map(|(caster, laid)| (caster, (laid.mineral_cost, laid.gas_cost)))
+            .collect();
+        let mut priced = 0;
+        for (((unit_type, dome, name), (minerals, gas)), slot) in casters.into_iter().zip(0_u32..) {
+            let caster = if dome {
+                world.spawn_structure(unit_type, ME, 8 + 8 * slot, 40)?
+            } else {
+                let x = i32::try_from(8 + 8 * slot)?;
+                let at = SimVec2::new(SimScalar::from_i32(x), SimScalar::from_i32(20));
+                world.spawn_unit(unit_type, ME, at)?
+            };
+            let model = model_of(&world, &[]);
+            let mut card = CommandCard::default();
+            derive_card(&model, &[fact(&world, caster)], &mut card);
+            let Some(position) = place_of(&card, |label| {
+                matches!(label, CardLabel::Cast(_)) && label_text(*label, &model) == name
+            }) else {
+                continue;
+            };
+            let slot = card.slots[position].as_ref().ok_or("the cast's slot")?;
+            let text = &card.text[position];
+            if minerals + gas == 0 {
+                assert_eq!(slot.price, None, "{name}");
+                assert!(!text.tooltip.contains("minerals"), "{}", text.tooltip);
+                continue;
+            }
+            priced += 1;
+            assert_eq!(
+                slot.price.map(|p| (p.minerals, p.gas)),
+                Some((minerals, gas))
+            );
+            assert_eq!(text.minerals, minerals.to_string());
+            assert_eq!(text.gas, gas.to_string());
+            let line = format!("{minerals} minerals, {gas} gas\n");
+            assert!(text.tooltip.starts_with(&line), "{}", text.tooltip);
+        }
+        assert!(priced >= 2, "a base faction and a derived one");
+        Ok(())
+    }
+
+    /// Playtest 12, F5: what waits for a research names it as one, with the building of the unit's
+    /// own faction, in a base faction and a derived one, and says when it is under way.
+    #[test]
+    fn a_missing_research_is_named_with_the_building_that_makes_it() -> TestResult {
+        let mut world = flat_world()?;
+        let armies = mobile_types(&mut world)?;
+        let mut factions = 0;
+        for (faction, units) in armies {
+            let mut found = false;
+            for unit in units {
+                let mut model = model_of(&world, &[]);
+                let facts = [fact(&world, unit)];
+                let mut card = CommandCard::default();
+                derive_card(&model, &facts, &mut card);
+                let locked =
+                    card.slots.iter().zip(&card.text).find_map(|(slot, text)| {
+                        match slot.as_ref()?.lock? {
+                            CardLock::NeedsResearch(Some(upgrade)) => Some((upgrade, text)),
+                            _ => None,
+                        }
+                    });
+                let Some((upgrade, text)) = locked else {
+                    continue;
+                };
+                found = true;
+                let mut upgrades = world.upgrade_catalog.upgrades();
+                let def = upgrades
+                    .find(|def| def.upgrade_id == upgrade)
+                    .ok_or("the upgrade")?;
+                let lab = world
+                    .catalog
+                    .get_by_slug(&def.researched_at)
+                    .ok_or("the lab")?;
+                assert_eq!(lab.faction, faction);
+                let (name, lab) = (&def.display_name, &lab.display_name);
+                let line = format!("Needs the research {name} (at the {lab})");
+                assert!(text.tooltip.starts_with(&line), "{}", text.tooltip);
+
+                let subject = CommandSubject::Research(upgrade);
+                model
+                    .view
+                    .options
+                    .retain(|option| option.subject != subject);
+                model.view.options.push(CommandOptionView {
+                    subject,
+                    lock: Some(OptionLock::Researching),
+                    minerals: 0,
+                    gas: 0,
+                    supply: Supply::ZERO,
+                    count: 1,
+                });
+                derive_card(&model, &facts, &mut card);
+                let line = format!("The research {name} is under way");
+                let told = card.text.iter().any(|text| text.tooltip.starts_with(&line));
+                assert!(told, "{line}");
+            }
+            factions += usize::from(found);
+        }
+        assert!(factions >= 2, "a base faction and a derived one");
+        Ok(())
     }
 
     /// Which pages of the selection's root show an enabled `cancel`, and how many pages there are.
