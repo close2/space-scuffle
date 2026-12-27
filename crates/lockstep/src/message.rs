@@ -93,6 +93,8 @@ pub(crate) struct Update {
     pub(crate) received: u64,
     /// Whether the sender has paused the match.
     pub(crate) paused: bool,
+    /// How many countdowns the sender has started (`countdown`); it wraps.
+    pub(crate) countdowns: u8,
     /// How long the peer's turns were recently under way at most, in quarters of a tick
     /// by the sender's clock (`pace`); absent before the first tick and while none arrive.
     pub(crate) way: Option<i8>,
@@ -442,6 +444,7 @@ impl Update {
         writer.unsigned(self.sequence);
         writer.unsigned(self.received);
         writer.flag(self.paused);
+        writer.byte(self.countdowns);
         writer.flag(self.way.is_some());
         if let Some(way) = self.way {
             writer.signed(i64::from(way));
@@ -478,6 +481,7 @@ impl Update {
         let sequence = reader.unsigned()?;
         let received = reader.unsigned()?;
         let paused = reader.flag()?;
+        let countdowns = reader.byte()?;
         let way = if reader.flag()? {
             let way = i8::try_from(reader.signed()?);
             Some(way.map_err(|_| WireError::OutOfRange("a turn's way"))?)
@@ -525,6 +529,7 @@ impl Update {
             sequence,
             received,
             paused,
+            countdowns,
             way,
             goodbye,
             place,
@@ -556,6 +561,7 @@ mod tests {
             sequence: u64::MAX,
             received: u64::MAX,
             paused: true,
+            countdowns: u8::MAX,
             way: Some(-128),
             goodbye: Some(Goodbye::Desync(Desync {
                 tick: Tick(u32::MAX),

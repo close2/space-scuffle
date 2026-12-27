@@ -24,7 +24,8 @@
 //!   ends the session within seconds, the other has minutes.
 //! - Once a match has begun, a silent peer does not end it before [`OUTAGE_LIMIT`]. Nothing is
 //!   lost meanwhile: both sides keep their worlds and repeat what is unconfirmed, so the match
-//!   goes on with the first datagrams that arrive again.
+//!   goes on with the first datagrams that arrive again. After a longer interruption both sides
+//!   count down first (`countdown`).
 //! - What speaks for the silent peer's game having been closed is told ([`Lockstep::gone_hint`])
 //!   and ends nothing, since anybody could send it.
 //! - A host's player is asked before anybody gets a match, but for the guest of its last one, if
@@ -35,6 +36,7 @@
 //!   than every one before shows where it is ([`Lockstep::receive_from_elsewhere`]).
 
 use crate::again::{MatchKey, Whereabouts};
+use crate::countdown::COUNTED_SILENCE;
 use crate::door::{pass_of, Answer, Asking, Door, LastGuest, Question};
 use crate::farewell::{Farewell, Reception};
 use crate::gone::{GoneHint, Suspicion};
@@ -419,6 +421,13 @@ impl Lockstep {
         (outage >= OUTAGE_NOTICE).then(|| OUTAGE_LIMIT.saturating_sub(outage))
     }
 
+    /// Time until a match goes on whose interruption is over, or `None` while none is counted. A
+    /// pause goes before it.
+    #[must_use]
+    pub fn resumes_in(&self) -> Option<Duration> {
+        self.play()?.resumes_in()
+    }
+
     /// What speaks for the other player's game having been closed, in which case the interrupted
     /// match goes on only if they come back into it. `None` while it is not interrupted or nothing is
     /// known, and while they come back.
@@ -558,8 +567,8 @@ impl Lockstep {
     /// [`Self::receive`] and [`Self::outgoing`], or hand the [`Self::take_farewell`] on, so that
     /// the peer hears of it.
     ///
-    /// Leaving an interrupted match ([`Self::outage_left`]) gives nothing away: the peer is told
-    /// so when the line is back. Whoever leaves on the way back into a match ([`Self::coming_back`])
+    /// Leaving an interrupted match ([`Self::outage_left`]) gives nothing away, nor does leaving
+    /// before it goes on ([`Self::resumes_in`]): the peer is told so when the line is back. Whoever leaves on the way back into a match ([`Self::coming_back`])
     /// gives it up, and the partner is told so with the proof of the match even if it was not heard yet.
     pub fn leave(&mut self) {
         if self.give_up() {
@@ -567,7 +576,8 @@ impl Lockstep {
         }
         // Whoever turns back on the way into the match leaves it interrupted.
         let is_returning = matches!(self.stage, Stage::Returning(_));
-        let goodbye = if is_returning || self.outage_left().is_some() {
+        let is_interrupted = self.outage_left().is_some() || self.resumes_in().is_some();
+        let goodbye = if is_returning || is_interrupted {
             Goodbye::GaveUp
         } else {
             Goodbye::Left
@@ -991,13 +1001,16 @@ impl Lockstep {
         let Stage::Linked(link) = &mut self.stage else {
             return false;
         };
-        self.silence = Duration::ZERO;
+        let silence = std::mem::take(&mut self.silence);
         link.suspicion = Suspicion::default();
         link.answered = true;
         // Whoever was on the way back plays again.
         link.asked_at = None;
-        if link.shipment.take().is_some() {
-            link.play.forget_wait();
+        let is_back =
+            link.shipment.take().is_some() || (silence >= COUNTED_SILENCE && link.play.tick() > 0);
+        // After a match that was played to its end nobody waits for the next tick.
+        if is_back && link.place.is_none() {
+            link.play.count_down();
         }
         match link.take(&update) {
             Ok(()) => {}
@@ -1010,6 +1023,8 @@ impl Lockstep {
         match (update.goodbye, &mut self.stage) {
             (Some(Goodbye::Left), Stage::Linked(link)) if link.play.has_begun() => {
                 link.peer_left = true;
+                // Nobody is left to wait for, and their last turns still count.
+                link.play.countdown.stop();
             }
             (Some(goodbye), _) => {
                 if let Some(reason) = reason_of(goodbye) {

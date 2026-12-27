@@ -86,6 +86,7 @@ impl Link {
             self.newest = update.sequence;
             self.peer_place = update.place;
             self.play.observe(update.paused, update.way);
+            self.play.countdown.hear(update.countdowns);
         }
         if !self.play.outgoing.confirm(update.received) {
             return Err(Violation::Confirmation.into());
@@ -105,6 +106,7 @@ impl Link {
                 sequence: self.sent,
                 received: self.play.received(),
                 paused: self.play.is_paused_here(),
+                countdowns: self.play.countdown.started(),
                 way: self.play.way(),
                 goodbye,
                 place: self.place,
@@ -134,6 +136,7 @@ impl Link {
             sequence: self.sent,
             received: self.play.received(),
             paused: false,
+            countdowns: self.play.countdown.started(),
             way: None,
             goodbye: Some(Goodbye::Heard),
             place: self.place,

@@ -18,6 +18,7 @@
 //! - `rejoin`: the record with which a player whose game was closed comes back into the match.
 //! - `transfer`: a package of many datagrams, such as that record.
 //! - `link`: the numbered updates to and from the accepted peer.
+//! - `countdown`: the seconds before an interrupted match goes on.
 //! - `farewell`: [`Farewell`], the goodbye of an ended session until the peer has confirmed it.
 //! - `giving_up`: a player whose game was closed tells the partner that they do not come back.
 //! - `udp`: [`UdpLink`], a session's datagrams over a UDP socket, and the farewells of earlier ones.
@@ -36,6 +37,7 @@
 #![warn(missing_docs)]
 
 mod again;
+mod countdown;
 mod door;
 mod farewell;
 mod giving_up;
@@ -54,6 +56,7 @@ mod udp;
 mod wire;
 
 pub use again::{MatchKey, Whereabouts};
+pub use countdown::RESUME_COUNTDOWN;
 pub use door::{LastGuest, Question, MAX_PER_ADDRESS, QUESTION_SILENCE};
 pub use farewell::Farewell;
 pub use gone::GoneHint;
