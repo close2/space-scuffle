@@ -1078,7 +1078,7 @@
             upgrade_id: 42,
             slug: "warp_gate_tech",
             name: "warp_gate_tech",
-            display_name: "Warp Gate Technology",
+            display_name: "Phase Gate Technology",
             faction: "cosmic_enclave",
             level: 1,
             mineral_cost: 50,
