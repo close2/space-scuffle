@@ -15,7 +15,7 @@
 
 use std::net::{SocketAddr, UdpSocket};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
@@ -25,7 +25,9 @@ use client::battle_hud::model::HudModel;
 use client::battle_hud::result::{ResultScreen, ViewerResult};
 use client::battle_hud::HudGeometry;
 use client::battle_pipeline::session::BattleSession;
+use client::battle_selection::BattleSelection;
 use client::bubble_look::BubbleLook;
+use client::camera::RtsCamera;
 use client::command_log::MatchRecord;
 use client::content_identity::{build_label, identity};
 use client::net_match::farewells::Farewells;
@@ -1054,8 +1056,17 @@ fn boot_with_tickets(home: &Path) -> Harness {
     harness
 }
 
+/// The files of the tickets in `home` with this ending.
+fn kept_files(home: &Path, ending: &str) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(home.join("tickets"));
+    let paths = entries.into_iter().flatten().map(|it| it.unwrap().path());
+    paths
+        .filter(|path| path.extension().is_some_and(|it| it == ending))
+        .collect()
+}
+
 fn tickets(home: &Path) -> usize {
-    std::fs::read_dir(home.join("tickets")).map_or(0, Iterator::count)
+    kept_files(home, "ticket").len()
 }
 
 /// Two clients on one computer. The guest's crashes. What it left leads a new session back into the
@@ -1278,6 +1289,71 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
         click(&mut ben, |hud| hud.play_again);
         assert_plays_again(&mut ada, &mut ben, place);
     }
+}
+
+/// The control groups are set and recalled with their keys, on either side of a crash.
+#[test]
+fn a_player_who_comes_back_has_the_control_groups_and_the_camera_of_before() {
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let (mut ada, mut ben) = playing_from(ada, ben);
+    let home = homes[1].path();
+    let player = session(&ben).unwrap().local_slot().unwrap().id();
+    let units = ben.world().entities.values();
+    let own: Vec<EntityId> = units
+        .filter(|unit| unit.owner == player && !unit.is_hidden())
+        .map(|unit| unit.id)
+        .take(4)
+        .collect();
+    assert_eq!(own.len(), 4);
+    for (key, members) in [(KeyCode::Digit4, &own[..1]), (KeyCode::Digit7, &own[1..])] {
+        let mut selection = ben.app.world_mut().resource_mut::<BattleSelection>();
+        selection.clear();
+        selection.extend(members.iter().copied());
+        ben.with_key_held(KeyCode::ControlLeft, |ben| ben.tap_key(key));
+    }
+    let view = |ben: &mut Harness| {
+        let mut cameras = ben.app.world_mut().query::<&RtsCamera>();
+        let camera = cameras.single(ben.app.world());
+        (camera.target, camera.distance)
+    };
+    let place = Vec2::new(30.0, 34.0);
+    let mut cameras = ben.app.world_mut().query::<&mut RtsCamera>();
+    let mut camera = cameras.single_mut(ben.app.world_mut());
+    // Nearer than a match opens with, as the wheel does.
+    (camera.target, camera.distance) = (place, 14.0);
+    ben.step(1);
+    let before = view(&mut ben);
+    assert!(before.0.distance(place) < 1.0, "{before:?}");
+    // A fixed part, a count for each group and the four units.
+    let full = 9 + 12 + 10 * 2 + 4 * 4 + 8;
+    until(&mut [&mut ada, &mut ben], "the groups' file", |_| {
+        let files = kept_files(home, "groups");
+        files.iter().any(|it| it.metadata().unwrap().len() == full)
+    });
+    // Longer than the time between two writes, for the camera.
+    play(&mut [&mut ada, &mut ben], 60, usize::MAX);
+    until(&mut [&mut ada, &mut ben], "the end of a write", |_| {
+        kept_files(home, "part").is_empty()
+    });
+
+    crash(ben);
+    let mut ben = restart(&mut ada, home);
+    go_back(&mut ada, &mut ben);
+    play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_eq!(view(&mut ben), before);
+    assert_eq!(ben.selection().ids(), []);
+    ben.tap_key(KeyCode::Digit4);
+    assert_eq!(ben.selection().ids(), &own[..1]);
+    ben.tap_key(KeyCode::Digit7);
+    assert_eq!(ben.selection().ids(), &own[1..]);
+    assert_eq!(kept_files(home, "groups").len(), 1, "for another crash");
+
+    decide(&mut ada, &mut ben);
+    until(&mut [&mut ada, &mut ben], "an empty folder", |_| {
+        kept_files(home, "groups").is_empty()
+    });
+    assert_eq!(tickets(home), 0);
 }
 
 /// Two clients with a ticket each in a folder of their own, after Ben's game has crashed.

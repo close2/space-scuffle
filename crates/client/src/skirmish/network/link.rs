@@ -258,6 +258,11 @@ impl SessionLink {
         self.address
     }
 
+    /// The file of the ticket back into the match, as long as there is one.
+    pub(super) fn ticket_path(&self) -> Option<&Path> {
+        self.ticket.held().map(HeldTicket::path)
+    }
+
     /// Ends whatever is there, and writes the match down if every match is recorded.
     fn close(&mut self, trial: &NetTrial) {
         self.write_down(None, trial);
