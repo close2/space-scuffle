@@ -28,8 +28,8 @@ def wrc(x,z,c=F1): rc(*S(x,z,c))
 def mrc(x,z): rc(*mm(x,z))
 def amove(x,z,sel='F5'): key(sel); key('q'); cl(*mm(x,z))
 def begin():
-    key('Escape') if 0 else None
-    look(16.25,9.75) if MAP=='arena' else look(12,12) if MAP=='canyon' else look(16.5,12.5 if J else 15.5); W(.5); ck('F1')
+    import g
+    grab().save(f'{g.OUT}/begin-{g.SIDE}-0.png'); look(16.5,12.5 if J else 15.5); W(1.2); grab().save(f'{g.OUT}/begin-{g.SIDE}-1.png'); W(.3); ck('F1'); W(.3); ck('F1'); key('F1'); W(.3); grab().save(f'{g.OUT}/begin-{g.SIDE}-2.png')
 WB={'quarry':(372,140,522,400),'arena':(290,130,458,330),'canyon':(400,318,720,400)}[MAP]
 GF={'quarry':(470,212,514,300),'arena':(395,185,440,235),'canyon':(470,212,514,300)}[MAP]
 if HI: WB,GF=[(*F1.s(*_o.w(*b[:2])),*F1.s(*_o.w(*b[2:]))) for b in (WB,GF)]

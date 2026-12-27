@@ -62,7 +62,8 @@ jobs:
       - name: Tools of the player at the screen
         run: |
           python3 -m venv "$RUNNER_TEMP/py"
-          py=$(ls "$RUNNER_TEMP"/py/bin/python "$RUNNER_TEMP"/py/Scripts/python.exe 2>/dev/null | head -n 1)
+          py="$RUNNER_TEMP/py/bin/python"
+          if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/py/Scripts/python.exe"; fi
           "$py" -m pip install -q pillow numpy $([ "$RUNNER_OS" = macOS ] && echo pyobjc-framework-Quartz)
           echo "PY=$py" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = Windows ]; then pwsh -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true; fi
