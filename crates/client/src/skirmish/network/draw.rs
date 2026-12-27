@@ -59,6 +59,10 @@ const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(170.0, 38.0);
 /// Size of the one with the longest words, in points.
 const GO_BACK_SIZE: egui::Vec2 = egui::Vec2::new(230.0, 38.0);
 
+/// Room between the two buttons of a question, in points: whatever button asked stands in it or under
+/// `Keep`, so clicking on at one place never says yes.
+const QUESTION_GAP: f32 = 230.0;
+
 /// Size of the picture of what one side plays, in points.
 const SIDE_SIZE: egui::Vec2 = egui::Vec2::new(230.0, 150.0);
 
@@ -186,11 +190,15 @@ fn weight(kind: NetButton, buttons: &[NetButton]) -> Weight {
         | NetButton::GoBack
         | NetButton::Resume
         | NetButton::WaitAgain
+        | NetButton::Keep
         | NetButton::Setup => Weight::Main,
         NetButton::Cancel
         | NetButton::Decline
         | NetButton::GiveUp
         | NetButton::Leave
+        | NetButton::YesLeave
+        | NetButton::YesExit
+        | NetButton::YesGiveUp
         | NetButton::Exit => Weight::Plain,
     }
 }
@@ -277,12 +285,19 @@ pub(in crate::skirmish) fn draw_sign(
         ui.add_space(forms.points(8.0));
         let gap = ui.spacing().item_spacing.x;
         let widths = sign.buttons.iter().map(|&kind| button_size(kind).x);
-        let width = widths.map(|width| forms.points(width) + gap).sum::<f32>() - gap;
+        let mut width = widths.map(|width| forms.points(width) + gap).sum::<f32>() - gap;
+        let is_question = sign.buttons.contains(&NetButton::Keep);
+        if is_question {
+            width += forms.points(QUESTION_GAP);
+        }
         let row = egui::vec2(width.max(0.0), forms.points(BUTTON_SIZE.y));
         // `horizontal` starts at the left edge, so the row is given its own width to be centred.
         ui.allocate_ui(row, |ui| {
             ui.horizontal(|ui| {
                 for &kind in sign.buttons {
+                    if is_question && kind == NetButton::Keep {
+                        ui.add_space(forms.points(QUESTION_GAP));
+                    }
                     let weight = weight(kind, sign.buttons);
                     let button = forms.button(ui, kind.label(), button_size(kind), weight, ready);
                     geometry.buttons[kind as usize] = visible(&button, ui.clip_rect());

@@ -11,6 +11,7 @@ use lockstep::{
     CallError, EndReason, GoneHint, GuestConfig, LastGuest, Lockstep, Phase, Refusal, RulesDigest,
     Step, SubmitError, Turn, Wait, LOADING_LIMIT, LOADING_SILENCE, MAX_COMMANDS_PER_TURN,
     MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT, PAUSE_ALLOWANCE, PROTOCOL_VERSION,
+    RESUME_COUNTDOWN,
 };
 use network::{
     guest_config, host_config, identity, label, machine, offered, play_due, Pair, TestResult,
@@ -147,10 +148,11 @@ fn a_burst_of_commands_is_spread_and_none_is_lost() -> TestResult {
     Ok(())
 }
 
-/// Both sides run on. The session itself compares their digests and would end if they differed.
+/// Both sides run on, after a countdown if one is due. The session itself compares their digests and
+/// would end if they differed.
 fn assert_goes_on(pair: &mut Pair, ledgers: &mut [Ledger; 2]) -> TestResult {
     let before = ledgers.each_ref().map(|ledger| ledger.ticks);
-    play(pair, ledgers, 10 * SECOND)?;
+    play(pair, ledgers, RESUME_COUNTDOWN + 10 * SECOND)?;
     for (ledger, before) in ledgers.iter().zip(before) {
         assert!(
             ledger.ticks > before + 200,
@@ -191,6 +193,47 @@ fn an_outage_of_minutes_is_waited_out_and_an_endless_one_ends_the_match() -> Tes
     play(&mut pair, &mut ledgers, OUTAGE_LIMIT + 2 * SECOND)?;
     let lost = Some(&EndReason::TimedOut);
     assert_eq!(pair.sides.each_ref().map(end), [lost, lost]);
+    Ok(())
+}
+
+/// Both sides stand once more after a long interruption and not after a hiccup, whichever ways of
+/// the line had failed, and whether or not one side was away without noticing it.
+#[test]
+fn a_long_outage_is_followed_by_a_countdown_on_both_sides_and_a_hiccup_by_none() -> TestResult {
+    let length = RESUME_COUNTDOWN;
+    for (cut, sleeper, counts) in [
+        (length.saturating_sub(2 * SECOND), None, false),
+        (3 * length, None, true),
+        (3 * length, Some(0), true),
+        (3 * length, Some(1), true),
+    ] {
+        let mut pair = pair(Weather::ROUGH)?;
+        let mut ledgers = <[Ledger; 2]>::default();
+        play(&mut pair, &mut ledgers, 5 * SECOND)?;
+        match sleeper {
+            Some(side) => pair.asleep[side] = true,
+            None => pair.network.weather.cut = true,
+        }
+        play(&mut pair, &mut ledgers, cut)?;
+        assert_eq!(
+            pair.sides.each_ref().map(Lockstep::resumes_in),
+            [None, None]
+        );
+        pair.asleep = [false; 2];
+        pair.network.weather.cut = false;
+        play(&mut pair, &mut ledgers, SECOND)?;
+        let left = pair.sides.each_ref().map(Lockstep::resumes_in);
+        assert_eq!(left.map(|left| left.is_some()), [counts; 2], "{cut:?}");
+        if counts {
+            let stood = ledgers.each_ref().map(|ledger| ledger.ticks);
+            play(&mut pair, &mut ledgers, 3 * SECOND)?;
+            assert_eq!(ledgers.each_ref().map(|ledger| ledger.ticks), stood);
+            play(&mut pair, &mut ledgers, 3 * SECOND)?;
+        }
+        assert_goes_on(&mut pair, &mut ledgers)?;
+        let left = pair.sides.each_ref().map(Lockstep::resumes_in);
+        assert_eq!(left, [None, None], "one countdown is enough");
+    }
     Ok(())
 }
 

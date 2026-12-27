@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use client::battle_hud::feed::BattleFeed;
-use client::battle_hud::match_notices::MatchNotices;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::{ResultScreen, ViewerResult};
 use client::battle_hud::HudGeometry;
@@ -36,6 +35,7 @@ use client::runtime_battle::BattleDefinition;
 use client::skirmish::loading_screen::LoadingGeometry;
 use client::skirmish::network::draw::NetGeometry;
 use client::skirmish::network::link::SessionLink;
+use client::skirmish::network::parting::Parting;
 use client::skirmish::network::ticket::TicketFolder;
 use client::skirmish::network::view::Stand;
 use client::skirmish::network::view::{
@@ -116,8 +116,14 @@ fn ask(harness: &mut Harness, pane: Pane, name: &str, target: &str) {
     assert!(net(harness).is_on());
 }
 
+/// Presses `button` once it takes a press.
 fn press(harness: &mut Harness, button: NetButton) {
+    // The screen that is drawn already may be the one before.
     harness.step(1);
+    until(&mut [harness], "a button to press", |all| {
+        let geometry = all[0].app.world().resource::<NetGeometry>();
+        geometry.ready && geometry.buttons[button as usize].is_some()
+    });
     let place = harness.app.world().resource::<NetGeometry>().buttons[button as usize];
     let center = place.expect("the button must be drawn").center();
     harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
@@ -157,20 +163,10 @@ fn question(host: &mut Harness, guest: &mut Harness, target: SocketAddr) {
     });
 }
 
-/// Presses `button` of the host's question once it takes a press.
-fn answer(host: &mut Harness, button: NetButton) {
-    // The screen that is drawn already may be the one before the question.
-    host.step(1);
-    until(&mut [host], "a question to answer", |all| {
-        all[0].app.world().resource::<NetGeometry>().ready
-    });
-    press(host, button);
-}
-
 /// Lets `guest` ask at `target` and the host accept.
 fn agree(host: &mut Harness, guest: &mut Harness, target: SocketAddr) {
     question(host, guest, target);
-    answer(host, NetButton::Accept);
+    press(host, NetButton::Accept);
 }
 
 /// Why the last guest of a host that waits for the next one is gone.
@@ -352,6 +348,15 @@ fn click(harness: &mut Harness, control: fn(&HudGeometry) -> Option<bevy_egui::e
     harness.step(1);
 }
 
+/// Answers the match menu's question about leaving with yes, once that takes a press.
+fn say_yes(harness: &mut Harness) {
+    harness.step(1);
+    until(&mut [harness], "the question", |all| {
+        hud(all[0]).menu_leave_ready
+    });
+    click(harness, |hud| hud.menu_leave_confirm);
+}
+
 /// Surrenders as a player does: the match menu, "Surrender", then yes.
 fn surrender(harness: &mut Harness) {
     click(harness, |hud| hud.menu);
@@ -451,9 +456,7 @@ fn a_leave_through_the_menu_is_asked_about_and_the_other_side_wins() {
 
     click(&mut ben, |hud| hud.menu_leave_back);
     click(&mut ben, |hud| hud.menu_setup);
-    // As a player answers: not as the second click of a double click.
-    ben.step(10);
-    click(&mut ben, |hud| hud.menu_leave_confirm);
+    say_yes(&mut ben);
     ben.step(2);
     assert!(session(&ben).is_none());
     assert_eq!(setup(&ben).phase(), SetupPhase::Open);
@@ -676,7 +679,7 @@ fn a_guest_that_is_declined_reads_it_and_may_ask_again() {
     let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
     let place = host(&mut ada);
     question(&mut ada, &mut ben, place);
-    answer(&mut ada, NetButton::Decline);
+    press(&mut ada, NetButton::Decline);
     until(&mut [&mut ada, &mut ben], "the no", |all| {
         !net(all[1]).is_on()
     });
@@ -705,6 +708,10 @@ fn a_guest_that_vanishes_while_the_host_decides_is_missed() {
     assert!(sign.lines.iter().any(|line| line == gone), "{sign:?}");
 }
 
+fn loading(harness: &Harness) -> &LoadingGeometry {
+    harness.app.world().resource::<LoadingGeometry>()
+}
+
 /// Whoever backs out reads nothing, and the other one at once whose doing it was: the guest on its
 /// setup screen, the host while it waits for the next one.
 #[test]
@@ -712,8 +719,8 @@ fn either_player_backs_out_while_the_match_loads() {
     let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
     let mut place = host(&mut ada);
     let back_out = |harness: &mut Harness| {
-        // The screen is laid out on its first frame.
-        harness.step(2);
+        // The buttons may stand where `Accept` was.
+        until(&mut [harness], "a way back", |all| loading(all[0]).ready);
         let geometry = harness.app.world().resource::<LoadingGeometry>();
         let center = geometry.back.expect("the way back").center();
         harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
@@ -768,7 +775,7 @@ fn a_guest_that_comes_back_waits_for_the_host_to_wait_again() {
         net(all[0]).question().is_some()
     });
     assert_eq!(address(&ada), Some(place), "the same port");
-    answer(&mut ada, NetButton::Accept);
+    press(&mut ada, NetButton::Accept);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
 }
 
@@ -831,14 +838,14 @@ fn a_guest_that_was_killed_and_asks_again_is_named_and_played_with_after_a_leave
     ada.step(10);
     assert!(session(&ada).is_some(), "it only asked");
     ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some(place);
-    click(&mut ada, |hud| hud.menu_leave_confirm);
+    say_yes(&mut ada);
     ada.step(2);
     assert!(session(&ada).is_none());
     assert_eq!(host(&mut ada), place);
     until(&mut [&mut ada, &mut ben], "a question", |all| {
         net(all[0]).question().is_some()
     });
-    answer(&mut ada, NetButton::Accept);
+    press(&mut ada, NetButton::Accept);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
 }
 
@@ -1099,9 +1106,13 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     let mut world = definition.instantiate().unwrap();
     let mut played = 0;
     let begun = Instant::now();
+    let mut last_frame = begun;
+    let mut told = false;
     while played < 50 {
         assert!(begun.elapsed() < LIMIT, "{:?}", session.phase());
-        link.receive(&mut session, FRAME).unwrap();
+        // Ada's clock is the real one, and both count down.
+        let passed = std::mem::replace(&mut last_frame, Instant::now());
+        link.receive(&mut session, passed.elapsed()).unwrap();
         if matches!(session.phase(), Phase::Replaying(_)) {
             // One tick a frame, so that Ada sees it.
             if let Some(turn) = session.next_recorded() {
@@ -1124,6 +1135,10 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
         if read.last() != Some(&words) {
             read.push(words);
         }
+        // The notice of it waits for the end of the countdown, and by then a machine that has
+        // stalled for seconds tells of that instead.
+        let latest = crate::session(&ada).unwrap().interruption();
+        told |= latest.is_some_and(|latest| latest.returned);
         std::thread::sleep(FRAME);
     }
     assert!(ada.world().current_tick > 20);
@@ -1135,11 +1150,14 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     assert!(catching_up.count() > 2, "{read:?}");
     let back = |words: &String| words.starts_with("Ben is coming back");
     let first = read.iter().position(back).unwrap();
-    assert!(read[first..].iter().all(back), "{read:?}");
-    let notices = ada.app.world().resource::<MatchNotices>();
-    let told: Vec<&str> = notices.lines().collect();
-    assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].starts_with("Your opponent is back"), "{told:?}");
+    let mut rest = read[first..]
+        .iter()
+        .skip_while(|words| back(words))
+        .peekable();
+    assert!(rest.peek().is_some(), "{read:?}");
+    let mut counts = rest.map(|words| words.starts_with("The match goes on in "));
+    assert!(counts.all(|counts| counts), "{read:?}");
+    assert!(told, "how long the match stood still");
     held.discard();
     assert_eq!(tickets(home.path()), 1, "Ada's game runs");
 }
@@ -1154,7 +1172,7 @@ fn a_ticket_goes_with_its_match_and_the_next_match_has_its_own() {
     let place = host(&mut ada);
     question(&mut ada, &mut ben, place);
     assert_eq!(tickets(home.path()), 0, "nothing has begun");
-    answer(&mut ada, NetButton::Accept);
+    press(&mut ada, NetButton::Accept);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
     assert_eq!(tickets(home.path()), 2);
     let place = decide(&mut ada, &mut ben);
@@ -1258,6 +1276,14 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
             lost = restart(&mut partner, home.path());
             assert!(lost.app.world().resource::<SetupGeometry>().start.is_none());
             go_back(&mut partner, &mut lost);
+            // Both read when it goes on. The session counts a second a frame at most, so a slow
+            // machine sees it too.
+            until(&mut [&mut partner, &mut lost], "a countdown", |all| {
+                all.iter().all(|client| {
+                    let sign = net(client).match_sign();
+                    sign.is_some_and(|sign| sign.title.starts_with("The match goes on in "))
+                })
+            });
             assert_eq!(feed_lines(&lost), 0, "the past is no news");
             // Orders of the closed game are still on their way when this one is given.
             march(&mut lost);
@@ -1359,6 +1385,10 @@ fn a_match_given_up_is_over_for_the_other_player_too() {
         crash(lost);
         let mut lost = restart(&mut partner, home);
         press(&mut lost, NetButton::GiveUp);
+        press(&mut lost, NetButton::Keep);
+        assert_eq!(tickets(home), 1);
+        press(&mut lost, NetButton::GiveUp);
+        press(&mut lost, NetButton::YesGiveUp);
         lost.step(2);
         assert!(is_on_choices(&lost));
         assert_eq!(tickets(home), 0);
@@ -1386,6 +1416,7 @@ fn a_port_that_stays_taken_keeps_nobody_from_going_back_or_giving_up() {
         let mut ben = restart(&mut ada, homes[1].path());
         if gives_up {
             press(&mut ben, NetButton::GiveUp);
+            press(&mut ben, NetButton::YesGiveUp);
             ben.step(2);
             assert!(!ben.app.world().resource::<Farewells>().is_empty());
             close(&mut ben);
@@ -1405,8 +1436,8 @@ fn a_player_on_the_way_back_can_leave_before_an_answer_and_while_the_map_loads()
     let (mut ada, [_, home]) = crashed_guest();
     let mut ben = restart(&mut ada, home.path());
     press(&mut ben, NetButton::GoBack);
-    ben.step(1);
     press(&mut ben, NetButton::Leave);
+    press(&mut ben, NetButton::YesLeave);
     ben.step(2);
     assert!(is_on_choices(&ben));
     assert_eq!(tickets(home.path()), 0);
@@ -1416,12 +1447,12 @@ fn a_player_on_the_way_back_can_leave_before_an_answer_and_while_the_map_loads()
     let mut ben = restart(&mut ada, home.path());
     ben.app.world_mut().resource_mut::<MatchLoad>().hold(true);
     press(&mut ben, NetButton::GoBack);
-    let leave = |harness: &Harness| harness.app.world().resource::<LoadingGeometry>().back;
     until(&mut [&mut ada, &mut ben], "the loading screen", |all| {
-        leave(all[1]).is_some()
+        loading(all[1]).back.is_some() && loading(all[1]).ready
     });
-    let center = leave(&ben).unwrap().center();
+    let center = loading(&ben).back.unwrap().center();
     ben.click(MouseButton::Left, Vec2::new(center.x, center.y));
+    press(&mut ben, NetButton::YesLeave);
     until(&mut [&mut ada, &mut ben], "the news", |all| {
         net(all[0]).is_over() && is_on_choices(all[1])
     });
@@ -1431,7 +1462,7 @@ fn a_player_on_the_way_back_can_leave_before_an_answer_and_while_the_map_loads()
 }
 
 #[test]
-fn a_match_on_another_map_or_of_another_version_is_not_entered() {
+fn a_match_on_another_map_is_not_entered() {
     let (mut ada, [_, home]) = crashed_guest();
     let map = &ada.app.world().resource::<BattleDefinition>().scenario.map;
     let root = root_without_map(&map.clone());
@@ -1450,21 +1481,135 @@ fn a_match_on_another_map_or_of_another_version_is_not_entered() {
         failure(&ben)
     );
     assert_eq!(tickets(home.path()), 0);
+}
 
-    // Ben has got a new version meanwhile.
-    let (mut ada, [_, home]) = crashed_guest();
+/// Another version of the game than the one Ben played with, with his tickets.
+fn boot_other_version(home: &Path) -> Harness {
     let rules = std::fs::read_to_string(assets().join("catalog/match_rules.ron")).unwrap();
     let root = root_with_catalog_files(&[("match_rules.ron", format!("{rules}\n// new\n"))]);
-    let mut ben = boot(root.path());
-    ben.app.insert_resource(TicketFolder::within(home.path()));
-    until(&mut [&mut ada, &mut ben], "the reason", |all| {
-        !failure(all[1]).is_empty()
+    let mut harness = boot(root.path());
+    harness.app.insert_resource(TicketFolder::within(home));
+    until(&mut [&mut harness], "the sign", |all| {
+        net(all[0]).offers_way_back() && all[0].app.world().resource::<NetGeometry>().ready
     });
-    assert!(
-        failure(&ben).contains("another version"),
-        "{}",
-        failure(&ben)
-    );
-    assert!(is_on_choices(&ben));
+    let screen = harness.app.world().resource::<SkirmishSetup>();
+    let sign = net(&harness).lobby_sign(&screen.content).unwrap();
+    assert_eq!(sign.title, "Your match with Ada is still going on");
+    assert!(sign.lines[0].contains("another version"), "{sign:?}");
+    assert_eq!(sign.buttons, [NetButton::Setup, NetButton::GiveUp]);
+    harness
+}
+
+#[test]
+fn another_version_of_the_game_leaves_the_way_back_to_the_right_one() {
+    let (mut ada, [_, home]) = crashed_guest();
+    let mut wrong = boot_other_version(home.path());
+    // Both copies stand open.
+    let mut ben = restart(&mut ada, home.path());
+    press(&mut wrong, NetButton::Setup);
+    wrong.step(2);
+    assert!(is_on_choices(&wrong));
+    go_back(&mut ada, &mut ben);
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 40);
+    assert_eq!(tickets(home.path()), 1);
+}
+
+#[test]
+fn a_match_is_given_up_in_another_version_of_the_game_too() {
+    let (mut ada, [_, home]) = crashed_guest();
+    let mut wrong = boot_other_version(home.path());
+    press(&mut wrong, NetButton::GiveUp);
+    assert_eq!(tickets(home.path()), 1, "it only asks");
+    press(&mut wrong, NetButton::YesGiveUp);
+    wrong.step(2);
+    assert!(is_on_choices(&wrong));
+    assert_eq!(failure(&wrong), "");
     assert_eq!(tickets(home.path()), 0);
+    reads_of_giving_up(&mut ada, &mut wrong, "Ben");
+}
+
+/// Clicks at `place` again and again, while both clients go on, until `done` and a few times more.
+/// The clicks follow each other faster than a player's, so that a slow computer makes no pause of
+/// them after which a button takes a press.
+fn click_on(
+    partner: &mut Harness,
+    back: &mut Harness,
+    place: Vec2,
+    done: impl Fn(&Harness) -> bool,
+) {
+    let mut left = 5;
+    let begun = Instant::now();
+    while left > 0 {
+        assert!(begun.elapsed() < LIMIT, "{:?}", net(back).view());
+        left -= usize::from(done(back));
+        back.click(MouseButton::Left, place);
+        partner.step(1);
+        std::thread::sleep(FRAME);
+    }
+}
+
+/// In a window of 1280 × 720 the right half of `Back into the match` lies over the `Leave the match`
+/// of the screens after it.
+#[test]
+fn clicking_on_at_one_place_never_ends_an_interrupted_match() {
+    let (mut ada, [_, home]) = crashed_guest();
+    let mut ben = boot_with_tickets(home.path());
+    let window = ben.window();
+    let mut window = ben.app.world_mut().get_mut::<Window>(window).unwrap();
+    window.resolution.set(1280.0, 720.0);
+    ben.app.world_mut().resource_mut::<MatchLoad>().hold(true);
+    let places = |harness: &Harness| harness.app.world().resource::<NetGeometry>().buttons;
+    let at = |rect: bevy_egui::egui::Rect| Vec2::new(rect.center().x, rect.center().y);
+    let is_ready = |harness: &Harness| harness.app.world().resource::<NetGeometry>().ready;
+    until(&mut [&mut ada, &mut ben], "an offer", |all| {
+        net(all[1]).offers_way_back() && is_ready(all[1])
+    });
+
+    // `Give it up`: the clicks after the first answer nothing, and then one takes it back.
+    let give_up = places(&ben)[NetButton::GiveUp as usize].unwrap();
+    click_on(&mut ada, &mut ben, at(give_up), |_| true);
+    let yes = places(&ben)[NetButton::YesGiveUp as usize].expect("it asks");
+    assert!(!yes.intersects(give_up), "{yes:?} {give_up:?}");
+    press(&mut ben, NetButton::Keep);
+    assert_eq!(tickets(home.path()), 1);
+
+    until(&mut [&mut ada, &mut ben], "the offer again", |all| {
+        is_ready(all[1]) && places(all[1])[NetButton::GoBack as usize].is_some()
+    });
+    let go_back = places(&ben)[NetButton::GoBack as usize].unwrap();
+    let right_half = Vec2::new(go_back.right() - 30.0, go_back.center().y);
+    click_on(&mut ada, &mut ben, right_half, |ben| {
+        loading(ben).back.is_some()
+    });
+    assert_eq!(net(&ben).parting(), None, "nothing was pressed yet");
+    until(&mut [&mut ada, &mut ben], "the loading screen", |all| {
+        loading(all[1]).ready
+    });
+    for (way_out, yes) in [
+        (loading(&ben).back.unwrap(), NetButton::YesLeave),
+        (loading(&ben).exit.unwrap(), NetButton::YesExit),
+    ] {
+        until(&mut [&mut ada, &mut ben], "the ways out", |all| {
+            loading(all[1]).back.is_some() && loading(all[1]).ready
+        });
+        click_on(&mut ada, &mut ben, at(way_out), |_| true);
+        let yes = places(&ben)[yes as usize].expect("it asks");
+        assert!(!yes.intersects(way_out), "{yes:?} {way_out:?}");
+        assert!(ben.app.should_exit().is_none());
+        if net(&ben).parting() == Some(Parting::Leave) {
+            press(&mut ben, NetButton::Keep);
+        }
+    }
+
+    // The match goes on under the question, which goes.
+    assert_eq!(net(&ben).parting(), Some(Parting::Exit));
+    ben.app.world_mut().resource_mut::<MatchLoad>().hold(false);
+    until(&mut [&mut ada, &mut ben], "the match again", |all| {
+        matches!(net(all[1]).view(), NetView::Playing(_))
+    });
+    assert_eq!(net(&ben).parting(), None);
+    assert!(!net(&ada).is_over());
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 40);
 }

@@ -67,8 +67,8 @@ fn two_worlds_stay_equal_over_a_poor_network_and_an_outage() -> TestResult {
         return Err("both worlds were built".into());
     };
     let common = host.checksums.len().min(guest.checksums.len());
-    // 150 seconds of 25 ticks, less what the outage and the start cost.
-    assert!(common > 3_600, "{common} ticks");
+    // 150 seconds of 25 ticks, less what the start and the countdown after the outage cost.
+    assert!(common > 3_500, "{common} ticks");
     assert_eq!(host.checksums[..common], guest.checksums[..common]);
     assert!(host.commands > 50, "{} commands", host.commands);
     Ok(())
