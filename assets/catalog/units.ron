@@ -6850,6 +6850,8 @@
             turn_rate_deg_per_tick: 40.32,
             // Radius 0.125, SeparationRadius 0 (liberty UnitData:6946-6947).
             collision_radius: 0.125,
+            // Drawn and clicked larger than the body, which is about 7 pixels wide on a 720-line screen.
+            look_radius: Some(0.32),
             // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.0,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
@@ -7030,6 +7032,8 @@
             turn_rate_deg_per_tick: 40.29,
             // Radius 0.125 (voidmulti UnitData:528); SeparationRadius 0.5 (core CUnit default).
             collision_radius: 0.125,
+            // Drawn and clicked larger than the body, which is about 7 pixels wide on a 720-line screen.
+            look_radius: Some(0.4),
             // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.5,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).

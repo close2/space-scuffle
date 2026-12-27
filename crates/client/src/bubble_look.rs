@@ -794,6 +794,8 @@ pub struct OwnCast {
     pub channels: bool,
     /// Last tick and length in ticks of the ability it prepares.
     pub prepares: Option<(Tick, u16)>,
+    /// Last tick and length in ticks of the morph it is in, as an egg or a cocoon.
+    pub morphs: Option<(Tick, u16)>,
     /// What its own building does.
     pub building: OwnBuilding,
 }
@@ -811,21 +813,25 @@ impl OwnCast {
                 .binary_search_by_key(&unit, |healing| healing.entity)
                 .is_ok()
             || view.casting_others.binary_search(&unit).is_ok();
+        let span = |remaining: u32, total: u32| {
+            let length = u16::try_from(total).unwrap_or(u16::MAX);
+            (Tick(view.tick.0.saturating_add(remaining)), length)
+        };
         let prepares = view
             .ability_preps
             .binary_search_by_key(&unit, |prep| prep.entity)
             .ok()
             .map(|index| {
                 let prep = view.ability_preps[index];
-                let length = u16::try_from(prep.total_ticks).unwrap_or(u16::MAX);
-                (
-                    Tick(view.tick.0.saturating_add(prep.remaining_ticks)),
-                    length,
-                )
+                span(prep.remaining_ticks, prep.total_ticks)
             });
+        let morphs = view
+            .unit_morph(unit)
+            .map(|morph| span(morph.remaining_ticks, morph.total_ticks));
         Self {
             channels,
             prepares,
+            morphs,
             building: OwnBuilding::default(),
         }
     }
@@ -923,8 +929,8 @@ impl StillTrack {
     }
 
     /// The track after `record` is presented at `presented`: its hits ([`Self::struck`]), whether
-    /// it moves, held for [`MOTION_HOLD_TICKS`], and the change of mode it is in or the ability
-    /// `cast` prepares.
+    /// it moves, held for [`MOTION_HOLD_TICKS`], and the change of mode it is in, the ability
+    /// `cast` prepares or the morph it tells of.
     #[must_use]
     pub fn observed(
         self,
@@ -962,7 +968,7 @@ impl StillTrack {
         });
         let track = Self {
             motion,
-            progress: changes.or(cast.prepares).or(ended),
+            progress: changes.or(cast.prepares).or(cast.morphs).or(ended),
             ..self.struck(hits, presented, gap)
         };
         if building {

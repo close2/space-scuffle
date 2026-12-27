@@ -145,7 +145,9 @@ pub struct HudGeometry {
     /// The focused structure's, cocoon's or egg's morph line in the selection column (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP3, WP8).
     pub morph_line: Option<egui::Rect>,
-    /// The focused larva spawner's larva and inject line in the selection column (plan
+    /// The bar of the focused larva spawner's larva count and own timer.
+    pub larva_bar: Option<egui::Rect>,
+    /// The focused larva spawner's inject line in the selection column (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP8).
     pub larva_line: Option<egui::Rect>,
     /// The focused unit's interim placeholder line in the selection column (plan

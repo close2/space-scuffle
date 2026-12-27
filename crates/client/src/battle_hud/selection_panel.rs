@@ -544,8 +544,19 @@ fn draw_focused_unit(
         geometry.hangar_line = stack.small(&model.hangar_line, look::TEXT);
     }
     // Plan `2026-12-02-morphs-larva-warpin-power` WP8: a spawner's larva and inject, cached.
-    if focus.larva.is_some() && !model.larva_line.is_empty() {
-        geometry.larva_line = stack.small(&model.larva_line, look::TEXT);
+    // The bar is the hall's own timer: how far the next larva has come, full while none is due.
+    if let Some(larva) = focus.larva {
+        #[expect(clippy::cast_precision_loss, reason = "a few hundred ticks")]
+        let left = if larva.spawn_remaining_ticks == 0 && larva.larva < larva.natural_cap {
+            1.0
+        } else {
+            larva.spawn_remaining_ticks as f32 / larva.spawn_total_ticks.max(1) as f32
+        };
+        let words = [model.larva_count.as_str(), model.larva_next.as_str()];
+        geometry.larva_bar = Some(stack.bar(1.0 - left, look::PROGRESS, words));
+        if !model.larva_line.is_empty() {
+            geometry.larva_line = stack.small(&model.larva_line, look::TEXT);
+        }
     }
     // Plan `2026-12-09-nydus-network` D-11 (C-3): a carrier's passengers, cached; a shared
     // hold's exit shows the hold's count.

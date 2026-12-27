@@ -1095,7 +1095,7 @@ fn a_refused_order_appears_in_the_feed() {
     assert_eq!(
         feed_lines(&harness),
         [format!(
-            "Production order rejected: not enough minerals (need {needed}, have 0)"
+            "Order rejected: not enough minerals (need {needed}, have 0)"
         )]
     );
 }
@@ -1272,7 +1272,7 @@ fn refusals_differing_only_in_a_number_merge() {
     assert_eq!(
         feed_lines(&harness),
         [format!(
-            "Production order rejected: not enough minerals (need {needed}, have 3)"
+            "Order rejected: not enough minerals (need {needed}, have 3)"
         )]
     );
 }

@@ -476,7 +476,8 @@ fn way_back_words(reason: &EndReason, peer: &str, detail: Option<&str>) -> Strin
     let what = match reason {
         EndReason::NoAnswer => format!(
             "{peer}'s game does not answer. The line may be down, or {peer} has closed the game. \
-             You can try again."
+             You can try again. A match lives only while one of the two games stays open: if {peer}'s \
+             was closed too, it is over."
         ),
         EndReason::NoMatch => format!("The match with {peer} is already over."),
         EndReason::PeerLeft | EndReason::PeerGaveUp => {

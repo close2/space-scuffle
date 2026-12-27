@@ -366,6 +366,9 @@ pub enum CardLock {
     NoMedia,
     /// The ability needs this upgrade first, if the catalog names one.
     NeedsResearch(Option<u32>),
+    /// Every unit that could morph stands in a mode that must be left first; this is the first
+    /// one's.
+    InMode(ModeId),
     /// Every unit that could take the command is switching a mode, or every structure that
     /// offers it is changing form.
     Transforming,
@@ -406,7 +409,8 @@ pub const NOTHING_QUEUED_TEXT: &str = "No build queued";
 /// Tooltip of a hangar cancel entry whose hangar builds by itself (Q0138's default (a)).
 pub const REQUEUE_TEXT: &str = "Auto-build will queue again";
 
-/// Tooltip of a larva product entry while no selected spawner has a larva.
+/// First line of the tooltip of a larva product entry while no selected spawner has a larva; how
+/// larva come follows it.
 pub const NO_LARVA_TEXT: &str = "No larva";
 
 /// Tooltip of a warp-in entry while every selected gate recharges.
@@ -1702,6 +1706,40 @@ fn offer(
     }
 }
 
+/// What the modes of the selection's units put on a morph into `target`: the simulation morphs a
+/// unit only in its default stance, so none while one source stands in it, else the mode to leave,
+/// else the switch under way.
+fn mode_lock(model: &HudModel, facts: &[SelectedFact], target: UnitTypeId) -> Option<CardLock> {
+    let mut lock = None;
+    for fact in facts.iter().filter(|fact| !fact.foundation) {
+        let Some(archetype) = model.catalog.archetype(fact.unit_type) else {
+            continue;
+        };
+        if !archetype.morphs.contains(&target)
+            || morphing(&model.view, fact.id)
+            || model.is_unpowered(fact.id)
+        {
+            continue;
+        }
+        let states = &model.view.mode_states;
+        let state = states
+            .binary_search_by_key(&fact.id, |state| state.entity)
+            .ok()
+            .map(|index| states[index])
+            .filter(|state| state.channeling || state.settled_mode.is_some())?;
+        let left = (!state.channeling)
+            .then_some(state.settled_mode)
+            .flatten()
+            .and_then(|index| archetype.modes.iter().find(|m| m.mode_index == index));
+        lock = match (lock, left) {
+            (Some(CardLock::InMode(_)), _) => lock,
+            (_, Some(command)) => Some(CardLock::InMode(command.mode)),
+            (_, None) => Some(CardLock::Transforming),
+        };
+    }
+    lock
+}
+
 /// Whether a selected foundation will offer an entry `makes` accepts, so the entry has its place
 /// before the structure is finished.
 fn promised(
@@ -1925,7 +1963,10 @@ fn morph_entry(
             CardAction::Order(UnitOrder::Morph { into: target }),
             label,
         );
-        entry.lock = entry.lock.or(from.lock());
+        entry.lock = entry
+            .lock
+            .or(from.lock())
+            .or_else(|| mode_lock(model, facts, target));
         // An automatic morph's switch rides on its entry's right click (plan
         // `2026-12-07-autocast-toggle` D-8).
         let key = AutocastKey::Morph { into: target };
@@ -2141,7 +2182,9 @@ fn short_label(label: CardLabel, model: &HudModel) -> &str {
         .map_or("", |archetype| archetype.short.as_str())
 }
 
-fn write_lock(tooltip: &mut String, lock: CardLock, model: &HudModel) {
+/// Appends why the entry `label` is locked by `lock`: a short first line, then what helps, if a
+/// player may not know it.
+fn write_lock(tooltip: &mut String, lock: CardLock, label: CardLabel, model: &HudModel) {
     let _ = match lock {
         CardLock::NoMedia => tooltip.write_str(NO_MEDIA_TEXT),
         CardLock::Transforming => tooltip.write_str(TRANSFORMING_TEXT),
@@ -2151,7 +2194,18 @@ fn write_lock(tooltip: &mut String, lock: CardLock, model: &HudModel) {
         }
         CardLock::HangarFull => tooltip.write_str(HANGAR_FULL_TEXT),
         CardLock::NothingQueued => tooltip.write_str(NOTHING_QUEUED_TEXT),
-        CardLock::NoLarva => tooltip.write_str(NO_LARVA_TEXT),
+        CardLock::NoLarva => {
+            let words = product_of(label).and_then(|unit| model.catalog.larva_words(unit));
+            match words {
+                Some(words) => write!(tooltip, "{NO_LARVA_TEXT}\n{}", words.help),
+                None => tooltip.write_str(NO_LARVA_TEXT),
+            }
+        }
+        CardLock::InMode(mode) => match model.catalog.mode(mode) {
+            Some(labels) if !labels.leave.is_empty() => write!(tooltip, "{} first", labels.leave),
+            Some(labels) => write!(tooltip, "{} must end first", labels.enter),
+            None => tooltip.write_str(TRANSFORMING_TEXT),
+        },
         CardLock::Recharging => tooltip.write_str(RECHARGING_TEXT),
         CardLock::Unpowered => tooltip.write_str(UNPOWERED_TEXT),
         CardLock::Arriving => tooltip.write_str(ARRIVING_TEXT),
@@ -2254,7 +2308,7 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
         text.caption.push_str(AUTOCAST_SUFFIX);
     }
     if let Some(lock) = slot.lock {
-        write_lock(&mut text.tooltip, lock, model);
+        write_lock(&mut text.tooltip, lock, slot.label, model);
     } else if let Some(price) = slot.price {
         write_price(&mut text.tooltip, price);
     } else if slot.label == (CardLabel::HangarCancel { requeue: true }) {
@@ -5411,6 +5465,55 @@ mod tests {
         Ok(())
     }
 
+    /// Playtest 11, F5: a morph the unit's mode forbids is locked and names the way out; a second
+    /// unit in its default stance lifts the lock.
+    #[test]
+    fn a_morph_is_locked_while_every_source_stands_in_a_mode() -> TestResult {
+        let mut world = flat_world()?;
+        let morphs = |a: &UnitArchetype| {
+            !a.modes.is_empty()
+                && a.capabilities
+                    .morphs
+                    .iter()
+                    .any(|m| m.hatch_range.is_none())
+        };
+        let held = unit_where(&mut world, morphs)?;
+        let kind = world
+            .catalog
+            .get(world.entities[&held].unit_type_id)?
+            .clone();
+        let spec = &kind.capabilities.morphs[0];
+        let target = world.catalog.get_by_slug(&spec.into).ok_or("a target")?;
+        let label = CardLabel::Morph(target.unit_type_id);
+        for (index, slug) in (0..).zip(&spec.requires_structures) {
+            let required = world.catalog.get_by_slug(slug).ok_or("a structure")?;
+            let corner = 30 + 8 * index;
+            world.spawn_structure(required.unit_type_id, ME, corner, corner)?;
+        }
+        world.entities.get_mut(&held).ok_or("held")?.active_mode =
+            Some(kind.modes[0].mode_name.clone());
+        let command = command_of(&model_of(&world, &[]), &world, held)?;
+        let card = card_for(&world, &[held]);
+        let place = card
+            .slots
+            .iter()
+            .position(|slot| slot.as_ref().is_some_and(|slot| slot.label == label));
+        let place = place.ok_or("the morph entry")?;
+        let slot = card.slots[place].as_ref().ok_or("a slot")?;
+        assert_eq!(slot.lock, Some(CardLock::InMode(command.mode)));
+        let leave = kind.abilities[usize::from(command.ability_index)]
+            .leave_name
+            .as_ref();
+        assert_eq!(
+            card.text[place].tooltip,
+            format!("{} first", leave.ok_or("a leave name")?)
+        );
+        let free = unit_where(&mut world, morphs)?;
+        let card = card_for(&world, &[held, free]);
+        assert_eq!(slot_with(&card, label).ok_or("entry")?.lock, None);
+        Ok(())
+    }
+
     /// Plan `2026-12-02-morphs-larva-warpin-power` WP8: a completed larva spawner with the
     /// shipped rows, found by capability.
     fn spawner(world: &mut SimWorld, corner: u32) -> Outcome<EntityId> {
@@ -5491,7 +5594,13 @@ mod tests {
             };
             assert!(caption.ends_with(&expected), "{caption}");
             if required.is_none() {
-                assert_eq!(card.text[position].tooltip, NO_LARVA_TEXT);
+                let mut lines = card.text[position].tooltip.lines();
+                assert_eq!(lines.next(), Some(NO_LARVA_TEXT));
+                let help: String = lines.collect();
+                let hall = world.catalog.get(world.entities[&hatchery].unit_type_id)?;
+                assert!(help.contains(&hall.display_name), "{help}");
+                assert!(help.contains("every 11 s while fewer than 3"), "{help}");
+                assert!(help.contains("Inject Larva"), "{help}");
             }
         }
         world.spawn_larva(hatchery)?.ok_or("a place for a larva")?;

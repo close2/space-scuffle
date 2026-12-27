@@ -1029,7 +1029,7 @@ mod tests {
         let mut feed = BattleFeed::default();
         let lines = [
             "Order rejected: a structure is in the way",
-            "Production order rejected: not enough minerals (need 100, have 85) and more",
+            "Order rejected: not enough minerals (need 100, have 85) and more",
             "Construction complete",
             "Welder Drone could not reach the minerals",
             "Welder Drone could not reach the building site",
