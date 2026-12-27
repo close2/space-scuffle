@@ -38,7 +38,7 @@ use sim_types::{
 };
 
 use super::card_names::CardNames;
-use super::card_words::{CardWords, CommandWords};
+use super::card_words::{healed_units, listed, CardWords, CommandWords};
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::{
     cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget, ZoneKey,
@@ -353,7 +353,7 @@ impl CommandCatalog {
                 .map(|archetype| {
                     let id = archetype.unit_type_id;
                     let mut commands = commands_of(archetype, units, upgrades, unpresentable(id));
-                    commands.summary = summary_of(archetype, units, &commands);
+                    commands.summary = summary_of(archetype, units, upgrades, &commands);
                     let larva = archetype.capabilities.larva.as_ref();
                     commands.larva_products = larva
                         .and_then(|spec| units.get(spec.larva).ok())
@@ -517,7 +517,10 @@ impl CommandCatalog {
         }
         for labels in self.autocasts.values_mut() {
             if let Some(says) = words.abilities.get(&labels.name) {
-                labels.says.clone_from(says);
+                // The button of the same name has the filled sentence; this one is its right click.
+                if !says.contains('{') {
+                    labels.says.clone_from(says);
+                }
             }
         }
         for upgrade in upgrades.upgrades() {
@@ -561,6 +564,7 @@ impl CommandCatalog {
 fn summary_of(
     archetype: &UnitArchetype,
     units: &UnitCatalog,
+    upgrades: &UpgradeCatalog,
     commands: &ArchetypeCommands,
 ) -> String {
     let capabilities = &archetype.capabilities;
@@ -592,6 +596,20 @@ fn summary_of(
     if !commands.researches.is_empty() {
         lines.push("Researches upgrades.".into());
     }
+    if is_structure(archetype) && sees_farthest(archetype, units) {
+        lines.push(format!(
+            "Sees {} cells far, farther than any other unit or building of yours.",
+            archetype.sight_radius.to_f32()
+        ));
+    }
+    if lines.len() == 1 && !is_armed(archetype) {
+        lines.extend(allowed_by(archetype, units, upgrades));
+    }
+    let healed = archetype
+        .abilities
+        .iter()
+        .find_map(|ability| healed_units(units, archetype, ability));
+    lines.extend(healed.map(|names| format!("Heals {names}.")));
     let attack = match (&archetype.ground_weapon, &archetype.air_weapon) {
         (Some(_), Some(_)) => Some("Attacks ground and air."),
         (Some(_), None) => Some("Attacks ground only."),
@@ -601,6 +619,44 @@ fn summary_of(
     lines.extend(attack.map(Into::into));
     lines.retain(|line| !line.is_empty());
     lines.join("\n")
+}
+
+/// Whether `archetype` sees farther than everything else of its faction, in any mode.
+fn sees_farthest(archetype: &UnitArchetype, units: &UnitCatalog) -> bool {
+    units
+        .archetypes()
+        .filter(|other| other.faction == archetype.faction)
+        .filter(|other| other.unit_type_id != archetype.unit_type_id)
+        .all(|other| {
+            let modes = other
+                .modes
+                .iter()
+                .filter_map(|mode| mode.sight_radius_override);
+            modes
+                .chain([other.sight_radius])
+                .all(|sight| sight < archetype.sight_radius)
+        })
+}
+
+/// What needs `structure` to stand, in one sentence: the use of a building that has no other.
+fn allowed_by(
+    structure: &UnitArchetype,
+    units: &UnitCatalog,
+    upgrades: &UpgradeCatalog,
+) -> Option<String> {
+    if !is_structure(structure) {
+        return None;
+    }
+    let made = units
+        .archetypes()
+        .filter(|made| made.requires_structures.contains(&structure.slug))
+        .map(|made| made.display_name.as_str());
+    let researched = upgrades
+        .upgrades()
+        .filter(|upgrade| upgrade.requires_structures.contains(&structure.slug))
+        .map(|upgrade| upgrade.display_name.as_str());
+    let names: Vec<&str> = made.chain(researched).collect();
+    listed(&names).map(|names| format!("Needed for {names}."))
 }
 
 /// Whether anything of `archetype` spends its energy: an ability that costs some, a healer that
@@ -986,7 +1042,7 @@ fn intern_casts(units: &UnitCatalog, words: &CardWords) -> Vec<CastLabels> {
                 .map_or(casts.len(), |index| index + 1);
             let labels = CastLabels {
                 name: name.to_owned(),
-                says: words.of_ability(units, ability),
+                says: words.of_ability(units, archetype, ability),
                 key: CastKey {
                     holder: archetype.unit_type_id,
                     ability_index,

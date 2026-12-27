@@ -1020,7 +1020,7 @@
                 "checksum": "0xe62f6d2d969acbeb",
                 "snapshot": "29d7e34e963f68418664a88ec33d44bb6dcc35429b4367c14403e3ee3d3ede11",
                 "view_p0": "b257f6f1e109854086d5ebe602da9ce585e08d70f7f34da0e3dd851163292653",
-                "view_p1": "98f549dba61f3eacf7ee59abe56d77cab5580ee639c5be57e7d6fa003e277b9b",
+                "view_p1": "79990ec5a1d81d32c034e01bdf7e6f415b7789ab5899fdfcf7495a17f3ed74dd",
             },
         ),
         (
@@ -1031,7 +1031,7 @@
                 "checksum": "0x1292bb24a20c751e",
                 "snapshot": "9a0bcb80b67f376bcb31a0aac21e236ae03fc1b24b53255fe03af0456ccc06cf",
                 "view_p0": "413829dfb79a9a65b748443c580338463722aed6d0a2630d99c76c75463e33df",
-                "view_p1": "a83f4b8c6affb28bb31ca09684e30c6f0a1e3bb03c70d8063016164097d2b986",
+                "view_p1": "54e81c4a2105a65dccaf309d91467d2a1eca842fe2345522ef1c8a09a7457503",
             },
         ),
         (
@@ -1042,7 +1042,7 @@
                 "checksum": "0xfaf0b1ad26d71e17",
                 "snapshot": "523ee71043a821b359148f8110e9412e90d7c2a13a46d50e26755c5763848f64",
                 "view_p0": "7387f0e8855c01f38a161a847bdd0d7598f16c439daf4b3012e1ca262a663778",
-                "view_p1": "fbe7df318e0b42d499a866630326540deda808808a5564364359c274ded57192",
+                "view_p1": "d880636647fc53d98ac5ca331fe9b67964448d1a2aaa2a00f9c1986299029a25",
             },
         ),
         (
@@ -1053,7 +1053,7 @@
                 "checksum": "0x4cda5c9914d5c00a",
                 "snapshot": "2310389163bef122a577675f0ba617659222e6d0921ad83035584a2021587d62",
                 "view_p0": "7ba7c755daa602c4582b32568fbd3c506166be42100cc7858aada2c742eab46d",
-                "view_p1": "44651fe7b9ab6bbe6a1a3d676f5feacebd081b116b2e8da7a3df378ac7b7e404",
+                "view_p1": "6372f1d618480f51f1b5e024b982a33b61320b04e610824bea535b13caee8a17",
             },
         ),
         (
@@ -1064,7 +1064,7 @@
                 "checksum": "0x30403aacb9bae6a2",
                 "snapshot": "ecc938f5b3eab6506816280d6ab092ea9ede3b386cfa68f722e656f8d3a0b83b",
                 "view_p0": "0e141c7ff24b226ac627df3c4194664f1391d36ab09a19c15a747e4e8c908a6f",
-                "view_p1": "31484d7d4ffaeb25b4f49e831fc0e1df7bc136f82da0a0f90250622147fd58fb",
+                "view_p1": "f6051fe900aa3784b17906d91e3ea2b562e0f2541d79513889886953a047516d",
             },
         ),
         (
@@ -1075,7 +1075,7 @@
                 "checksum": "0xad1a5d0933c10ff8",
                 "snapshot": "74e23a3710bcd5eec6b78dee20f38215839622d30ac76c4604356032c188db10",
                 "view_p0": "3e4194ac4ec2da7ca5c5b4f9a48c81749be345e48cb26487924e14ed3de5b88c",
-                "view_p1": "d05a6a96eaac12641a9190cd5c4fa4df7e69321127cb854cc83af35f091523fd",
+                "view_p1": "fd516e6d7fc59f57f1cc8c5e83e059eb3214491d2db2d73875f3d95cb039d63e",
             },
         ),
         (
@@ -1086,7 +1086,7 @@
                 "checksum": "0xf95266cf6b955512",
                 "snapshot": "54e002de8046b30bf57a27516a2a734a79b0dae004aeb395402217f557e85bf5",
                 "view_p0": "bd730032c1745e97b3d0bc0813202714e1e634bec9fcb82193bdd308f89755df",
-                "view_p1": "34688a9696ed69aa89d4655b46302996fb9dd13bf3d880f0047ba1b1f872cd06",
+                "view_p1": "fdf03e31ecddb55edced8c6e32c4caee703e1e890de17a39758c2ca8b14b4365",
             },
         ),
         (
@@ -1097,7 +1097,7 @@
                 "checksum": "0x16e4c7b76597071a",
                 "snapshot": "e51f7dc57bf3d3c2fb1f457be8bb48135e98b013fe3a18c87e6a990cd11e24cc",
                 "view_p0": "d51306691c2955fcc3c96513f4faf6d0d220144342c0f6bedddcda73187e71df",
-                "view_p1": "a4f01cfdfbc9003f918d0bbdaa1ca6920713c44666aae24bd9d6bd40a0317e3d",
+                "view_p1": "60930f5f3010dc907c102067c2e22dab057ebf0f3a4d3523f4c13184d254b7ef",
             },
         ),
         (
@@ -1108,7 +1108,7 @@
                 "checksum": "0x46c41697266263ac",
                 "snapshot": "3c8c32caadae7a795ca8cee615f22b8d4b8e5e8da9d75bd3366bacae744e8443",
                 "view_p0": "b3dc76eb058c1883b7d03ae5c05db7908be048d582cd1034ae886747877106d7",
-                "view_p1": "48f9de8a36604957df81a77a532323d4462dbe5b1d53ba96cc37e03e4f621aa3",
+                "view_p1": "43fb34359ecda795e04f733a8eb8b13e2810eab9938f6347d333f19dffbf48eb",
             },
         ),
         (
@@ -1119,7 +1119,7 @@
                 "checksum": "0x5396f5e0cb57dc84",
                 "snapshot": "9e3abf10a57c8ef5d5061953c81013c8b20bb058ca4320129a76494f2421ca25",
                 "view_p0": "5013fcd278bf9960063649fb2aa2d24294525831e8c22cbeb65d0673f82bbc1e",
-                "view_p1": "75640187a98149d7dc97f416909c1bf85bc1d8a81bf487adb7ec18a84677c7eb",
+                "view_p1": "01fee097d71c3518ee23976cfbe0be7eb350eb0b194dd6b3391b19314cee7d77",
             },
         ),
         (
@@ -1130,7 +1130,7 @@
                 "checksum": "0x0b3d292556f1020b",
                 "snapshot": "9d3f16603370a0d1d0f81b9818ad16b496052b360e45ffa450824642b4f92f97",
                 "view_p0": "bc5a9c0a2d0b86c8d14d76002149e64cd26e1a26006157ab2077037fd7e61715",
-                "view_p1": "2858d8219584ffa88e174c351add4abc16c041ea878fcf8809eb6a11631110be",
+                "view_p1": "8f8a2f43f7fc0c1914beb57d3713ac17e06fd01ca20b01d0f80b088ff4855ce9",
             },
         ),
         (
@@ -1141,7 +1141,7 @@
                 "checksum": "0x576999fe00cd69e7",
                 "snapshot": "84dc1c351b3fe388766b224232f7e6953e5190c077884f371083e5d0c86a5bae",
                 "view_p0": "037295b21bcce58e0873ea76a1b981af7b72321bdccc7dc7079bc7f90a740e10",
-                "view_p1": "3d8ce940dc1964b42b442157e6b6a4e36a0c169441e691ddeaf2bdcc87cec31e",
+                "view_p1": "5b0081e3b9cff23e1e3a28389ac26904058f6ea720560744b8595859c0438761",
             },
         ),
         (
@@ -1152,7 +1152,7 @@
                 "checksum": "0x1be8a24499a32922",
                 "snapshot": "94409904ac405aafb700a9cb922a2a74486a7abee2531ed0395b24909c68f800",
                 "view_p0": "ff384f59652624b598f0067cc32ea221dd6c31b4e51ec5fa6576be33d828f92a",
-                "view_p1": "a24df831f505fa8acfce6e04e8e97c0c077b91ad8ab89318ce3ae9f04d29efde",
+                "view_p1": "da5d6f3de93426c6c437ea5896f9c4f063447c44931ff6a2d7bd2f7def07eb83",
             },
         ),
         (
@@ -1163,7 +1163,7 @@
                 "checksum": "0xad8e3246a2948153",
                 "snapshot": "fdbfded6d52a0ec0ec69fc4ca1f696681052727347550e27deb20eeb98de2b44",
                 "view_p0": "961a2af8d166e01d0b0bf686df1ba18cd0a66d37b8a746c6692daeec2baf1d88",
-                "view_p1": "b3d2839b640856b665d9e5ac79f2bedf77cdc5e64f5223bd899d9207fd7022a1",
+                "view_p1": "3671b7ee23ca573214bfb49c7ba508e45d9a7e9a7f039ab99818f17616a0a0b5",
             },
         ),
         (
@@ -1174,7 +1174,7 @@
                 "checksum": "0xc0f45c0b5eec661d",
                 "snapshot": "e7fdd745f181dfbaa3f169c0cc2438a61ebe9fcbbb635cba97c74377d6e5747a",
                 "view_p0": "f3aa73eb9c2abfb7735d07fe5778cada5d1b7d26b0dacf56028b867d9f8f484f",
-                "view_p1": "1c59d55c3356138c3d9ae46edb8039f7914019cde020e7d6e5ded11e7ef4fb40",
+                "view_p1": "3a485353cd679f50e4513838b55577232f63ccbbfcec56e61b8e18063179a369",
             },
         ),
         (
@@ -1185,7 +1185,7 @@
                 "checksum": "0x81a22a72eb7bbd9e",
                 "snapshot": "bc345ec142b7da204061dea4e7e3db916ef867bd230ccb4da7a1fd1375773a65",
                 "view_p0": "8c6cac4dfb2f8fb0e775ec7ce412b2b08b75e6c882929bca7d4aba25f765f458",
-                "view_p1": "530f9b86a147648fd55dae255eb2e419f32170176f478ac895e39f0e7acff431",
+                "view_p1": "393da150d21383093cbce912c4d1b92aa143dab2406788e5d634a0dcbfceed48",
             },
         ),
         (
@@ -1196,7 +1196,7 @@
                 "checksum": "0x385517927f9acd15",
                 "snapshot": "b9d8b0aec99ff9ca8af37dfca5026d09868d12c4b508852eaf8a3461bd77dbaa",
                 "view_p0": "1527a7fc76b43dbb7cac0bfc73129f561dc681e46d85f0f64fb23b86caadd03f",
-                "view_p1": "8eb81d274fc7701c1f2b9f7e0be66c9322c1d25ccbf03a60674ff5798738d1da",
+                "view_p1": "2afb1ef27f76b6ba4e833cb695ca5104a4f6fb63275ddab15b8fdac8ea4029ba",
             },
         ),
         (
@@ -1207,7 +1207,7 @@
                 "checksum": "0x5247a089298bd650",
                 "snapshot": "dee5778de86a4271afc6ed82f09426f63aa4a2c345b3bdcbe3e5a2e335838e69",
                 "view_p0": "7a23bf06c66b5eb2672772e89e5b4474056e4c1e6777415759922d927d30bdb7",
-                "view_p1": "b6ff55709b503c4959ff81880532b4e2824c4663721d96344a7dd5a7711d75e0",
+                "view_p1": "6261bc517e14b97143f5840a0766863b9f39b7a362944a623aaeae9a7a464fdc",
             },
         ),
         (
@@ -1218,7 +1218,7 @@
                 "checksum": "0x045c22ebd4ced4f4",
                 "snapshot": "a19f5ebea43d10b8edd846def97f029641baae9d6142aa300bbf715123a51647",
                 "view_p0": "8404f1b7ce6a88555e8ad09c3088ee8bf8e9e2c6384377a71b686bf8cfc816f5",
-                "view_p1": "e3bb336358783eda274bd1ba8051f56ad76ee7e661f3b85eef9bb7c2a78425af",
+                "view_p1": "a211ce7a4e4a3b83da7f5b1560502aeb844d822ca927316a5d2d28f276cabeaa",
             },
         ),
         (
@@ -1229,7 +1229,7 @@
                 "checksum": "0xc9e015fb3d4ef66f",
                 "snapshot": "7903d095aa93772fe8a9e5e07164f382b81984e65b14e2031eeedac0d296ddf8",
                 "view_p0": "b6e15605a8a3470f5a672c4535707652880e08aa8dde7b64436831f0ed511b3e",
-                "view_p1": "a2b9519083842fc1ed7b47d8ec18ef5f82b4939a6520e9c374fc07e3854c5a52",
+                "view_p1": "139f8ef285a250036a51bf486eb84eba2c36d49594e0ecacd1c406bea016a805",
             },
         ),
         (
@@ -1237,11 +1237,11 @@
             name: "computer_skirmish",
             tick: 0,
             digests: {
-                "admission": "1d22c7df5609cbf301a26a59f6128316e8b9ac89c760abf5d3a3b89eee513b82",
+                "admission": "c8da1643576f3393593f1dc015e2c5b1e0e0e327b1a4a0826d939caf5b214591",
                 "checksum": "0xb0dc08200b980e54",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                "view_p0": "991504ea032e75edfa1443560accf24a02e748588cabef4fbcf7b61189883f2c",
-                "view_p1": "48686d5014c18c49354d8c7dcd7a1ec7421fb73a37ed042b2b48d1b7c6a830fe",
+                "view_p0": "554e036020a51f390d813b28172e2daf9cf4db2a4474e0bd17f0d36c6e44506a",
+                "view_p1": "8909d531f9050fecb86d311e24eb641b765dceeae8e1c24f01dc224086eef1d7",
             },
         ),
         (
@@ -1249,12 +1249,12 @@
             name: "computer_skirmish",
             tick: 250,
             digests: {
-                "admission": "1d22c7df5609cbf301a26a59f6128316e8b9ac89c760abf5d3a3b89eee513b82",
+                "admission": "c8da1643576f3393593f1dc015e2c5b1e0e0e327b1a4a0826d939caf5b214591",
                 "checksum": "0x11ee05f8d48e0531",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "a0c9cc83d0e863bc3ae485490afe91e56e20dd4a8aacfe09463db211a5f0224f",
-                "view_p0": "52e4e563ac5fd7759509ffe13c0a3c03154309db9db5103baa133060c5d4b285",
-                "view_p1": "6d8faac5174977fbbf511c8716b903b8e0e3fd887052cc625d8df36285930ce2",
+                "view_p0": "5135db6d9ad4ac3550264dc9475cc1329c86d73cb3881c143ac0749088673482",
+                "view_p1": "22fee4a44c140d7bb2a61da2bf0766b6b1db5ccb7492db1859a552b4808c0653",
             },
         ),
         (
@@ -1262,12 +1262,12 @@
             name: "computer_skirmish",
             tick: 500,
             digests: {
-                "admission": "1d22c7df5609cbf301a26a59f6128316e8b9ac89c760abf5d3a3b89eee513b82",
+                "admission": "c8da1643576f3393593f1dc015e2c5b1e0e0e327b1a4a0826d939caf5b214591",
                 "checksum": "0x530a949d000e7908",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "90b3b8c58dbb9f2f5f029d4d9d32e349c910c8a3ea9d6ad083708458aed062e9",
-                "view_p0": "48b7dc7f62e130381b35257d420f5349f4c94759eaea9436044fecf58e519341",
-                "view_p1": "b287fc727c694275d8c86efecacb41c9a1f1b3a82ff3df4b9485ce3cb9975a86",
+                "view_p0": "99c1261de64354a3cdf10a6c5ae939cbbf2d770e1b0272ea032e2c059cfd871e",
+                "view_p1": "f0f9f65029496022b8cf9658c2a76d5d6ad4c465c991c30cc3fa50b95cca63e5",
             },
         ),
         (
@@ -1275,12 +1275,12 @@
             name: "computer_skirmish",
             tick: 1000,
             digests: {
-                "admission": "1d22c7df5609cbf301a26a59f6128316e8b9ac89c760abf5d3a3b89eee513b82",
+                "admission": "c8da1643576f3393593f1dc015e2c5b1e0e0e327b1a4a0826d939caf5b214591",
                 "checksum": "0x459d43e06ae79063",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "ca9802c46e75805bdb3e64cfe02ab568cb4409deaf13330e6ce93b3658d5ac8f",
-                "view_p0": "cf5f120daeade8f9a1850f76d9541942a62855a8860e5998512b4a32fe668b4f",
-                "view_p1": "81bb19148b919589963db5ba058e96fe48ab62e274b9e56adccbda25508de465",
+                "view_p0": "a8c5a6f6029d10a2f4ef4fb662f545a053b3418a2ee5d5618bcc7318368f3ee2",
+                "view_p1": "33d3ed2cff30e7e28a8be80bbe10aaa638e8aa7107c0edd847ffcec5cfa49d0b",
             },
         ),
         (
@@ -1288,12 +1288,12 @@
             name: "computer_skirmish",
             tick: 2000,
             digests: {
-                "admission": "1d22c7df5609cbf301a26a59f6128316e8b9ac89c760abf5d3a3b89eee513b82",
+                "admission": "c8da1643576f3393593f1dc015e2c5b1e0e0e327b1a4a0826d939caf5b214591",
                 "checksum": "0x8f61f634504554a1",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "d5ba0c93a1a373a5341f560548ff2c3f1c383a40ce2066912254beac57faefdd",
-                "view_p0": "858a6c6e095410c72aa113025f8fc9171496a9ee12013afb70361f0635ba9f82",
-                "view_p1": "0eff17f033885b22b6506b3845bdf80a89bf35d975b4e721965776fac2f46c45",
+                "view_p0": "ae60d0fe22de5bcff65a2cc148628cb82c127b87c62e87afdd74ec670912dd63",
+                "view_p1": "50b9a9c539dc7a5723eda6f589551d6fb2c8c4d51a57294b848ba4f6f9fe6d85",
             },
         ),
         (
@@ -1301,11 +1301,11 @@
             name: "coven_skirmish",
             tick: 0,
             digests: {
-                "admission": "4037884afa9df57a45306bb12ab87c12a0b569ba15ed3fc759fa72d1a13886be",
+                "admission": "e35055d9450572f8624157a259e9d9532dc7595fd519bd43ee1c03fdf6a1b57e",
                 "checksum": "0x2f8b289a0421dbe1",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "view_p0": "f1626fa26c25d5f4b88002e480253a6bedc3e597b2b18cfe2411a4ce77450674",
-                "view_p1": "a0ba117ba253d8307391020c6828524d2d7d69700047408f10d6829e2874ae6d",
+                "view_p1": "0442f16b0e5493ecee7edd7f55d1b06ac4366f223669e392580128ec2f0a605e",
             },
         ),
         (
@@ -1313,12 +1313,12 @@
             name: "coven_skirmish",
             tick: 250,
             digests: {
-                "admission": "e7e62b30fb3473e569c25f767540320e4411d4fcc31e2cb502100524a9d1359a",
+                "admission": "1b86b1cb13c1026073b3db206661ac96786962850578bf92fbef2c566c074f64",
                 "checksum": "0x8aa9416a24e17293",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "b54aa9789e31abb3cbfd1b5a1f7c22b168c3b821241f955b603715732db88d42",
                 "view_p0": "c8a54939b261c10d0280935f8c856edcdc4ad2d72b3ed9b76ed763964c09795f",
-                "view_p1": "31484d7d4ffaeb25b4f49e831fc0e1df7bc136f82da0a0f90250622147fd58fb",
+                "view_p1": "f6051fe900aa3784b17906d91e3ea2b562e0f2541d79513889886953a047516d",
             },
         ),
         (
@@ -1326,12 +1326,12 @@
             name: "coven_skirmish",
             tick: 500,
             digests: {
-                "admission": "d6c36791bd5aefd6fd41707f2d8e3347df5d0ffd08d73cd2d7f84262fac04c20",
+                "admission": "ec188d2eb06d91e604e221c5caae7e4478dbbb08d917c45d7a3efc6cca63bfc0",
                 "checksum": "0x8d0290c6634762f6",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "c0284f1a644861e6af8bfef6a461949523d5eb41606e1fb336bc1c618793d48e",
                 "view_p0": "09bca8e10bc447d40dd250dc6af49155c895ed062da7567fc4bdfcd6a9b2fbfd",
-                "view_p1": "75640187a98149d7dc97f416909c1bf85bc1d8a81bf487adb7ec18a84677c7eb",
+                "view_p1": "01fee097d71c3518ee23976cfbe0be7eb350eb0b194dd6b3391b19314cee7d77",
             },
         ),
         (
@@ -1339,12 +1339,12 @@
             name: "coven_skirmish",
             tick: 1000,
             digests: {
-                "admission": "cae366c62f678e2b69f2b3ac17b3c8726503309169a1863e4a80ca587a7f38fa",
+                "admission": "ff63b5eae672fb327f8603b748173a7460e2a1cc3eb4679919e3571bbac0c983",
                 "checksum": "0x6989b7f19d3957c7",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "292b39239e33295747c511a4799c006569cc7e08a285908bf829e0200124367d",
                 "view_p0": "060157595e7ce15ecd99f37291c95859a6846b6fd640515f4558c65a3281f734",
-                "view_p1": "f9bf49c25db4628e9605cff08b8a232f50ec2bd86def1f20762915097da3fa5a",
+                "view_p1": "57836be37f34d05719275b8c4078938452c6b22c997142bf99b53275080b39c9",
             },
         ),
         (
@@ -1352,12 +1352,12 @@
             name: "coven_skirmish",
             tick: 2000,
             digests: {
-                "admission": "cae366c62f678e2b69f2b3ac17b3c8726503309169a1863e4a80ca587a7f38fa",
+                "admission": "ff63b5eae672fb327f8603b748173a7460e2a1cc3eb4679919e3571bbac0c983",
                 "checksum": "0xd04307cfc7c19dfc",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "c7113244375c8ca9c3aaf8909aa51bac13c7d831719d41ceb0414adfeecbbee6",
                 "view_p0": "db3989ac4ebdaba18c0b25f597b67ef5703468d066c55624eb1f82dc2e3a6969",
-                "view_p1": "bb1e7e246a313d2b3875443fff7f55c9d0ab070527ac81fb73a8ce18ce988b31",
+                "view_p1": "af950be5bc9471b8a7db9f67b97569623dfb8e2017f679b2688d84f6d135da4d",
             },
         ),
         (
@@ -1365,11 +1365,11 @@
             name: "default_battle",
             tick: 0,
             digests: {
-                "admission": "b25053b0b1eb8d5744a6bfb25e5a67a825266520c79214176e48691336810d6c",
+                "admission": "06be65c1400311baa751792ef680ca4397378edefe8cf06423630343af6d0521",
                 "checksum": "0xc5966e2533ebc1d9",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                "view_p0": "df7db52237b8512a3340a825c63b7502be9b21cc2e6db038795e935f1820a188",
-                "view_p1": "ca5cfe0ba94413c0e4543fff885df14e65449bda8ee4eb61cb9065fdb83af432",
+                "view_p0": "3df67a25f98bb55eefd50e38a0cbe7355c16120858bceffe6e2aab00451b027a",
+                "view_p1": "af9c71c5834bd808b8458af3b316b1b860515ac87862ec8e6326cf7e572e505d",
             },
         ),
         (
@@ -1377,12 +1377,12 @@
             name: "default_battle",
             tick: 250,
             digests: {
-                "admission": "b25053b0b1eb8d5744a6bfb25e5a67a825266520c79214176e48691336810d6c",
+                "admission": "06be65c1400311baa751792ef680ca4397378edefe8cf06423630343af6d0521",
                 "checksum": "0xf59bb7857cb1856a",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "b8797f33f76f8bba7d17ae1a1a423a3d187911be178002402ca742c56b39ac60",
-                "view_p0": "65b954dd7169043515e8b1a744f69d23f063d468554338fb5ff8dac172948335",
-                "view_p1": "e63a100355ece5780807c0d6fcaa7af5f6034ffee5bc51462415a87ad1196258",
+                "view_p0": "db905bd307406c10e10a3093583d3d3883398fe2b52056f0d8e0e9b7909ce645",
+                "view_p1": "f40641f79708704067edaa715ab3efb04ac95bc15a29057c7df1ca50eaa07f02",
             },
         ),
         (
@@ -1390,12 +1390,12 @@
             name: "default_battle",
             tick: 500,
             digests: {
-                "admission": "9eaa9e9a5dae5f29b9d832e4fe9739586d141fb9d540181effd16e269df1969e",
+                "admission": "0e2855080fdc2575fd9cc6e3d7be8dcf90e92bce0bb2f66abb4b3b6187e0e890",
                 "checksum": "0x4905e2ac1e3db903",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "a7656792b80b50847bd8582bed63f7ea0e8d4ebd2f7ffc2d863138aa181608e2",
-                "view_p0": "d72d1dbc0265266c5b5fb7d562591c6242f59a43befee84800bc16f8eccc0cd6",
-                "view_p1": "7fbb85d186956c832dbafd79f9e05f341bbdeaa3c1ff483da451737ec8611594",
+                "view_p0": "975db1224e98c956127a21ea590125b3e8d9a9d7174526009b1b484b6358e649",
+                "view_p1": "d19aaac8dc5c2fa897f7266771836de0088ef0d42d699f61fc550a0af7165be6",
             },
         ),
         (
@@ -1403,12 +1403,12 @@
             name: "default_battle",
             tick: 1000,
             digests: {
-                "admission": "ca4e47d56c36ca5becf0534a225b7c956fff2bbcd1095bb415db02364237b90f",
+                "admission": "56db8a80316be6f6fbb36b2f420973b540e0569058ba11a03a1715175bc9cff7",
                 "checksum": "0x711d3494bb3b7a51",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "f7c6042477c332d34fbf59e1b8d07eea3e88179c647b7632c39efcc66f4086f1",
-                "view_p0": "91800ecc23f74c2b3b7325c0ae0fa5af4c8af30e2cefafae690fb06602ed09bb",
-                "view_p1": "b91c04796c459cb180168c12efa4ed3d84e3cef1eb8cc500e33af00589831415",
+                "view_p0": "1556e31c7b178cc53c1e20a96cdb816bcc2f12288cdd8ee0b4c893c5872df281",
+                "view_p1": "137760deb9a81e9726ae89b8571351816eebdaff63b2995e8c31df2d7666d8e9",
             },
         ),
         (
@@ -1416,11 +1416,11 @@
             name: "default_battle",
             tick: 2000,
             digests: {
-                "admission": "62b6151554e2ce27943c5e1d9bc35d76593d4d2fff83b267d439bcfcd5506cdd",
+                "admission": "50167b49d62bc0e77ce67ce39449c80b6040eb956ff7d6538d98851e251b26c7",
                 "checksum": "0xb94b4c1266f74074",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "cdeaf315a056cd94087969d8b13297a637bd9ec49ae11c0f046d110bcc548ad9",
-                "view_p0": "196bb95e85a678b98cdca95b0fb6902fcb8ac3bac1e76c159e1beebcb47505b3",
+                "view_p0": "423419fcf1d44fa3260af84b8dac1a16b553d65d96469cf3ca54b564f73c2f63",
                 "view_p1": "c30adecafddf5f50b960de46e4b0ff020af33ec8982d1cd3b1e155a676f2c760",
             },
         ),
@@ -1429,11 +1429,11 @@
             name: "enclave_skirmish",
             tick: 0,
             digests: {
-                "admission": "d1a96aea913f66b8fea83d2fcc63fe656e49afef7ba477bcce090c6bda5ff32f",
+                "admission": "e27c3b3a4d4750b1c306331800edbafc83e5b0a6eefb4c4de875ca6d12cb9807",
                 "checksum": "0x635d54d176935cb2",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "view_p0": "40f8dd128ea3d0eff302a1c9586a1bc831b5def6aa9b8e0629039e94efa89a89",
-                "view_p1": "48686d5014c18c49354d8c7dcd7a1ec7421fb73a37ed042b2b48d1b7c6a830fe",
+                "view_p1": "8909d531f9050fecb86d311e24eb641b765dceeae8e1c24f01dc224086eef1d7",
             },
         ),
         (
@@ -1441,12 +1441,12 @@
             name: "enclave_skirmish",
             tick: 250,
             digests: {
-                "admission": "d1a96aea913f66b8fea83d2fcc63fe656e49afef7ba477bcce090c6bda5ff32f",
+                "admission": "e27c3b3a4d4750b1c306331800edbafc83e5b0a6eefb4c4de875ca6d12cb9807",
                 "checksum": "0x9b5c6115e606b161",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "ccf071f74ed12598d68ec79be7d532e8582db992f3b63a37e67ab51f95a09a13",
                 "view_p0": "d37ea8fe7630d38bd7ca223d6755f1a1dacb8d25473320ed794e081457bd9d6e",
-                "view_p1": "6d8faac5174977fbbf511c8716b903b8e0e3fd887052cc625d8df36285930ce2",
+                "view_p1": "22fee4a44c140d7bb2a61da2bf0766b6b1db5ccb7492db1859a552b4808c0653",
             },
         ),
         (
@@ -1454,12 +1454,12 @@
             name: "enclave_skirmish",
             tick: 500,
             digests: {
-                "admission": "d1a96aea913f66b8fea83d2fcc63fe656e49afef7ba477bcce090c6bda5ff32f",
+                "admission": "e27c3b3a4d4750b1c306331800edbafc83e5b0a6eefb4c4de875ca6d12cb9807",
                 "checksum": "0x73d9dc77bdd61446",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "47c06bea89b0fed41f89930b5ba4c2006c34214eee63518cde4b4ca847dc9a80",
                 "view_p0": "e49df0b6c6252a59015c723aa25d84f3266083b61164992fba7dd5069a524c5d",
-                "view_p1": "b287fc727c694275d8c86efecacb41c9a1f1b3a82ff3df4b9485ce3cb9975a86",
+                "view_p1": "f0f9f65029496022b8cf9658c2a76d5d6ad4c465c991c30cc3fa50b95cca63e5",
             },
         ),
         (
@@ -1467,12 +1467,12 @@
             name: "enclave_skirmish",
             tick: 1000,
             digests: {
-                "admission": "d1a96aea913f66b8fea83d2fcc63fe656e49afef7ba477bcce090c6bda5ff32f",
+                "admission": "e27c3b3a4d4750b1c306331800edbafc83e5b0a6eefb4c4de875ca6d12cb9807",
                 "checksum": "0x5ab108ab861fef3d",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "24f169dcfc7a19e62ddfbc9913ac2fc871c63d564653fb56e148a0fc177f1cae",
                 "view_p0": "3aa4b4a4612e1ac7a719daac33050519386e7bbad4557cc1a3a2e71053014cba",
-                "view_p1": "81bb19148b919589963db5ba058e96fe48ab62e274b9e56adccbda25508de465",
+                "view_p1": "33d3ed2cff30e7e28a8be80bbe10aaa638e8aa7107c0edd847ffcec5cfa49d0b",
             },
         ),
         (
@@ -1480,12 +1480,12 @@
             name: "enclave_skirmish",
             tick: 2000,
             digests: {
-                "admission": "d1a96aea913f66b8fea83d2fcc63fe656e49afef7ba477bcce090c6bda5ff32f",
+                "admission": "e27c3b3a4d4750b1c306331800edbafc83e5b0a6eefb4c4de875ca6d12cb9807",
                 "checksum": "0x8d54b33aa20a36ed",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "fdd5423ff3b8a338ae18f4b1cba82369e9aee2757e4394ff291986840edc688f",
                 "view_p0": "1063327b999d03a8073db5ea102f29d919229da410a7d0a5d2f8422d9d772e7a",
-                "view_p1": "0eff17f033885b22b6506b3845bdf80a89bf35d975b4e721965776fac2f46c45",
+                "view_p1": "50b9a9c539dc7a5723eda6f589551d6fb2c8c4d51a57294b848ba4f6f9fe6d85",
             },
         ),
         (
@@ -1493,11 +1493,11 @@
             name: "showcase",
             tick: 0,
             digests: {
-                "admission": "b25053b0b1eb8d5744a6bfb25e5a67a825266520c79214176e48691336810d6c",
+                "admission": "06be65c1400311baa751792ef680ca4397378edefe8cf06423630343af6d0521",
                 "checksum": "0x6dd387eae7484417",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                "view_p0": "df7db52237b8512a3340a825c63b7502be9b21cc2e6db038795e935f1820a188",
-                "view_p1": "4fb7ed62d3b2379675d6ff2dc45db29d90291d903808a7d5b861335e3f9c2ae6",
+                "view_p0": "3df67a25f98bb55eefd50e38a0cbe7355c16120858bceffe6e2aab00451b027a",
+                "view_p1": "95fabf1b8b04204f79edba71f82f9ce04abe6473434a6f57974ffb73992d0656",
             },
         ),
         (
@@ -1505,12 +1505,12 @@
             name: "showcase",
             tick: 250,
             digests: {
-                "admission": "b25053b0b1eb8d5744a6bfb25e5a67a825266520c79214176e48691336810d6c",
+                "admission": "06be65c1400311baa751792ef680ca4397378edefe8cf06423630343af6d0521",
                 "checksum": "0x040bd4d978c85939",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "157acbcb44c4e88b08461ff915d0dcd3f686fe124ff6c9eb44de584b0140cad2",
-                "view_p0": "65b954dd7169043515e8b1a744f69d23f063d468554338fb5ff8dac172948335",
-                "view_p1": "32bc90cd725e91c5feebd9a3dd05f92a4d7a35503563f44592c639e4888589cf",
+                "view_p0": "db905bd307406c10e10a3093583d3d3883398fe2b52056f0d8e0e9b7909ce645",
+                "view_p1": "115a4f738d963fd1fbf8f35bcf0516630fd741a94fbfd9864cec9f967cd4b804",
             },
         ),
         (
@@ -1518,12 +1518,12 @@
             name: "showcase",
             tick: 500,
             digests: {
-                "admission": "9eaa9e9a5dae5f29b9d832e4fe9739586d141fb9d540181effd16e269df1969e",
+                "admission": "0e2855080fdc2575fd9cc6e3d7be8dcf90e92bce0bb2f66abb4b3b6187e0e890",
                 "checksum": "0x0103c3a5d5edb2a4",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "232150535ff1bfdf25b38c85edab115abec7ea329491d285485ec55c08374b60",
-                "view_p0": "d72d1dbc0265266c5b5fb7d562591c6242f59a43befee84800bc16f8eccc0cd6",
-                "view_p1": "6b1c61740400abe6371c04a236021a72a7ba55d58223cfa47831e1e23eaf6b02",
+                "view_p0": "975db1224e98c956127a21ea590125b3e8d9a9d7174526009b1b484b6358e649",
+                "view_p1": "03cb5e8192d3471899367763f2cdf48118610d2a8e8806756c77dd1894719865",
             },
         ),
         (
@@ -1531,12 +1531,12 @@
             name: "showcase",
             tick: 1000,
             digests: {
-                "admission": "ca4e47d56c36ca5becf0534a225b7c956fff2bbcd1095bb415db02364237b90f",
+                "admission": "56db8a80316be6f6fbb36b2f420973b540e0569058ba11a03a1715175bc9cff7",
                 "checksum": "0xb0e9cdd102f2bba3",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "a4ce405c7f291ff7b0f2a268f522190f38cef5bbaa1a7b8dd7dd82ad3424ac4b",
-                "view_p0": "cd3490f0b58d9bb5886aab5c25705e23bffd1447f30378b141c56b39ad93c0c9",
-                "view_p1": "581692133371c067fbb1cb1d749cb08aa32f1c7de1426ca9f5d60c2c3bb38b03",
+                "view_p0": "0214c75a593f333ad9b276a6e4383cf26482f55303ab3a98377cebef05bd6c71",
+                "view_p1": "ba4975b7e090d7b2df90d7e7c835f1bf5629612c3aa2ff00d3d92c8d96309ddd",
             },
         ),
         (
@@ -1544,11 +1544,11 @@
             name: "showcase",
             tick: 2000,
             digests: {
-                "admission": "62b6151554e2ce27943c5e1d9bc35d76593d4d2fff83b267d439bcfcd5506cdd",
+                "admission": "50167b49d62bc0e77ce67ce39449c80b6040eb956ff7d6538d98851e251b26c7",
                 "checksum": "0xdedaae81588587cf",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "f13d9690316390f8ce14fe644987f8965399adefdb7a8f2cbde04ab0ca0ca3c5",
-                "view_p0": "196bb95e85a678b98cdca95b0fb6902fcb8ac3bac1e76c159e1beebcb47505b3",
+                "view_p0": "423419fcf1d44fa3260af84b8dac1a16b553d65d96469cf3ca54b564f73c2f63",
                 "view_p1": "c30adecafddf5f50b960de46e4b0ff020af33ec8982d1cd3b1e155a676f2c760",
             },
         ),
@@ -1621,11 +1621,11 @@
             name: "skirmish",
             tick: 0,
             digests: {
-                "admission": "1d22c7df5609cbf301a26a59f6128316e8b9ac89c760abf5d3a3b89eee513b82",
+                "admission": "c8da1643576f3393593f1dc015e2c5b1e0e0e327b1a4a0826d939caf5b214591",
                 "checksum": "0x5fa57769975dc780",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                "view_p0": "991504ea032e75edfa1443560accf24a02e748588cabef4fbcf7b61189883f2c",
-                "view_p1": "48686d5014c18c49354d8c7dcd7a1ec7421fb73a37ed042b2b48d1b7c6a830fe",
+                "view_p0": "554e036020a51f390d813b28172e2daf9cf4db2a4474e0bd17f0d36c6e44506a",
+                "view_p1": "8909d531f9050fecb86d311e24eb641b765dceeae8e1c24f01dc224086eef1d7",
             },
         ),
         (
@@ -1633,12 +1633,12 @@
             name: "skirmish",
             tick: 250,
             digests: {
-                "admission": "1d22c7df5609cbf301a26a59f6128316e8b9ac89c760abf5d3a3b89eee513b82",
+                "admission": "c8da1643576f3393593f1dc015e2c5b1e0e0e327b1a4a0826d939caf5b214591",
                 "checksum": "0xec81ed6233fc0178",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "c92178f4c62f5a01bb2289d0958f6b78077573fb41fd0416adf71b47f3c3042f",
-                "view_p0": "52e4e563ac5fd7759509ffe13c0a3c03154309db9db5103baa133060c5d4b285",
-                "view_p1": "6d8faac5174977fbbf511c8716b903b8e0e3fd887052cc625d8df36285930ce2",
+                "view_p0": "5135db6d9ad4ac3550264dc9475cc1329c86d73cb3881c143ac0749088673482",
+                "view_p1": "22fee4a44c140d7bb2a61da2bf0766b6b1db5ccb7492db1859a552b4808c0653",
             },
         ),
         (
@@ -1646,12 +1646,12 @@
             name: "skirmish",
             tick: 500,
             digests: {
-                "admission": "1d22c7df5609cbf301a26a59f6128316e8b9ac89c760abf5d3a3b89eee513b82",
+                "admission": "c8da1643576f3393593f1dc015e2c5b1e0e0e327b1a4a0826d939caf5b214591",
                 "checksum": "0xc240e1cf500b1a01",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "b40751ff8532b3152e7010777b95c670f4adc0098c10bea155363d9695c1ab9d",
-                "view_p0": "48b7dc7f62e130381b35257d420f5349f4c94759eaea9436044fecf58e519341",
-                "view_p1": "b287fc727c694275d8c86efecacb41c9a1f1b3a82ff3df4b9485ce3cb9975a86",
+                "view_p0": "99c1261de64354a3cdf10a6c5ae939cbbf2d770e1b0272ea032e2c059cfd871e",
+                "view_p1": "f0f9f65029496022b8cf9658c2a76d5d6ad4c465c991c30cc3fa50b95cca63e5",
             },
         ),
         (
@@ -1659,12 +1659,12 @@
             name: "skirmish",
             tick: 1000,
             digests: {
-                "admission": "1d22c7df5609cbf301a26a59f6128316e8b9ac89c760abf5d3a3b89eee513b82",
+                "admission": "c8da1643576f3393593f1dc015e2c5b1e0e0e327b1a4a0826d939caf5b214591",
                 "checksum": "0xe62673856e4d7b2e",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "9079b828143b159af7b212a5079fa2c330ce973c325c3d15aa0df72eba684534",
-                "view_p0": "cf5f120daeade8f9a1850f76d9541942a62855a8860e5998512b4a32fe668b4f",
-                "view_p1": "81bb19148b919589963db5ba058e96fe48ab62e274b9e56adccbda25508de465",
+                "view_p0": "a8c5a6f6029d10a2f4ef4fb662f545a053b3418a2ee5d5618bcc7318368f3ee2",
+                "view_p1": "33d3ed2cff30e7e28a8be80bbe10aaa638e8aa7107c0edd847ffcec5cfa49d0b",
             },
         ),
         (
@@ -1672,12 +1672,12 @@
             name: "skirmish",
             tick: 2000,
             digests: {
-                "admission": "1d22c7df5609cbf301a26a59f6128316e8b9ac89c760abf5d3a3b89eee513b82",
+                "admission": "c8da1643576f3393593f1dc015e2c5b1e0e0e327b1a4a0826d939caf5b214591",
                 "checksum": "0x49f1cd65b1cb0f95",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "6b661d91552287633bda47aed273546e012eddbb42dcd38bd4c0d4878606e4ca",
-                "view_p0": "858a6c6e095410c72aa113025f8fc9171496a9ee12013afb70361f0635ba9f82",
-                "view_p1": "0eff17f033885b22b6506b3845bdf80a89bf35d975b4e721965776fac2f46c45",
+                "view_p0": "ae60d0fe22de5bcff65a2cc148628cb82c127b87c62e87afdd74ec670912dd63",
+                "view_p1": "50b9a9c539dc7a5723eda6f589551d6fb2c8c4d51a57294b848ba4f6f9fe6d85",
             },
         ),
         (
@@ -1685,11 +1685,11 @@
             name: "swarm_skirmish",
             tick: 0,
             digests: {
-                "admission": "ea75a368530fd9147c655d6f7f591f738598b5ee843a546678094bb5e9dd491e",
+                "admission": "a101a7d498fcaf4c1aa1653b0e0da2f20fe724bf224d8afab9f79e2fc98d94e8",
                 "checksum": "0x7e39441cd7aef7df",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "view_p0": "1d97bee3bbac2cdf79a1f9b9dd289d464accc3e24eaff1ea48b205b67be5d2ac",
-                "view_p1": "a0ba117ba253d8307391020c6828524d2d7d69700047408f10d6829e2874ae6d",
+                "view_p1": "0442f16b0e5493ecee7edd7f55d1b06ac4366f223669e392580128ec2f0a605e",
             },
         ),
         (
@@ -1697,12 +1697,12 @@
             name: "swarm_skirmish",
             tick: 250,
             digests: {
-                "admission": "89b6f13b429535041b44189e945afe69818d0d28345594da46468a054c08a691",
+                "admission": "0aaadc84a15a02a805928716e11b1907f155b252e18e51ef9284aacbfa78bd59",
                 "checksum": "0xdbc796467a03f728",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "0d2a650ff31672c62dd08f98ab0f822467b32e0c763f962c39e9174605fc01d6",
                 "view_p0": "8394487a3894bd8400f115c4f31d9c990590c2e2a4df60e79ad644a05c9b7133",
-                "view_p1": "31484d7d4ffaeb25b4f49e831fc0e1df7bc136f82da0a0f90250622147fd58fb",
+                "view_p1": "f6051fe900aa3784b17906d91e3ea2b562e0f2541d79513889886953a047516d",
             },
         ),
         (
@@ -1710,12 +1710,12 @@
             name: "swarm_skirmish",
             tick: 500,
             digests: {
-                "admission": "b1fda3dce98c41b94bdf617195f76e1dad7a7b00d44cafe63136d19e4ecd16cf",
+                "admission": "e2227232fc7031f433ce8e3c7e4931e0c51d31763b0e7b187c238f3315721e2e",
                 "checksum": "0x427ad567eb56362f",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "994ccf3d68ca52793521911a814ecdcd4a22a79f80f9636410441c1426b0de44",
                 "view_p0": "230b74d9ca60f7fc0209e9379db0c89996d13c9f214839ec5d86f20288444822",
-                "view_p1": "75640187a98149d7dc97f416909c1bf85bc1d8a81bf487adb7ec18a84677c7eb",
+                "view_p1": "01fee097d71c3518ee23976cfbe0be7eb350eb0b194dd6b3391b19314cee7d77",
             },
         ),
         (
@@ -1723,12 +1723,12 @@
             name: "swarm_skirmish",
             tick: 1000,
             digests: {
-                "admission": "ea9ceea2ece0b15e2cce4ac89d4d9bf77440cefee49cfbf648bcf80c8bd7d4f9",
+                "admission": "5aa68f934a10863ac8132384d0fb8a12a0527bd11138701b6e38a376063b7b4b",
                 "checksum": "0xba1e41cb54c07da7",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "a22cd7e0918992f423fca15e857f3621b92734e7329db872e3ea9a67f2ea9dc6",
                 "view_p0": "72beb013827f21bf09efd553e8522629f7c7bc410cc2bea8ff347ac336167bc5",
-                "view_p1": "f9bf49c25db4628e9605cff08b8a232f50ec2bd86def1f20762915097da3fa5a",
+                "view_p1": "57836be37f34d05719275b8c4078938452c6b22c997142bf99b53275080b39c9",
             },
         ),
         (
@@ -1736,12 +1736,12 @@
             name: "swarm_skirmish",
             tick: 2000,
             digests: {
-                "admission": "ea9ceea2ece0b15e2cce4ac89d4d9bf77440cefee49cfbf648bcf80c8bd7d4f9",
+                "admission": "5aa68f934a10863ac8132384d0fb8a12a0527bd11138701b6e38a376063b7b4b",
                 "checksum": "0xc96d68283510eeff",
                 "diagnostics": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "snapshot": "45f6b344022748af85a32a862502891e62c2c69b3952559468f6b74ce029d602",
                 "view_p0": "9febc3aad5b7ea9647b14ef40da60a0ec4841ee5ee791aa6836c0868ec0a0703",
-                "view_p1": "bb1e7e246a313d2b3875443fff7f55c9d0ab070527ac81fb73a8ce18ce988b31",
+                "view_p1": "af950be5bc9471b8a7db9f67b97569623dfb8e2017f679b2688d84f6d135da4d",
             },
         ),
         (
@@ -1749,7 +1749,7 @@
             name: "runtime",
             tick: 0,
             digests: {
-                "runtime_catalogs": "9ed1b2a5f556a6823b2e71af2ca288062cd2bb8c04bfc5f63103d664187f79d9",
+                "runtime_catalogs": "ece9c51b44593ddaee9e63b673da434502607691a807f916c254cf1414cc3296",
             },
         ),
         (

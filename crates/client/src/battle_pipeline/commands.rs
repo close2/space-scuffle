@@ -11,9 +11,9 @@ use sim_core::production::WarpInAdmissionError;
 use sim_core::upgrades::OVERCLOCK_ABILITY_SLUG;
 use sim_core::{movement::MovementLayer, Entity, SimWorld, UnitArchetype};
 use sim_types::{
-    AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, EntityId, FilterAlliance,
-    FollowKind, HealedVital, PlayerCommand, PlayerId, SimScalar, SimVec2, SiteRefusal,
-    StructureRule, Tick, TickBundle, UnitOrder, UnitTypeId,
+    AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, Attribute, EntityId,
+    FilterAlliance, FollowKind, HealedVital, PlayerCommand, PlayerId, SimScalar, SimVec2,
+    SiteRefusal, StructureRule, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 
 use crate::battle_input::context_order::SmartPlan;
@@ -129,6 +129,12 @@ pub enum SubmissionError {
     /// A healer of shields was aimed at an own unit that has none.
     #[error("the unit has no shields")]
     NoShields,
+    /// A healer of living units was aimed at an own unit or building that is none.
+    #[error("the target is no living unit")]
+    NotLiving,
+    /// A healer of machines was aimed at an own unit that is none.
+    #[error("the target is no machine")]
+    NotMachine,
     /// Every caster is a building that cannot reach the target.
     #[error("the target is too far away")]
     CastTooFar,
@@ -1016,7 +1022,7 @@ pub fn any_attacker(world: &SimWorld, player: PlayerId, selection: &[EntityId]) 
 
 /// Why no holder of the unit ability `ability` in `selection` takes it at `target`: none has the
 /// energy; the player cannot pay for the structure it lays; the ability's filter admits own, finished or producing units alone and the target is
-/// not one; an own unit a healer would mend if it missed anything is already at full health or
+/// not one, or a healer mends living units or machines alone; an own unit a healer would mend if it missed anything is already at full health or
 /// shields, or has no shields; the casters are buildings without power or out of reach.
 /// Anything else is refused without a reason.
 fn refused_cast(
@@ -1048,21 +1054,11 @@ fn refused_cast(
         return reason;
     }
     let whole = ability.effect.healer().is_some_and(|healer| {
-        let required = ability.target_filter.as_ref();
         healer.vital == HealedVital::Life
             && target
                 .and_then(|id| world.entities.get(&id))
                 .filter(|unit| unit.owner == player && unit.is_alive() && unit.is_completed)
-                .filter(|unit| unit.hp >= unit.max_hp)
-                .and_then(|unit| world.catalog.get(unit.unit_type_id).ok())
-                .is_some_and(|archetype| {
-                    required.is_none_or(|filter| {
-                        filter
-                            .with_attributes
-                            .iter()
-                            .all(|attribute| archetype.attributes.contains(attribute.flag()))
-                    })
-                })
+                .is_some_and(|unit| unit.hp >= unit.max_hp)
     });
     if whole {
         return SubmissionError::AlreadyWhole;
@@ -1164,7 +1160,8 @@ fn refused_building_caster(
 }
 
 /// The clause of `ability`'s target filter that refuses `target` and can be told to the player:
-/// whose it is, whether it is finished, whether it produces. Another player's unit tells no more
+/// whose it is, whether it is finished, whether it produces, whether it is of the kind a healer
+/// mends. Another player's unit tells no more
 /// than its owner.
 fn refused_by_filter(
     world: &SimWorld,
@@ -1181,11 +1178,19 @@ fn refused_by_filter(
     if unit.owner != player {
         return own_only.then_some(SubmissionError::CastNotOwn);
     }
-    let produces = world
-        .catalog
-        .get(unit.unit_type_id)
-        .is_ok_and(UnitArchetype::produces);
-    if filter.produces && !produces {
+    let archetype = world.catalog.get(unit.unit_type_id).ok()?;
+    let missing = filter
+        .with_attributes
+        .iter()
+        .find(|attribute| !archetype.attributes.contains(attribute.flag()));
+    if let (Some(attribute), Some(_)) = (missing, ability.effect.healer()) {
+        return Some(match attribute {
+            Attribute::Biological => SubmissionError::NotLiving,
+            Attribute::Mechanical => SubmissionError::NotMachine,
+            _ => SubmissionError::CastRefused,
+        });
+    }
+    if filter.produces && !archetype.produces() {
         Some(SubmissionError::CastOnIdleKind)
     } else if filter.completed_only && !unit.is_completed {
         Some(SubmissionError::CastUnfinished)

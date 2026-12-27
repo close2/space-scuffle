@@ -6,6 +6,7 @@
 // they cannot go stale; where that is not possible the sentence says it without a number.
 //
 //   {range} {seconds} {refund} {structure}      of the ability itself: its reach, its time, its refund in percent, what it raises
+//   {targets}                                   the units of the healer's own side that it can heal
 //   {count:EFFECT} {seconds:EFFECT} {damage:EFFECT}     of a row of ability_effects.ron
 //   {lasts:STATUS}                              the seconds of a row of statuses.ron
 //   {units} {ability} {health} {armor} {range} {damage} {speed} {rate}  of a research: whom it helps, the ability it unlocks,
@@ -17,7 +18,7 @@
     // By the ability's or autocast's `name` in units.ron and structures.ron.
     abilities: {
         "Repair": "Restores the health of a building or a mechanical unit, for a small part of its price.",
-        "Heal": "Restores the health of a living unit; every point costs energy.",
+        "Heal": "Restores the health of {targets}; every point costs energy. It mends no other unit and no building.",
         "Recharge": "Restores the shields of a friend up to {range} away, never its health; every point costs energy.",
         "Graviton Beam": "Lifts a ground unit that is not massive into the air for up to {seconds:graviton_beam} s: it is helpless, and only weapons that reach the air can hit it.",
         "Blink": "Teleports up to {range} away.",

@@ -362,8 +362,9 @@ fn b47_structure_vitals_follow_starcraft() -> TestResult {
     )
 }
 
-/// Structure sight (`CUnit` `Sight`). The Sensor Tower's radar is not modelled (B-69).
-const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 52] = [
+/// Structure sight (`CUnit` `Sight`). The Sensor Tower is exempt: its radar is not modelled, and
+/// its analogue sees farther instead.
+const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 51] = [
     ("Command Center", [11.0], "liberty UnitData:10410"),
     ("Orbital Command", [11.0], "liberty UnitData:10556"),
     ("Planetary Fortress", [11.0], "liberty UnitData:10694"),
@@ -372,7 +373,6 @@ const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 52] = [
     ("Barracks", [9.0], "liberty UnitData:5866"),
     ("Engineering Bay", [9.0], "liberty UnitData:5998"),
     ("Bunker", [10.0], "liberty UnitData:6184"),
-    ("Sensor Tower", [12.0], "liberty UnitData:9480"),
     ("Missile Turret", [11.0], "liberty UnitData:6062"),
     ("Factory", [9.0], "liberty UnitData:6266"),
     ("Ghost Academy", [9.0], "liberty UnitData:9801"),
@@ -420,9 +420,13 @@ const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 52] = [
 
 #[test]
 fn b47_structure_sight_follows_starcraft() -> TestResult {
-    check_table("sight", true, &SC2_STRUCTURE_SIGHT, &[], |a| {
-        [f(a.sight_radius)]
-    })
+    check_table(
+        "sight",
+        true,
+        &SC2_STRUCTURE_SIGHT,
+        &["Sensor Tower"],
+        |a| [f(a.sight_radius)],
+    )
 }
 
 /// Structure attributes as `AttributeFlags` bits (`CUnit` `Attributes`; the citation is the

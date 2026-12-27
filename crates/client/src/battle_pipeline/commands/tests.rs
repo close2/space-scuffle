@@ -2773,6 +2773,57 @@ fn a_burrow_sent_to_a_mixed_selection_reaches_only_the_unit_that_admits_it() -> 
     Ok(())
 }
 
+/// A healer aimed at an own unit it cannot mend says what it mends, whether or not that unit is
+/// hurt; one it can mend is only told whole while it is.
+#[test]
+fn a_healer_says_which_units_it_mends() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    for (kind, reason) in [
+        (Attribute::Biological, SubmissionError::NotLiving),
+        (Attribute::Mechanical, SubmissionError::NotMachine),
+    ] {
+        let mends = |ability: &AbilitySpec| {
+            let filter = ability.target_filter.as_ref();
+            ability.effect.healer().is_some()
+                && filter.is_some_and(|filter| filter.with_attributes == [kind])
+        };
+        let holder = type_where(&world, |a| a.abilities.iter().any(mends))?;
+        let abilities = &world.catalog.get(holder)?.abilities;
+        let ability_index = u8::try_from(abilities.iter().position(mends).ok_or("a healer")?)?;
+        let of_kind = |a: &UnitArchetype, wanted: bool| {
+            !is_dome(a)
+                && !a.is_immobile_by_default()
+                && a.unit_type_id != holder
+                && a.attributes.contains(kind.flag()) == wanted
+        };
+        let other = type_where(&world, |a| of_kind(a, false))?;
+        let fitting = type_where(&world, |a| of_kind(a, true))?;
+        let caster = world.spawn_unit(holder, ME, SimVec2::from_i32(30, 30))?;
+        world.entities.get_mut(&caster).ok_or("spawned")?.energy = SimScalar::from_i32(50);
+        let mut refusal = |world: &SimWorld, target| {
+            let order = CastOrder {
+                key: CastKey {
+                    holder,
+                    ability_index,
+                },
+                target_pos: None,
+                target_entity: Some(target),
+                queued: false,
+            };
+            queue.submit_cast(world, ME, &[caster], order).err()
+        };
+        let wrong = world.spawn_unit(other, ME, SimVec2::from_i32(32, 30))?;
+        let right = world.spawn_unit(fitting, ME, SimVec2::from_i32(30, 32))?;
+        assert_eq!(refusal(&world, wrong), Some(reason.clone()));
+        world.entities.get_mut(&wrong).ok_or("spawned")?.hp = SimScalar::ONE;
+        assert_eq!(refusal(&world, wrong), Some(reason));
+        assert_eq!(refusal(&world, right), Some(SubmissionError::AlreadyWhole));
+        world.entities.get_mut(&right).ok_or("spawned")?.hp = SimScalar::ONE;
+        assert_eq!(refusal(&world, right), None);
+    }
+    Ok(())
+}
+
 /// A building that restores shields says why it does not: the target has none, they are full, it
 /// is too far away, or the building has no power.
 #[test]

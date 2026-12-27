@@ -85,6 +85,8 @@ pub(super) fn submission_reason(error: &SubmissionError) -> &'static str {
         SubmissionError::AlreadyWhole => "already at full health",
         SubmissionError::ShieldsFull => "its shields are already full",
         SubmissionError::NoShields => "it has no shields",
+        SubmissionError::NotLiving => "it heals only living crews, not vehicles or ships",
+        SubmissionError::NotMachine => "it repairs only machines and buildings",
         SubmissionError::CastTooFar => "too far away",
         SubmissionError::CastUnpowered => "no power",
         SubmissionError::CastEnergy => "not enough energy",
