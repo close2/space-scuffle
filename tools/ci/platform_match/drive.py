@@ -58,6 +58,16 @@ def press(s, x, y, tries=8):
             if not (r > 120 and r > b + 60): say('pressed', s, (x, y), 'clicks', n); return n
             time.sleep(.3)
     say('PRESS FAILED', s, (x, y), (r, g, b))
+def gold(s, x, y):
+    r, g, b = wins[s].shot().getpixel((x, y))[:3]; return r > 120 and r > b + 60
+def step(s, x, y, gx, gy, want=True, wait=8, tries=5):
+    "clicks until the button at (gx, gy) is golden (or no longer is)"
+    for n in range(1, tries + 1):
+        click(s, x, y); e = time.time() + wait * a.slow
+        while time.time() < e:
+            time.sleep(.4)
+            if gold(s, gx, gy) == want: say('step', s, (x, y), 'clicks', n); return True
+    say('STEP FAILED', s, (x, y))
 def ask(s, line, to=600):
     b = bots[s]; b.stdin.write(line + '\n'); b.stdin.flush(); r = b.stdout.readline().strip(); return r
 def finish(code):
@@ -106,11 +116,9 @@ while time.time() - start < a.wall and last < a.minutes * 60:
         sent = True; say('both armies attack', ask('h', "do amove(48,48); key('F1')"), ask('j', "do amove(48,48); key('F1')"))
 if a.probe: finish(0)
 say('last clock', last, 'after', round(time.time() - start), 's'); shot('5-before-end')
-click('j', 1245, 12); W(1); shot('6-menu', 'j')
-click('j', *eval(os.environ.get('SURRENDER', '(640,161)'))); W(1); shot('7-sure', 'j')
-click('j', *eval(os.environ.get('SURE', '(640,199)')))
-W(2 if a.rest else 4); time.sleep(8 if a.rest else 0); shot('8-result'); desktop('d-result')
-for s in 'jh': click(s, 640, 360)
+away('h'); step('j', 1245, 12, 530, 208); shot('6-menu', 'j'); step('j', 640, 170, 530, 170); shot('7-sure', 'j'); step('j', 640, 208, 540, 322); shot('8-result', 'j'); away('j')
+back.focus(wins['h']); until('the result of the host', lambda: gold('h', 540, 322), 90); shot('8-result', 'h'); desktop('d-result')
+step('h', 640, 360, 1018, 587); away('h'); step('j', 640, 360, 1018, 587)
 until('records', lambda: all('recorded in' in log(s) for s in 'hj'), 60)
 say('records', {s: [f.name for f in (OUT / f'rec-{s}').glob('*')] for s in 'hj'})
 W(3); shot('9-setup-again')
