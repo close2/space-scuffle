@@ -609,6 +609,8 @@ pub enum EffectNode {
         filter: ResolvedFilter,
         /// Greatest number of units, nearest first.
         max_count: Option<u16>,
+        /// Whether it also ends the barriers its disc touches.
+        breaks_barriers: bool,
         /// Node run per unit.
         child: EffectId,
     },

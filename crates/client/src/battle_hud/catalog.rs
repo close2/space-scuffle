@@ -253,6 +253,10 @@ pub struct CastCommand {
     pub unlock: Option<u32>,
     /// What a cast takes.
     pub spend: AbilitySpend,
+    /// Minerals a cast takes of the player: the price of the structure it lays.
+    pub minerals: u32,
+    /// Gas a cast takes of the player, likewise.
+    pub gas: u32,
 }
 
 /// The name of one cast and what arms it.
@@ -267,6 +271,8 @@ pub struct CastLabels {
     pub key: CastKey,
     /// Whether it aims at a point or a unit.
     pub target: CastTarget,
+    /// Whether a cast ends its caster ([`destroys_caster`]).
+    pub destroys_caster: bool,
 }
 
 /// The names of one mode and of its two commands.
@@ -293,6 +299,8 @@ pub struct UpgradeCommand {
     pub short: String,
     /// What it gives and to whom, in one sentence.
     pub says: String,
+    /// Display name of the structure that researches it.
+    pub researched_at: String,
 }
 
 /// Labels and capabilities of every identity a card can show, from catalog data alone.
@@ -307,6 +315,9 @@ pub struct CommandCatalog {
     /// Every autocast's card name and toggle captions, by key; from the first archetype that
     /// declares it.
     autocasts: BTreeMap<AutocastKey, AutocastLabels>,
+    /// The targets of the mobile units' morphs, each with its number within its faction
+    /// ([`unit_morphs`]).
+    unit_morphs: BTreeMap<UnitTypeId, usize>,
     /// What the commands that are no authored ability do.
     commands: CommandWords,
 }
@@ -362,6 +373,9 @@ impl CommandCatalog {
                         label,
                         short: String::new(),
                         says: String::new(),
+                        researched_at: units
+                            .get_by_slug(&upgrade.researched_at)
+                            .map_or_else(String::new, |lab| lab.display_name.clone()),
                     };
                     (upgrade.upgrade_id, command)
                 })
@@ -369,8 +383,23 @@ impl CommandCatalog {
             modes,
             casts,
             autocasts: intern_autocasts(units),
+            unit_morphs: unit_morphs(units),
             commands: CommandWords::default(),
         }
+    }
+
+    /// The number of the morph into `target` among those of its faction's mobile units, from 0 in
+    /// the catalog's order of the units that morph; `None` for a structure's morph and for what
+    /// hatches.
+    #[must_use]
+    pub fn unit_morph_rank(&self, target: UnitTypeId) -> Option<usize> {
+        self.unit_morphs.get(&target).copied()
+    }
+
+    /// The most morphs of mobile units any faction has.
+    #[must_use]
+    pub fn most_unit_morphs(&self) -> usize {
+        self.unit_morphs.values().max().map_or(0, |last| last + 1)
     }
 
     /// The card name of the autocast `key`, or an empty string for one the catalog lacks.
@@ -812,6 +841,35 @@ fn hatching_of(archetype: &UnitArchetype, units: &UnitCatalog) -> Vec<UnitTypeId
         .collect()
 }
 
+/// The targets of the morphs of mobile units, each with its number within the faction of the unit
+/// that morphs, in catalog order. What hatches from a larva is a product, not a morph of the unit.
+fn unit_morphs(units: &UnitCatalog) -> BTreeMap<UnitTypeId, usize> {
+    let mut ranks = BTreeMap::new();
+    let mut counts = BTreeMap::new();
+    for source in units.archetypes().filter(|source| !is_structure(source)) {
+        let count = counts.entry(source.faction).or_insert(0_usize);
+        let morphs = source.capabilities.morphs.iter();
+        for target in morphs
+            .filter(|spec| spec.hatch_range.is_none())
+            .filter_map(|spec| units.get_by_slug(&spec.into))
+        {
+            ranks.entry(target.unit_type_id).or_insert_with(|| {
+                *count += 1;
+                *count - 1
+            });
+        }
+    }
+    ranks
+}
+
+/// Whether a use of `ability` ends its caster, by the effect that does so.
+const fn destroys_caster(ability: &AbilitySpec) -> bool {
+    matches!(
+        ability.effect,
+        AbilityEffectSpec::Detonate | AbilityEffectSpec::Salvage(_)
+    )
+}
+
 /// The upgrade whose effects unlock `archetype`'s ability named `ability`, if any.
 fn unlock_of(archetype: &UnitArchetype, ability: &str, upgrades: &UpgradeCatalog) -> Option<u32> {
     upgrades
@@ -934,6 +992,7 @@ fn intern_casts(units: &UnitCatalog, words: &CardWords) -> Vec<CastLabels> {
                     ability_index,
                 },
                 target,
+                destroys_caster: destroys_caster(ability),
             };
             casts.insert(place, (&ability.name, labels));
         }
@@ -965,11 +1024,18 @@ fn cast_commands(
         if commands.iter().any(|command| command.cast == CastId(id)) {
             continue;
         }
+        // The price the simulation takes (`SimWorld::check_placed_site`): the structure's own.
+        let laid = match &ability.effect {
+            AbilityEffectSpec::PlaceStructure(spec) => units.get_by_slug(&spec.structure),
+            _ => None,
+        };
         commands.push(CastCommand {
             cast: CastId(id),
             ability_index,
             unlock: unlock_of(archetype, &ability.name, upgrades),
             spend: AbilitySpend::of(ability),
+            minerals: laid.map_or(0, |structure| structure.mineral_cost),
+            gas: laid.map_or(0, |structure| structure.gas_cost),
         });
     }
     commands.sort_unstable_by_key(|command| command.cast);

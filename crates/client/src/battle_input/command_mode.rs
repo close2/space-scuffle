@@ -17,7 +17,7 @@
 //! sends it through
 //! [`BattleCommandQueue::submit_cast`](crate::battle_pipeline::commands::BattleCommandQueue::submit_cast)
 //! rather than [`CommandMode::order_at`]. [`CommandMode::targeting_radius`] gives the radius the
-//! targeting ring will show; drawing that ring waits on Q0080 (D-11).
+//! targeting ring shows ([`aim_rings`](crate::battle_hud::zone_rings::aim_rings)).
 //!
 //! The warp-in mode (plan `2026-12-02-morphs-larva-warpin-power` WP8) aims a gate's warp-in at a
 //! ground point; the HUD rings the viewer's power fields meanwhile
@@ -219,7 +219,8 @@ impl CommandMode {
     /// `targeting_radius` the loaded effect catalog computed for the ability's root (plan D-19).
     ///
     /// `None` for a mode that casts nothing, an ability outside the catalog, and a tree with no
-    /// area. The targeting ring that shows it is drawn once Q0080 rules on spell art (D-11).
+    /// area. A cast at a point shows it as a ring under the cursor
+    /// ([`aim_rings`](crate::battle_hud::zone_rings::aim_rings)).
     #[must_use]
     pub fn targeting_radius(self, world: &SimWorld) -> Option<SimScalar> {
         let (ability, _) = self.cast_key()?.ability(world)?;

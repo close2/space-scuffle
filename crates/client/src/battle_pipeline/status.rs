@@ -44,11 +44,14 @@ pub(super) fn write_order_count(output: &mut String, count: usize, action: &str)
 
 /// Appends the sentence for an order the client refused, whether at once or on its tick.
 pub fn write_submission_rejection(output: &mut String, error: &SubmissionError) {
-    let reason = match error {
-        SubmissionError::CardLocked(reason) => reason.as_str(),
-        other => submission_reason(other),
+    let _ = match error {
+        SubmissionError::CardLocked(reason) => write!(output, "Order rejected: {reason}"),
+        // Their own words, which name the two numbers as a refused training does.
+        SubmissionError::CastMinerals { .. } | SubmissionError::CastGas { .. } => {
+            write!(output, "Order rejected: {error}")
+        }
+        other => write!(output, "Order rejected: {}", submission_reason(other)),
     };
-    let _ = write!(output, "Order rejected: {reason}");
 }
 
 /// Returns a player-facing cause without exposing retained diagnostic identities.
@@ -85,6 +88,8 @@ pub(super) fn submission_reason(error: &SubmissionError) -> &'static str {
         SubmissionError::CastTooFar => "too far away",
         SubmissionError::CastUnpowered => "no power",
         SubmissionError::CastEnergy => "not enough energy",
+        SubmissionError::CastMinerals { .. } => "not enough minerals",
+        SubmissionError::CastGas { .. } => "not enough gas",
         SubmissionError::CastNotOwn => "that works on your own units and buildings only",
         SubmissionError::CastUnfinished => "that is not finished yet",
         SubmissionError::CastOnIdleKind => "that trains and researches nothing",

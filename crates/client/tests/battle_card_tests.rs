@@ -829,7 +829,7 @@ fn overclock_before_research_issues_nothing_by_mouse_or_key() {
     assert!(!slot.enabled);
     assert_eq!(slot.action, CardAction::Order(UnitOrder::UseStim));
     let reason = card(&harness).text[position].tooltip.clone();
-    assert!(reason.starts_with("Requires "), "{reason}");
+    assert!(reason.starts_with("Needs the research "), "{reason}");
 
     click_slot(&mut harness, position);
     assert_eq!(harness.pending_orders(), 0, "the mouse path");
@@ -3131,22 +3131,27 @@ fn the_mortar_morph_keeps_its_key_when_the_last_ghoul_dies() {
 /// the types that are left, also when the group was selected all along.
 #[test]
 fn a_recalled_group_whose_type_died_is_laid_out_afresh() {
-    let (mut harness, ghouls, source, _) = coven();
-    select_together(&mut harness, &[source]);
+    let (mut harness, ghouls, _, _) = coven();
+    // The casts of the one stand behind the cast of the other.
+    let [first, behind] = ["blood_spitter", "vampire_matriarch"].map(|name| {
+        let kind = slug(&harness, name);
+        spawn_beside(&mut harness, ghouls[0], kind, LOCAL_PLAYER)
+    });
+    select_together(&mut harness, &[behind]);
     let alone = keys(&harness);
-    select_together(&mut harness, &[ghouls[0], ghouls[1], source]);
+    select_together(&mut harness, &[first, behind]);
     harness.with_key_held(CONTROL_MODIFIERS[0], |harness| {
         harness.tap_key(KeyCode::Digit1);
     });
     let before = keys(&harness);
-    kill(&mut harness, &ghouls);
+    kill(&mut harness, &[first]);
     assert_no_key_changed(&harness, &before);
-    assert_ne!(keys(&harness), alone, "the ghouls' places are kept");
+    assert_ne!(keys(&harness), alone, "the lost unit's place is kept");
 
     harness.tap_key(KeyCode::Digit1);
     harness.step(1);
 
-    assert_eq!(harness.selection().ids(), [source]);
+    assert_eq!(harness.selection().ids(), [behind]);
     assert_eq!(keys(&harness), alone);
 }
 
