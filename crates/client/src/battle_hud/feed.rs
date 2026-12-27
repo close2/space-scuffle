@@ -30,6 +30,8 @@
 //! - A refusal that says what a live one says, its numbers aside, replaces it.
 //! - A task report equal to the newest line renews that line.
 //! - Nothing of another player reaches a line, but that they gave up, which everyone is told.
+//! - Once the match is decided the feed stands: no line comes and none goes
+//!   ([`HudModel::settled`]).
 //! - Accepted orders are not reported: a working order needs no message.
 
 use bevy::prelude::*;
@@ -418,6 +420,9 @@ pub fn collect_battle_feed(
     model: Res<'_, HudModel>,
     mut feed: ResMut<'_, BattleFeed>,
 ) {
+    if model.settled {
+        return;
+    }
     let now = time.elapsed_secs();
     feed.expire(now);
     if let Some(viewer) = model.viewer {

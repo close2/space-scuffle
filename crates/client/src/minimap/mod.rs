@@ -756,6 +756,7 @@ pub struct AlertInputs<'w> {
     style: Option<Res<'w, MinimapStyle>>,
     feed: Option<ResMut<'w, crate::battle_hud::feed::BattleFeed>>,
     time: Res<'w, Time>,
+    hud: Option<Res<'w, crate::battle_hud::model::HudModel>>,
 }
 
 /// Raises "under attack" alerts from the damage the presented ticks dealt to the viewer's units,
@@ -769,7 +770,8 @@ pub struct AlertInputs<'w> {
 /// ([`BattleSession::structure_alerts`]) that reach the viewer each add a completion alert and a
 /// feed line naming the structure (plan `2026-12-09-nydus-network` D-11, Amendment 1). A
 /// building order of the viewer's that the frame's ticks ended without a building marks its site.
-/// A new session starts an empty log.
+/// A new session starts an empty log. Once the match is decided nothing is raised any more
+/// ([`HudModel::settled`](crate::battle_hud::model::HudModel::settled)).
 pub fn collect_alerts(
     mut inputs: AlertInputs<'_>,
     mut log: ResMut<'_, alerts::AlertLog>,
@@ -780,7 +782,9 @@ pub fn collect_alerts(
         *session_seen = generation;
         log.clear();
     }
+    let settled = inputs.hud.as_deref().is_some_and(|hud| hud.settled);
     let viewer = inputs.fog.as_deref().and_then(BattleFog::viewer);
+    let viewer = viewer.filter(|_| !settled);
     let style = inputs.style.as_deref();
     let now = inputs.time.elapsed_secs();
     let tick = inputs.session.frames.presented().tick.0;
