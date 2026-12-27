@@ -221,7 +221,7 @@ impl Toy {
     }
 
     /// One frame, in which `replayed` recorded ticks are run at most. Every tenth tick the player
-    /// gives an order.
+    /// gives an order to up to 300 units, so that a record of minutes takes many datagrams.
     fn frame(&mut self, side: usize, session: &mut Lockstep, replayed: usize) -> TestResult {
         if offered(session).is_some() {
             session.begin(self.digest)?;
@@ -246,7 +246,7 @@ impl Toy {
             if tick.is_multiple_of(10) {
                 session.submit(PlayerCommand {
                     player_id: slot(side),
-                    entities: vec![EntityId(tick)],
+                    entities: (0..=tick % 300).map(|unit| EntityId(unit * 977)).collect(),
                     order: UnitOrder::Stop,
                     queue: false,
                 })?;
@@ -310,6 +310,18 @@ impl ToyMatch {
             self.run(35)?;
         }
         Err(format!("never there: {:?}", self.pair.sides[side].phase()).into())
+    }
+
+    /// Runs frame by frame until the partner of `side` sends the record, and stops before any of it
+    /// can have come.
+    fn run_until_let_in(&mut self, side: usize) -> TestResult {
+        while self.pair.sides[other(side)].coming_back_stage() != Some(ReturnStage::Receives) {
+            assert!(!matches!(self.pair.sides[side].phase(), Phase::Ended(_)));
+            self.run(5)?;
+        }
+        let stage = self.pair.sides[side].coming_back_stage();
+        assert_eq!(stage, Some(ReturnStage::Asks));
+        Ok(())
     }
 
     /// Closes the game of `side` and starts it again at `address`.
@@ -400,6 +412,24 @@ fn a_host_that_comes_back_finds_a_guest_that_has_moved() -> TestResult {
         assert!(common >= tick + 300, "seed {seed}: {tick} to {common}");
         assert_eq!(game.pair.peer[0], 201);
     }
+    Ok(())
+}
+
+/// The line carries the short datagrams and not the parts of the record. The player who comes back reads
+/// that they can try again, so the partner has to wait on.
+#[test]
+fn a_way_back_that_nobody_answered_does_not_end_the_match() -> TestResult {
+    let mut game = ToyMatch::running(3, Weather::ROUGH, 30_000)?;
+    game.pair.network.weather.longest = 200;
+    game.restart(1, 101)?;
+    game.run_until_let_in(1)?;
+    game.run(20_000)?;
+    assert_eq!(game.end(1), Some(&EndReason::NoAnswer));
+    assert_eq!(game.end(0), None);
+    game.pair.network.weather.longest = usize::MAX;
+    game.restart(1, 201)?;
+    game.run(20_000)?;
+    game.common();
     Ok(())
 }
 

@@ -705,7 +705,7 @@ impl Lockstep {
             }
             Stage::Returning(back) => {
                 if let Some((reason, goodbye)) = back.ending(silence) {
-                    self.end(reason, Some(goodbye));
+                    self.end(reason, goodbye);
                 }
             }
             Stage::Ended { farewell, .. } => {

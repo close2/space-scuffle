@@ -13,7 +13,8 @@
 //!   hello that it waits ([`waiting_proof`]) and is answered where it is now. It is written to there
 //!   once its offer or a newer update came from there, both of which need this session's token.
 //! - Another [`Message::Return`] of a new session is always heard, so a second crash on the way
-//!   back is no worse than the first.
+//!   back is no worse than the first. A way back that ends before any of the record has come says no
+//!   goodbye, so that there can be another.
 
 use super::{EndReason, Lockstep, Phase, Role, Stage, JOIN_LIMIT, OUTAGE_LIMIT};
 use crate::again::{renewed, MatchKey};
@@ -66,14 +67,16 @@ impl Returning {
         self.stage() != ReturnStage::Asks
     }
 
-    /// Why the way back ends once the partner has been silent for `silence`, if it does.
-    pub(super) fn ending(&self, silence: Duration) -> Option<(EndReason, Goodbye)> {
-        let (limit, reason) = if self.is_heard() {
-            (OUTAGE_LIMIT, EndReason::TimedOut)
+    /// Why the way back ends once the partner has been silent for `silence`, if it does, and what the
+    /// partner is told. Before any of the record has come it is told nothing: it may have let this
+    /// session in all the same, and a goodbye would end the match that the player may ask for again.
+    pub(super) fn ending(&self, silence: Duration) -> Option<(EndReason, Option<Goodbye>)> {
+        let (limit, reason, goodbye) = if self.is_heard() {
+            (OUTAGE_LIMIT, EndReason::TimedOut, Some(Goodbye::TimedOut))
         } else {
-            (JOIN_LIMIT, EndReason::NoAnswer)
+            (JOIN_LIMIT, EndReason::NoAnswer, None)
         };
-        (silence >= limit).then_some((reason, Goodbye::TimedOut))
+        (silence >= limit).then_some((reason, goodbye))
     }
 
     /// What this session, whose token is `token`, says again and again.
@@ -231,11 +234,13 @@ impl Lockstep {
                 self.silence = Duration::ZERO;
                 self.take_piece(piece);
             }
-            // The partner has everything confirmed, and tells how it is.
+            // The partner tells how it is. While the record is missing, that does not help this side:
+            // a line that takes these and not the parts, which are longer, is no better than none.
             (Message::Update(update), Some(link)) => {
-                link.answered = true;
                 link.newest = link.newest.max(update.sequence);
-                self.silence = Duration::ZERO;
+                if back.replay.is_some() {
+                    self.silence = Duration::ZERO;
+                }
                 if let Some(reason) = update.goodbye.and_then(super::reason_of) {
                     self.end(reason, Some(Goodbye::Heard));
                 }
