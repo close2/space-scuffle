@@ -30,6 +30,7 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
+use lockstep::Wait;
 use sim_types::{MatchResult, PlayerId, RenderSnapshot};
 
 use super::first_hint::{FirstHint, Hint};
@@ -129,8 +130,12 @@ fn length_words(seconds: u64) -> String {
     }
 }
 
-/// What the running match has to tell of an interruption, for a while after it.
+/// What the running match has to tell of an interruption, for a while after it. While the match
+/// counts down, its sign stands in this place.
 fn interruption(net: &NetMatch) -> Option<Notice> {
+    if matches!(net.wait(), Some(Wait::Resuming(_))) {
+        return None;
+    }
     let latest = net.interruption()?;
     let seconds = (latest.length + Duration::from_millis(500)).as_secs();
     let notice = if latest.returned {
