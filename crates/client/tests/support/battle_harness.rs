@@ -55,8 +55,9 @@ use sim_types::{
 /// Owner of the armies driven by these tests: the scenario's first participant.
 pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
 
-/// Real time a match may take to load in a debug build on a busy machine.
-const LOADING_LIMIT: Duration = Duration::from_secs(180);
+/// Real time after which a wait for loading threads is taken for a hang. It is far beyond what a
+/// debug build on a busy software renderer takes, so that only a hang reaches it.
+pub const HANG_LIMIT: Duration = Duration::from_mins(10);
 
 /// Frames after the last atlas is read that upload what still waits in the renderer's queue.
 const UPLOAD_FRAMES: usize = 16;
@@ -576,7 +577,11 @@ impl Harness {
     pub fn finish_loading(&mut self) {
         let begun = std::time::Instant::now();
         while self.is_loading() {
-            assert!(begun.elapsed() < LOADING_LIMIT, "the match never loaded");
+            assert!(
+                begun.elapsed() < HANG_LIMIT,
+                "the match never loaded; after {HANG_LIMIT:?} it is still at {:?}",
+                self.app.world().resource::<MatchLoad>().progress()
+            );
             std::thread::sleep(Duration::from_millis(1));
             self.app.update();
         }
@@ -593,10 +598,23 @@ impl Harness {
         loop {
             let world = self.app.world();
             let drawable = world.get_resource::<ModelsDrawable>();
-            if world.contains_resource::<UnitModels>() && drawable.is_none_or(ModelsDrawable::get) {
+            let read = world.contains_resource::<UnitModels>();
+            if read && drawable.is_none_or(ModelsDrawable::get) {
                 break;
             }
-            assert!(begun.elapsed() < LOADING_LIMIT, "the models never loaded");
+            assert!(
+                self.app.should_exit().is_none(),
+                "the app ended while the models loaded; its log says why"
+            );
+            assert!(
+                begun.elapsed() < HANG_LIMIT,
+                "the models never loaded; after {HANG_LIMIT:?} still missing: {}",
+                if read {
+                    "the renderer's pipelines (ModelsDrawable)"
+                } else {
+                    "UnitModels, which the reading thread delivers"
+                }
+            );
             std::thread::sleep(Duration::from_millis(1));
             self.step(1);
         }
@@ -619,8 +637,13 @@ impl Harness {
             .is_reading()
         {
             assert!(
-                begun.elapsed() < LOADING_LIMIT,
-                "the media never finished loading"
+                begun.elapsed() < HANG_LIMIT,
+                "the media never finished loading; after {HANG_LIMIT:?} atlases are still being \
+                 read, first uploads outstanding: {:?}",
+                self.app
+                    .world()
+                    .resource::<client::media::ClientMediaStatus>()
+                    .first_reads_pending()
             );
             std::thread::sleep(Duration::from_millis(1));
             self.step(1);
