@@ -208,7 +208,8 @@ impl NetMatch {
     }
 
     /// Why no further tick ran in the last frame: [`Wait::Paused`] says who paused,
-    /// [`Wait::Loading`] that the other side still builds its world. `None` before
+    /// [`Wait::Loading`] that the other side still builds its world, [`Wait::Resuming`] how soon an
+    /// interrupted match goes on. `None` before
     /// [`Self::start`].
     #[must_use]
     pub const fn wait(&self) -> Option<Wait> {
@@ -541,10 +542,17 @@ impl NetMatch {
     }
 
     /// How far, from 0 to 1, the time between the last tick and the next has passed, or `None`
-    /// while the match stands still by intent: paused, not begun on both sides, or over.
+    /// while the match stands still by intent: paused, not begun on both sides, counting down
+    /// after an interruption, or over.
     pub(crate) fn tick_fraction(&self) -> Option<f32> {
         match self.wait {
-            Some(Wait::Loading | Wait::Paused { .. } | Wait::NoMatch | Wait::Unfinished) => None,
+            Some(
+                Wait::Loading
+                | Wait::Paused { .. }
+                | Wait::Resuming(_)
+                | Wait::NoMatch
+                | Wait::Unfinished,
+            ) => None,
             None | Some(Wait::NotDue | Wait::Peer(_)) => {
                 let passed = self.session.unused_time()?;
                 Some((passed.as_secs_f32() / TICK_PERIOD.as_secs_f32()).min(1.0))
