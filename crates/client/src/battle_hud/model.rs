@@ -15,6 +15,8 @@
 //! - A frame on which neither tick, viewer nor selection changed rewrites nothing and allocates
 //!   nothing. A rewrite reuses every retained buffer.
 //! - [`HudModel::selected_facts`] holds the selection in its order, less any unit not presented.
+//! - Once the match is decided the bank, the supply and the idle workers stand with the clock
+//!   ([`HudModel::settled`]), while the world ticks on behind the result window.
 
 use std::fmt::Write;
 
@@ -198,6 +200,11 @@ pub struct HudModel {
     /// The tick the match ended on, once the presented snapshot shows a verdict. The clock
     /// stands there.
     pub verdict_tick: Option<Tick>,
+    /// Whether an earlier refresh already found [`Self::verdict_tick`]. From then on the bank, the
+    /// supply, the idle workers and the message feed stay as they are and no alert is raised. The
+    /// refresh that finds the verdict still takes in its own frame, which may hold several ticks,
+    /// the deciding one among them.
+    pub settled: bool,
     /// Cached match clock, rewritten only when its seconds change.
     pub clock_line: String,
     /// Cached members line of the focused hangar unit (plan
@@ -1021,6 +1028,7 @@ pub fn refresh_hud_model(
         model.written = None;
         model.shown_status = None;
         model.shown_seconds = None;
+        model.verdict_tick = None;
         model.catalog =
             CommandCatalog::build(&world.catalog, &world.upgrade_catalog, |unit_type| {
                 media
@@ -1038,6 +1046,7 @@ pub fn refresh_hud_model(
         }
         feed.clear();
     }
+    model.settled = model.verdict_tick.is_some();
     model.viewer = presentation.controlled;
     let Some(viewer) = model.viewer else {
         return;
@@ -1046,7 +1055,11 @@ pub fn refresh_hud_model(
     let written = Some((viewer, world.current_tick));
     let tick_changed = model.written != written;
     if tick_changed {
+        let status = model.view.status;
         world.write_player_view(viewer, &mut model.view);
+        if model.settled {
+            model.view.status = status;
+        }
         write_held_back(
             world,
             viewer,
@@ -1066,7 +1079,9 @@ pub fn refresh_hud_model(
         };
         model.written = written;
         model.rewrite_lines();
-        model.idle_workers.refresh(world, viewer, &model.catalog);
+        if !model.settled {
+            model.idle_workers.refresh(world, viewer, &model.catalog);
+        }
     }
     if tick_changed || !model.selection_is_current(&selection) {
         model.rebuild_selection(Some(world), &selection, bubbles, !ownership.pointer);
