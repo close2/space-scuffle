@@ -335,7 +335,7 @@ fn admission_follows_faction_attributes_and_room() -> TestResult {
         .world
         .upgrade_catalog
         .upgrades()
-        .find(|upgrade| upgrade.display_name == "Neosteel Armor")
+        .find(|upgrade| upgrade.slug == "neosteel_armor")
         .ok_or("the Neosteel Armor analogue")?
         .slug
         .clone();

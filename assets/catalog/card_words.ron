@@ -27,7 +27,7 @@
         "Psionic Storm": "Hurts every unit in a small circle, your own too; leaving the circle saves them.",
         "Explode": "Bursts at once, where it stands.",
         "Lunge": "Doubles the walking speed for {lasts:lunge} s.",
-        "Spawn Creep Tumor": "Places a {structure} on creep; it spreads more creep around it.",
+        "Plant Moss Seedpod": "Places a {structure} on creep; it spreads more creep around it.",
         "Inject Larva": "Adds {count:inject_larva} larvae to one of your halls after {seconds:inject_larva} s; more larvae mean more units at a time.",
         "Fungal Growth": "Hurts the enemy units in a circle and slows them to a crawl for {lasts:fungal_growth_slow} s.",
         "Neural Parasite": "Takes control of an enemy unit for up to {seconds:neural_parasite_hold} s, while the caster keeps casting.",
@@ -40,7 +40,7 @@
         "Scanner Sweep": "Shows any place on the map for {seconds:scanner_sweep} s, hidden and burrowed units included.",
         "Salvage": "Takes the building down in {seconds} s and gives back {refund}% of its price.",
         "Time Surge": "One of your buildings trains and researches faster for {lasts:time_surge} s.",
-        "Summon Nydus Worm": "Opens a {structure} at any place you can see: units that went into the tunnels can come out there.",
+        "Summon Tunnel Maw": "Opens a {structure} at any place you can see: units that went into the tunnels can come out there.",
         "Charge": "Rushes at the enemy by itself when it is sent to attack.",
         "Building Attack": "Chooses whether it also attacks enemy buildings without an order.",
     },
@@ -193,14 +193,14 @@
     // source, but its spells belong to its own lore. `Inject Larva`, `Burrow`, `Lunge` and `Explode` fit it as they are.
     names: {
         "nocturne_coven": {
-            "Spawn Creep Tumor": "Raise Grave Cairn",
+            "Plant Moss Seedpod": "Raise Grave Cairn",
             "Fungal Growth": "Grasping Dead",
             "Neural Parasite": "Puppet Hex",
             "Microbial Shroud": "Funeral Smoke",
             "Abduct": "Spectral Chain",
             "Blinding Cloud": "Grave Mist",
             "Bile Mortar": "Plague Bomb",
-            "Summon Nydus Worm": "Open Shadow Maw",
+            "Summon Tunnel Maw": "Open Shadow Maw",
         },
     },
 )
