@@ -35,6 +35,7 @@ pub mod draw;
 pub mod entry;
 pub mod link;
 pub mod names;
+pub mod parting;
 pub mod ticket;
 pub mod view;
 
@@ -52,6 +53,8 @@ use again::LastMatch;
 use back::Offer;
 use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
 use names::{Named, Players};
+use parting::Parting;
+use ticket::OtherVersion;
 use view::{AgreedMatch, Guest, Leaving, NetView, Role, SessionReport, Sign, Stand};
 
 /// Whom the setup screen prepares a match against.
@@ -106,8 +109,10 @@ pub enum NetRequest {
     Join(JoinRequest),
     /// Go back into the match of the offered ticket ([`back::WayBack`]).
     Return,
-    /// Forget that ticket.
+    /// Forget that ticket, and tell the other player.
     GiveUp,
+    /// The same for one that only another version of the game can use.
+    GiveUpOther(Box<OtherVersion>),
     /// Say to a guest whether they may play.
     Answer {
         /// The question that is answered.
@@ -158,6 +163,9 @@ pub struct NetScreens {
     offer: Option<Box<Offer>>,
     /// Whether this session is the way back into a match, until that goes on.
     coming_back: bool,
+    /// The way out of an interrupted match the player is asked about, if it is still open
+    /// ([`Self::parting`]).
+    parting: Option<Parting>,
     /// Whether the local player's surrender waits for its tick.
     surrender_waits: bool,
     requests: VecDeque<NetRequest>,
@@ -293,6 +301,7 @@ impl NetScreens {
         self.pause_left = Duration::ZERO;
         self.surrender_waits = false;
         self.coming_back = false;
+        self.parting = None;
         self.requests.push_back(request);
     }
 
@@ -347,6 +356,7 @@ impl NetScreens {
     fn close(&mut self, request: NetRequest) {
         if self.role.take().is_some() {
             self.view = NetView::Off;
+            self.parting = None;
             self.part_from_last();
             self.requests.push_back(request);
         }
@@ -507,6 +517,10 @@ impl NetScreens {
     /// What the setup screen shows in place of the choices while a session is being arranged.
     #[must_use]
     pub fn lobby_sign(&self, content: &SkirmishContent) -> Option<Sign> {
+        let question = self.parting_sign();
+        if question.is_some() {
+            return question;
+        }
         match &self.view {
             NetView::Hosting {
                 guest: Some(guest), ..

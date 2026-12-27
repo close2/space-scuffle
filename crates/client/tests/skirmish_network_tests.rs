@@ -86,10 +86,16 @@ fn hud(harness: &Harness) -> &HudGeometry {
     harness.app.world().resource::<HudGeometry>()
 }
 
-/// Waits until the buttons of a sign over the match take a press.
+/// Waits until the buttons of a sign take a press.
 fn arm(harness: &mut Harness) {
+    wait_for(harness, |harness| drawn(harness).ready);
+}
+
+fn wait_for(harness: &mut Harness, is_ready: impl Fn(&Harness) -> bool) {
+    // What is drawn may be the screen before.
+    harness.step(1);
     for _ in 0..ARM_LIMIT {
-        if drawn(harness).ready {
+        if is_ready(harness) {
             return;
         }
         std::thread::sleep(Duration::from_millis(1));
@@ -279,6 +285,7 @@ fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
     assert!(controls(&harness).own.is_empty(), "nothing to change now");
     assert!(controls(&harness).start.is_none());
 
+    arm(&mut harness);
     button(&mut harness, NetButton::Cancel);
     assert_eq!(take(&mut harness), Some(NetRequest::Leave));
     harness.step(1);
@@ -379,7 +386,7 @@ fn an_accepted_match_is_the_one_asked_for_and_a_standing_one_can_be_left() {
     let back = hud(&harness).menu_leave_back;
     assert!(back.unwrap().contains(to_setup.unwrap().center()));
     let confirm = hud(&harness).menu_leave_confirm;
-    harness.step(PAST_DOUBLE_CLICK);
+    wait_for(&mut harness, |harness| hud(harness).menu_leave_ready);
     press(&mut harness, confirm);
     harness.step(2);
     // The way back to the setup screen asks for the leave itself, which the client then serves.
@@ -391,7 +398,7 @@ fn an_accepted_match_is_the_one_asked_for_and_a_standing_one_can_be_left() {
 
 /// In a window of 1280 × 720 the menu's yes stands over the sign's `Leave`.
 #[test]
-fn a_double_click_on_the_pause_signs_leave_does_not_leave() {
+fn clicking_on_at_the_pause_signs_leave_does_not_leave() {
     let mut harness = boot();
     let window = harness.window();
     let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
@@ -418,12 +425,13 @@ fn a_double_click_on_the_pause_signs_leave_does_not_leave() {
         both.is_some_and(|both| both.is_positive()),
         "{yes:?} {leave:?}"
     );
-    press(&mut harness, both);
-    harness.step(2);
-    assert_eq!(setup(&harness).phase(), SetupPhase::Closed);
-    assert!(net(&harness).is_on());
+    for _ in 0..3 {
+        press(&mut harness, both);
+        assert_eq!(setup(&harness).phase(), SetupPhase::Closed);
+        assert!(net(&harness).is_on());
+    }
 
-    harness.step(PAST_DOUBLE_CLICK);
+    wait_for(&mut harness, |harness| hud(harness).menu_leave_ready);
     press(&mut harness, both);
     harness.step(2);
     assert_eq!(setup(&harness).phase(), SetupPhase::Open);
@@ -486,6 +494,7 @@ fn leaving_an_interrupted_match_is_asked_about_and_the_line_takes_the_question_b
 
     harness.step(PAST_DOUBLE_CLICK);
     let yes = ask(&mut harness);
+    wait_for(&mut harness, |harness| hud(harness).menu_leave_ready);
     press(&mut harness, Some(yes));
     harness.step(2);
     assert_eq!(setup(&harness).phase(), SetupPhase::Open);
@@ -502,6 +511,7 @@ fn a_loading_match_is_left_by_a_button_and_by_the_other_side() {
     let mut harness = boot();
     let agreed = joined(&mut harness);
     observe(&mut harness, Phase::Asking(&agreed), None);
+    arm(&mut harness);
     button(&mut harness, NetButton::Cancel);
     assert_eq!(take(&mut harness), Some(NetRequest::Leave));
     assert!(!harness.is_loading());
@@ -521,6 +531,7 @@ fn a_loading_match_is_left_by_a_button_and_by_the_other_side() {
             harness.step(1);
         }
         if by_us {
+            wait_for(&mut harness, |harness| loading(harness).ready);
             let back = loading(&harness).back;
             press(&mut harness, back);
             assert_eq!(take(&mut harness), Some(NetRequest::Leave));

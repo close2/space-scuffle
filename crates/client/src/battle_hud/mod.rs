@@ -190,6 +190,8 @@ pub struct HudGeometry {
     pub menu_surrender_back: Option<egui::Rect>,
     /// The button that answers the match menu's question about leaving with yes.
     pub menu_leave_confirm: Option<egui::Rect>,
+    /// Whether that button takes input on this frame.
+    pub menu_leave_ready: bool,
     /// The button that takes the match menu's question about leaving back.
     pub menu_leave_back: Option<egui::Rect>,
     /// The button of the failure banner that returns to the setup screen.

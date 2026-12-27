@@ -131,7 +131,7 @@ fn a_damaged_file_is_no_ticket_and_goes() -> TestResult {
 }
 
 #[test]
-fn a_ticket_of_another_build_or_rules_goes() -> TestResult {
+fn a_ticket_of_another_build_or_rules_waits_for_its_own_version() -> TestResult {
     let (_home, folder) = folder()?;
     let good = ticket(Role::Guest)?;
     let build = Identity {
@@ -143,11 +143,43 @@ fn a_ticket_of_another_build_or_rules_goes() -> TestResult {
         ..good.identity.clone()
     };
     for other in [build, rules] {
-        drop(folder.write(good.clone())?);
-        let OtherVersion(named) = folder.take(&other).err().ok_or("another version")?;
-        assert_eq!(*named, good);
+        let held = folder.write(good.clone())?;
+        let seen = SystemTime::now() - Duration::from_secs(100);
+        held.file.set_modified(seen)?;
+        drop(held);
+        let shown = folder.take(&other).err().ok_or("another version")?;
+        assert_eq!(shown.ticket(), Some(&good));
+        assert!(shown.is_useful());
+        // While the wrong version still shows it, its own one takes it, and no more time is left.
+        let held = folder.take(&good.identity)?.ok_or("its own version")?;
+        assert_eq!(*held.ticket(), good);
+        assert_eq!(held.file.metadata()?.modified()?, seen);
+        assert!(folder.take(&good.identity)?.is_none(), "only one has it");
+        assert!(!shown.discard(), "it is not given up behind that one");
+        assert_eq!(count(&folder), 1);
+        drop(held);
+        assert!(shown.discard());
         assert_eq!(count(&folder), 0);
     }
+    Ok(())
+}
+
+/// A later version may write another format, and this one must not take its ticket for damage.
+#[test]
+fn a_ticket_in_an_unknown_format_is_left_until_nobody_waits() -> TestResult {
+    let (_home, folder) = folder()?;
+    let own = ticket(Role::Guest)?.identity;
+    let mut content = [&MAGIC[..], &[FORMAT + 1], b"whatever it holds"].concat();
+    content.extend_from_slice(&xxh64(&content, 0).to_le_bytes());
+    let path = leave(&folder, "later.ticket", &content)?;
+    let shown = folder.take(&own).err().ok_or("another version")?;
+    assert_eq!(shown.ticket(), None);
+    assert!(path.exists());
+    let old = SystemTime::now() - USEFUL - Duration::from_secs(1);
+    let file = File::options().write(true).open(&path)?;
+    file.set_modified(old)?;
+    assert!(folder.take(&own)?.is_none());
+    assert!(!path.exists());
     Ok(())
 }
 
