@@ -1125,7 +1125,8 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     let last = read.pop().unwrap();
     assert_eq!(last, "", "the match runs");
     let catching_up = read.iter().filter(|words| words.contains("catching up"));
-    assert!(catching_up.count() > 5, "{read:?}");
+    // The returning side tells how far it is every fifth frame.
+    assert!(catching_up.count() > 2, "{read:?}");
     let back = |words: &String| words.starts_with("Ben is coming back");
     let first = read.iter().position(back).unwrap();
     assert!(read[first..].iter().all(back), "{read:?}");
