@@ -150,7 +150,7 @@ pub(in crate::skirmish) fn fit_names(
         fonts.seek(ctx, &guest.full);
         guest.fit(|letter| fonts.draws(ctx, letter));
     }
-    let offered = net.offer.as_mut().map(|offer| &mut offer.players);
+    let offered = net.offer.as_mut().and_then(|offer| offer.players.as_mut());
     for players in net.players.iter_mut().chain(offered) {
         for named in [&players.own, &players.peer] {
             fonts.seek(ctx, &named.full);

@@ -12,12 +12,13 @@ use sim_types::{PlayerSlot, Tick};
 use super::addresses::HostAddress;
 use super::back::Offer;
 use super::entry::JoinAddress;
+use super::parting::Parting;
 use super::ticket::ReturnTicket;
 use super::view::{
     end_words, hosting_sign, shown_name, Leaving, NetButton, NetView, Role, SessionReport,
     QUIET_NOTICE, SAME_VERSION_NOTE,
 };
-use super::{NetRequest, NetScreens};
+use super::{view, NetRequest, NetScreens};
 use crate::skirmish::content::{FactionChoice, MapChoice, SkirmishContent};
 use crate::skirmish::Choices;
 
@@ -749,8 +750,13 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
     }
     net.observe(&report(Phase::Replaying(&agreed), None));
     assert!(matches!(net.view(), NetView::Agreed { .. }));
+    net.ask_about(Parting::Leave);
+    let sign = net.lobby_sign(&content()).ok_or("a question")?;
+    assert_eq!(sign.title, "Leave the match with Ben?");
+    assert_eq!(sign.lines, [view::LEAVE_NOTE]);
     net.observe(&report(Phase::Playing(&agreed), None));
     assert!(!net.is_coming_back());
+    assert_eq!(net.parting(), None, "the match goes on");
     net.observe(&report(Phase::Ended(&EndReason::PeerLeft), None));
     net.wait_again();
     assert_eq!(net.take_request(), Some(NetRequest::Leave));
