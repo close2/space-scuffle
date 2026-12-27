@@ -20,6 +20,12 @@ use bevy_egui::egui::{self, Color32, Rect, RichText, Stroke, Vec2};
 use super::look::{self, HudArt, HudFonts, Weight};
 use crate::hud_pictures::{HudPictures, Picture};
 
+/// What the setup screen's backdrop comes to on average, measured in the window (sRGB). A program
+/// that starts on that screen clears its window with it: the frames drawn before the screen is
+/// there, until the interface's pipeline is compiled, look like its ground and not like a grey
+/// window.
+pub const MENU_GROUND: bevy::color::Color =
+    bevy::color::Color::srgb(12.0 / 255.0, 14.0 / 255.0, 17.0 / 255.0);
 /// Text size of a screen's title, in points.
 pub const TITLE_SIZE: f32 = 28.0;
 /// Text size of an address to read out, in points: the largest letters of its screen.
