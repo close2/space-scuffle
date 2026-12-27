@@ -1567,8 +1567,7 @@ fn an_area_the_viewer_stops_seeing_is_cut_to_nothing_at_once_with_what_it_laid()
     let moved = [0.0, 1.0, 9.6, 100.0];
     assert_ne!(moved, clip);
     frame(&mut looks, &mut runtime, 11, AreaSight::Part(moved));
-    let laid_under_a = runtime.pool().iter().count();
-    assert!(laid_under_a >= 4, "effects laid under A are still live");
+    assert!(runtime.pool().iter().count() >= 4, "those of A still live");
     assert!(
         runtime
             .pool()
