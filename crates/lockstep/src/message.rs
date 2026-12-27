@@ -157,7 +157,15 @@ pub(crate) enum Message {
         /// The token of the offer that answered this, which asks for the record of the match, or 0.
         pass: u64,
     },
-    /// To the returning side: the match is over, or cannot be entered again.
+    /// Either way: my game was closed in the middle of our match, and I do not come back
+    /// (`giving_up`).
+    GiveUp {
+        /// The token that keys the answer.
+        token: u64,
+        /// Shows that the sender played the match.
+        proof: u64,
+    },
+    /// To whoever comes back or gives up: the match is over, or cannot be entered again.
     Over,
     /// To the returning side: a part of the record.
     Piece(Piece),
@@ -199,6 +207,7 @@ const RETURN: u8 = 9;
 const PIECE: u8 = 10;
 const COMING: u8 = 11;
 const OVER: u8 = 12;
+const GIVE_UP: u8 = 13;
 
 /// The protocol version a datagram claims, or `None` when it is no datagram of this game.
 pub(crate) fn version_of(datagram: &[u8]) -> Option<u16> {
@@ -285,6 +294,12 @@ impl Message {
                 writer.digest(*pass);
                 writer
             }
+            Self::GiveUp { token, proof } => {
+                let mut writer = start(GIVE_UP);
+                writer.digest(*token);
+                writer.digest(*proof);
+                writer
+            }
             Self::Piece(piece) => {
                 let mut writer = start(PIECE);
                 writer.unsigned(piece.count as u64);
@@ -355,6 +370,10 @@ impl Message {
                 token: reader.digest()?,
                 proof: reader.digest()?,
                 pass: reader.digest()?,
+            },
+            GIVE_UP => Self::GiveUp {
+                token: reader.digest()?,
+                proof: reader.digest()?,
             },
             // The part is the rest of the datagram.
             PIECE => return Piece::read(reader).map(Self::Piece),
@@ -600,6 +619,10 @@ mod tests {
                 proof: u64::MAX,
                 pass: 0,
             },
+            Message::GiveUp {
+                token: 9,
+                proof: u64::MAX,
+            },
             Message::Piece(Piece {
                 count: MAX_PIECES,
                 index: MAX_PIECES - 2,
@@ -678,7 +701,7 @@ mod tests {
         /// A peer who knows the token and writes nonsense: a valid tag around any body.
         #[test]
         fn a_tagged_body_of_any_bytes_never_panics(
-            kind in 0_u8..14,
+            kind in 0_u8..15,
             body in proptest::collection::vec(any::<u8>(), 0..300),
         ) {
             let mut writer = start(kind);

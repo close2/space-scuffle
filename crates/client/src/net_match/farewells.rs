@@ -3,21 +3,23 @@
 //! # Responsibility
 //! [`Farewells`] keeps the [`UdpLink`] of a match this player has left until the other player has
 //! confirmed the goodbye, or cannot be waiting any more. Whoever leaves while the line is cut can
-//! tell the other player only when it is back. After a decided match it also keeps the two players
+//! tell the other player only when it is back. A player who gives up a match their game was closed in
+//! tells the other one from here as well ([`Farewells::give_up`]). After a decided match it also keeps the two players
 //! in touch until one parts, so that they can play again.
 //!
 //! # Invariants
 //! - It never stands in the way of the next match: a host that wants a port kept here gets the
-//!   socket itself ([`Farewells::host`]), over which the goodbyes go on.
+//!   socket itself ([`Farewells::host`]), over which the goodbyes go on. One that waits for the port
+//!   of a closed game is said over the socket of whoever gets that port here.
 //! - It holds a bounded number of sockets, and none once everybody knows and nobody may
 //!   come back.
 
 use std::io;
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use lockstep::{MatchKey, UdpLink, Whereabouts, TICK_PERIOD};
+use lockstep::{Farewell, MatchKey, ReopenError, UdpLink, Whereabouts, TICK_PERIOD};
 
 use super::{NetMatch, PARTING_GOODBYES};
 
@@ -28,13 +30,73 @@ const MAX_LINKS: usize = 8;
 #[derive(Resource, Default)]
 pub struct Farewells {
     links: Vec<UdpLink>,
+    /// What is still to be said from ports that closed games may have for a moment longer.
+    held_up: Vec<HeldUp>,
+}
+
+/// A farewell that waits for its socket.
+#[derive(Debug)]
+struct HeldUp {
+    /// The address the closed game had, by whose port the other player knows it.
+    own: SocketAddr,
+    peer: SocketAddr,
+    /// When the address was first to be opened.
+    since: Instant,
+    farewell: Farewell,
 }
 
 impl Farewells {
     /// Whether every other player knows.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.links.is_empty()
+        self.links.is_empty() && self.held_up.is_empty()
+    }
+
+    /// Tells the player at `peer`, from the address `own` this player's closed game had, that this one
+    /// does not come back into their match, which `farewell` says. Nobody waits for it here.
+    pub(crate) fn give_up(&mut self, [own, peer]: [SocketAddr; 2], farewell: Farewell) {
+        self.held_up.push(HeldUp {
+            own,
+            peer,
+            since: Instant::now(),
+            farewell,
+        });
+        self.open_held_up(false);
+    }
+
+    /// Opens the sockets of the farewells that wait for theirs. With `at_once` one whose port is still
+    /// held goes out from any other, which reaches every host and a guest in the same network.
+    fn open_held_up(&mut self, at_once: bool) {
+        for held_up in std::mem::take(&mut self.held_up) {
+            let HeldUp {
+                own, peer, since, ..
+            } = held_up;
+            let has_it = |link: &&mut UdpLink| link.local_address().is_ok_and(|it| it == own);
+            if let Some(link) = self.links.iter_mut().find(has_it) {
+                link.carry(peer, held_up.farewell);
+                continue;
+            }
+            let waited = if at_once {
+                Duration::MAX
+            } else {
+                since.elapsed()
+            };
+            let opened = match UdpLink::reopen(own, peer, waited) {
+                Err(ReopenError::Held(_)) => {
+                    self.held_up.push(held_up);
+                    continue;
+                }
+                Err(_) => UdpLink::join(peer),
+                Ok(link) => Ok(link),
+            };
+            match opened {
+                Ok(mut link) => {
+                    link.part(Some(held_up.farewell));
+                    self.keep(link);
+                }
+                Err(error) => warn!("The other player is not told that the match is over: {error}"),
+            }
+        }
     }
 
     /// Keeps the socket of a match this player is done with as long as it is needed.
@@ -53,10 +115,17 @@ impl Farewells {
     /// As [`UdpLink::host`].
     pub fn host(&mut self, address: SocketAddr) -> io::Result<UdpLink> {
         let has_it = |link: &UdpLink| link.local_address().is_ok_and(|own| own == address);
-        match self.links.iter().position(has_it) {
-            Some(index) => Ok(self.links.remove(index)),
-            None => UdpLink::host(address),
+        let mut link = match self.links.iter().position(has_it) {
+            Some(index) => self.links.remove(index),
+            None => UdpLink::host(address)?,
+        };
+        let held_up = self
+            .held_up
+            .extract_if(.., |held_up| held_up.own == address);
+        for HeldUp { peer, farewell, .. } in held_up {
+            link.carry(peer, farewell);
         }
+        Ok(link)
     }
 
     /// Closes the socket kept here that has `address`, if one does: its port is wanted for a session
@@ -68,6 +137,7 @@ impl Farewells {
 
     /// Lets `elapsed` real time pass. A socket that can never work again goes.
     fn linger(&mut self, elapsed: Duration) {
+        self.open_held_up(false);
         self.links
             .retain_mut(|link| link.linger(elapsed).is_ok() && link.has_farewells());
     }
@@ -88,6 +158,7 @@ impl Farewells {
 
     /// Says goodbye several times at once, for a program with no frames left.
     pub(super) fn hang_up(&mut self) {
+        self.open_held_up(true);
         for link in &mut self.links {
             link.tell_closed();
         }

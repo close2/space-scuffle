@@ -5,7 +5,8 @@
 //! is the partner's part, which goes on beside its running match. `rejoin` has the whole picture.
 //!
 //! # Invariants
-//! - A [`Message::Return`] without the proof of this match changes nothing and is not answered.
+//! - A [`Message::Return`] or [`Message::GiveUp`] without the proof of this match changes nothing and
+//!   is not answered.
 //! - The partner drops the old connection only when the record is asked for with the token of its
 //!   offer, so by somebody who has the proof and receives at the address the record goes to.
 //! - Whoever comes back speaks to the address the partner had. A partner that has moved shows with its
@@ -17,6 +18,8 @@
 use super::{EndReason, Lockstep, Phase, Role, Stage, JOIN_LIMIT, OUTAGE_LIMIT};
 use crate::again::{renewed, MatchKey};
 use crate::door::QUESTION_SILENCE;
+use crate::farewell::Farewell;
+use crate::giving_up::gives_up;
 use crate::gone::Suspicion;
 use crate::identity::MatchSetup;
 use crate::link::Link;
@@ -58,12 +61,17 @@ impl Returning {
         }
     }
 
+    /// Whether the partner has let this session in.
+    pub(super) fn is_heard(&self) -> bool {
+        self.stage() != ReturnStage::Asks
+    }
+
     /// Why the way back ends once the partner has been silent for `silence`, if it does.
     pub(super) fn ending(&self, silence: Duration) -> Option<(EndReason, Goodbye)> {
-        let (limit, reason) = if self.stage() == ReturnStage::Asks {
-            (JOIN_LIMIT, EndReason::NoAnswer)
-        } else {
+        let (limit, reason) = if self.is_heard() {
             (OUTAGE_LIMIT, EndReason::TimedOut)
+        } else {
+            (JOIN_LIMIT, EndReason::NoAnswer)
         };
         (silence >= limit).then_some((reason, Goodbye::TimedOut))
     }
@@ -115,7 +123,7 @@ impl Returning {
 /// What a guest in the interrupted match of `key`, whose session has `token`, shows with its hello:
 /// that it waits there. It differs from [`MatchKey::proof`], which it does not give away: whoever
 /// has that one may take a player's place.
-pub(super) fn waiting_proof(key: MatchKey, token: u64) -> u64 {
+pub(crate) fn waiting_proof(key: MatchKey, token: u64) -> u64 {
     renewed(key.proof(token), 0)
 }
 
@@ -286,14 +294,40 @@ impl Lockstep {
         matches!(&self.stage, Stage::Linked(link) if link.shipment.is_some())
     }
 
+    /// Ends the way back into a match for a player who does not want it any more, before the partner
+    /// has let this session in, and returns whether it was there. The partner may have sent an offer
+    /// or even the record meanwhile: it understands [`Message::GiveUp`] in any case.
+    pub(super) fn give_up(&mut self) -> bool {
+        let Stage::Returning(back) = &self.stage else {
+            return false;
+        };
+        if back.is_heard() {
+            return false;
+        }
+        self.stage = Stage::Ended {
+            reason: EndReason::Left,
+            farewell: Some(Farewell::giving_up(self.token, back.key)),
+        };
+        self.outbox.clear();
+        true
+    }
+
     /// Partner: answers a player of this match who asks to come back, whatever address they ask
-    /// from. Nobody else gets an answer.
+    /// from, and ends it for one who does not come back. Nobody else gets an answer.
     pub(super) fn answer_return(&mut self, datagram: &[u8]) -> Option<Vec<u8>> {
         let link = match &mut self.stage {
             Stage::Linked(link) => link,
             Stage::Ended { farewell, .. } => return farewell.as_ref()?.answer_return(datagram),
             Stage::Open | Stage::Returning(_) => return None,
         };
+        if let Some(token) = gives_up(link.key, datagram) {
+            // The turn handed out is finished first. It is said again.
+            if link.play.is_unfinished() {
+                return None;
+            }
+            self.end(EndReason::PeerGaveUp, Some(Goodbye::Heard));
+            return Some(Message::Over.encode(token));
+        }
         let (token, _) = proven_return(link, datagram)?;
         // A repeat of what the record answers.
         if token == link.peer_token || link.play.is_unfinished() {
