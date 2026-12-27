@@ -7750,7 +7750,7 @@ fn cast_stopping_flags_follow_starcraft() {
 /// `StarCraft` II 5.0.14's autocast abilities that have a modelled analogue (plan
 /// `2026-12-07-autocast-toggle` §2.1, §2.3): analogue, source (`None` for the attack dash, else
 /// the morph target's analogue), button name, `AutoCastOn`, source. Amendment 1 adds the
-/// Baneling's Enable Building Attack toggle, a switch of the same kind (no target; off). Plan
+/// Baneling's Attack Buildings toggle, a switch of the same kind (no target; off). Plan
 /// `2026-12-16-heal-and-repair` D-6, D-8 adds the Medivac's Heal (on) and the SCV's Repair (off),
 /// healer abilities (no target).
 const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 5] = [
@@ -8038,8 +8038,8 @@ fn the_building_attack_switch_follows_starcraft() {
                 name: "Building Attack".to_owned(),
                 on_at_creation: false,
                 toggle: Some(sim_types::ToggleNames {
-                    enable: "Enable Building Attack".to_owned(),
-                    disable: "Disable Building Attack".to_owned(),
+                    enable: "Attack Buildings".to_owned(),
+                    disable: "Spare Buildings".to_owned(),
                 }),
             }],
             "{}",

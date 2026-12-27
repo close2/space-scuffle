@@ -624,7 +624,7 @@
             name: "radar_beacon_dome",
             faction: "automaton_directorate",
             display_name: "Radar Beacon Dome",
-            lore_description: "Long-range seismic and radar sweep dish detecting enemy movement through Fog of War.",
+            lore_description: "Radar dish that watches over a wide circle around it.",
             sc2_inspiration: Some("Sensor Tower"),
             // 5.0.14 footprint 1x1 cells (B-138): Footprint1x1, liberty:9454.
             footprint: (1, 1),
@@ -824,7 +824,7 @@
             name: "covert_ops_nexus_dome",
             faction: "automaton_directorate",
             display_name: "Covert Ops Nexus Dome",
-            lore_description: "Stealth operations research dome housing tactical cloaking and orbital warheads.",
+            lore_description: "Stealth operations research dome housing tactical cloaking.",
             sc2_inspiration: Some("Ghost Academy"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3Contour (liberty:9775), Footprint:1936 Offsets.
@@ -1634,7 +1634,7 @@
             name: "harmonic_recharge_dome",
             faction: "cosmic_enclave",
             display_name: "Harmonic Recharge Dome",
-            lore_description: "Psionic battery replenishing plasma shields on nearby friendly structures and units.",
+            lore_description: "Psionic battery that wraps itself in strong plasma shields.",
             sc2_inspiration: Some("Shield Battery"),
             footprint: (2, 2),
             // 5.0.14 Shape: Footprint2x2Contour (liberty:1614), Footprint:1951 Offsets.
