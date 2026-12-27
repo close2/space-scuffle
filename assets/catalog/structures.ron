@@ -1294,8 +1294,8 @@
             slug: "warp_gate_dome",
             name: "warp_gate_dome",
             faction: "cosmic_enclave",
-            display_name: "Warp Gate Dome",
-            lore_description: "Spatial displacement portal warping in Enclave ground forces.",
+            display_name: "Gate Dome",
+            lore_description: "Spatial displacement portal through which Enclave ground forces arrive.",
             sc2_inspiration: Some("Gateway"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3Contour (liberty:4396), Footprint:1936 Offsets.
@@ -1359,7 +1359,7 @@
             // the switch is on; a finished morph back switches it off, and the player may switch
             // it on again.
             autocasts: [
-                (source: Morph("phase_gate_dome"), name: "Transform to Warp Gate", on_at_creation: true),
+                (source: Morph("phase_gate_dome"), name: "Transform to Phase Gate", on_at_creation: true),
             ],
             // FastEnablerGatewayMorphingPowerSource (balancemulti BehaviorData:559-568,
             // UnitData:334): radius 6.5, level 2 on the fast enabler network, not onto lower ground,
@@ -1685,7 +1685,7 @@
             name: "cybernetics_conduit_dome",
             faction: "cosmic_enclave",
             display_name: "Cybernetics Conduit Dome",
-            lore_description: "Advanced energy conduit researching Warp Gate technology and aerial upgrades.",
+            lore_description: "Advanced energy conduit researching Phase Gate technology and aerial upgrades.",
             sc2_inspiration: Some("Cybernetics Core"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3Contour (liberty:10819), Footprint:1936 Offsets.
