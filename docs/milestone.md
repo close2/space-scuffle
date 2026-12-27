@@ -15,7 +15,7 @@ screen on both.
 **Untested, and what is left to do:**
 
 - two computers, over a home network and over the internet;
-- a router with a forwarded port, and the system's firewall prompt;
+- a router with a forwarded port (IPv4) or an opened one (IPv6), and the system's firewall prompt;
 - the client on a real Windows or macOS computer. On GitHub's machines, without a real graphics card, it builds, passes
   the network tests, has the same content identity as on Linux and draws the setup screen, a match and a battle, on
   macOS with its fight (2026-12-26, `client-platforms.yml`, started by hand). Untested there: a real graphics card

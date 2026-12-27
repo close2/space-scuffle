@@ -21,7 +21,8 @@
 //! - `countdown`: the seconds before an interrupted match goes on.
 //! - `farewell`: [`Farewell`], the goodbye of an ended session until the peer has confirmed it.
 //! - `giving_up`: a player whose game was closed tells the partner that they do not come back.
-//! - `udp`: [`UdpLink`], a session's datagrams over a UDP socket, and the farewells of earlier ones.
+//! - `sockets`: a UDP port of this computer, open in IPv4, IPv6 or both.
+//! - `udp`: [`UdpLink`], a session's datagrams over a UDP port, and the farewells of earlier ones.
 //!
 //! # How it is driven
 //! [`Lockstep`] performs no input or output. Each frame the caller passes in the datagrams that
@@ -50,6 +51,7 @@ mod pace;
 mod play;
 mod rejoin;
 mod session;
+mod sockets;
 mod stream;
 mod transfer;
 mod udp;

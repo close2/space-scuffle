@@ -25,6 +25,18 @@ use std::time::Duration;
 
 const FRAME: Duration = Duration::from_millis(20);
 
+/// Whether this computer speaks IPv6 with itself, which GitHub's may not. Says so if a test has to
+/// leave that part out.
+fn has_ipv6() -> bool {
+    match UdpSocket::bind("[::1]:0") {
+        Ok(_) => true,
+        Err(error) => {
+            println!("left out: this computer has no IPv6 ({error})");
+            false
+        }
+    }
+}
+
 #[test]
 fn a_match_runs_over_local_sockets_and_strangers_are_ignored() -> TestResult {
     let host_link = UdpLink::host("127.0.0.1:0")?;
@@ -338,8 +350,14 @@ fn returning(side: usize, key: MatchKey, token: u64) -> Result<Lockstep, network
 /// stranger wants the place with a key of its own making, and is there first.
 #[test]
 fn either_side_comes_back_into_the_match_and_a_stranger_does_not() -> TestResult {
-    for (lost, keeps_port) in [(0, true), (1, true), (1, false)] {
-        let host_link = UdpLink::host("127.0.0.1:0")?;
+    let ways = [(0, true), (1, true), (1, false)];
+    let homes = if has_ipv6() {
+        &["127.0.0.1:0", "[::1]:0"][..]
+    } else {
+        &["127.0.0.1:0"]
+    };
+    for (home, (lost, keeps_port)) in homes.iter().flat_map(|home| ways.map(|way| (*home, way))) {
+        let host_link = UdpLink::host(home)?;
         let guest_link = UdpLink::join(host_link.local_address()?)?;
         let addresses = [host_link.local_address()?, guest_link.local_address()?];
         let mut links = [host_link, guest_link];
@@ -354,14 +372,14 @@ fn either_side_comes_back_into_the_match_and_a_stranger_does_not() -> TestResult
         assert_eq!(links[lost].peer_address(), Some(partner));
 
         // Lets go of the port.
-        links[lost] = UdpLink::host("127.0.0.1:0")?;
+        links[lost] = UdpLink::host(home)?;
         links[lost] = if keeps_port {
             UdpLink::reopen(addresses[lost], partner, Duration::ZERO)?
         } else {
             UdpLink::join(partner)?
         };
         sides[lost] = returning(lost, key, 3_333)?;
-        let stranger = UdpSocket::bind("127.0.0.1:0")?;
+        let stranger = UdpSocket::bind(home)?;
         stranger.set_nonblocking(true)?;
         let question = returning(1, MatchKey::of(1, 2), 4_444)?
             .outgoing()
@@ -537,11 +555,147 @@ fn a_guest_of_an_absent_host_waits_without_an_error() -> TestResult {
     Ok(())
 }
 
+/// A name with both kinds of address, whose host is at one of them only.
 #[test]
-fn a_name_with_both_kinds_of_address_is_joined_over_ipv4() -> TestResult {
-    let both: [SocketAddr; 2] = ["[::1]:7250".parse()?, "127.0.0.1:7250".parse()?];
-    let link = UdpLink::join(&both[..])?;
-    assert!(link.local_address()?.is_ipv4());
+fn a_name_with_both_kinds_of_address_is_joined_over_the_one_that_answers() -> TestResult {
+    if !has_ipv6() {
+        return Ok(());
+    }
+    for home in ["127.0.0.1:0", "[::1]:0"] {
+        let mut host_link = UdpLink::host(home)?;
+        let place = host_link.local_address()?;
+        let port = place.port();
+        let both: [SocketAddr; 2] = [
+            ([0, 0, 0, 0, 0, 0, 0, 1], port).into(),
+            ([127, 0, 0, 1], port).into(),
+        ];
+        let mut link = UdpLink::join(&both[..])?;
+        let mut host = Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?;
+        let mut guest = Lockstep::join(guest_config("b")?, 2_222);
+        run_until(0, FRAME, || {
+            client_frame(&mut host_link, &mut host)?;
+            client_frame(&mut link, &mut guest)?;
+            Ok(guest.tick().is_some())
+        })?;
+        assert!(guest.tick().is_some(), "{home}: {:?}", guest.phase());
+        assert_eq!(link.peer_address(), Some(place));
+        // The ticket back into the match names an address that can be opened again.
+        let own = link.local_address()?;
+        assert!(link.speaks_from(own, place));
+        drop(link);
+        UdpLink::reopen(own, place, Duration::ZERO)?;
+    }
+    Ok(())
+}
+
+/// Two guests ask at one port, each over its family. After a no only that one has to wait, and the
+/// next match on the port is with a guest of the other family.
+#[test]
+fn a_host_hears_guests_of_both_families_at_one_port() -> TestResult {
+    if !has_ipv6() {
+        return Ok(());
+    }
+    let mut link = UdpLink::host("[::]:0")?;
+    let own = link.local_address()?;
+    let port = own.port();
+    assert_eq!(own.to_string(), format!("[::]:{port}"));
+    let homes: [SocketAddr; 2] = [
+        ([127, 0, 0, 1], port).into(),
+        ([0, 0, 0, 0, 0, 0, 0, 1], port).into(),
+    ];
+    for refused in 0..2 {
+        let [no, yes] = [homes[refused], homes[1 - refused]];
+        let mut host = Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?;
+        let mut guests = Vec::new();
+        let first = Lockstep::join(guest_config("b")?, 2_222);
+        guests.push((UdpLink::join(no)?, first));
+        let frame = |link: &mut UdpLink,
+                     host: &mut Lockstep,
+                     guests: &mut Vec<(UdpLink, Lockstep)>|
+         -> TestResult {
+            link.receive(host, FRAME)?;
+            link.send(host)?;
+            for (link, session) in guests {
+                client_frame(link, session)?;
+            }
+            Ok(())
+        };
+        run_until(0, FRAME, || {
+            frame(&mut link, &mut host, &mut guests)?;
+            Ok(host.question().is_some())
+        })?;
+        guests.push((
+            UdpLink::join(yes)?,
+            Lockstep::join(guest_config("b")?, 3_333),
+        ));
+        run_until(0, FRAME, || {
+            frame(&mut link, &mut host, &mut guests)?;
+            Ok(host.question().is_some_and(|question| question.others == 1))
+        })?;
+        let question = host.question().ok_or("a question")?;
+        assert_eq!(question.others, 1, "the other one waits beside it");
+        let first = question.id;
+        host.answer(first, false);
+        // The one that was refused insists, with a new program.
+        guests[0] = (
+            UdpLink::join(no)?,
+            Lockstep::join(guest_config("b")?, 4_444),
+        );
+        // Less than the two seconds that an address waits after a no.
+        for _ in 0..50 {
+            frame(&mut link, &mut host, &mut guests)?;
+            sleep(Duration::from_millis(2));
+        }
+        let question = host.question().ok_or("the other one's question")?;
+        assert_eq!(question.others, 0, "{no} was refused");
+        assert_ne!(question.id, first);
+        let id = question.id;
+        host.answer(id, true);
+        run_until(0, FRAME, || {
+            frame(&mut link, &mut host, &mut guests)?;
+            Ok(matches!(host.phase(), Phase::Loading(_)))
+        })?;
+        assert!(
+            matches!(host.phase(), Phase::Loading(_)),
+            "{:?}",
+            host.phase()
+        );
+        assert_eq!(
+            link.peer_address().map(|peer| peer.is_ipv6()),
+            Some(yes.is_ipv6())
+        );
+        host.leave();
+        link.send(&mut host)?;
+        link.part(host.take_farewell());
+    }
+    Ok(())
+}
+
+/// A program that has the port in one family only keeps a host from it, which holds nothing then. A
+/// player who came back into a match over one family opens the other for the next guest.
+#[test]
+fn a_port_in_use_in_one_family_is_not_half_open() -> TestResult {
+    if !has_ipv6() {
+        return Ok(());
+    }
+    let peers: [SocketAddr; 2] = ["127.0.0.1:7250".parse()?, "[::1]:7250".parse()?];
+    for (peer, other) in [(peers[0], peers[1]), (peers[1], peers[0])] {
+        let both = UdpLink::host("[::]:0")?;
+        let own = both.local_address()?;
+        assert!(both.speaks_from(own, peer) && both.speaks_from(own, other));
+        drop(both);
+        let holder = UdpLink::reopen(own, peer, Duration::ZERO)?;
+        assert!(holder.speaks_from(own, peer) && !holder.speaks_from(own, other));
+        let refused = UdpLink::host(own).map(|_| ()).map_err(|error| error.kind());
+        assert_eq!(refused, Err(std::io::ErrorKind::AddrInUse));
+        let mut back = UdpLink::reopen(own, other, Duration::ZERO)?;
+        assert!(back.is_at(own) && holder.is_at(own));
+        assert!(back.open_rest(own).is_err());
+        drop(holder);
+        back.open_rest(own)?;
+        assert!(back.speaks_from(own, peer) && back.speaks_from(own, other));
+        assert_eq!(back.local_address()?, own);
+    }
     Ok(())
 }
 

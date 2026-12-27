@@ -9,7 +9,7 @@ use lockstep::{
 };
 use sim_types::{PlayerSlot, Tick};
 
-use super::addresses::HostAddress;
+use super::addresses::{HostAddress, Reach};
 use super::back::Offer;
 use super::entry::JoinAddress;
 use super::parting::Parting;
@@ -94,7 +94,7 @@ fn hosting() -> Result<NetScreens, Box<dyn std::error::Error>> {
     if let NetView::Hosting { addresses, .. } = &mut net.view {
         *addresses = vec![HostAddress {
             address: ([192, 168, 1, 20], 7250).into(),
-            is_private_network: false,
+            reach: Reach::Home,
         }];
     }
     Ok(net)
@@ -161,13 +161,13 @@ fn a_host_passes_on_an_address_and_reads_what_became_of_the_last_guest() -> Test
 /// Four computers: at home with a VPN on, at home, with nothing but a VPN, without any network.
 #[test]
 fn a_host_reads_the_home_addresses_first_and_a_vpn_marked_as_such() -> TestResult {
-    let known = |ip: [u8; 4], is_private_network| HostAddress {
+    let known = |ip: [u8; 4], reach| HostAddress {
         address: (ip, 8000).into(),
-        is_private_network,
+        reach,
     };
-    let home = known([192, 168, 1, 20], false);
-    let wifi = known([192, 168, 1, 21], false);
-    let vpn = known([10, 8, 0, 2], true);
+    let home = known([192, 168, 1, 20], Reach::Home);
+    let wifi = known([192, 168, 1, 21], Reach::Home);
+    let vpn = known([10, 8, 0, 2], Reach::PrivateNetwork);
     let at_home = "In your home network, the other player joins 192.168.1.20:8000";
     let in_vpn = "Only inside the same VPN or virtual network: 10.8.0.2:8000";
     for (addresses, expected) in [
@@ -184,7 +184,7 @@ fn a_host_reads_the_home_addresses_first_and_a_vpn_marked_as_such() -> TestResul
             ],
         ),
     ] {
-        let sign = hosting_sign(8000, &addresses, None, false);
+        let sign = hosting_sign(8000, &addresses, None, false, false);
         let (first, internet) = sign.lines.split_at_checked(expected.len()).ok_or("lines")?;
         assert_eq!(first, expected);
         assert_eq!(sign.aloud.len(), addresses.len(), "drawn largest");
@@ -192,9 +192,34 @@ fn a_host_reads_the_home_addresses_first_and_a_vpn_marked_as_such() -> TestResul
         assert_eq!(internet.len(), 2, "{internet:?}");
         assert!(internet.iter().all(|line| line.contains("8000")));
     }
-    let alone = hosting_sign(8000, &[], None, true).lines;
+    let alone = hosting_sign(8000, &[], None, true, false).lines;
     assert_eq!(alone.len(), 1, "{alone:?}");
     assert!(alone[0].starts_with("This computer has no address in a network"));
+    Ok(())
+}
+
+/// With a public IPv6 address the host reads both ways in, and can copy the long one.
+#[test]
+fn a_host_copies_the_ipv6_address_for_a_friend_elsewhere() -> TestResult {
+    let mut net = hosting()?;
+    assert_eq!(net.copy_address(), None, "a home address is short");
+    let public = "[2001:db8:1:2:3:4:5:6]:7250";
+    if let NetView::Hosting { addresses, .. } = &mut net.view {
+        addresses.push(HostAddress {
+            address: public.parse()?,
+            reach: Reach::Everywhere,
+        });
+    }
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.buttons, [NetButton::Cancel, NetButton::Copy]);
+    assert!(sign.aloud.iter().any(|it| it == public));
+    let firewall = &sign.lines[1];
+    assert!(firewall.contains("IPv6 firewall") && firewall.contains(public));
+    assert!(sign.lines[2].contains("forward UDP port 7250 over IPv4"));
+    assert_eq!(net.copy_address().as_deref(), Some(public));
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.buttons, [NetButton::Cancel, NetButton::Copied]);
+    assert!(net.is_on(), "the host still waits");
     Ok(())
 }
 

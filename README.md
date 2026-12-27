@@ -50,7 +50,7 @@ To play against another person, both start the same version with `--play`; their
 refused because the versions differ, `cargo run --release -p client -- --content-identity` prints on each side
 what is compared. One picks "Host a
 match" and tells the other the address the screen then shows; the other picks "Join a match" and types it. Over the
-internet the host's router must forward UDP port 7250.
+internet the host's router must let UDP port 7250 through: allowed for IPv6, or forwarded for IPv4.
 
 Contributors start with the engineering charter, [`AGENTS.md`](AGENTS.md).
 

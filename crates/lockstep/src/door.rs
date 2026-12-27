@@ -20,8 +20,8 @@
 //! - The host only answers: at most one datagram for each hello. A sender that has not shown that
 //!   it receives at its address, by sending the pass back, gets the shortest answers only and
 //!   costs no memory.
-//! - An address has at most [`MAX_PER_ADDRESS`] places here, so no stranger fills the list alone,
-//!   and after each no it waits longer before it can put another question. It is not told so: its
+//! - An address has at most [`MAX_PER_ADDRESS`] places here, so no stranger fills the list alone. In
+//!   IPv6 that is a whole home's network ([`home_of`]). After each no it waits longer before it can put another question. It is not told so: its
 //!   hellos are answered as if its question stood.
 //! - The question that stands is not replaced by another until it is answered or withdrawn. An
 //!   answer names its question, so it never goes to somebody else.
@@ -30,7 +30,7 @@ use crate::identity::{Label, MatchSetup, Slug};
 use crate::message::Refusal;
 use rand_chacha::rand_core::{RngCore, SeedableRng};
 use rand_chacha::ChaCha8Rng;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::Duration;
 
 /// How long a guest that asks may be silent before its question goes. It asks five times a second.
@@ -89,6 +89,7 @@ pub(crate) enum Answer {
 #[derive(Debug)]
 struct Asker {
     id: u64,
+    /// By [`home_of`].
     address: IpAddr,
     token: u64,
     name: Label,
@@ -101,6 +102,7 @@ struct Asker {
 /// An address whose guests were refused.
 #[derive(Debug)]
 struct Refused {
+    /// By [`home_of`].
     address: IpAddr,
     times: u32,
     /// Time until it may put a question again.
@@ -130,6 +132,16 @@ pub(crate) fn pass_of(token: u64, address: IpAddr) -> u64 {
     ChaCha8Rng::from_seed(seed).next_u64()
 }
 
+/// What `address` counts as here. A home, and so a stranger, has at least the 2^64 IPv6 addresses of
+/// one network, and a computer changes its own now and then, so the network counts. An IPv4 address
+/// is itself.
+fn home_of(address: IpAddr) -> IpAddr {
+    match address.to_canonical() {
+        IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() >> 64 << 64).into(),
+        address @ IpAddr::V4(_) => address,
+    }
+}
+
 impl Door {
     /// Notes that the guest at `address` whose session is `token` asks, and returns its answer.
     pub(crate) fn hear(
@@ -139,6 +151,7 @@ impl Door {
         name: &Label,
         loadout: &Slug,
     ) -> Answer {
+        let address = home_of(address);
         if let Some(index) = self.find(address, token) {
             let asker = &mut self.askers[index];
             asker.silence = Duration::ZERO;
@@ -174,6 +187,7 @@ impl Door {
 
     /// Notes that the guest at `address` whose session is `token` has stopped asking.
     pub(crate) fn withdraw(&mut self, address: IpAddr, token: u64, unplayable: bool) -> bool {
+        let address = home_of(address);
         let Some(index) = self.find(address, token) else {
             return false;
         };
@@ -263,5 +277,41 @@ impl Asking {
     /// Whether the host was heard.
     pub(crate) const fn is_heard(&self) -> bool {
         self.busy || self.setup.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::LabelError;
+
+    #[derive(Debug, thiserror::Error)]
+    enum Failure {
+        #[error(transparent)]
+        Name(#[from] LabelError),
+        #[error(transparent)]
+        Address(#[from] std::net::AddrParseError),
+    }
+
+    /// A stranger with a new IPv6 address for every question is one stranger, and an IPv4 guest
+    /// written as an IPv6 one is itself.
+    #[test]
+    fn a_no_counts_for_a_whole_ipv6_network_and_for_one_ipv4_address() -> Result<(), Failure> {
+        let (name, loadout) = (Label::new("Eve")?, Slug::new("blues")?);
+        for (refused, same, other) in [
+            ("2001:db8::1", "2001:db8::ffff:2", "2001:db8:0:1::1"),
+            ("192.0.2.1", "::ffff:192.0.2.1", "192.0.2.2"),
+        ] {
+            let mut door = Door::default();
+            door.hear(refused.parse()?, 1, &name, &loadout);
+            let id = door.question().map(|question| question.id);
+            door.answer(id.unwrap_or_default(), false);
+            assert!(door.question().is_none());
+            door.hear(same.parse()?, 2, &name, &loadout);
+            assert!(door.question().is_none(), "{same} has to wait");
+            door.hear(other.parse()?, 3, &name, &loadout);
+            assert!(door.question().is_some(), "{other} has not been refused");
+        }
+        Ok(())
     }
 }

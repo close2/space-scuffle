@@ -2,15 +2,17 @@
 //!
 //! # Responsibility
 //! [`host_addresses`] asks the operating system for the addresses of all its network interfaces
-//! and puts them in the order in which a guest should try them: the home network first, a VPN or
-//! the network of virtual machines last ([`HostAddress::is_private_network`]).
+//! and says who can use each ([`Reach`]): the home network, everyone who has IPv6, or a VPN.
 //!
 //! # Invariants
 //! - Nothing is sent, and nobody outside this computer is asked.
-//! - Only IPv4 addresses are given, because a match is hosted on IPv4, and never one that another
-//!   computer cannot use: loopback, link-local, or of an interface that is not connected.
+//! - Never given is an address that another computer cannot use: loopback, link-local, or of an
+//!   interface that is not connected.
+//! - Of the IPv6 addresses only one is given, a public one: at home the shorter IPv4 one serves, and
+//!   of several public ones only that which this computer sends from is sure to work. A guest hears
+//!   the answer from there, whichever it asked, and believes no other.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 
 use bevy::log::warn;
 
@@ -52,14 +54,24 @@ const VIRTUAL_PREFIXES: [&str; 13] = [
 /// Parts of the names of the same networks on Windows.
 const VIRTUAL_WORDS: [&str; 5] = ["vethernet", "virtualbox", "vmware", "hyper-v", "wsl"];
 
+/// Who can use an address, in the order in which guests should try them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reach {
+    /// Computers in the home network. Its address is an IPv4 one.
+    Home,
+    /// Every computer with IPv6, if the router lets it through. Its address is an IPv6 one.
+    Everywhere,
+    /// Computers in the same VPN or network of virtual machines. Its address is an IPv4 one.
+    PrivateNetwork,
+}
+
 /// An address at which a guest can try to reach this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostAddress {
-    /// The IPv4 address and the UDP port of the host.
+    /// The IP address and the UDP port of the host.
     pub address: SocketAddr,
-    /// Whether it belongs to a VPN or to virtual machines, so that only computers in the same
-    /// one reach it.
-    pub is_private_network: bool,
+    /// Who can use it.
+    pub reach: Reach,
 }
 
 /// One address of one network interface.
@@ -88,56 +100,75 @@ pub fn host_addresses(port: u16) -> Vec<HostAddress> {
             point_to_point: interface.is_p2p(),
             name: interface.name,
         });
-    in_order(found, outward_address(), port)
+    in_order(found, &outward_addresses(), port)
 }
 
-/// The address the operating system sends from to the internet, if it has a way there.
+/// The addresses the operating system sends from to the internet, one of each family that has a way
+/// there.
 ///
-/// Connecting a UDP socket sends nothing: it only makes the system choose. The target belongs to
-/// a range reserved for documentation (RFC 5737).
-fn outward_address() -> Option<IpAddr> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    socket.local_addr().ok().map(|address| address.ip())
+/// Connecting a UDP socket sends nothing: it only makes the system choose. The targets belong to
+/// ranges reserved for documentation (RFC 5737 and RFC 3849).
+fn outward_addresses() -> Vec<IpAddr> {
+    let from = |own: IpAddr, target: IpAddr| {
+        let socket = UdpSocket::bind((own, 0)).ok()?;
+        socket.connect((target, 9)).ok()?;
+        socket.local_addr().ok().map(|address| address.ip())
+    };
+    let ipv4 = from(
+        Ipv4Addr::UNSPECIFIED.into(),
+        Ipv4Addr::new(192, 0, 2, 1).into(),
+    );
+    let ipv6 = from(
+        Ipv6Addr::UNSPECIFIED.into(),
+        Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into(),
+    );
+    ipv4.into_iter().chain(ipv6).collect()
 }
 
-/// The usable addresses of `found` with `port`: the home network's before those of VPNs and
-/// virtual machines, and among each the one that leads `outward` first.
+/// The usable addresses of `found` with `port` in the order of [`Reach`], and for each the one that
+/// leads `outward` first.
 fn in_order(
     found: impl IntoIterator<Item = Found>,
-    outward: Option<IpAddr>,
+    outward: &[IpAddr],
     port: u16,
 ) -> Vec<HostAddress> {
     let mut addresses: Vec<HostAddress> = Vec::new();
     for found in found {
-        let IpAddr::V4(ip) = found.ip else {
-            continue;
-        };
-        let address = SocketAddr::from((ip, port));
-        let known = addresses.iter().any(|known| known.address == address);
-        if known || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() {
+        let address = SocketAddr::from((found.ip, port));
+        if addresses.iter().any(|known| known.address == address) {
             continue;
         }
         // Windows can lead its own home network through a virtual switch, which then is the way out.
-        let leads_out = outward == Some(found.ip);
-        addresses.push(HostAddress {
-            address,
-            is_private_network: is_tunnel(&found, ip) || (is_virtual(&found.name) && !leads_out),
-        });
+        let leads_out = outward.contains(&found.ip);
+        let is_private = is_tunnel(&found) || (is_virtual(&found.name) && !leads_out);
+        let reach = match found.ip {
+            IpAddr::V4(ip) if ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() => {
+                continue
+            }
+            IpAddr::V4(_) if is_private => Reach::PrivateNetwork,
+            IpAddr::V4(_) => Reach::Home,
+            IpAddr::V6(ip) if is_public(ip) && leads_out && !is_private => Reach::Everywhere,
+            IpAddr::V6(_) => continue,
+        };
+        addresses.push(HostAddress { address, reach });
     }
-    addresses.sort_by_key(|known| {
-        let leads_out = outward == Some(known.address.ip());
-        (known.is_private_network, !leads_out)
-    });
+    addresses.sort_by_key(|known| (known.reach, !outward.contains(&known.address.ip())));
     addresses
 }
 
+/// Whether `ip` is of the range that is reached from everywhere (`2000::/3`), and no address of
+/// Teredo (`2001::/32`) or 6to4 (`2002::/16`), which pack IPv6 into IPv4 and seldom let a guest in.
+fn is_public(ip: Ipv6Addr) -> bool {
+    let [first, second, ..] = ip.segments();
+    first & 0xe000 == 0x2000 && first != 0x2002 && (first, second) != (0x2001, 0)
+}
+
 /// Whether an interface is a VPN's, by its kind, its name or its address.
-fn is_tunnel(found: &Found, ip: Ipv4Addr) -> bool {
+fn is_tunnel(found: &Found) -> bool {
     // 100.64.0.0/10 is shared by providers (RFC 6598); on a computer's own interface it is
     // almost always Tailscale's.
-    let [first, second, ..] = ip.octets();
-    let shared = first == 100 && (64..128).contains(&second);
+    let shared = matches!(found.ip, IpAddr::V4(ip)
+        if matches!(ip.octets(), [100, second, ..] if (64..128).contains(&second)));
     found.point_to_point || shared || is_named(&found.name, &TUNNEL_PREFIXES, &TUNNEL_WORDS)
 }
 
@@ -159,10 +190,11 @@ mod tests {
 
     type TestResult = Result<(), std::net::AddrParseError>;
 
-    /// The addresses of interfaces given as name and address, a VPN's marked with `*`.
+    /// The addresses of interfaces given as name and address, a VPN's marked with `*` and a public one
+    /// with `+`.
     fn listed(
         interfaces: &[(&str, &str)],
-        outward: Option<&str>,
+        outward: &[&str],
     ) -> Result<Vec<String>, std::net::AddrParseError> {
         let mut found = Vec::new();
         for &(name, ip) in interfaces {
@@ -172,12 +204,19 @@ mod tests {
                 point_to_point: false,
             });
         }
-        let outward = outward.map(str::parse).transpose()?;
+        let outward = outward
+            .iter()
+            .map(|ip| ip.parse())
+            .collect::<Result<Vec<_>, _>>()?;
         let shown = |known: HostAddress| {
-            let mark = if known.is_private_network { "*" } else { "" };
+            let mark = match known.reach {
+                Reach::Home => "",
+                Reach::Everywhere => "+",
+                Reach::PrivateNetwork => "*",
+            };
             format!("{}{mark}", known.address)
         };
-        Ok(in_order(found, outward, 7250)
+        Ok(in_order(found, &outward, 7250)
             .into_iter()
             .map(shown)
             .collect())
@@ -196,7 +235,7 @@ mod tests {
             ("eth0:1", "192.168.1.20"),
         ];
         assert_eq!(
-            listed(&interfaces, Some("10.8.0.2"))?,
+            listed(&interfaces, &["10.8.0.2"])?,
             [
                 "192.168.178.44:7250",
                 "192.168.1.20:7250",
@@ -206,11 +245,43 @@ mod tests {
         );
         // The one that leads out is the likeliest of a home's, and none has to.
         assert_eq!(
-            listed(&interfaces, Some("192.168.1.20"))?[0],
+            listed(&interfaces, &["192.168.1.20"])?[0],
             "192.168.1.20:7250"
         );
-        assert_eq!(listed(&interfaces, None)?.len(), 4);
-        assert_eq!(listed(&interfaces[..1], None)?.len(), 0);
+        assert_eq!(listed(&interfaces, &[])?.len(), 4);
+        assert_eq!(listed(&interfaces[..1], &[])?.len(), 0);
+        Ok(())
+    }
+
+    /// Of two public addresses the one that is sent from, and none that a friend elsewhere cannot use.
+    #[test]
+    fn one_public_ipv6_address_is_named_after_the_home_network() -> TestResult {
+        let interfaces = [
+            ("tun0", "10.8.0.2"),
+            ("eth0", "fe80::20"),
+            ("eth0", "fd00::20"),
+            ("eth0", "2001:db8::20"),
+            ("eth0", "2001:db8::aaaa:20"),
+            ("eth0", "192.168.1.20"),
+        ];
+        let home = "192.168.1.20:7250";
+        let (public, vpn) = ("[2001:db8::aaaa:20]:7250+", "10.8.0.2:7250*");
+        assert_eq!(
+            listed(&interfaces, &["192.168.1.20", "2001:db8::aaaa:20"])?,
+            [home, public, vpn]
+        );
+        // Without a way out over IPv6 no friend comes in over it.
+        assert_eq!(listed(&interfaces, &["192.168.1.20"])?, [home, vpn]);
+        for useless in ["fd00::20", "fe80::20"] {
+            assert_eq!(listed(&interfaces, &[useless])?, [home, vpn], "{useless}");
+        }
+        for (name, ip) in [
+            ("tun0", "2001:db8::30"),
+            ("Teredo", "2001:0:4136::30"),
+            ("6to4", "2002:c000:201::30"),
+        ] {
+            assert!(listed(&[(name, ip)], &[ip])?.is_empty(), "{name}");
+        }
         Ok(())
     }
 
@@ -228,12 +299,12 @@ mod tests {
             ("br-1f2e3d", "172.18.0.1", true),
             ("vEthernet (WSL)", "172.20.0.1", true),
         ] {
-            let shown = listed(&[(name, ip)], None)?;
+            let shown = listed(&[(name, ip)], &[])?;
             assert_eq!(shown[0].ends_with('*'), marked, "{name}");
         }
         // A virtual switch that carries the home network, but not a VPN, is told by its way out.
         for (name, marked) in [("vEthernet (Home)", false), ("wg0", true)] {
-            let shown = listed(&[(name, "192.168.1.20")], Some("192.168.1.20"))?;
+            let shown = listed(&[(name, "192.168.1.20")], &["192.168.1.20"])?;
             assert_eq!(shown[0].ends_with('*'), marked, "{name}");
         }
         let tunnel = Found {
@@ -241,7 +312,7 @@ mod tests {
             ip: "10.1.1.1".parse()?,
             point_to_point: true,
         };
-        assert!(in_order([tunnel], None, 1)[0].is_private_network);
+        assert_eq!(in_order([tunnel], &[], 1)[0].reach, Reach::PrivateNetwork);
         Ok(())
     }
 }
