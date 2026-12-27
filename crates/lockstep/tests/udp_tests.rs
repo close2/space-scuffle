@@ -2,7 +2,8 @@
 //!
 //! # Responsibility
 //! [`UdpLink`] carries a match, refuses strangers once a guest is in, and never blocks. The
-//! sockets are real; the time is the test's, so nothing depends on the machine's speed.
+//! sockets are real; the time is the test's, so nothing depends on the machine's speed. Only what
+//! the system tells late, that a port is closed, is waited for by the wall clock.
 
 #[path = "support/network.rs"]
 mod network;
@@ -10,7 +11,8 @@ mod network;
 use lockstep::{EndReason, GoneHint, Lockstep, Phase, UdpLink, MAX_DATAGRAM, PROTOCOL_VERSION};
 use network::{guest_config, host_config, offered, play_due, welcome, TestResult};
 use std::net::{SocketAddr, UdpSocket};
-use std::time::Duration;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 const FRAME: Duration = Duration::from_millis(20);
 
@@ -120,8 +122,14 @@ fn a_host_that_hosts_again_on_its_port_still_says_goodbye_to_the_last_guest() ->
     Ok(())
 }
 
+/// Longest wait for the system to say that a port is closed.
+const REFUSAL_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long an open port is watched for a false refusal.
+const OPEN_WATCH: Duration = Duration::from_secs(3);
+
 /// A killed program says no goodbye, but its computer says that its port is closed. One that only
-/// stands still keeps its port.
+/// stands still keeps its port. The refusal takes real time: Windows reports it later than Linux.
 #[test]
 fn a_program_that_is_gone_is_told_from_one_that_stands_still() -> TestResult {
     for gone in 0..2 {
@@ -132,31 +140,42 @@ fn a_program_that_is_gone_is_told_from_one_that_stands_still() -> TestResult {
             Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
             Lockstep::join(guest_config("b")?, 2_222),
         ];
-        let run = |links: &mut [Option<UdpLink>; 2], sides: &mut [Lockstep; 2]| -> TestResult {
-            for _ in 0..500 {
-                for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
-                    let Some(link) = link else {
-                        continue;
-                    };
-                    link.receive(session, FRAME)?;
-                    welcome(session);
-                    if offered(session).is_some() {
-                        session.begin(0)?;
-                    }
-                    play_due(session, |_, turn| Ok(u64::from(turn.bundle.tick.0)))?;
-                    link.send(session)?;
+        let frame = |links: &mut [Option<UdpLink>; 2], sides: &mut [Lockstep; 2]| -> TestResult {
+            for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+                let Some(link) = link else {
+                    continue;
+                };
+                link.receive(session, FRAME)?;
+                welcome(session);
+                if offered(session).is_some() {
+                    session.begin(0)?;
                 }
+                play_due(session, |_, turn| Ok(u64::from(turn.bundle.tick.0)))?;
+                link.send(session)?;
             }
             Ok(())
         };
-        run(&mut links, &mut sides)?;
+        for _ in 0..500 {
+            frame(&mut links, &mut sides)?;
+        }
         let left = 1 - gone;
         let still = links[gone].take();
-        run(&mut links, &mut sides)?;
+        for _ in 0..500 {
+            frame(&mut links, &mut sides)?;
+        }
         assert!(sides[left].outage_left().is_some());
-        assert_eq!(sides[left].gone_hint(), None, "its port is open");
+        let start = Instant::now();
+        while start.elapsed() < OPEN_WATCH {
+            frame(&mut links, &mut sides)?;
+            assert_eq!(sides[left].gone_hint(), None, "its port is open");
+            sleep(FRAME);
+        }
         drop(still);
-        run(&mut links, &mut sides)?;
+        let start = Instant::now();
+        while sides[left].gone_hint().is_none() && start.elapsed() < REFUSAL_LIMIT {
+            frame(&mut links, &mut sides)?;
+            sleep(FRAME);
+        }
         assert!(sides[left].outage_left().is_some(), "it ends nothing");
         assert_eq!(sides[left].gone_hint(), Some(GoneHint::PortClosed));
     }
