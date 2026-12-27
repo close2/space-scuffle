@@ -417,6 +417,13 @@ impl Pathfinder {
         }
     }
 
+    /// Both clearance grids in row-major order, one value per map cell: [`Self::clearance_at`],
+    /// then [`Self::static_clearance_at`], in eighths of a world unit.
+    #[must_use]
+    pub fn clearance_grids(&self) -> (&[u8], &[u8]) {
+        (&self.clearance_grid, &self.static_clearance_grid)
+    }
+
     /// Recomputes both clearance grids across the entire map and rebuilds the mesh of every
     /// terrain class.
     pub fn recompute_clearance(&mut self, map: &GameMap) {
