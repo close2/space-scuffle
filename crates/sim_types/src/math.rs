@@ -375,7 +375,7 @@ impl SimScalar {
         }
         let wide = u128::from(bits.unsigned_abs()) << 32;
         Ok(Self::from_raw(
-            i64::try_from(wide.isqrt()).unwrap_or(i64::MAX),
+            i64::try_from(integer_sqrt(wide)).unwrap_or(i64::MAX),
         ))
     }
 }
@@ -563,6 +563,73 @@ impl Neg for &SimScalar {
     }
 }
 
+/// Fixed-point `1 / sqrt(a)` with 15 fractional bits for `a` in [1/4, 1), one entry for each
+/// 1/512 of `a` from 1/4 on, taken at the middle of the step: the first guess of
+/// [`integer_sqrt`], good to 2^-9.
+const INVERSE_ROOT_GUESS: [u16; 384] = {
+    let mut table = [0_u16; 384];
+    let mut index = 0;
+    while index < table.len() {
+        // With a = (2 * (128 + index) + 1) / 1024, 2^15 / sqrt(a) = sqrt(2^40 / (1024 * a)).
+        let root = ((1_u64 << 40) / (2 * (128 + index as u64) + 1)).isqrt();
+        // The first entry is the greatest, 65,408.
+        let bytes = root.to_le_bytes();
+        table[index] = u16::from_le_bytes([bytes[0], bytes[1]]);
+        index += 1;
+    }
+    table
+};
+
+/// The upper 64 bits of the 128-bit product.
+fn high_product(a: u64, b: u64) -> u64 {
+    u64::try_from((u128::from(a) * u128::from(b)) >> 64).unwrap_or(u64::MAX)
+}
+
+/// The floor of the square root of `value`: the largest `r` with `r^2 <= value`.
+// PERFORMANCE RATIONALE:
+// Why: Every length, contact pair and steering normal takes one root, a fifth of the tick of a
+// 400-unit fight; the standard library's root divides once per halving of the width.
+// What: Shift the value to its full width, take `1 / sqrt` from a table, sharpen it by two Newton
+// steps (each squares the error: 2^-9, 2^-17, 2^-34) and correct the root once with the exact
+// remainder: 64-bit multiplications only. The two loops at the end settle the last unit by exact
+// squares, so the result is the floor root whatever the estimate was; the estimate only decides
+// how fast. Tested against a Newton loop on `u128`.
+// Trade-off: A 768-byte table and fixed-point scales to follow, for the short `value.isqrt()`.
+#[must_use]
+pub fn integer_sqrt(value: u128) -> u128 {
+    const THREE: u64 = 3 << 62;
+    if value == 0 {
+        return 0;
+    }
+    // An even shift: the root of the shifted value is the root of `value`, shifted by half.
+    let shift = value.leading_zeros() & !1;
+    let wide = value << shift;
+    // `a / 2^64` is `wide / 2^128`, in [1/4, 1).
+    let a = u64::try_from(wide >> 64).unwrap_or(u64::MAX);
+    let step = usize::try_from(a >> 55).unwrap_or(0).saturating_sub(128);
+    let guess = u64::from(INVERSE_ROOT_GUESS.get(step).copied().unwrap_or(1 << 15));
+    // Newton: y' = y * (3 - a * y^2) / 2. The bracket has 62 fractional bits; the halving is one
+    // more fractional bit of the product, so `near` has 15 + 31 + 1 - 16 = 31 of them.
+    let bracket = THREE - (a >> 32) * (guess * guess);
+    let near = ((guess * (bracket >> 31)) >> 16).min(u64::from(u32::MAX));
+    // `inverse` has (31 + 31) + 62 + 1 - 64 = 61 fractional bits.
+    let bracket = THREE - high_product(a, near * near);
+    let inverse = high_product(near << 31, bracket);
+    // The root with 64 fractional bits, below 1; then half its remainder divided by it.
+    let root = high_product(a, inverse).min((1 << 61) - 1) << 3;
+    let rest = wide.saturating_sub(u128::from(root) * u128::from(root));
+    let rest = u64::try_from(rest >> 32).unwrap_or(u64::MAX);
+    let mut root = root.saturating_add(high_product(rest, inverse) >> 30);
+    let square = |root: u64| u128::from(root) * u128::from(root);
+    while square(root) > wide {
+        root -= 1;
+    }
+    while wide - square(root) > 2 * u128::from(root) && root < u64::MAX {
+        root += 1;
+    }
+    u128::from(root >> (shift / 2))
+}
+
 /// 2D deterministic fixed-point vector representing planar position, velocity, or direction.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct SimVec2 {
@@ -641,7 +708,7 @@ impl SimVec2 {
     /// never reports zero length.
     #[must_use]
     pub fn length(self) -> SimScalar {
-        let raw_length = self.norm_squared_raw().isqrt();
+        let raw_length = integer_sqrt(self.norm_squared_raw());
         SimScalar::from_raw(i64::try_from(raw_length).unwrap_or(i64::MAX))
     }
 
@@ -661,7 +728,7 @@ impl SimVec2 {
         }
         let shift = square.leading_zeros() & !1;
         let scale = shift / 2;
-        let root = i128::try_from((square << shift).isqrt()).ok()?;
+        let root = i128::try_from(integer_sqrt(square << shift)).ok()?;
         let unit_component = |component: SimScalar| {
             let scaled = (i128::from(component.raw()) << scale) << 32;
             SimScalar::from_raw(i64::try_from(scaled / root).unwrap_or(i64::MAX))
@@ -1219,6 +1286,67 @@ mod tests {
             SimScalar::MIN.saturating_sub(SimScalar::ONE),
             SimScalar::MIN
         );
+    }
+
+    /// The Newton loop the root replaced (plan `2026-11-20-contact-solver` Amendment 3, item 1),
+    /// the oracle of [`integer_sqrt_equals_the_newton_root_bit_for_bit`].
+    fn newton_sqrt(value: u128) -> u128 {
+        if value == 0 {
+            return 0;
+        }
+        let mut x = 1_u128 << (128 - value.leading_zeros()).div_ceil(2);
+        loop {
+            let next = u128::midpoint(x, value / x);
+            if next >= x {
+                return x;
+            }
+            x = next;
+        }
+    }
+
+    /// The faster root is the floor root at every magnitude, at perfect squares and on both
+    /// sides of them, so no movement result changes with it.
+    #[test]
+    fn integer_sqrt_equals_the_newton_root_bit_for_bit() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        for index in 0..200_000_u32 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let wide = (u128::from(state) << 64) | u128::from(state.rotate_left(29));
+            let value = wide >> (index % 128);
+            assert_eq!(integer_sqrt(value), newton_sqrt(value), "value {value}");
+            // On both sides of a perfect square, where an estimate one off gives another floor.
+            let root = u128::from(state >> (index % 64)).max(1);
+            assert_eq!(integer_sqrt(root * root), root, "root {root}");
+            assert_eq!(integer_sqrt(root * root - 1), root - 1, "root {root}");
+            assert_eq!(integer_sqrt(root * root + 2 * root), root, "root {root}");
+        }
+        for root in [
+            1_u128,
+            3,
+            (1 << 32) - 1,
+            1 << 32,
+            (1 << 40) + 7,
+            (1 << 63) + 5,
+        ] {
+            for square in [root * root - 1, root * root, root * root + 1] {
+                assert_eq!(integer_sqrt(square), newton_sqrt(square), "value {square}");
+            }
+        }
+        let top = (1_u128 << 64) - 1;
+        for value in [
+            0,
+            1,
+            2,
+            1 << 64,
+            (1 << 64) - 1,
+            (1 << 64) + 1,
+            top * top,
+            u128::MAX,
+        ] {
+            assert_eq!(integer_sqrt(value), newton_sqrt(value), "value {value}");
+        }
     }
 
     #[test]
