@@ -900,6 +900,8 @@ fn assemble_graphical_app(
     let mut app = App::new();
     if mode == ClientMode::SkirmishSetup {
         skirmish::insert_rules(&mut app, &assets_root)?;
+        // The environment of a match brings its own clear colour, and this one comes back after it.
+        app.insert_resource(ClearColor(battle_hud::forms::MENU_GROUND));
     } else {
         let definition =
             runtime_battle::BattleDefinition::load(assets_root.as_path(), scenario_path)?;

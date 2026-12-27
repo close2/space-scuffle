@@ -7764,7 +7764,7 @@ const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 5] = [
     (
         "Gateway",
         Some("Warp Gate"),
-        "Transform to Warp Gate",
+        "Transform to Phase Gate",
         true,
         "UpgradeToWarpGate: voidmulti AbilData:1134, :1135; balancemulti AbilData:976, :977",
     ),

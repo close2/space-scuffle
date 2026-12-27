@@ -193,7 +193,7 @@ flowchart TD
     NEX["Citadel Nexus Dome<br/>(Nexus)"]
     PYL["Psi Pylon Dome<br/>(Pylon)"]
     ASS["Rift Siphon Dome<br/>(Assimilator)"]
-    GW["Warp Gate Dome<br/>(Gateway)"]
+    GW["Gate Dome<br/>(Gateway)"]
     FORGE["Crystalline Forge Dome<br/>(Forge)"]
     CANNON["Tesla Sentinel Dome<br/>(Photon Cannon)"]
     CYBER["Cybernetics Conduit Dome<br/>(Cybernetics Core)"]
@@ -229,11 +229,11 @@ flowchart TD
 | 1 | **Citadel Nexus Dome** | `citadel_nexus_dome` | Nexus | 5x5 | 400 / 0 *(5.0.14)* | 1786 (71.4s) | 1000 / 1000 / 1 | Trains `grav_harvester`. Resource dropoff. Supply +15. Casts **Time Surge** (Chrono Boost, 50 en) *(5.0.14)*; Energy Recharge is not built. | — |
 | 2 | **Psi Pylon Dome** | `psi_pylon_dome` | Pylon | 2x2 | 100 / 0 | 446 (17.8s) | 200 / 200 / 1 | Projects Psionic Power Matrix in 6.5 tile radius. Powers Enclave domes. Supply +8. | — |
 | 3 | **Rift Siphon Dome** | `rift_siphon_dome` | Assimilator | 3x3 | 75 / 0 | 536 (21.4s) | 300 / 300 / 1 | Placed on Vespene Geyser. Allows 3 Grav Harvesters to harvest gas. | — |
-| 4 | **Warp Gate Dome** | `warp_gate_dome` | Gateway | 3x3 | 150 / 0 | 1161 (46.4s) | 500 / 500 / 1 | Trains `psi_grey`, `warp_strider`, `prism_weaver`, `astral_vagrant`. Upgrades into instant Warp Gate. | `citadel_nexus_dome` |
+| 4 | **Gate Dome** | `warp_gate_dome` | Gateway | 3x3 | 150 / 0 | 1161 (46.4s) | 500 / 500 / 1 | Trains `psi_grey`, `warp_strider`, `prism_weaver`, `astral_vagrant`. Turns into the Phase Gate Dome. | `citadel_nexus_dome` |
 | 5 | **Crystalline Forge Dome** | `crystalline_forge_dome` | Forge | 3x3 | 150 / 0 | 804 (32.2s) | 400 / 400 / 1 | Researches Ground Weapons 1-3, Ground Armor 1-3, Plasma Shields 1-3. Unlocks Tesla Sentinel. | `citadel_nexus_dome` |
 | 6 | **Tesla Sentinel Dome** | `tesla_sentinel_dome` | Photon Cannon | 2x2 | 150 / 0 | 714 (28.6s) | 150 / 150 / 1 | Static defense: 20 lightning arc / range 7.0 / period 22 ticks (ground & air). Detector (LOS 11.0). Requires power. | `crystalline_forge_dome` |
 | 7 | **Harmonic Recharge Dome** | `harmonic_recharge_dome` | Shield Battery | 2x2 | 100 / 0 | 714 (28.6s) | 200 / 200 / 1 | Restores friendly shields (36 shields/s for 1 en/3 shields, 100 en pool). Max range 12 from Nexus *(5.0.14)*. | `cybernetics_conduit_dome`|
-| 8 | **Cybernetics Conduit Dome**| `cybernetics_conduit_dome`| Cybernetics Core| 3x3 | 150 / 0 | 893 (35.7s) | 550 / 550 / 1 | Researches Warp Gate Tech, Air Weapons 1-3, Air Armor 1-3. Unlocks Stalker, Sentry, Twilight, Stargate, Robo. | `warp_gate_dome` |
+| 8 | **Cybernetics Conduit Dome**| `cybernetics_conduit_dome`| Cybernetics Core| 3x3 | 150 / 0 | 893 (35.7s) | 550 / 550 / 1 | Researches Phase Gate Tech, Air Weapons 1-3, Air Armor 1-3. Unlocks Stalker, Sentry, Twilight, Stargate, Robo. | `warp_gate_dome` |
 | 9 | **Templar Conclave Dome** | `templar_conclave_dome` | Twilight Council| 3x3 | 150 / 100 | 893 (35.7s) | 500 / 500 / 1 | Researches Charge, Blink, Resonating Glaives. Unlocks L2/L3 Forge Upgrades, Templar Archives, Dark Shrine. | `cybernetics_conduit_dome`|
 | 10 | **Stellar Portal Dome** | `stellar_portal_dome` | Stargate | 3x3 | 150 / 150 | 1071 (42.8s) | 600 / 600 / 1 | Warps in `flying_saucer`, `prismatic_saucer`, `mothership_carrier`. | `cybernetics_conduit_dome`|
 | 11 | **Robotic Foundry Dome** | `robotic_foundry_dome` | Robotics Facility| 3x3 | 150 / 100 | 1161 (46.4s) | 450 / 450 / 1 | Warps in `stealth_eye_orb`, `phase_prism_saucer`, `void_goliath`, `tripod_annihilator`. | `cybernetics_conduit_dome`|
@@ -266,7 +266,7 @@ flowchart TD
 
 | Upgrade Slug | SC2 Analogue | Researched At | Cost (M/G) | Research Ticks | Prerequisite | Target Unit & Effect |
 | :--- | :--- | :--- | :---: | :---: | :--- | :--- |
-| `warp_gate_tech` | Warp Gate | `cybernetics_conduit_dome`| 50 / 50 | 2500 (100s) | — | Transforms all `warp_gate_dome`s into Warp Gates, enabling instantaneous orbital deployment anywhere inside power matrix. |
+| `warp_gate_tech` | Phase Gate | `cybernetics_conduit_dome`| 50 / 50 | 2500 (100s) | — | Transforms all `warp_gate_dome`s into Phase Gate Domes, enabling instantaneous orbital deployment anywhere inside power matrix. |
 | `charge` | Charge | `templar_conclave_dome` | 100 / 100 | 2500 (100s) | — | `psi_grey`: Movement speed increased by +0.063 world units/tick (+1.125 Normal per s, `voidmulti` UpgradeData:69); intercepts fleeing targets with a 0.275 speed charge rush (10s cd). |
 | `phase_blink` | Blink | `templar_conclave_dome` | 150 / 150 | 3036 (121.4s) | — | `warp_strider`: Unlocks `Blink`: teleports to the target point within 8, or to the point that fits nearest it within 8 of the stalker; any distance may be ordered; 179-tick cooldown; refused under Fungal Growth. *(5.0.14; Amendment 31, R4)* |
 | `resonating_glaives` | Resonating Glaives| `templar_conclave_dome` | 100 / 100 | 2500 (100s) | — | `astral_vagrant`: Attack weapon period reduced from 40 ticks to 28 ticks (+43% attack rate). |
