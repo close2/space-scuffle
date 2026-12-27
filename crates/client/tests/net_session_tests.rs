@@ -1093,9 +1093,12 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     let mut world = definition.instantiate().unwrap();
     let mut played = 0;
     let begun = Instant::now();
+    let mut last_frame = begun;
     while played < 50 {
         assert!(begun.elapsed() < LIMIT, "{:?}", session.phase());
-        link.receive(&mut session, FRAME).unwrap();
+        // Ada's clock is the real one, and both count down.
+        let passed = std::mem::replace(&mut last_frame, Instant::now());
+        link.receive(&mut session, passed.elapsed()).unwrap();
         if matches!(session.phase(), Phase::Replaying(_)) {
             // One tick a frame, so that Ada sees it.
             if let Some(turn) = session.next_recorded() {
@@ -1129,7 +1132,13 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     assert!(catching_up.count() > 2, "{read:?}");
     let back = |words: &String| words.starts_with("Ben is coming back");
     let first = read.iter().position(back).unwrap();
-    assert!(read[first..].iter().all(back), "{read:?}");
+    let mut rest = read[first..]
+        .iter()
+        .skip_while(|words| back(words))
+        .peekable();
+    assert!(rest.peek().is_some(), "{read:?}");
+    let mut counts = rest.map(|words| words.starts_with("The match goes on in "));
+    assert!(counts.all(|counts| counts), "{read:?}");
     let notices = ada.app.world().resource::<MatchNotices>();
     let told: Vec<&str> = notices.lines().collect();
     assert_eq!(told.len(), 1, "{told:?}");
@@ -1252,6 +1261,14 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
             lost = restart(&mut partner, home.path());
             assert!(lost.app.world().resource::<SetupGeometry>().start.is_none());
             go_back(&mut partner, &mut lost);
+            // Both read when it goes on. The session counts a second a frame at most, so a slow
+            // machine sees it too.
+            until(&mut [&mut partner, &mut lost], "a countdown", |all| {
+                all.iter().all(|client| {
+                    let sign = net(client).match_sign();
+                    sign.is_some_and(|sign| sign.title.starts_with("The match goes on in "))
+                })
+            });
             assert_eq!(feed_lines(&lost), 0, "the past is no news");
             // Orders of the closed game are still on their way when this one is given.
             march(&mut lost);

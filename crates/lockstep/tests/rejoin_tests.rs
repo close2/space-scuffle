@@ -16,8 +16,8 @@ mod network;
 mod world;
 
 use lockstep::{
-    EndReason, HostConfig, Lockstep, MatchKey, Phase, RejoinError, ReturnStage, Slug, Turn,
-    UdpLink, OUTAGE_LIMIT, OUTAGE_NOTICE,
+    EndReason, HostConfig, Lockstep, MatchKey, Phase, RejoinError, ReturnStage, Slug, Step, Turn,
+    UdpLink, Wait, OUTAGE_LIMIT, OUTAGE_NOTICE, RESUME_COUNTDOWN,
 };
 use network::{guest_config, host_config, offered, play_due, AnyError, Pair, TestResult, Weather};
 use rand::{Rng, SeedableRng};
@@ -442,9 +442,116 @@ fn a_replay_may_take_longer_than_an_outage() -> TestResult {
     game.run(u64::try_from(OUTAGE_LIMIT.as_millis())? + 30_000)?;
     assert_eq!(game.end(0), None);
     game.replayed = 20;
-    game.run(5_000)?;
+    game.run(10_000)?;
     assert!(game.common() > tick + 50);
     assert_eq!(game.pair.sides[0].outage_left(), None);
+    Ok(())
+}
+
+/// A match whose player of `side` has just come back, so that both sides count down.
+fn counting(seed: u64, side: usize) -> Result<ToyMatch, AnyError> {
+    let mut game = ToyMatch::running(seed, Weather::ROUGH, 5_000)?;
+    game.pair.asleep[side] = true;
+    game.run(4_000)?;
+    game.pair.asleep[side] = false;
+    game.restart(side, 101)?;
+    for _ in 0..2_000 {
+        if game
+            .pair
+            .sides
+            .iter()
+            .all(|side| side.resumes_in().is_some())
+        {
+            return Ok(game);
+        }
+        game.run(5)?;
+    }
+    Err("nobody counts down".into())
+}
+
+#[test]
+fn both_sides_stand_for_the_countdown_and_go_on_together() -> TestResult {
+    for seed in 0..12 {
+        let lost = usize::from(seed % 2 == 0);
+        let mut game = counting(seed, lost)?;
+        let stood = game.toys.each_ref().map(|toy| toy.record.len());
+        // An order given meanwhile counts, once.
+        game.pair.sides[lost].submit(PlayerCommand {
+            player_id: slot(lost),
+            entities: vec![EntityId(777_777)],
+            order: UnitOrder::Stop,
+            queue: false,
+        })?;
+        let mut ended = [0_u64; 2];
+        let begun = game.pair.now;
+        while ended.contains(&0) {
+            game.run(5)?;
+            let ran = game.toys.each_ref().map(|toy| toy.record.len());
+            for side in 0..2 {
+                let session = &mut game.pair.sides[side];
+                if session.resumes_in().is_some() {
+                    assert_eq!(ran[side], stood[side], "seed {seed}");
+                    let step = session.next_tick();
+                    assert!(matches!(step, Step::Wait(Wait::Resuming(_))), "{step:?}");
+                } else if ended[side] == 0 {
+                    ended[side] = game.pair.now - begun;
+                }
+            }
+            assert!(ended.iter().all(|&at| at < 7_000), "seed {seed}: {ended:?}");
+        }
+        let length = u64::try_from(RESUME_COUNTDOWN.as_millis())?;
+        assert!(ended.iter().all(|&at| at + 700 > length), "{ended:?}");
+        assert!(
+            ended[0].abs_diff(ended[1]) < 700,
+            "seed {seed}: one way of the poor line at most, but {ended:?}"
+        );
+        game.run(5_000)?;
+        let common = game.common();
+        assert!(common > stood[0] + 80, "seed {seed}: {common}");
+        for toy in &game.toys {
+            let commands = toy.record.iter().flat_map(|run| &run.commands);
+            let given = commands.filter(|it| it.entities[0] == EntityId(777_777));
+            assert_eq!(given.count(), 1, "seed {seed}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn what_ends_a_wait_ends_a_countdown_too() -> TestResult {
+    for seed in 0..12 {
+        let lost = usize::from(seed % 2 == 0);
+        for leaver in 0..2 {
+            for closes in [false, true] {
+                let mut game = counting(seed, lost)?;
+                if closes {
+                    game.pair.sides[leaver].close();
+                } else {
+                    game.pair.sides[leaver].leave();
+                }
+                game.run(2_000)?;
+                assert_eq!(game.end(leaver), Some(&EndReason::Left));
+                let told = game.end(other(leaver));
+                assert_eq!(told, Some(&EndReason::PeerGaveUp), "seed {seed}");
+            }
+        }
+        // Either side's game is closed again before the match goes on.
+        for crashes in 0..2 {
+            let mut game = counting(seed, lost)?;
+            game.run(1_000)?;
+            let stood = game.toys[other(crashes)].record.len();
+            game.pair.asleep[crashes] = true;
+            game.run(9_000)?;
+            assert_eq!(game.pair.sides[other(crashes)].resumes_in(), None);
+            assert!(game.pair.sides[other(crashes)].outage_left().is_some());
+            let alone = game.toys[other(crashes)].record.len() - stood;
+            assert!(alone <= 25, "seed {seed}: {alone} ticks alone");
+            game.pair.asleep[crashes] = false;
+            game.restart(crashes, 201)?;
+            game.run(20_000)?;
+            assert!(game.common() > stood + 150, "seed {seed}");
+        }
+    }
     Ok(())
 }
 
@@ -605,6 +712,11 @@ fn a_player_who_gives_the_match_up_ends_it_for_the_partner() -> TestResult {
             "seed {seed}"
         );
         assert_eq!(game.end(lost), Some(&EndReason::Left));
+        if lost == 0 && game.pair.address[1] == 101 {
+            // This side does not know where the guest is and only answers it, and the guest asks no
+            // more. If its one confirmation is lost, this side falls silent by the clock.
+            game.run(6_000)?;
+        }
         let rest = game.pair.sides[lost].take_farewell();
         assert!(rest.is_none(), "seed {seed}: the partner answered");
     }
@@ -660,7 +772,7 @@ fn a_program_closed_on_the_way_back_does_not_give_the_match_up() -> TestResult {
     game.run(3_000)?;
     assert_eq!(game.end(0), None);
     game.restart(1, 201)?;
-    game.run(5_000)?;
+    game.run(10_000)?;
     assert!(game.common() > tick + 50);
     Ok(())
 }

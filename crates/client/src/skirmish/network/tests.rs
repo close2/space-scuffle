@@ -532,6 +532,41 @@ fn a_player_who_comes_back_is_followed_until_the_match_goes_on() -> TestResult {
     Ok(())
 }
 
+/// Both players read the same words, whoever of them was away.
+#[test]
+fn a_match_that_goes_on_counts_down_and_is_left_without_a_loss_until_it_runs() -> TestResult {
+    let agreed = setup("pit")?;
+    let mut net = playing(Some(Wait::Resuming(Duration::from_secs(5))))?;
+    for (left, title) in [
+        (5_000, "The match goes on in 5"),
+        (4_001, "The match goes on in 5"),
+        (4_000, "The match goes on in 4"),
+        (1, "The match goes on in 1"),
+    ] {
+        let wait = Some(Wait::Resuming(Duration::from_millis(left)));
+        net.observe(&report(Phase::Playing(&agreed), wait));
+        let sign = net.match_sign().ok_or("a sign")?;
+        assert_eq!((sign.title.as_str(), sign.buttons), (title, &[][..]));
+        assert_eq!(sign.lines[0], "You and Ben are both here again.");
+        assert_eq!(net.leaving(), Some(Leaving::NoWinner));
+    }
+    // Ben falls silent before it goes on.
+    net.observe(&SessionReport {
+        outage_left: Some(Duration::from_secs(597)),
+        ..report(
+            Phase::Playing(&agreed),
+            Some(Wait::Resuming(Duration::from_secs(1))),
+        )
+    });
+    let sign = net.match_sign().ok_or("a sign")?;
+    assert_eq!(sign.title, "Waiting for Ben");
+    assert_eq!(sign.buttons, [NetButton::Leave]);
+    net.observe(&report(Phase::Playing(&agreed), Some(Wait::NotDue)));
+    assert_eq!(net.match_sign(), None);
+    assert_eq!(net.leaving(), Some(Leaving::Loses));
+    Ok(())
+}
+
 /// Only the host goes on waiting, only for a guest that went away, and only while its player does
 /// nothing else.
 #[test]

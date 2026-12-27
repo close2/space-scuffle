@@ -154,6 +154,11 @@ pub enum Stand {
         /// How it stands, if it is interrupted too.
         outage: Option<Outage>,
     },
+    /// It was interrupted, both players are there again, and it goes on after a countdown.
+    Resuming {
+        /// Whole seconds until then.
+        left: u64,
+    },
 }
 
 impl Stand {
@@ -170,6 +175,11 @@ impl Stand {
             Some(Wait::Loading) => Self::PeerLoads,
             Some(Wait::Peer(late)) if late < LATE_NOTICE => Self::Running,
             Some(Wait::Peer(_)) => Self::Late { outage },
+            // The other side has fallen silent once more.
+            Some(Wait::Resuming(_)) if outage.is_some() => Self::Late { outage },
+            Some(Wait::Resuming(left)) => Self::Resuming {
+                left: whole_seconds(left),
+            },
             Some(Wait::Paused { by_us, by_peer }) => {
                 let own = report.pause_left * u32::from(by_us);
                 let theirs = report.peer_pause_left * u32::from(by_peer);
@@ -187,7 +197,7 @@ impl Stand {
     pub(super) const fn outage(self) -> Option<Outage> {
         match self {
             Self::Late { outage } | Self::Paused { outage, .. } => outage,
-            Self::Running | Self::PeerLoads => None,
+            Self::Running | Self::PeerLoads | Self::Resuming { .. } => None,
         }
     }
 }
@@ -709,6 +719,15 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
     };
     Some(match stand {
         Stand::Running => return None,
+        // Without a button: it would go away under the pointer, and the match menu leads out.
+        Stand::Resuming { left } => Sign {
+            title: format!("The match goes on in {left}"),
+            lines: vec![
+                format!("You and {peer} are both here again."),
+                "You can look around. Orders you give now count when it goes on.".into(),
+            ],
+            ..Sign::default()
+        },
         Stand::PeerLoads => waiting(vec!["Their game is still loading.".into()]),
         Stand::Late { outage } => {
             let mut sign =

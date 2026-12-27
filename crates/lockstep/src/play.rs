@@ -18,6 +18,7 @@
 //! - Checksums are compared in tick order, so the first difference reported is the first there is.
 //! - What the peer sends is bounded by what an honest peer could have sent by now.
 
+use crate::countdown::Countdown;
 use crate::order::{check_command, CommandError};
 use crate::pace::{Pace, MAX_DELAY, PARTS};
 use crate::rejoin::Log;
@@ -115,6 +116,11 @@ pub enum Wait {
         /// Whether the other side did.
         by_peer: bool,
     },
+    /// The match was interrupted and goes on after this time ([`RESUME_COUNTDOWN`]). Orders given
+    /// meanwhile count from then on, as in a pause.
+    ///
+    /// [`RESUME_COUNTDOWN`]: crate::RESUME_COUNTDOWN
+    Resuming(Duration),
     /// The last turn handed out was not reported finished.
     Unfinished,
     /// The session has no match, yet or any more.
@@ -279,6 +285,7 @@ pub(crate) struct Play {
     waited: Duration,
     own_pause: Pause,
     peer_pause: Pause,
+    pub(crate) countdown: Countdown,
     /// Every turn before `tick`.
     log: Log,
 }
@@ -311,6 +318,7 @@ impl Play {
             waited: Duration::ZERO,
             own_pause: Pause::default(),
             peer_pause: Pause::default(),
+            countdown: Countdown::default(),
             log: Log::default(),
         }
     }
@@ -356,6 +364,8 @@ impl Play {
         self.waited = Duration::ZERO;
         // A pause of the lost game went with it.
         self.peer_pause.on = false;
+        // The new connection counts from the start.
+        self.countdown = Countdown::default();
         Standing {
             tick: self.tick,
             checksum: self.latest,
@@ -408,9 +418,20 @@ impl Play {
         self.waited
     }
 
-    /// Counts the wait for the peer's turn anew, for a peer that starts to send turns now.
-    pub(crate) const fn forget_wait(&mut self) {
+    /// Lets the match stand for the length of a countdown, now that an interruption is over.
+    pub(crate) const fn count_down(&mut self) {
+        self.countdown.start();
+        // The peer sends no turns meanwhile.
         self.waited = Duration::ZERO;
+    }
+
+    /// Time until the interrupted match goes on, while that is what it stands for.
+    pub(crate) const fn resumes_in(&self) -> Option<Duration> {
+        if self.own_pause.holds() || self.peer_pause.holds() {
+            None
+        } else {
+            self.countdown.left()
+        }
     }
 
     /// Position in the peer's stream to confirm.
@@ -538,8 +559,10 @@ impl Play {
         let paused = self.own_pause.holds() || self.peer_pause.holds();
         self.own_pause.pass(elapsed);
         self.peer_pause.pass(elapsed);
+        let stands = paused || self.countdown.left().is_some();
+        self.countdown.pass(elapsed);
         let arrived = self.arrived.take();
-        if paused || !self.begun {
+        if stands || !self.begun {
             self.debt = Duration::ZERO;
             self.waited = Duration::ZERO;
             self.pace.forget();
@@ -584,6 +607,9 @@ impl Play {
         let (by_us, by_peer) = (self.own_pause.holds(), self.peer_pause.holds());
         if by_us || by_peer {
             return Step::Wait(Wait::Paused { by_us, by_peer });
+        }
+        if let Some(left) = self.resumes_in() {
+            return Step::Wait(Wait::Resuming(left));
         }
         if self.debt < TICK_PERIOD {
             return Step::Wait(Wait::NotDue);

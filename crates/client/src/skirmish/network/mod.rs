@@ -380,6 +380,7 @@ impl NetScreens {
     pub const fn leaving(&self) -> Option<Leaving> {
         match self.view {
             NetView::Playing(Stand::PeerLoads) => None,
+            NetView::Playing(Stand::Resuming { .. }) => Some(Leaving::NoWinner),
             NetView::Playing(stand) if stand.outage().is_some() => Some(Leaving::NoWinner),
             NetView::Playing(_) => Some(Leaving::Loses),
             _ => None,

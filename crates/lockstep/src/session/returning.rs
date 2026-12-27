@@ -206,6 +206,7 @@ impl Lockstep {
         let ((standing, history), mut link) = parts.ok_or(RejoinError::NotReplaying)?;
         let new = Play::new(link.play.own(), link.play.peer());
         link.play = new.resume(standing, history.into_log());
+        link.play.count_down();
         self.connect(*link);
         Ok(())
     }
