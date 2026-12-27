@@ -2,12 +2,15 @@
 //!
 //! # Responsibility
 //! [`UdpLink`] carries a match, refuses strangers once a guest is in, and never blocks. The
-//! sockets are real; the time is the test's, so nothing depends on the machine's speed. Only
-//! the word that a port is closed and the way back into a match are waited for in real time: the
-//! system rations the one, and the other has more steps than a frame count should guess at.
+//! sockets are real and the time of the sessions is the test's. The delivery is the system's, so
+//! what must arrive is waited for in real time, and so are the word that a port is closed, which
+//! the system rations, and the way back into a match, which has more steps than a frame count
+//! should guess at.
 
 #[path = "support/network.rs"]
 mod network;
+#[path = "support/sockets.rs"]
+mod sockets;
 
 use lockstep::{
     EndReason, GoneHint, Lockstep, MatchKey, Phase, ReopenError, UdpLink, MAX_DATAGRAM,
@@ -15,6 +18,7 @@ use lockstep::{
 };
 use network::{guest_config, host_config, offered, play_due, welcome, TestResult};
 use sim_types::Tick;
+use sockets::run_until;
 use std::net::{SocketAddr, UdpSocket};
 use std::thread::sleep;
 use std::time::Duration;
@@ -31,34 +35,35 @@ fn a_match_runs_over_local_sockets_and_strangers_are_ignored() -> TestResult {
         Lockstep::join(guest_config("b")?, 2_222),
     ];
     let stranger = UdpSocket::bind("127.0.0.1:0")?;
-    let mut ticks = [0_u64; 2];
-    let mut run = |links: &mut [UdpLink; 2], sides: &mut [Lockstep; 2], frames| -> TestResult {
-        for _ in 0..frames {
-            stranger.send_to(b"SL\x01\x00\x01 let me in", address)?;
-            // Windows reports a datagram longer than the buffer as an error of the socket.
-            stranger.send_to(&[0; MAX_DATAGRAM + 100], address)?;
-            for (side, (link, session)) in links.iter_mut().zip(sides.iter_mut()).enumerate() {
-                link.receive(session, FRAME)?;
-                welcome(session);
-                if offered(session).is_some() {
-                    session.begin(0)?;
-                }
-                play_due(session, |_, turn| {
-                    ticks[side] = u64::from(turn.bundle.tick.0);
-                    Ok(ticks[side])
-                })?;
-                link.send(session)?;
+    let frame = |links: &mut [UdpLink; 2], sides: &mut [Lockstep; 2]| -> TestResult {
+        stranger.send_to(b"SL\x01\x00\x01 let me in", address)?;
+        // Windows reports a datagram longer than the buffer as an error of the socket.
+        stranger.send_to(&[0; MAX_DATAGRAM + 100], address)?;
+        for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+            link.receive(session, FRAME)?;
+            welcome(session);
+            if offered(session).is_some() {
+                session.begin(0)?;
             }
+            play_due(session, |_, turn| Ok(u64::from(turn.bundle.tick.0)))?;
+            link.send(session)?;
         }
         Ok(())
     };
-    // The local network may deliver after the frame, so the count is generous.
-    run(&mut links, &mut sides, 1_000)?;
+    let runs = |side: &Lockstep| side.tick().is_some_and(|tick| tick.0 > 100);
+    run_until(1_000, FRAME, || {
+        frame(&mut links, &mut sides)?;
+        Ok(runs(&sides[0]))
+    })?;
     assert!(matches!(sides[0].phase(), Phase::Playing(_)));
-    assert!(sides[0].tick().is_some_and(|tick| tick.0 > 100));
+    assert!(runs(&sides[0]));
     sides[0].leave();
-    run(&mut links, &mut sides, 50)?;
-    assert_eq!(sides[1].phase(), Phase::Ended(&EndReason::PeerLeft));
+    let left = Phase::Ended(&EndReason::PeerLeft);
+    run_until(50, FRAME, || {
+        frame(&mut links, &mut sides)?;
+        Ok(sides[1].phase() == left)
+    })?;
+    assert_eq!(sides[1].phase(), left);
     Ok(())
 }
 
@@ -80,15 +85,19 @@ fn a_host_that_hosts_again_on_its_port_still_says_goodbye_to_the_last_guest() ->
         play_due(session, |_, turn| Ok(u64::from(turn.bundle.tick.0)))?;
         Ok(link.send(session)?)
     };
-    for _ in 0..500 {
+    run_until(500, FRAME, || {
         frame(&mut host_link, &mut host)?;
         frame(&mut old_link, &mut old)?;
-    }
+        Ok(old.tick().is_some_and(|tick| tick.0 > 0))
+    })?;
     assert!(old.tick().is_some_and(|tick| tick.0 > 0));
-    // The guest hears nothing, and what it says is lost.
-    for _ in 0..300 {
+    // The guest hears nothing, and what it says is lost. What it said before may still be on its
+    // way, so the silence is waited for.
+    run_until(300, FRAME, || {
         frame(&mut host_link, &mut host)?;
-    }
+        Ok(host.outage_left().is_some())
+    })?;
+    assert!(host.outage_left().is_some());
     host.leave();
     while host.outgoing().is_some() {}
     host_link.part(host.take_farewell());
@@ -101,15 +110,18 @@ fn a_host_that_hosts_again_on_its_port_still_says_goodbye_to_the_last_guest() ->
     stranger.set_nonblocking(true)?;
     let mut goodbye = b"SL\x00\x00\x04 goodbye".to_vec();
     goodbye[2..4].copy_from_slice(&PROTOCOL_VERSION.to_le_bytes());
-    for _ in 0..500 {
+    let runs = |side: &Lockstep| side.tick().is_some_and(|tick| tick.0 > 50);
+    let gave_up = Phase::Ended(&EndReason::PeerGaveUp);
+    run_until(500, FRAME, || {
         stranger.send_to(&goodbye, address)?;
         frame(&mut host_link, &mut host)?;
         frame(&mut old_link, &mut old)?;
         frame(&mut new_link, &mut new)?;
-    }
-    assert_eq!(old.phase(), Phase::Ended(&EndReason::PeerGaveUp));
+        Ok(old.phase() == gave_up && !host_link.has_farewells() && runs(&new))
+    })?;
+    assert_eq!(old.phase(), gave_up);
     assert!(!host_link.has_farewells(), "the old guest confirmed it");
-    assert!(new.tick().is_some_and(|tick| tick.0 > 50));
+    assert!(runs(&new));
     assert!(matches!(host.phase(), Phase::Playing(_)));
     let answer = stranger.recv_from(&mut [0; MAX_DATAGRAM]);
     assert!(answer.is_err(), "a stranger is not answered");
@@ -118,10 +130,11 @@ fn a_host_that_hosts_again_on_its_port_still_says_goodbye_to_the_last_guest() ->
     new.leave();
     while new.outgoing().is_some() {}
     new_link.part(new.take_farewell());
-    for _ in 0..500 {
+    run_until(500, FRAME, || {
         new_link.linger(FRAME)?;
         frame(&mut host_link, &mut host)?;
-    }
+        Ok(host.phase() == Phase::Ended(&EndReason::PeerLeft) && !new_link.has_farewells())
+    })?;
     assert_eq!(host.phase(), Phase::Ended(&EndReason::PeerLeft));
     assert!(!new_link.has_farewells());
     Ok(())
@@ -165,14 +178,16 @@ fn a_program_that_is_gone_is_told_from_one_that_stands_still() -> TestResult {
             }
             Ok(())
         };
-        for _ in 0..500 {
+        run_until(500, FRAME, || {
             frame(&mut links, &mut sides)?;
-        }
+            Ok(sides.iter().all(|side| side.tick().is_some()))
+        })?;
         let left = 1 - gone;
         let still = links[gone].take();
-        for _ in 0..500 {
+        run_until(500, FRAME, || {
             frame(&mut links, &mut sides)?;
-        }
+            Ok(sides[left].outage_left().is_some())
+        })?;
         assert!(sides[left].outage_left().is_some());
         for _ in 0..OPEN_FRAMES {
             frame(&mut links, &mut sides)?;
@@ -216,7 +231,7 @@ fn a_guest_behind_a_restarted_router_is_answered_at_its_new_port() -> TestResult
     let mut ticks = [0; 2];
     for port in 0..3 {
         let reached = ticks;
-        for _ in 0..500 {
+        run_until(500, FRAME, || {
             while let Ok((length, _)) = inside.recv_from(&mut buffer) {
                 outside.send_to(&buffer[..length], address)?;
                 if port > 0 {
@@ -238,8 +253,11 @@ fn a_guest_behind_a_restarted_router_is_answered_at_its_new_port() -> TestResult
                 })?;
                 link.send(session)?;
             }
-        }
-        // The local network may deliver after the frame, so the count is generous.
+            Ok(ticks
+                .iter()
+                .zip(reached)
+                .all(|(now, then)| *now > then + 50))
+        })?;
         assert!(
             ticks
                 .iter()
@@ -449,7 +467,16 @@ fn a_match_is_given_up_beside_the_next_one_on_the_same_port() -> TestResult {
     play_beyond(20, &mut links, &mut sides, || {
         client_frame(&mut waiting_link, &mut waiting)
     })?;
-    assert_eq!(waiting.phase(), Phase::Ended(&EndReason::PeerGaveUp));
+    // The word to the old guest and its answer may be later than the next match.
+    let gave_up = Phase::Ended(&EndReason::PeerGaveUp);
+    run_until(0, FRAME, || {
+        client_frame(&mut waiting_link, &mut waiting)?;
+        for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+            client_frame(link, session)?;
+        }
+        Ok(waiting.phase() == gave_up && !links[0].has_farewells())
+    })?;
+    assert_eq!(waiting.phase(), gave_up);
     assert!(!links[0].has_farewells(), "the old guest answered");
     Ok(())
 }

@@ -1286,7 +1286,10 @@ fn an_atlas_found_damaged_in_play_leaves_the_way_back_open() {
     }
     let begun = std::time::Instant::now();
     while hud(&harness).failure_setup.is_none() {
-        assert!(begun.elapsed().as_secs() < 180, "the damage must be found");
+        assert!(
+            begun.elapsed() < battle_harness::HANG_LIMIT,
+            "the damage must be found: no failure reached the HUD"
+        );
         std::thread::sleep(Duration::from_millis(1));
         harness.app.update();
     }
