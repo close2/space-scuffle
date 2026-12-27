@@ -1323,13 +1323,75 @@ fn a_match_that_is_over_or_given_up_is_not_offered_again() {
     });
     assert_eq!(failure(&ben), "The match with Ada is already over.");
     assert_eq!(tickets(home.path()), 0);
+}
 
-    let (mut ada, [_, home]) = crashed_guest();
-    let mut ben = restart(&mut ada, home.path());
-    press(&mut ben, NetButton::GiveUp);
-    ben.step(2);
-    assert!(is_on_choices(&ben));
-    assert_eq!(tickets(home.path()), 0);
+/// Waits until `partner` reads that `name` gave the match up, while `lost` goes on, and until
+/// `lost` knows that it was read.
+fn reads_of_giving_up(partner: &mut Harness, lost: &mut Harness, name: &str) {
+    until(&mut [partner, lost], "the news", |all| {
+        net(all[0]).is_over() && all[1].app.world().resource::<Farewells>().is_empty()
+    });
+    let sign = net(partner).match_sign().unwrap();
+    assert_eq!(sign.title, format!("{name} left the match"));
+    assert!(sign.lines.iter().any(|line| line.contains("no winner")));
+}
+
+/// Whoever gives the match up can host on the port of the closed game at once, and the other
+/// player reads of it meanwhile.
+#[test]
+fn a_match_given_up_is_over_for_the_other_player_too() {
+    for host_crashes in [false, true] {
+        let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+        let (ada, ben) = playing_from(ada, ben);
+        let (mut partner, lost, home, name) = if host_crashes {
+            (ben, ada, homes[0].path(), "Ada")
+        } else {
+            (ada, ben, homes[1].path(), "Ben")
+        };
+        let own = address(&lost).unwrap();
+        crash(lost);
+        let mut lost = restart(&mut partner, home);
+        press(&mut lost, NetButton::GiveUp);
+        lost.step(2);
+        assert!(is_on_choices(&lost));
+        assert_eq!(tickets(home), 0);
+        lost.app.world_mut().resource_mut::<NetTrial>().host_address = Some(own);
+        assert_eq!(host(&mut lost), own);
+        // The socket is the next match's, which carries the news.
+        assert!(lost.app.world().resource::<Farewells>().is_empty());
+        reads_of_giving_up(&mut partner, &mut lost, name);
+        assert_eq!(failure(&lost), "");
+        assert!(net(&lost).is_on(), "it still waits for a guest");
+    }
+}
+
+/// Something else has the port of the closed game. A match given up is told from another port once
+/// the window closes, and one that is gone back into goes on from another port after a while.
+#[test]
+fn a_port_that_stays_taken_keeps_nobody_from_going_back_or_giving_up() {
+    for gives_up in [true, false] {
+        let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+        let (mut ada, ben) = playing_from(ada, ben);
+        let own = address(&ben).unwrap();
+        crash(ben);
+        let _holder = UdpSocket::bind(own).unwrap();
+        let mut ben = restart(&mut ada, homes[1].path());
+        if gives_up {
+            press(&mut ben, NetButton::GiveUp);
+            ben.step(2);
+            assert!(!ben.app.world().resource::<Farewells>().is_empty());
+            close(&mut ben);
+            until(&mut [&mut ada], "the news", |all| net(all[0]).is_over());
+            assert_eq!(net(&ada).match_sign().unwrap().title, "Ben left the match");
+        } else {
+            go_back(&mut ada, &mut ben);
+            assert_ne!(address(&ben).unwrap(), own);
+            let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+            assert_equal_worlds(&ran, 40);
+        }
+    }
 }
 
 #[test]
@@ -1342,6 +1404,7 @@ fn a_player_on_the_way_back_can_leave_before_an_answer_and_while_the_map_loads()
     ben.step(2);
     assert!(is_on_choices(&ben));
     assert_eq!(tickets(home.path()), 0);
+    reads_of_giving_up(&mut ada, &mut ben, "Ben");
 
     let (mut ada, [_, home]) = crashed_guest();
     let mut ben = restart(&mut ada, home.path());

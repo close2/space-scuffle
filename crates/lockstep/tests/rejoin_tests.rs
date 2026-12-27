@@ -570,6 +570,101 @@ fn a_partner_who_leaves_is_missed_at_every_stage() -> TestResult {
     Ok(())
 }
 
+/// The player of the closed game does not want back: at once, or while their game still asks. The
+/// partner may have moved, or this player's new game speaks from another address.
+#[test]
+fn a_player_who_gives_the_match_up_ends_it_for_the_partner() -> TestResult {
+    let mut unheard = 0;
+    for seed in 0..32 {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let lost = usize::from(seed % 2 == 0);
+        let partner = other(lost);
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, 5_000)?;
+        game.pair.asleep[lost] = true;
+        game.run(rng.gen_range::<u64, _>(10..5_000))?;
+        game.pair.asleep[lost] = false;
+        // A host at its old address hears a guest that has moved ask for it. Two that have both moved
+        // cannot find each other.
+        let moved = if lost == 0 && seed % 4 == 1 {
+            game.pair.address[1] = 101;
+            0
+        } else {
+            rng.gen_range::<u32, _>(0..2) * 100
+        };
+        game.restart(lost, game.pair.address[lost] + moved)?;
+        if seed % 8 > 1 {
+            game.run(rng.gen_range::<u64, _>(1..400))?;
+        }
+        unheard += usize::from(game.pair.sides[partner].coming_back_stage().is_none());
+        game.pair.sides[lost].leave();
+        assert_eq!(game.end(lost), Some(&EndReason::Left));
+        game.run(5_000)?;
+        assert_eq!(
+            game.end(partner),
+            Some(&EndReason::PeerGaveUp),
+            "seed {seed}"
+        );
+        assert_eq!(game.end(lost), Some(&EndReason::Left));
+        let rest = game.pair.sides[lost].take_farewell();
+        assert!(rest.is_none(), "seed {seed}: the partner answered");
+    }
+    assert!((8..32).contains(&unheard), "{unheard}");
+    Ok(())
+}
+
+#[test]
+fn a_match_is_given_up_with_its_proof_only_and_in_vain_once_the_partner_has_gone() -> TestResult {
+    let mut game = ToyMatch::running(8, Weather::CLEAR, 5_000)?;
+    for side in 0..2 {
+        let mut stranger = returning(other(side), &game.host, MatchKey::of(1, 2), 77)?;
+        stranger.leave();
+        let word = stranger.outgoing().ok_or("it gives up")?;
+        let partner = &mut game.pair.sides[side];
+        assert!(!partner.receive_from_elsewhere(&word));
+        assert_eq!(partner.answer_elsewhere(&word), None);
+        let sender = network::machine(game.pair.address[other(side)]);
+        game.pair.sides[side].receive(sender, &word);
+    }
+    let tick = game.common();
+    game.run(2_000)?;
+    assert!(game.common() > tick + 40);
+
+    // The partner has left, or sleeps.
+    for leaves in [true, false] {
+        let mut game = ToyMatch::running(9, Weather::ROUGH, 5_000)?;
+        game.pair.asleep[1] = true;
+        game.run(4_000)?;
+        if leaves {
+            game.pair.sides[0].leave();
+        }
+        game.pair.asleep = [!leaves, false];
+        game.restart(1, 101)?;
+        game.pair.sides[1].leave();
+        game.run(if leaves { 5_000 } else { 11_000 })?;
+        assert!(game.pair.sides[1].take_farewell().is_none(), "{leaves}");
+        let expected = leaves.then_some(&EndReason::Left);
+        assert_eq!(game.end(0), expected);
+    }
+    Ok(())
+}
+
+/// The ticket of a player who closes the window before the partner has answered stays, so the
+/// partner is told nothing.
+#[test]
+fn a_program_closed_on_the_way_back_does_not_give_the_match_up() -> TestResult {
+    let mut game = ToyMatch::running(10, Weather::CLEAR, 5_000)?;
+    let tick = game.common();
+    game.restart(1, 101)?;
+    game.pair.sides[1].close();
+    assert_eq!(game.end(1), Some(&EndReason::Left));
+    game.run(3_000)?;
+    assert_eq!(game.end(0), None);
+    game.restart(1, 201)?;
+    game.run(5_000)?;
+    assert!(game.common() > tick + 50);
+    Ok(())
+}
+
 #[test]
 fn a_farewell_without_its_session_says_that_the_match_is_over() -> TestResult {
     let mut game = ToyMatch::running(7, Weather::CLEAR, 5_000)?;

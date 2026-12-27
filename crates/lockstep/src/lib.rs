@@ -19,6 +19,7 @@
 //! - `transfer`: a package of many datagrams, such as that record.
 //! - `link`: the numbered updates to and from the accepted peer.
 //! - `farewell`: [`Farewell`], the goodbye of an ended session until the peer has confirmed it.
+//! - `giving_up`: a player whose game was closed tells the partner that they do not come back.
 //! - `udp`: [`UdpLink`], a session's datagrams over a UDP socket, and the farewells of earlier ones.
 //!
 //! # How it is driven
@@ -37,6 +38,7 @@
 mod again;
 mod door;
 mod farewell;
+mod giving_up;
 mod gone;
 mod identity;
 mod link;

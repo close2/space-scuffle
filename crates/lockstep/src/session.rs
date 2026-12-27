@@ -51,7 +51,8 @@ use std::time::Duration;
 
 mod returning;
 
-use returning::{waiting_proof, Returning};
+pub(crate) use returning::waiting_proof;
+use returning::Returning;
 
 /// How long a guest asks before it gives up.
 pub const JOIN_LIMIT: Duration = Duration::from_secs(15);
@@ -80,7 +81,7 @@ pub const OUTAGE_NOTICE: Duration = Duration::from_secs(3);
 pub(crate) const REPEAT: Duration = Duration::from_millis(40);
 
 /// Time between two repeats of a hello or an offer.
-const HANDSHAKE_REPEAT: Duration = Duration::from_millis(200);
+pub(crate) const HANDSHAKE_REPEAT: Duration = Duration::from_millis(200);
 
 /// Longest time one call may let pass, so that a machine waking from sleep does not find every
 /// limit exceeded before it has read what arrived.
@@ -136,7 +137,8 @@ pub enum EndReason {
     Unplayable,
     /// The other player left.
     PeerLeft,
-    /// The other player left while the match was interrupted, so nobody won it.
+    /// The other player left while the match was interrupted, or does not come back into it after
+    /// their game was closed, so nobody won it.
     PeerGaveUp,
     /// The other side cannot build the offered match.
     PeerUnplayable,
@@ -314,7 +316,7 @@ impl Lockstep {
         match &self.stage {
             Stage::Linked(link) => Some(link),
             Stage::Returning(back) => back.link.as_deref(),
-            Stage::Ended { farewell, .. } => Some(&farewell.as_ref()?.link),
+            Stage::Ended { farewell, .. } => farewell.as_ref()?.link(),
             Stage::Open => None,
         }
     }
@@ -557,8 +559,12 @@ impl Lockstep {
     /// the peer hears of it.
     ///
     /// Leaving an interrupted match ([`Self::outage_left`]) gives nothing away: the peer is told
-    /// so when the line is back.
+    /// so when the line is back. Whoever leaves on the way back into a match ([`Self::coming_back`])
+    /// gives it up, and the partner is told so with the proof of the match even if it was not heard yet.
     pub fn leave(&mut self) {
+        if self.give_up() {
+            return;
+        }
         // Whoever turns back on the way into the match leaves it interrupted.
         let is_returning = matches!(self.stage, Stage::Returning(_));
         let goodbye = if is_returning || self.outage_left().is_some() {
@@ -572,8 +578,12 @@ impl Lockstep {
     }
 
     /// As [`Self::leave`], for a program that closes. The other player of a match that was played to
-    /// its end hears that as well.
+    /// its end hears that as well. The partner of a player on the way back into a match that has not
+    /// let them in yet hears nothing: they may start the program once more.
     pub fn close(&mut self) {
+        if matches!(&self.stage, Stage::Returning(back) if !back.is_heard()) {
+            return self.end(EndReason::Left, None);
+        }
         if self.link().is_some_and(|link| link.place.is_some()) {
             self.set_whereabouts(Whereabouts::Closed);
         }
@@ -628,7 +638,7 @@ impl Lockstep {
             reason,
             farewell: link
                 .zip(goodbye)
-                .map(|(link, goodbye)| Farewell::new(self.token, link, goodbye)),
+                .map(|(link, goodbye)| Farewell::parting(self.token, link, goodbye)),
         };
         self.outbox.clear();
     }
@@ -792,7 +802,8 @@ impl Lockstep {
     /// who asks for a match while this host has one, running or over, hears that it is
     /// [`Phase::Busy`]. The answer is shorter than any question. If the guest has the name of the
     /// one in the match, that is a [`GoneHint`]; nothing else changes here. A player of this match
-    /// who shows that they want back into it ([`Self::coming_back`]) is answered on either side, and
+    /// who shows that they want back into it ([`Self::coming_back`]) is answered on either side, one
+    /// who shows that they give it up ends it ([`EndReason::PeerGaveUp`]), and
     /// so is a guest who waits for this host to come back.
     #[must_use]
     pub fn answer_elsewhere(&mut self, datagram: &[u8]) -> Option<Vec<u8>> {
@@ -1028,6 +1039,17 @@ impl Lockstep {
                 self.outbox
                     .extend(answer.filter(|_| self.outbox.len() < MAX_REPLIES));
                 is_answered
+            }
+            Ok(Message::GiveUp { .. }) => {
+                let is_over = self.answer_return(datagram).is_some();
+                if let Stage::Ended {
+                    farewell: Some(farewell),
+                    ..
+                } = &mut self.stage
+                {
+                    farewell.receive_foreign(datagram);
+                }
+                is_over
             }
             Ok(Message::Withdraw { token, unplayable })
                 if token == link.peer_token && !link.answered =>
