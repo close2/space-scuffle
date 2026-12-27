@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use client::battle_hud::feed::BattleFeed;
-use client::battle_hud::match_notices::MatchNotices;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::{ResultScreen, ViewerResult};
 use client::battle_hud::HudGeometry;
@@ -1128,9 +1127,10 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
         if read.last() != Some(&words) {
             read.push(words);
         }
-        // Looked for on every frame: when this machine stalls for seconds, that is told next.
-        let mut notices = ada.app.world().resource::<MatchNotices>().lines();
-        told |= notices.any(|line| line.starts_with("Your opponent is back"));
+        // The notice of it waits for the end of the countdown, and by then a machine that has
+        // stalled for seconds tells of that instead.
+        let latest = crate::session(&ada).unwrap().interruption();
+        told |= latest.is_some_and(|latest| latest.returned);
         std::thread::sleep(FRAME);
     }
     assert!(ada.world().current_tick > 20);

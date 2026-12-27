@@ -40,7 +40,7 @@ use super::panels::message;
 use super::HudGeometry;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::session::BattleSession;
-use crate::net_match::NetMatch;
+use crate::net_match::{Interruption, NetMatch};
 
 /// Gap between the top of the world and the notices, in egui points. It leaves room above for the
 /// note on a refused site.
@@ -132,11 +132,11 @@ fn length_words(seconds: u64) -> String {
 
 /// What the running match has to tell of an interruption, for a while after it. While the match
 /// counts down, its sign stands in this place.
-fn interruption(net: &NetMatch) -> Option<Notice> {
-    if matches!(net.wait(), Some(Wait::Resuming(_))) {
+fn interruption(latest: Option<Interruption>, wait: Option<Wait>) -> Option<Notice> {
+    if matches!(wait, Some(Wait::Resuming(_))) {
         return None;
     }
-    let latest = net.interruption()?;
+    let latest = latest?;
     let seconds = (latest.length + Duration::from_millis(500)).as_secs();
     let notice = if latest.returned {
         Notice::OpponentBack(seconds)
@@ -283,7 +283,7 @@ pub fn refresh_match_notices(
             .first_hint
             .follow(generation, &model, &frame.resource_nodes)
     };
-    let interruption = net.and_then(interruption);
+    let interruption = net.and_then(|net| interruption(net.interruption(), net.wait()));
     shown.follow(frame, model.viewer, interruption, hint, time.elapsed_secs());
 }
 
@@ -406,6 +406,35 @@ mod tests {
         assert_eq!(at(&frame, 802.0), [""; 0]);
         frame.players[OTHER].revealed = true;
         assert_eq!(at(&frame, 900.0), [line]);
+    }
+
+    #[test]
+    fn an_interruption_is_told_for_a_while_from_the_end_of_the_countdown() {
+        let after = |ago, returned| {
+            Some(Interruption {
+                length: Duration::from_millis(23_400),
+                ago: Duration::from_secs(ago),
+                returned,
+            })
+        };
+        let counts = Some(Wait::Resuming(Duration::from_secs(1)));
+        assert_eq!(interruption(after(4, true), counts), None);
+        let runs = Some(Wait::NotDue);
+        assert_eq!(interruption(None, runs), None);
+        assert_eq!(interruption(after(20, true), runs), None);
+        for (returned, words) in [
+            (
+                true,
+                "Your opponent is back. The match stood still for 23 s",
+            ),
+            (false, "The connection was interrupted for 23 s"),
+        ] {
+            let mut line = String::new();
+            if let Some(told) = interruption(after(5, returned), runs) {
+                told.write(&mut line);
+            }
+            assert_eq!(line, words);
+        }
     }
 
     #[test]
