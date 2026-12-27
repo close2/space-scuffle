@@ -82,7 +82,8 @@ tried this on a person's Mac yet; `README.txt` says what else there is.
   game looks for your friend's, fetches what has happened and plays through it, which takes one or two minutes for every
   quarter of an hour of the match; then both play on. It works for the host and for the guest, as long as the friend has
   not left, and for ten minutes. Start the game itself again, and not a new match: *Give it up* ends the old one,
-  and your friend's game says so. If you started another version of the game than the one you played with, it says so
+  and your friend's game says so. *Match setup* leaves it waiting while you play against the computer, and *Show it*
+  beside *Start* brings you back to it; hosting or joining another match gives it up, and asks first. If you started another version of the game than the one you played with, it says so
   and leaves the way back as it is: start the right one. If
   "…'s game does not answer", check the line and try again. A host whose friend is outside the home needs the same UDP
   port as before; the game opens it by itself. After closing the window yourself there is no way back: that counts as

@@ -1357,6 +1357,63 @@ fn a_match_that_is_over_or_given_up_is_not_offered_again() {
     assert_eq!(tickets(home.path()), 0);
 }
 
+/// Clicks in the middle of `place`.
+fn click_in(harness: &mut Harness, place: Option<bevy_egui::egui::Rect>) {
+    let center = place.expect("it must be drawn").center();
+    harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
+    harness.step(2);
+}
+
+#[test]
+fn a_match_against_the_computer_leaves_the_offer_until_its_time_is_over() {
+    let (mut ada, [_, home]) = crashed_guest();
+    let mut ben = restart(&mut ada, home.path());
+    let places = |ben: &Harness| {
+        let geometry = ben.app.world().resource::<SetupGeometry>();
+        (geometry.start, geometry.offer, geometry.own.clone())
+    };
+    press(&mut ben, NetButton::Setup);
+    ben.step(2);
+    assert!(is_on_choices(&ben));
+    let start = places(&ben).0;
+    click_in(&mut ben, start);
+    until(&mut [&mut ben], "the match against the computer", |all| {
+        setup(all[0]).phase() == SetupPhase::Closed
+    });
+    ben.step(5);
+    assert_eq!(tickets(home.path()), 1);
+    ben.app
+        .world_mut()
+        .resource_mut::<SkirmishSetup>()
+        .request_open();
+    until(&mut [&mut ben], "the way to the offer", |all| {
+        places(all[0]).1.is_some()
+    });
+    let show = places(&ben).1;
+    click_in(&mut ben, show);
+    assert!(net(&ben).offers_way_back());
+
+    let ticket = std::fs::read_dir(home.path().join("tickets"))
+        .unwrap()
+        .next();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(ticket.unwrap().unwrap().path())
+        .unwrap();
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    file.set_modified(long_ago).unwrap();
+    ben.step(3);
+    assert!(is_on_choices(&ben));
+    assert!(failure(&ben).contains("match with Ada has run out"));
+    assert_eq!(tickets(home.path()), 0);
+    // It is said once, and goes when the player picks something.
+    let other = places(&ben).2;
+    for place in other {
+        click_in(&mut ben, Some(place));
+    }
+    assert_eq!(failure(&ben), "");
+}
+
 /// Waits until `partner` reads that `name` gave the match up, while `lost` goes on, and until
 /// `lost` knows that it was read.
 fn reads_of_giving_up(partner: &mut Harness, lost: &mut Harness, name: &str) {

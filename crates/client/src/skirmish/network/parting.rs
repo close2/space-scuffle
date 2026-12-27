@@ -29,16 +29,18 @@ impl NetScreens {
     /// Asks the player whether they mean `parting`.
     pub fn ask_about(&mut self, parting: Parting) {
         self.parting = Some(parting);
+        self.next = None;
     }
 
     /// Takes the question back: the player stays with the match.
     pub fn keep_match(&mut self) {
         self.parting = None;
+        self.next = None;
     }
 
     /// What the player is asked about, while it can still be done.
     #[must_use]
-    pub const fn parting(&self) -> Option<Parting> {
+    pub fn parting(&self) -> Option<Parting> {
         let is_open = match self.parting {
             Some(Parting::Leave | Parting::Exit) => self.is_coming_back() && !self.is_over(),
             Some(Parting::GiveUp) => self.offers_way_back(),
@@ -71,6 +73,10 @@ impl NetScreens {
             ),
             Parting::GiveUp => {
                 lines = vec!["If you give it up, it ends for good and has no winner.".into()];
+                if self.next.is_some() {
+                    let one = "You can only be in one match with another player at a time.";
+                    lines.insert(0, one.into());
+                }
                 lines.extend(self.unheard_note());
                 (
                     format!("Give up the match with {peer}?"),

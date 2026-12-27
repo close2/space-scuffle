@@ -185,7 +185,11 @@ pub(in crate::skirmish) fn draw_guest_fields(
 /// How much `kind` stands out among `buttons`: what most players press next is the main one.
 fn weight(kind: NetButton, buttons: &[NetButton]) -> Weight {
     match kind {
-        NetButton::Setup if buttons.contains(&NetButton::WaitAgain) => Weight::Plain,
+        NetButton::Setup
+            if buttons.contains(&NetButton::WaitAgain) || buttons.contains(&NetButton::GoBack) =>
+        {
+            Weight::Plain
+        }
         NetButton::Accept
         | NetButton::GoBack
         | NetButton::Resume
