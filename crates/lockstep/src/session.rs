@@ -29,6 +29,8 @@
 //!   and ends nothing, since anybody could send it.
 //! - A host's player is asked before anybody gets a match, but for the guest of its last one, if
 //!   it waits for that one ([`Lockstep::again_after`]).
+//! - A side whose game was closed can come back with the other's help (`rejoin`). No message carries
+//!   that yet.
 //! - The peer may move to another address. Only an update with this session's tag that is newer
 //!   than every one before shows where it is ([`Lockstep::receive_from_elsewhere`]).
 
@@ -42,6 +44,7 @@ use crate::message::{
     version_notice, version_of, Goodbye, Message, Refusal, OPEN_KEY, PROTOCOL_VERSION,
 };
 use crate::play::{Desync, Fault, Play, Step, SubmitError, Violation, Wait};
+use crate::rejoin::{Handover, RejoinError};
 use sim_types::{PlayerCommand, PlayerSlot, Tick};
 use std::collections::VecDeque;
 use std::net::IpAddr;
@@ -506,6 +509,77 @@ impl Lockstep {
         let result = play.ok_or(CallError::NothingToFinish)?.finish(checksum);
         self.end_on_desync(result);
         Ok(())
+    }
+
+    /// Gets the running match ready for the other player to come back after their game was closed,
+    /// and returns what their new session needs besides the record of the match. Their old session
+    /// is not heard any more. May be called again if they are lost once more.
+    ///
+    /// `token` is this side's from now on and `peer_token` the returning session's. Both must be
+    /// random and new. The caller has made sure that it is the same player.
+    ///
+    /// # Errors
+    /// [`RejoinError::NoMatch`] unless a match runs that is past its first tick, no turn is handed
+    /// out and the other player has not left.
+    pub fn readmit(&mut self, token: u64, peer_token: u64) -> Result<Handover, RejoinError> {
+        let hosting = self.is_host();
+        let Stage::Linked(link) = &mut self.stage else {
+            return Err(RejoinError::NoMatch);
+        };
+        if link.play.tick() == 0 || link.play.is_unfinished() || link.peer_left {
+            return Err(RejoinError::NoMatch);
+        }
+        let standing = link.play.readmit();
+        let setup = link.setup.clone();
+        let mut fresh = Link::new(token, peer_token, setup.clone(), hosting);
+        std::mem::swap(&mut fresh.play, &mut link.play);
+        fresh.answered = true;
+        self.token = token;
+        self.connect(fresh);
+        Ok(Handover { setup, standing })
+    }
+
+    /// Takes this side's place in the running match of `handover` again. The caller has built the
+    /// starting world and run it through the partner's record; `tick` and `checksum` are that
+    /// world's. `peer_token` is the one the partner took in [`Self::readmit`].
+    ///
+    /// The session must have been opened in the role it had in the match.
+    ///
+    /// # Errors
+    /// [`RejoinError::NotOpen`] if this session has or had a match, and the others if the rebuilt
+    /// world is not the partner's. The session is then as before.
+    pub fn rejoin(
+        &mut self,
+        handover: Handover,
+        peer_token: u64,
+        tick: Tick,
+        checksum: u64,
+    ) -> Result<(), RejoinError> {
+        let Handover { setup, standing } = handover;
+        if !matches!(self.stage, Stage::Open) {
+            return Err(RejoinError::NotOpen);
+        }
+        if tick.0 != standing.tick {
+            return Err(RejoinError::WrongTick {
+                rebuilt: tick,
+                partner: Tick(standing.tick),
+            });
+        }
+        if checksum != standing.checksum {
+            return Err(RejoinError::WrongWorld {
+                rebuilt: checksum,
+                partner: standing.checksum,
+            });
+        }
+        let mut link = Link::new(self.token, peer_token, setup, self.is_host());
+        link.play = link.play.resume(standing);
+        link.answered = true;
+        self.connect(link);
+        Ok(())
+    }
+
+    const fn is_host(&self) -> bool {
+        matches!(self.role, Role::Host(..))
     }
 
     /// Pauses the match or ends the local player's pause.

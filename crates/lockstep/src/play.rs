@@ -169,7 +169,7 @@ impl From<Violation> for Fault {
 
 /// The limit on commands over successive turns. Both sides count alike: a sender delays what does
 /// not fit, and a receiver treats an excess as a violation.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Budget {
     /// Commands in each of the last turns, at most a window less one.
     recent: VecDeque<usize>,
@@ -221,6 +221,21 @@ impl Pause {
     }
 }
 
+/// Where a match stands, as the side that stayed tells the one that comes back (`rejoin`).
+#[derive(Clone, Debug)]
+pub(crate) struct Standing {
+    /// The next tick to run.
+    pub(crate) tick: u32,
+    /// The checksum of the world at that tick.
+    pub(crate) checksum: u64,
+    /// The returning player's turns from `tick` on that have arrived whole.
+    sealed: VecDeque<Vec<PlayerCommand>>,
+    /// What the returning player has used of the limit on commands, `sealed` included.
+    budget: Budget,
+    /// Time the returning player and the one who stayed may still pause.
+    pause_left: [Duration; 2],
+}
+
 /// See the [module docs](self).
 #[derive(Debug)]
 pub(crate) struct Play {
@@ -245,6 +260,8 @@ pub(crate) struct Play {
     compared: u32,
     own_checksums: VecDeque<u64>,
     peer_checksums: VecDeque<u64>,
+    /// The checksum this side reported last, compared or not.
+    latest: u64,
     pace: Pace,
     /// The peer's longest recent way, as it reported it.
     peer_way: Option<i8>,
@@ -278,6 +295,7 @@ impl Play {
             compared: 0,
             own_checksums: VecDeque::new(),
             peer_checksums: VecDeque::new(),
+            latest: 0,
             pace: Pace::default(),
             peer_way: None,
             arrived: None,
@@ -287,6 +305,55 @@ impl Play {
             own_pause: Pause::default(),
             peer_pause: Pause::default(),
         }
+    }
+
+    /// This new side, moved to where its partner says that the match stands.
+    pub(crate) fn resume(self, standing: Standing) -> Self {
+        let mut play = Self {
+            begun: true,
+            tick: standing.tick,
+            own_turns: standing.sealed,
+            own_budget: standing.budget,
+            ..self
+        };
+        // The peer's budget starts empty: for a second that lets more pass than it may send.
+        [play.own_pause.left, play.peer_pause.left] = standing.pause_left;
+        play.restart_streams(standing.checksum);
+        play
+    }
+
+    /// Gets ready for a peer that has lost everything, and says where the match stands.
+    ///
+    /// The peer's turns that arrived whole stay and are handed over. What arrived of the next one
+    /// is dropped with the stream it came in, and the peer seals that turn again.
+    pub(crate) fn readmit(&mut self) -> Standing {
+        self.restart_streams(self.latest);
+        for turn in &self.own_turns {
+            self.outgoing.push_turn(turn);
+        }
+        // What was measured says nothing about the peer's new clock.
+        self.pace.forget();
+        self.peer_way = None;
+        self.arrived = None;
+        self.waited = Duration::ZERO;
+        Standing {
+            tick: self.tick,
+            checksum: self.latest,
+            sealed: self.peer_turns.clone(),
+            budget: self.peer_budget.clone(),
+            pause_left: [self.peer_pause.left, self.own_pause.left],
+        }
+    }
+
+    /// Starts both streams and the comparison anew at the world of `tick`, which has `checksum`.
+    fn restart_streams(&mut self, checksum: u64) {
+        self.incoming = Incoming::new(self.peer.id());
+        self.outgoing = Outgoing::default();
+        self.outgoing.push_checksum(checksum);
+        self.compared = self.tick;
+        self.latest = checksum;
+        self.own_checksums = VecDeque::from([checksum]);
+        self.peer_checksums.clear();
     }
 
     pub(crate) const fn has_begun(&self) -> bool {
@@ -378,6 +445,7 @@ impl Play {
     }
 
     fn report(&mut self, checksum: u64) -> Result<(), Desync> {
+        self.latest = checksum;
         self.outgoing.push_checksum(checksum);
         self.own_checksums.push_back(checksum);
         self.compare()
@@ -701,5 +769,95 @@ mod tests {
             tag: 9,
         };
         assert_eq!(fault, Err(Violation::Stream(what).into()));
+    }
+
+    /// A turn of `count` commands for so many units that three make more than one datagram.
+    fn crowd(count: usize) -> Vec<PlayerCommand> {
+        let mut command = stop(PEER, 0);
+        command.entities = (0..200).map(EntityId).collect();
+        vec![command; count]
+    }
+
+    #[test]
+    fn turns_that_arrived_whole_come_back_and_one_that_arrived_in_part_is_dropped(
+    ) -> Result<(), String> {
+        let mut partner = play();
+        let mut lost = Outgoing::default();
+        lost.push_checksum(7);
+        for turn in [vec![], vec![stop(PEER, 1)], vec![stop(PEER, 2)], crowd(9)] {
+            lost.push_turn(&turn);
+        }
+        let (offset, first) = lost.chunks().next().ok_or("there is always one")?;
+        assert_eq!(partner.accept(offset, first), Ok(()));
+        assert!(matches!(step(&mut partner), Step::Run(_)));
+        assert_eq!(partner.finish(8), Ok(()));
+        assert_eq!(partner.submit(stop(PlayerSlot::ALL[1], 3)), Ok(()));
+        let standing = partner.readmit();
+        assert_eq!((standing.tick, standing.checksum), (1, 8));
+        assert_eq!(standing.sealed, [[stop(PEER, 1)], [stop(PEER, 2)]]);
+
+        // The partner runs on with the turns it has while the other side is rebuilt.
+        for checksum in [9, 10] {
+            assert!(matches!(step(&mut partner), Step::Run(_)));
+            assert_eq!(partner.finish(checksum), Ok(()));
+        }
+        let mut back = Play::new(PEER, PlayerSlot::ALL[1]).resume(standing);
+        assert_eq!(back.submit(stop(PEER, 4)), Ok(()));
+        let mut worlds = [Vec::new(), Vec::new()];
+        for _ in 0..12 {
+            let sent = [&partner, &back].map(|side| {
+                let chunks = side.outgoing.chunks();
+                chunks
+                    .map(|(at, chunk)| (at, chunk.to_vec()))
+                    .collect::<Vec<_>>()
+            });
+            for (side, chunks) in [(&mut back, &sent[0]), (&mut partner, &sent[1])] {
+                for (offset, chunk) in chunks {
+                    assert_eq!(side.accept(*offset, chunk), Ok(()));
+                }
+            }
+            for (side, world) in [&mut partner, &mut back].into_iter().zip(&mut worlds) {
+                if let Step::Run(turn) = step(side) {
+                    let checksum = 8 + u64::from(turn.bundle.tick.0);
+                    world.push(turn.bundle);
+                    assert_eq!(side.finish(checksum), Ok(()));
+                }
+            }
+        }
+        let [partners, backs] = worlds;
+        // The returning side catches up with the two ticks the partner ran meanwhile.
+        assert_eq!(backs[0].commands, [stop(PEER, 1)]);
+        assert_eq!(backs[1].commands, [stop(PEER, 2)]);
+        let common = partners.len().min(backs.len() - 2);
+        assert!(common > 7, "{common} ticks");
+        assert_eq!(partners[..common], backs[2..2 + common]);
+        let mut units = partners.iter().flat_map(|bundle| &bundle.commands);
+        assert_eq!(units.clone().count(), 2, "one new command of each side");
+        assert!(units.all(|command| [3, 4].contains(&command.entities[0].0)));
+        Ok(())
+    }
+
+    #[test]
+    fn who_comes_back_keeps_what_they_used_of_the_limits() {
+        let mut partner = play();
+        let mut lost = Outgoing::default();
+        lost.push_checksum(7);
+        for _ in 0..3 {
+            lost.push_turn(&vec![stop(PEER, 1); MAX_COMMANDS_PER_TURN]);
+        }
+        assert_eq!(deliver(&mut partner, &lost), Ok(()));
+        partner.observe(true, None);
+        partner.advance(Duration::from_secs(9));
+        let mut back = Play::new(PEER, PlayerSlot::ALL[1]).resume(partner.readmit());
+        assert_eq!(back.pause_left(), Duration::from_secs(171));
+        assert_eq!(back.peer_pause_left(), PAUSE_ALLOWANCE);
+        for _ in 0..MAX_COMMANDS_PER_TURN {
+            assert_eq!(back.submit(stop(PEER, 2)), Ok(()));
+        }
+        assert_eq!(step(&mut back), Step::Wait(Wait::Loading));
+        // More than the four commands left in this second would be a violation.
+        assert_eq!(back.own_turns[3].len(), 4);
+        assert_eq!(back.own_turns[4].len(), 0);
+        assert_eq!(deliver(&mut partner, &back.outgoing), Ok(()));
     }
 }

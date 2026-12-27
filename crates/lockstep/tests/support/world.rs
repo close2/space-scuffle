@@ -18,7 +18,7 @@ use sim_core::catalog::RuntimeCatalogs;
 use sim_core::scenario::{build_world_with_catalogs, PlayerSetup, StartLoadoutCatalog};
 use sim_core::SimWorld;
 use sim_map::{MapDocument, MapFile};
-use sim_types::{EntityId, PlayerId, RenderSnapshot};
+use sim_types::{EntityId, PlayerId, RenderSnapshot, TickBundle};
 use std::path::PathBuf;
 
 /// The files both clients have.
@@ -111,6 +111,8 @@ pub struct Player {
     pub checksums: Vec<u64>,
     /// Commands run, both players' together.
     pub commands: usize,
+    /// Every tick run, as a client records it: after the lost recipients were dropped.
+    pub record: Vec<TickBundle>,
 }
 
 impl Player {
@@ -122,24 +124,45 @@ impl Player {
             script: shipped.script(setup, slot)?,
             snapshot: RenderSnapshot::default(),
             commands: 0,
+            record: Vec::new(),
         })
+    }
+
+    /// A client that was started again and has run the other one's `record` of the match so far.
+    pub fn rebuilt(
+        shipped: &Shipped,
+        setup: &MatchSetup,
+        slot: u8,
+        record: &[TickBundle],
+    ) -> Result<Self, AnyError> {
+        let mut player = Self::new(shipped, setup, slot)?;
+        for bundle in record {
+            player.step(bundle.clone())?;
+        }
+        Ok(player)
+    }
+
+    fn step(&mut self, bundle: TickBundle) -> TestResult {
+        self.commands += bundle.commands.len();
+        self.world.step_into(&bundle, &mut self.snapshot);
+        if let Some(diagnostic) = self.world.diagnostics().first() {
+            return Err(diagnostic.to_string().into());
+        }
+        self.checksums.push(self.world.last_checksum());
+        self.record.push(bundle);
+        Ok(())
     }
 
     /// Runs one tick and gives the orders that follow from it.
     fn play(&mut self, session: &mut Lockstep, mut turn: Turn) -> Result<u64, AnyError> {
         assert_eq!(turn.bundle.tick.0, self.world.current_tick);
         drop_lost(&mut turn, &self.world);
-        self.commands += turn.bundle.commands.len();
-        self.world.step_into(&turn.bundle, &mut self.snapshot);
-        if let Some(diagnostic) = self.world.diagnostics().first() {
-            return Err(diagnostic.to_string().into());
-        }
+        self.step(turn.bundle)?;
         let mut orders = Vec::new();
         self.script.decide(&self.world, &mut orders);
         for order in orders {
             session.submit(order)?;
         }
-        self.checksums.push(self.world.last_checksum());
         Ok(self.world.last_checksum())
     }
 }
