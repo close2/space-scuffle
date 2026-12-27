@@ -202,7 +202,10 @@ fn a_player_who_closes_the_game_is_told_from_one_who_is_silent() -> TestResult {
             sides[0].peer(key) == Some(last_word)
         })?;
         assert_eq!(host.peer(key), Some(last_word));
-        run(std::slice::from_mut(&mut host), LONG, false)?;
+        // A late datagram of the guest would start the silence anew.
+        run_until(std::slice::from_mut(&mut host), LONG, false, |sides| {
+            sides[0].peer(key).is_none()
+        })?;
         assert_eq!(host.peer(key), None);
         // The silent one may come back when its line does.
         assert_eq!(host.link.has_farewells(), !closes);

@@ -91,10 +91,13 @@ fn a_host_that_hosts_again_on_its_port_still_says_goodbye_to_the_last_guest() ->
         Ok(old.tick().is_some_and(|tick| tick.0 > 0))
     })?;
     assert!(old.tick().is_some_and(|tick| tick.0 > 0));
-    // The guest hears nothing, and what it says is lost.
-    for _ in 0..300 {
+    // The guest hears nothing, and what it says is lost. What it said before may still be on its
+    // way, so the silence is waited for.
+    run_until(300, FRAME, || {
         frame(&mut host_link, &mut host)?;
-    }
+        Ok(host.outage_left().is_some())
+    })?;
+    assert!(host.outage_left().is_some());
     host.leave();
     while host.outgoing().is_some() {}
     host_link.part(host.take_farewell());
@@ -183,7 +186,7 @@ fn a_program_that_is_gone_is_told_from_one_that_stands_still() -> TestResult {
         let still = links[gone].take();
         run_until(500, FRAME, || {
             frame(&mut links, &mut sides)?;
-            Ok(true)
+            Ok(sides[left].outage_left().is_some())
         })?;
         assert!(sides[left].outage_left().is_some());
         for _ in 0..OPEN_FRAMES {
@@ -464,7 +467,16 @@ fn a_match_is_given_up_beside_the_next_one_on_the_same_port() -> TestResult {
     play_beyond(20, &mut links, &mut sides, || {
         client_frame(&mut waiting_link, &mut waiting)
     })?;
-    assert_eq!(waiting.phase(), Phase::Ended(&EndReason::PeerGaveUp));
+    // The word to the old guest and its answer may be later than the next match.
+    let gave_up = Phase::Ended(&EndReason::PeerGaveUp);
+    run_until(0, FRAME, || {
+        client_frame(&mut waiting_link, &mut waiting)?;
+        for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+            client_frame(link, session)?;
+        }
+        Ok(waiting.phase() == gave_up && !links[0].has_farewells())
+    })?;
+    assert_eq!(waiting.phase(), gave_up);
     assert!(!links[0].has_farewells(), "the old guest answered");
     Ok(())
 }
