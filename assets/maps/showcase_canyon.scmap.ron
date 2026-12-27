@@ -3,7 +3,7 @@
     metadata: (
         title: "Showcase Canyon",
         author: "Space Scuffle Team",
-        description: "Two-player reference map exercising every terrain feature.",
+        description: "A canyon for two players, with high ground, ramps and narrow passes to fight over.",
         theme: "orbital_foundry",
     ),
     width: 64,

@@ -45,6 +45,7 @@ pub mod borrowed_letters;
 pub mod card;
 pub mod card_names;
 pub mod card_panel;
+pub mod card_words;
 pub mod catalog;
 pub mod feed;
 pub mod first_hint;
@@ -228,14 +229,19 @@ impl Default for HudLayout {
 /// editor and the headless check present no player.
 pub struct BattleHudPlugin;
 
-/// Reads the HUD's letters and the card's short names when the client starts.
+/// Reads the HUD's letters and the card's short names and words when the client starts.
 fn read_authored_files(app: &mut App) {
     app.init_resource::<look::HudFontFiles>()
         .init_resource::<look::HudFonts>()
         .init_resource::<card_names::CardNames>()
+        .init_resource::<card_words::CardWords>()
         .add_systems(
             Startup,
-            (look::read_hud_fonts, card_names::read_card_names)
+            (
+                look::read_hud_fonts,
+                card_names::read_card_names,
+                card_words::read_card_words,
+            )
                 .run_if(resource_equals(BattleProfile::Player)),
         );
 }

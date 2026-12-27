@@ -1,0 +1,203 @@
+// assets/catalog/card_words.ron
+// What the buttons of the command card do, in one sentence each (client::battle_hud::card_words), and the names under
+// which a faction shows abilities it shares with another one. Shown text only: the simulation never reads this file.
+//
+// Every sentence must be true of this game's own data. Numbers are written as placeholders and filled in from the rows, so
+// they cannot go stale; where that is not possible the sentence says it without a number.
+//
+//   {range} {seconds} {refund} {structure}      of the ability itself: its reach, its time, its refund in percent, what it raises
+//   {count:EFFECT} {seconds:EFFECT} {damage:EFFECT}     of a row of ability_effects.ron
+//   {lasts:STATUS}                              the seconds of a row of statuses.ron
+//   {units} {ability} {health} {armor} {range} {damage} {speed} {rate}  of a research: whom it helps, the ability it unlocks,
+//                                               what it adds; speed and rate (of attack) in percent
+//
+// A button without a sentence, an unknown key and a placeholder without a value fail the test
+// `every_ability_and_research_button_says_what_it_does`.
+(
+    // By the ability's or autocast's `name` in units.ron and structures.ron.
+    abilities: {
+        "Repair": "Restores the health of a building or a mechanical unit, for a small part of its price.",
+        "Heal": "Restores the health of a living unit; every point costs energy.",
+        "Graviton Beam": "Lifts a ground unit that is not massive into the air for up to {seconds:graviton_beam} s: it is helpless, and only weapons that reach the air can hit it.",
+        "Blink": "Teleports up to {range} away.",
+        "Shadow Stride": "Teleports up to {range} away; it cannot attack in the first {lasts:shadow_stride_attack_delay} s after.",
+        "Guardian Shield": "For {seconds:guardian_shield} s, ranged attacks do less damage to your units around the caster.",
+        "Force Field": "Raises a barrier that ground units cannot cross for {seconds:force_field} s; massive units break it.",
+        "Psionic Storm": "Hurts every unit in a small circle, your own too; leaving the circle saves them.",
+        "Explode": "Bursts at once, where it stands.",
+        "Lunge": "Doubles the walking speed for {lasts:lunge} s.",
+        "Spawn Creep Tumor": "Places a {structure} on creep; it spreads more creep around it.",
+        "Inject Larva": "Adds {count:inject_larva} larvae to one of your halls after {seconds:inject_larva} s; more larvae mean more units at a time.",
+        "Fungal Growth": "Hurts the enemy units in a circle and slows them to a crawl for {lasts:fungal_growth_slow} s.",
+        "Neural Parasite": "Takes control of an enemy unit for up to {seconds:neural_parasite_hold} s, while the caster keeps casting.",
+        "Microbial Shroud": "A cloud for {seconds:microbial_shroud} s: weapons of flying units do half damage to ground units under it.",
+        "Abduct": "Pulls a unit, friend or enemy, to the caster.",
+        "Blinding Cloud": "For {seconds:blinding_cloud} s, ground units and buildings in the cloud can hit only what stands next to them.",
+        "Singularity Cannon": "Charges up, then does {damage:singularity_cannon_damage} damage to one target.",
+        "Fold Jump": "Vanishes and comes out a few seconds later at any place on the map.",
+        "Scanner Sweep": "Shows any place on the map for {seconds:scanner_sweep} s, hidden and burrowed units included.",
+        "Salvage": "Takes the building down in {seconds} s and gives back {refund}% of its price.",
+        "Time Surge": "One of your buildings trains and researches faster for {lasts:time_surge} s.",
+        "Summon Nydus Worm": "Opens a {structure} at any place you can see: units that went into the tunnels can come out there.",
+        "Charge": "Rushes at the enemy by itself when it is sent to attack.",
+        "Building Attack": "Chooses whether it also attacks enemy buildings without an order.",
+    },
+    // By `mode_name`: the button that enters the mode and the one that leaves it.
+    modes: {
+        "burrowed": (
+            enter: "Hides under the ground, where only detectors see it; most units can neither walk nor attack there.",
+            leave: "Comes back up to the surface.",
+        ),
+        "siege_mode": (
+            enter: "Digs in to shell ground targets from far away; it cannot move, nor hit what is very close.",
+            leave: "Packs up to drive again, with its short-range gun.",
+        ),
+        "cloaked": (
+            enter: "Hides it from everything but detectors; it uses up energy all the time.",
+            leave: "Shows it again and stops the use of energy.",
+        ),
+        "high_impact": (
+            enter: "Loads heavy single shots against flyers, best against massive ones.",
+            leave: "Loads bursting rockets against flyers, best against groups.",
+        ),
+        "assault_mode": (
+            enter: "Lands and walks: it hits ground targets, but no flyers.",
+            leave: "Takes off again: it hits flyers, but nothing on the ground.",
+        ),
+        "defender_mode": (
+            enter: "Anchors in the air and strikes ground units in the circle you pick; it cannot move or hit flyers.",
+            leave: "Lifts the anchor: it moves and hits flyers again, but nothing on the ground.",
+        ),
+        "surveillance": (
+            enter: "Stands still to see farther and to find hidden units farther away.",
+            leave: "Moves again, with its normal sight.",
+        ),
+    },
+    // Commands every faction words alike.
+    commands: (
+        scan_move: "Goes there along with an attacking group; without a weapon it does not fight itself.",
+        overclock: "Walks and attacks faster for a short time, and costs some of its own health.",
+        merge: "Turns two of these units into one stronger unit, for good.",
+        load: "Takes units on board.",
+        unload: "Sets down the units on board.",
+        auto_build: "Chooses whether it builds the next one without an order.",
+        start_creep: "Spreads creep on the ground below it while it hovers in place.",
+        stop_creep: "Stops spreading creep.",
+    ),
+    // One sentence for every research that does the same, by slug.
+    upgrades: [
+        (
+            slugs: [
+                "infantry_weapons_1", "infantry_weapons_2", "infantry_weapons_3",
+                "vehicle_weapons_1", "vehicle_weapons_2", "vehicle_weapons_3",
+                "ship_weapons_1", "ship_weapons_2", "ship_weapons_3",
+                "ground_weapons_1", "ground_weapons_2", "ground_weapons_3",
+                "air_weapons_1", "air_weapons_2", "air_weapons_3",
+                "melee_attacks_1", "melee_attacks_2", "melee_attacks_3",
+                "missile_attacks_1", "missile_attacks_2", "missile_attacks_3",
+                "flyer_attacks_1", "flyer_attacks_2", "flyer_attacks_3",
+                "coven_melee_attacks_1", "coven_melee_attacks_2", "coven_melee_attacks_3",
+                "coven_missile_attacks_1", "coven_missile_attacks_2", "coven_missile_attacks_3",
+                "coven_flyer_attacks_1", "coven_flyer_attacks_2", "coven_flyer_attacks_3",
+            ],
+            says: "Raises the attack damage of the {units}.",
+        ),
+        (
+            slugs: ["infantry_armor_1", "infantry_armor_2", "infantry_armor_3"],
+            says: "Every hit does less damage to the {units}.",
+        ),
+        (
+            slugs: ["vehicle_ship_plating_1", "vehicle_ship_plating_2", "vehicle_ship_plating_3"],
+            says: "Every hit does less damage to your vehicles, walkers and flyers.",
+        ),
+        (
+            slugs: [
+                "ground_armor_1", "ground_armor_2", "ground_armor_3",
+                "ground_carapace_1", "ground_carapace_2", "ground_carapace_3",
+                "coven_ground_carapace_1", "coven_ground_carapace_2", "coven_ground_carapace_3",
+            ],
+            says: "Every hit does less damage to your ground units.",
+        ),
+        (
+            slugs: [
+                "air_armor_1", "air_armor_2", "air_armor_3",
+                "flyer_carapace_1", "flyer_carapace_2", "flyer_carapace_3",
+                "coven_flyer_carapace_1", "coven_flyer_carapace_2", "coven_flyer_carapace_3",
+            ],
+            says: "Every hit does less damage to your flying units.",
+        ),
+        (
+            slugs: ["plasma_shields_1", "plasma_shields_2", "plasma_shields_3"],
+            says: "Every hit does less damage to the shields of your units and buildings.",
+        ),
+        (slugs: ["combat_shield"], says: "Gives the {units} {health} more health."),
+        (slugs: ["overclock_stim"], says: "Lets the {units} walk and attack faster for a short time, for some of their own health."),
+        (slugs: ["concussive_shells"], says: "Hits of the {units} slow the target for {lasts:concussive_shells_slow} s, unless it is massive."),
+        (slugs: ["infernal_preigniter"], says: "Raises the attack damage of the {units}."),
+        (slugs: ["smart_servos"], says: "The {units} change from one mode to the other faster."),
+        (
+            slugs: ["personal_cloaking", "cloaking_field"],
+            says: "Unlocks {ability} for the {units}: only detectors see it, as long as its energy lasts.",
+        ),
+        (slugs: ["neosteel_armor"], says: "Gives your buildings {armor} more armor, and more room to those that shelter units."),
+        (
+            slugs: [
+                "hi_sec_auto_tracking", "extended_thermal_lance", "anion_pulse_crystals",
+                "grooved_spines", "long_spit",
+            ],
+            says: "Raises the attack range of the {units} by {range}.",
+        ),
+        (slugs: ["advanced_ballistics"], says: "The {units} can defend a circle {range} farther away."),
+        (
+            slugs: ["warp_gate_tech"],
+            says: "Lets every Gate Dome turn into a Phase Gate Dome, which sends new units straight to any place with power.",
+        ),
+        (slugs: ["charge"], says: "Makes the {units} {speed}% faster and lets it rush at the enemy."),
+        (slugs: ["phase_blink"], says: "Unlocks {ability} for the {units}: a short teleport."),
+        (slugs: ["shadow_stride"], says: "Unlocks {ability} for the {units}: a short teleport."),
+        (slugs: ["resonating_glaives", "adrenal_glands", "frenzied_hunger"], says: "Makes the {units} attack {rate}% faster."),
+        (slugs: ["psionic_storm"], says: "Unlocks {ability} for the {units}: it hurts every unit in a small circle."),
+        (
+            slugs: [
+                "gravitic_boosters", "gravitic_drive", "flux_vanes",
+                "metabolic_boost", "bloodrush",
+                "glial_reconstitution", "marrow_stride",
+                "muscular_augments", "sinew_binding",
+                "anabolic_synthesis", "unholy_vigor",
+            ],
+            says: "Makes the {units} {speed}% faster.",
+        ),
+        (slugs: ["pneumatized_carapace", "lantern_draft"], says: "Makes the {units} fly much faster."),
+        (slugs: ["centrifugal_hooks", "rolling_rot"], says: "Makes the {units} {speed}% faster and gives it {health} more health."),
+        (slugs: ["tunneling_claws", "grave_crawl"], says: "Lets the {units} move quickly while burrowed."),
+        (slugs: ["nanomuscular_swell", "gargoyle_lunge"], says: "Unlocks {ability} for the {units}: a short burst of speed."),
+        (slugs: ["adaptive_talons", "swift_exhumation"], says: "Lets the {units} burrow faster."),
+        (slugs: ["seismic_spines", "deep_ossuary"], says: "Spines of a burrowed {units} reach {range} farther."),
+        (slugs: ["chitinous_plating", "bone_plating"], says: "Gives the {units} {armor} more armor."),
+        (
+            slugs: ["neural_parasite", "puppet_hex"],
+            says: "Unlocks {ability} for the {units}: it takes control of an enemy unit for a short time.",
+        ),
+        (
+            slugs: ["burrow", "grave_rest"],
+            says: "Unlocks {ability}, hiding under the ground, for the {units}.",
+        ),
+        (
+            slugs: ["dreadnought_refit"],
+            says: "Unlocks {ability} for the {units}: one shot of {damage:singularity_cannon_damage} damage.",
+        ),
+    ],
+    // Names a faction shows instead of the ability's own, by faction slug: a derived faction inherits the abilities of its
+    // source, but its spells belong to its own lore. `Inject Larva`, `Burrow`, `Lunge` and `Explode` fit it as they are.
+    names: {
+        "nocturne_coven": {
+            "Spawn Creep Tumor": "Raise Grave Cairn",
+            "Fungal Growth": "Grasping Dead",
+            "Neural Parasite": "Puppet Hex",
+            "Microbial Shroud": "Funeral Smoke",
+            "Abduct": "Spectral Chain",
+            "Blinding Cloud": "Grave Mist",
+            "Summon Nydus Worm": "Open Shadow Maw",
+        },
+    },
+)
