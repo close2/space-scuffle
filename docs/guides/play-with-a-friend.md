@@ -1,20 +1,32 @@
 # Playing a match with a friend
 
 One player hosts, the other joins by address. The game asks no outside service and does not talk to your router, so a
-friend outside your home needs one setting in the host's router (step 4).
+friend outside your home needs one setting in the host's router (step 4). Matches run over IPv4 and IPv6 alike.
 
 1. **Both:** get the same version of the game (see "Getting the game" below), start it, and switch off any VPN.
 2. **Host:** choose *Host a match*, pick a faction and a map, type your name and leave the port at 7250. Press *Host*,
    and allow the game if the system's firewall asks. The screen *Waiting for a player* shows the address to read out:
    - "In your home network, the other player joins 192.168.1.20:7250": this one. With several, try them in that order.
    - "Only inside the same VPN or virtual network: …": of use only if your friend is in the same VPN.
+   - "For a friend outside your home who has IPv6 too, … They join [2001:db8::20]:7250": the long one, for step 4. It is
+     there only if this computer has a public IPv6 address. *Copy the IPv6 address* puts it into the clipboard, so that
+     you can send it in a message.
 3. **Guest in the same home:** choose *Join a match*, pick a faction, type your name and that address without
    `http://`, and press *Join*. The guest then reads the map and what both play, and waits for the host.
    The **host** reads "Ben wants to play" and presses *Accept*, which loads the match on both sides, or *Decline*.
-4. **Guest elsewhere:** the host first forwards UDP port 7250 in the router to their own computer. The router's page
-   often calls this "port forwarding" and asks for the computer's home address, the one from step 2. The guest then
-   joins the host's internet address with `:7250` after it. The router's page shows that address, or a web search for
-   "what is my IP" on the host's computer, with the VPN off.
+4. **Guest elsewhere:** there are two ways in, and the host's router needs one setting for either. Take the first if
+   both of you have IPv6 (a web search for "test IPv6" tells). Many homes have no IPv4 address of their own any more,
+   and then only the first one works.
+   - **IPv6:** the host's screen shows the long address in brackets. In the router, allow UDP port 7250 to this computer
+     over IPv6. The page is often called "IPv6 firewall", "IPv6 pinhole" or "IPv6 port sharing"; nothing is forwarded.
+     If the router asks for the computer's IPv6 address, give it the one the game shows, without the brackets and the
+     port. The guest joins the whole of it, brackets and `:7250` included. The address changes from time to time, so
+     read it from the screen on the day you play, and check that the router's setting still names it.
+   - **IPv4:** the host forwards UDP port 7250 in the router to their own computer. The router's page often calls this
+     "port forwarding" and asks for the computer's home address, the one from step 2. The guest then joins the host's
+     internet address with `:7250` after it. The router's page shows that address, or a web search for "what is my IP"
+     on the host's computer, with the VPN off. If the router's page shows another IPv4 address than the web search, or
+     speaks of "DS-Lite" or "CGNAT", this way does not work in that home.
 5. **To play again,** each of you presses *Play again* below the result. Whoever is first waits and reads where the
    other one is; the other one reads "… wants to play again". The next match has the same map and factions.
 6. **If it does not connect,** the guest reads "Nobody answers at this address" after about 15 seconds, and the host
@@ -22,9 +34,10 @@ friend outside your home needs one setting in the host's router (step 4).
    screens name what to check, in this order:
    1. the address the guest typed, and that the host is still waiting;
    2. the firewall of the host's computer, which must let the game in;
-   3. outside the host's home, UDP port 7250 in the host's router.
+   3. outside the host's home, UDP port 7250 in the host's router: forwarded for IPv4, allowed for IPv6.
 
-If the router cannot forward ports, let the other player host.
+If the router can do neither, let the other player host. A name in place of the address, as a dynamic name service gives
+it, may stand for an address of each kind: the game asks at both and takes the one that answers.
 
 The *Menu* of a match also sets how it looks, for you alone: the *Bubbles*, and the *Haze behind units* that move (off at
 first, pale dust, or coloured).

@@ -15,6 +15,9 @@ workspace = true
 # A keyed one-way function for the pass of a guest's address (`door`).
 rand_chacha.workspace = true
 sim_types.workspace = true
+# One option of an IPv6 socket that the standard library does not set and this workspace may not set
+# itself, because it forbids unsafe calls (`sockets`). By the Rust project, MIT or Apache-2.0.
+socket2.workspace = true
 thiserror.workspace = true
 xxhash-rust.workspace = true
 

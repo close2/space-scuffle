@@ -71,7 +71,7 @@ impl Farewells {
             let HeldUp {
                 own, peer, since, ..
             } = held_up;
-            let has_it = |link: &&mut UdpLink| link.local_address().is_ok_and(|it| it == own);
+            let has_it = |link: &&mut UdpLink| link.speaks_from(own, peer);
             if let Some(link) = self.links.iter_mut().find(has_it) {
                 link.carry(peer, held_up.farewell);
                 continue;
@@ -109,16 +109,21 @@ impl Farewells {
         }
     }
 
-    /// Opens `address` for a guest to join, over the socket kept here if it has that address.
+    /// Opens `address` for a guest to join, over what is kept here of that address, in whichever
+    /// family: a match played over one of them leaves its port open in that one.
     ///
     /// # Errors
-    /// As [`UdpLink::host`].
+    /// As [`UdpLink::host`]. The farewells kept here go on.
     pub fn host(&mut self, address: SocketAddr) -> io::Result<UdpLink> {
-        let has_it = |link: &UdpLink| link.local_address().is_ok_and(|own| own == address);
-        let mut link = match self.links.iter().position(has_it) {
-            Some(index) => self.links.remove(index),
+        let kept = self.links.extract_if(.., |link| link.is_at(address));
+        let mut link = match kept.reduce(UdpLink::joined_with) {
+            Some(link) => link,
             None => UdpLink::host(address)?,
         };
+        if let Err(error) = link.open_rest(address) {
+            self.keep(link);
+            return Err(error);
+        }
         let held_up = self
             .held_up
             .extract_if(.., |held_up| held_up.own == address);
@@ -131,8 +136,7 @@ impl Farewells {
     /// Closes the socket kept here that has `address`, if one does: its port is wanted for a session
     /// that has a peer already.
     pub(crate) fn let_go(&mut self, address: SocketAddr) {
-        self.links
-            .retain(|link| link.local_address().map_or(true, |own| own != address));
+        self.links.retain(|link| !link.is_at(address));
     }
 
     /// Lets `elapsed` real time pass. A socket that can never work again goes.
