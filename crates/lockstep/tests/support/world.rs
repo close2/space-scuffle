@@ -12,14 +12,17 @@
 #![allow(dead_code)]
 
 use super::network::{offered, play_due, welcome, AnyError, TestResult};
-use lockstep::{Lockstep, MatchSetup, RulesDigest, Turn};
+use lockstep::{Lockstep, MatchSetup, Phase, RulesDigest, Turn};
 use opponent::{load_opponents, Opponent, OpponentSlot, ScriptLibrary};
 use sim_core::catalog::RuntimeCatalogs;
 use sim_core::scenario::{build_world_with_catalogs, PlayerSetup, StartLoadoutCatalog};
 use sim_core::SimWorld;
 use sim_map::{MapDocument, MapFile};
-use sim_types::{EntityId, PlayerId, RenderSnapshot, TickBundle};
+use sim_types::{EntityId, PlayerId, RenderSnapshot, Tick, TickBundle};
 use std::path::PathBuf;
+
+/// Recorded ticks a returning client runs in one frame.
+const REPLAYED_PER_FRAME: usize = 20;
 
 /// The files both clients have.
 pub struct Shipped {
@@ -128,18 +131,19 @@ impl Player {
         })
     }
 
-    /// A client that was started again and has run the other one's `record` of the match so far.
-    pub fn rebuilt(
-        shipped: &Shipped,
-        setup: &MatchSetup,
-        slot: u8,
-        record: &[TickBundle],
-    ) -> Result<Self, AnyError> {
-        let mut player = Self::new(shipped, setup, slot)?;
-        for bundle in record {
-            player.step(bundle.clone())?;
+    /// Runs some of the ticks recorded in `session` again, and goes back into the match after the
+    /// last one.
+    fn replay(&mut self, session: &mut Lockstep) -> TestResult {
+        for _ in 0..REPLAYED_PER_FRAME {
+            let Some(mut turn) = session.next_recorded() else {
+                let tick = Tick(self.world.current_tick);
+                session.rejoin(tick, self.world.last_checksum())?;
+                break;
+            };
+            drop_lost(&mut turn, &self.world);
+            self.step(turn.bundle)?;
         }
-        Ok(player)
+        Ok(())
     }
 
     fn step(&mut self, bundle: TickBundle) -> TestResult {
@@ -167,7 +171,8 @@ impl Player {
     }
 }
 
-/// One frame of a client: builds the world once the match is agreed, then plays what is due.
+/// One frame of a client: builds the world once the match is agreed or its record is here, runs a
+/// record again, and plays what is due.
 pub fn frame(
     shipped: &Shipped,
     player: &mut Option<Box<Player>>,
@@ -179,6 +184,18 @@ pub fn frame(
         let built = Player::new(shipped, &setup, slot)?;
         session.begin(built.world.last_checksum())?;
         *player = Some(Box::new(built));
+    }
+    let recorded = match session.phase() {
+        Phase::Replaying(setup) => Some(setup.clone()),
+        _ => None,
+    };
+    if let Some(setup) = recorded {
+        if player.is_none() {
+            *player = Some(Box::new(Player::new(shipped, &setup, slot)?));
+        }
+        if let Some(player) = player {
+            player.replay(session)?;
+        }
     }
     if let Some(player) = player {
         play_due(session, |session, turn| player.play(session, turn))?;

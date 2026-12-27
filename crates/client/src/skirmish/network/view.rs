@@ -750,6 +750,7 @@ pub(super) fn end_words(
         EndReason::Refused(Refusal::Declined) => {
             return (format!("{peer} declined to play"), Vec::new());
         }
+        EndReason::NoMatch => return ("The match is already over".into(), Vec::new()),
         EndReason::NotLoaded => {
             let minutes = LOADING_LIMIT.as_secs() / 60;
             let why = format!("One of the two games was still loading after {minutes} minutes.");

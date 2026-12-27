@@ -13,6 +13,7 @@ use crate::gone::Suspicion;
 use crate::identity::MatchSetup;
 use crate::message::{Goodbye, Message, Update};
 use crate::play::{Fault, Play, Violation};
+use crate::transfer::Shipment;
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -41,6 +42,10 @@ pub(crate) struct Link {
     pub(crate) place: Option<Whereabouts>,
     /// Where the other player is, by their newest word.
     pub(crate) peer_place: Option<Whereabouts>,
+    /// How long the peer had been silent when it last asked to come back (`rejoin`).
+    pub(crate) asked_at: Option<Duration>,
+    /// The record for the peer that comes back, until it plays again.
+    pub(crate) shipment: Option<Shipment>,
 }
 
 impl Link {
@@ -70,6 +75,8 @@ impl Link {
             suspicion: Suspicion::default(),
             place: None,
             peer_place: None,
+            asked_at: None,
+            shipment: None,
         }
     }
 
@@ -106,6 +113,17 @@ impl Link {
             };
             outbox.push_back(Message::Update(update).encode(self.peer_token));
         }
+    }
+
+    /// Writes the parts of the record that are due for a peer that comes back, and returns whether
+    /// there were any.
+    pub(crate) fn write_pieces(&mut self, outbox: &mut VecDeque<Vec<u8>>) -> bool {
+        let pieces = self.shipment.as_mut().map(Shipment::due);
+        let pieces = pieces.unwrap_or_default();
+        let are_due = !pieces.is_empty();
+        let encoded = pieces.into_iter().map(Message::Piece);
+        outbox.extend(encoded.map(|piece| piece.encode(self.peer_token)));
+        are_due
     }
 
     /// The confirmation of the peer's goodbye, and the news of a side that has ended. It carries nothing of the stream, so it is no
