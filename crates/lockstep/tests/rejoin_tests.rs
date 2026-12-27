@@ -17,7 +17,7 @@ mod world;
 
 use lockstep::{
     EndReason, HostConfig, Lockstep, MatchKey, Phase, RejoinError, ReturnStage, Slug, Turn,
-    UdpLink, OUTAGE_LIMIT,
+    UdpLink, OUTAGE_LIMIT, OUTAGE_NOTICE,
 };
 use network::{guest_config, host_config, offered, play_due, AnyError, Pair, TestResult, Weather};
 use rand::{Rng, SeedableRng};
@@ -418,7 +418,8 @@ fn a_slow_replay_is_waited_for_and_both_sides_see_how_far_it_is() -> TestResult 
             0,
             |stage| matches!(stage, ReturnStage::Replays { done, of } if done.0 >= of.0 * part / 5),
         )?;
-        assert!(game.pair.sides[0].outage_left().is_some());
+        let left = game.pair.sides[0].outage_left().ok_or("it stands")?;
+        assert!(left + OUTAGE_NOTICE > OUTAGE_LIMIT, "{left:?} at {last:?}");
         let own = game.pair.sides[1].coming_back_stage();
         let Some(ReturnStage::Replays { done, of }) = own else {
             return Err(format!("the returning side is at {own:?}").into());
@@ -429,6 +430,21 @@ fn a_slow_replay_is_waited_for_and_both_sides_see_how_far_it_is() -> TestResult 
     }
     game.run(40_000)?;
     assert!(game.common() > last.0 as usize + 500);
+    Ok(())
+}
+
+#[test]
+fn a_replay_may_take_longer_than_an_outage() -> TestResult {
+    let mut game = ToyMatch::running(7, Weather::CLEAR, 10_000)?;
+    let tick = game.common();
+    game.replayed = 0;
+    game.restart(1, 101)?;
+    game.run(u64::try_from(OUTAGE_LIMIT.as_millis())? + 30_000)?;
+    assert_eq!(game.end(0), None);
+    game.replayed = 20;
+    game.run(5_000)?;
+    assert!(game.common() > tick + 50);
+    assert_eq!(game.pair.sides[0].outage_left(), None);
     Ok(())
 }
 
