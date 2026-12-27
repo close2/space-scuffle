@@ -32,6 +32,10 @@ use super::{commands::SubmissionError, driver::AdmissionOutcome};
 /// simulation's refusal, and that of the card's locked entry, so that the feed holds one line.
 pub const GATE_RECHARGING_REASON: &str = "the gate is still recharging";
 
+/// Why nothing hatches while no larva stands: the simulation's refusal, and that of the card's
+/// locked entry, so that the feed holds one line.
+pub const NO_LARVA_REASON: &str = "no larva is left";
+
 /// Appends a pluralized queued/submitted count; callers clear cached output first.
 pub(super) fn write_order_count(output: &mut String, count: usize, action: &str) {
     let suffix = if count == 1 { "" } else { "s" };
@@ -203,7 +207,7 @@ fn write_production_reason(output: &mut String, error: &ProductionAdmissionError
         ProductionAdmissionError::UpgradeTierLocked(_) => {
             "the previous tier must be researched first"
         }
-        ProductionAdmissionError::NoLarva(_) => "no larva is waiting",
+        ProductionAdmissionError::NoLarva(_) => NO_LARVA_REASON,
         ProductionAdmissionError::Larva(refusal) => morph_reason(*refusal),
         ProductionAdmissionError::Invariant(_) => "the battle cannot process this order",
     };
@@ -359,7 +363,7 @@ const fn morph_reason(rejection: MorphAdmissionError) -> &'static str {
         }
         MorphAdmissionError::AlreadyMorphing(_) => "the selection is already morphing",
         MorphAdmissionError::CarriesPassengers(_) => "unload the passengers before morphing",
-        MorphAdmissionError::InMode(_) => "leave the current mode before morphing",
+        MorphAdmissionError::InMode(_) => "leave the current stance before morphing",
         MorphAdmissionError::ActionLocked(_) => "the selection cannot act right now",
         MorphAdmissionError::MissingPrerequisite(_) => "a required structure is missing",
         MorphAdmissionError::Minerals { .. } => "not enough minerals",
@@ -609,7 +613,7 @@ pub fn write_outcome(output: &mut String, outcome: &AdmissionOutcome) {
         AdmissionOutcome::Production(outcome) => match &outcome.result {
             Ok(_) => output.push_str("Production order accepted"),
             Err(error) => {
-                output.push_str("Production order rejected: ");
+                output.push_str("Order rejected: ");
                 write_production_reason(output, error);
             }
         },

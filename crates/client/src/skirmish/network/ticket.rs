@@ -14,6 +14,7 @@
 //!                             was interrupted, since the goodbye was not heard then
 //! crash, or a dead socket     kept: the other player waits, and the system lets go of the lock
 //! next start of the game      TicketFolder::take gives it, or removes it if it is of no use
+//! start of another version    left as it is for the version that wrote it; its player may give it up
 //! way back into the match     held and, once the other player is heard, touched. It stays the match's ticket
 //!                             when the match runs again, and is left for another try if nobody answered
 //! ```
@@ -23,11 +24,16 @@
 //! role, the local address with its UDP port, the other player's address, the match's key, the [`MatchSetup`], and a
 //! digest of all that. The time of its last change says when the match was last known to run.
 //!
+//! Whatever the format, a file starts with the magic number and the version and ends with that digest
+//! of all before it, so that every version of the game knows a whole ticket of another one from a
+//! damaged file, and leaves it.
+//!
 //! # Invariants
 //! - The key lets anybody take the player's place in the match. So the ticket is never logged or
 //!   shown, its `Debug` text hides the key, and on Unix only the file's owner can read it.
 //! - A ticket is written under a name of its own and appears whole or not at all.
-//! - Two games on one computer never take each other's ticket: one that runs has its own locked.
+//! - Two games on one computer never take each other's ticket: one that runs has its own locked. A
+//!   game of another version keeps no lock, so that the right one can be started beside it.
 //! - No content of a file panics, and at most [`FILE_LIMIT`] bytes are read.
 //! - No failure here stops a match. The log has one line of it.
 
@@ -44,6 +50,7 @@ use lockstep::{
 };
 use xxhash_rust::xxh64::xxh64;
 
+use super::kept_view;
 use super::view::Role;
 use crate::skirmish::match_up::fresh_seed;
 use crate::user_folders;
@@ -58,10 +65,10 @@ const FORMAT: u8 = 1;
 pub const FILE_LIMIT: u64 = 1 << 10;
 
 /// The ending of a ticket's file name.
-const EXTENSION: &str = "ticket";
+pub(super) const EXTENSION: &str = "ticket";
 
 /// The ending of one that is being written.
-const PART_EXTENSION: &str = "part";
+pub(super) const PART_EXTENSION: &str = "part";
 
 /// Time between two signs in the file that the match still runs.
 const BEAT: Duration = Duration::from_secs(20);
@@ -78,11 +85,38 @@ pub struct TicketError {
     source: io::Error,
 }
 
-/// The match of a ticket cannot be entered by this game, which is of another version than the one it
-/// was played with.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+/// A ticket whose match cannot be entered by this game, which is of another version than the one it
+/// was played with. The file stays where it is, and is not this game's.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the match was played with another version of the game")]
-pub struct OtherVersion(pub Box<ReturnTicket>);
+pub struct OtherVersion {
+    path: PathBuf,
+    seen: SystemTime,
+    ticket: Option<Box<ReturnTicket>>,
+}
+
+impl OtherVersion {
+    /// What it says, or `None` if this version does not know its format.
+    #[must_use]
+    pub fn ticket(&self) -> Option<&ReturnTicket> {
+        self.ticket.as_deref()
+    }
+
+    /// Whether the other player may still wait.
+    #[must_use]
+    pub fn is_useful(&self) -> bool {
+        is_recent(self.seen, SystemTime::now())
+    }
+
+    /// Removes the file, because the player gives the match up. Returns whether it was there and no
+    /// running game had it.
+    #[must_use]
+    pub fn discard(&self) -> bool {
+        let claimed = claim(self.path.clone(), SystemTime::now());
+        // Before the lock goes, so that no other game takes it meanwhile.
+        claimed.inspect(|it| remove(&it.path)).is_some()
+    }
+}
 
 /// What a restarted game must know to come back into its match.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,11 +206,7 @@ impl ReturnTicket {
 
     /// The ticket of a file with this content, or `None` if it is no undamaged one.
     fn decode(bytes: &[u8]) -> Option<Self> {
-        let (body, digest) = bytes.split_last_chunk()?;
-        if xxh64(body, 0) != u64::from_le_bytes(*digest) {
-            return None;
-        }
-        let mut rest = body.strip_prefix(MAGIC)?.strip_prefix(&[FORMAT])?;
+        let mut rest = body(bytes)?.strip_prefix(MAGIC)?.strip_prefix(&[FORMAT])?;
         let [length] = take(&mut rest)?;
         let (build, after) = rest.split_at_checked(length.into())?;
         rest = after;
@@ -202,6 +232,12 @@ impl ReturnTicket {
             key,
         })
     }
+}
+
+/// What a file with this content holds before the digest it ends with, or `None` if that does not fit.
+fn body(bytes: &[u8]) -> Option<&[u8]> {
+    let (body, digest) = bytes.split_last_chunk()?;
+    (xxh64(body, 0) == u64::from_le_bytes(*digest)).then_some(body)
 }
 
 /// Appends `address` to `bytes`.
@@ -240,7 +276,7 @@ fn take_address(rest: &mut &[u8]) -> Option<SocketAddr> {
 }
 
 /// Takes `N` bytes off the front of `rest`.
-fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
+pub(super) fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
     let (taken, after) = rest.split_first_chunk()?;
     *rest = after;
     Some(*taken)
@@ -300,11 +336,11 @@ impl TicketFolder {
     /// The ticket of the match this player's game was last closed in, if the other player may still
     /// wait there and it was played with `own` build and rules. It is this game's from now on.
     ///
-    /// Removes every file that is of no use: damaged, foreign, of another build or other rules, or
-    /// too old. Leaves the tickets of games that run, and other usable ones.
+    /// Removes every file that is of no use to any game: damaged, foreign or too old. Leaves the
+    /// tickets of games that run, of other builds and other rules, and other usable ones.
     ///
     /// # Errors
-    /// [`OtherVersion`] when no ticket is of use, but one would be for another build or other rules.
+    /// [`OtherVersion`] when no ticket is of use here, but one is for another build or other rules.
     pub fn take(&self, own: &Identity) -> Result<Option<HeldTicket>, OtherVersion> {
         let entries = match std::fs::read_dir(&self.0) {
             Ok(entries) => entries,
@@ -316,15 +352,28 @@ impl TicketFolder {
             }
         };
         let now = SystemTime::now();
-        let (usable, others): (Vec<_>, Vec<_>) = entries
-            .filter_map(|entry| claim(entry.ok()?.path(), now))
-            .partition(|(_, held)| held.ticket.identity == *own);
-        let mut other = None;
-        for (_, held) in others {
-            other = Some(OtherVersion(Box::new(held.ticket.clone())));
-            held.discard();
+        let (mut usable, mut others) = (Vec::new(), Vec::new());
+        for claimed in entries.filter_map(|entry| claim(entry.ok()?.path(), now)) {
+            let Claimed {
+                seen,
+                path,
+                file,
+                ticket,
+            } = claimed;
+            match ticket {
+                Some(ticket) if ticket.identity == *own => {
+                    usable.push((seen, HeldTicket { ticket, path, file }));
+                }
+                // Its lock goes at once.
+                ticket => others.push(OtherVersion {
+                    path,
+                    seen,
+                    ticket: ticket.map(Box::new),
+                }),
+            }
         }
         let newest = usable.into_iter().max_by_key(|&(seen, _)| seen);
+        let other = others.into_iter().max_by_key(|other| other.seen);
         match (newest, other) {
             (Some((_, held)), _) => Ok(Some(held)),
             (None, Some(other)) => Err(other),
@@ -335,7 +384,7 @@ impl TicketFolder {
 
 /// Makes the file at `path`, which on Unix only its owner can read. Elsewhere the user's own folders
 /// are closed to others.
-fn create_private(path: &Path) -> io::Result<File> {
+pub(super) fn create_private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
     #[cfg(unix)]
@@ -343,8 +392,16 @@ fn create_private(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Removes the file at `path`. One that is gone already is no failure.
+/// Removes the file at `path`, and with a ticket what is kept beside it ([`kept_view`]).
 fn remove(path: &Path) {
+    remove_file(path);
+    if path.extension().is_some_and(|it| it == EXTENSION) {
+        remove_file(&kept_view::beside(path));
+    }
+}
+
+/// Removes the file at `path`. One that is gone already is no failure.
+fn remove_file(path: &Path) {
     if let Err(error) = std::fs::remove_file(path) {
         if error.kind() != ErrorKind::NotFound {
             warn!("{} is left behind: {error}", path.display());
@@ -352,13 +409,27 @@ fn remove(path: &Path) {
     }
 }
 
-/// The ticket at `path` and when its match was last known to run, unless a running game holds it.
-/// Removes it if it is of no use to any game at the time `now`.
-fn claim(path: PathBuf, now: SystemTime) -> Option<(SystemTime, HeldTicket)> {
+/// A file that no running game holds, with its lock.
+struct Claimed {
+    /// When its match was last known to run.
+    seen: SystemTime,
+    path: PathBuf,
+    file: File,
+    /// What it says, or `None` if another version of the game wrote it in a format of its own.
+    ticket: Option<ReturnTicket>,
+}
+
+/// The ticket at `path`, unless a running game holds it. Removes it if it is of no use to any game
+/// at the time `now`.
+fn claim(path: PathBuf, now: SystemTime) -> Option<Claimed> {
     let extension = path.extension()?.to_str()?;
     let is_part = extension == PART_EXTENSION;
     // Opening what is no file could block.
     let is_file = std::fs::symlink_metadata(&path).ok()?.is_file();
+    if is_file && kept_view::is_left_over(&path) {
+        remove(&path);
+        return None;
+    }
     if !(is_part || extension == EXTENSION) || !is_file {
         return None;
     }
@@ -392,13 +463,18 @@ fn claim(path: PathBuf, now: SystemTime) -> Option<(SystemTime, HeldTicket)> {
         }
         return None;
     }
-    let ticket = seen.and_then(|_| read(&file));
-    let Some((seen, ticket)) = seen.zip(ticket) else {
+    let bytes = seen.and_then(|_| read(&file));
+    let Some((seen, bytes)) = seen.zip(bytes) else {
         info!("A ticket back into a match is of no use any more");
         remove(&path);
         return None;
     };
-    Some((seen, HeldTicket { ticket, path, file }))
+    Some(Claimed {
+        seen,
+        path,
+        file,
+        ticket: ReturnTicket::decode(&bytes),
+    })
 }
 
 /// Whether the other player may still wait at `now` for a game that ran at `seen`. The clock may
@@ -410,14 +486,13 @@ fn is_recent(seen: SystemTime, now: SystemTime) -> bool {
     apart < USEFUL
 }
 
-/// Reads the ticket in `file`, if it holds one.
-fn read(file: &File) -> Option<ReturnTicket> {
+/// Reads `file`, if it holds a whole ticket of any format.
+fn read(file: &File) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     // One byte more than allowed, so that a longer file is not mistaken for a whole one.
     let length = file.take(FILE_LIMIT + 1).read_to_end(&mut bytes).ok()?;
-    (length as u64 <= FILE_LIMIT)
-        .then(|| ReturnTicket::decode(&bytes))
-        .flatten()
+    let is_whole = length as u64 <= FILE_LIMIT && body(&bytes)?.starts_with(MAGIC);
+    is_whole.then_some(bytes)
 }
 
 /// A ticket that belongs to this running game. Dropping it leaves the file for the next start.
@@ -434,6 +509,11 @@ impl HeldTicket {
     #[must_use]
     pub const fn ticket(&self) -> &ReturnTicket {
         &self.ticket
+    }
+
+    /// Where it is kept.
+    pub(super) fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Notes that the match runs, or that its player is on the way back: the other player waits
@@ -588,6 +668,14 @@ impl TicketKeeper {
                 warn!("After a crash there may be no way back into this match: {error}");
             }
             Err(_) => {}
+        }
+    }
+
+    /// The ticket there is.
+    pub(super) fn held(&self) -> Option<&HeldTicket> {
+        match &self.keeping {
+            Keeping::Held(held) => Some(held),
+            Keeping::Before | Keeping::Done => None,
         }
     }
 

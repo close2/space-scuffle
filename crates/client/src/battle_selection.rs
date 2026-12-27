@@ -70,6 +70,32 @@ impl BattleSelection {
         }
     }
 
+    /// Whether this selection belongs to the session `generation` and its player `owner`.
+    #[must_use]
+    pub fn is_of(&self, generation: Option<SessionGeneration>, owner: Option<PlayerId>) -> bool {
+        self.generation == generation && self.owner == owner
+    }
+
+    /// Puts `groups` in place of the control groups: those a closed game had in the same match.
+    /// Leaves out what is not among the presented `bubbles` (sorted by entity, as the snapshot
+    /// publishes them). A unit under another player's control stays, as in play
+    /// ([`Self::leave_unowned`]).
+    pub fn restore_groups(
+        &mut self,
+        groups: [Vec<EntityId>; CONTROL_GROUP_COUNT],
+        bubbles: &[BubbleRenderInstance],
+    ) {
+        self.groups = groups;
+        for group in &mut self.groups {
+            group.sort_unstable();
+            group.dedup();
+            group.retain(|id| {
+                let found = bubbles.binary_search_by_key(id, |bubble| bubble.entity_id);
+                found.is_ok()
+            });
+        }
+    }
+
     /// Every growable buffer this selection retains, as `(name, address, capacity in elements)`.
     ///
     /// Evidence for the steady-state tests that frames without a gesture leave storage alone. Not
@@ -603,6 +629,25 @@ mod tests {
             ids(&[1, 2, 3]),
             "a unit with no bubble is forget's"
         );
+    }
+
+    #[test]
+    fn restored_groups_leave_out_the_dead_and_keep_a_taken_unit_as_in_play() {
+        let mut selection = BattleSelection::default();
+        selection.bind_owner(Some(PlayerId(0)));
+        selection.extend(ids(&[8]));
+        selection.assign_group(1);
+        let mut groups: [Vec<EntityId>; CONTROL_GROUP_COUNT] = Default::default();
+        groups[4] = ids(&[3, 2, 1, 3]);
+        groups[7] = ids(&[2]);
+        let bubbles = [bubble(1, 0), bubble(3, 1), bubble(8, 0)];
+        selection.restore_groups(groups, &bubbles);
+        assert_eq!(selection.group(1), ids(&[]), "they take the place of all");
+        assert_eq!(selection.group(4), ids(&[1, 3]));
+        assert_eq!(selection.group(7), ids(&[]));
+        selection.recall_group(4);
+        selection.leave_unowned(&bubbles);
+        assert_eq!(selection.ids(), ids(&[1]), "no key selects it");
     }
 
     #[test]

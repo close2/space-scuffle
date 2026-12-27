@@ -28,6 +28,7 @@
 
 use std::collections::BTreeMap;
 
+use sim_core::catalog::EffectNode;
 use sim_core::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABILITY_SLUG};
 use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::enums::ShapeKind;
@@ -38,6 +39,7 @@ use sim_types::{
 
 use super::card_names::CardNames;
 use super::card_words::{CardWords, CommandWords};
+use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::{
     cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget, ZoneKey,
 };
@@ -127,6 +129,8 @@ pub struct ArchetypeCommands {
     /// D-8, WP8; the spawner's card stands in for larva's conjoined selection, B-281). Empty for
     /// one that spawns no larva.
     pub larva_products: Vec<UnitTypeId>,
+    /// What to tell of its larva, for a larva spawner.
+    pub larva: Option<LarvaWords>,
     /// The units its warp ability warps in, in authored order (plan D-13, WP8). Empty for one
     /// without a warp ability.
     pub warps: Vec<UnitTypeId>,
@@ -147,6 +151,18 @@ pub struct ArchetypeCommands {
     /// Its autocast switches, in the order of its switch bits (plan
     /// `2026-12-07-autocast-toggle` D-8). Empty for one without an autocast.
     pub autocasts: Vec<AutocastCommand>,
+}
+
+/// What a player must know of the larva of one spawner, in words from the catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LarvaWords {
+    /// How larva come and what brings more, one sentence a line, for the tooltip of a product
+    /// that waits for one.
+    pub help: String,
+    /// The same as one line, for a player whose minerals pile up without a larva.
+    pub hint: String,
+    /// Mineral price of the hall that brings more.
+    pub hall_minerals: u32,
 }
 
 /// One autocast of an archetype, as the card needs it (plan `2026-12-07-autocast-toggle` D-8).
@@ -327,6 +343,11 @@ impl CommandCatalog {
                     let id = archetype.unit_type_id;
                     let mut commands = commands_of(archetype, units, upgrades, unpresentable(id));
                     commands.summary = summary_of(archetype, units, &commands);
+                    let larva = archetype.capabilities.larva.as_ref();
+                    commands.larva_products = larva
+                        .and_then(|spec| units.get(spec.larva).ok())
+                        .map_or_else(Vec::new, |larva| hatching_of(larva, units));
+                    commands.larva = larva_words(archetype, units);
                     commands.modes = mode_commands(archetype, upgrades, &modes);
                     commands.casts =
                         cast_commands(archetype, units, upgrades, (&casts, &CardWords::default()));
@@ -437,6 +458,16 @@ impl CommandCatalog {
                 commands.short.clone_from(short);
             }
         }
+    }
+
+    /// What to tell a player who lacks the larva that hatches `product`; `None` for a product no
+    /// larva hatches.
+    #[must_use]
+    pub fn larva_words(&self, product: UnitTypeId) -> Option<&LarvaWords> {
+        self.archetypes
+            .values()
+            .find(|spawner| spawner.larva_products.contains(&product))
+            .and_then(|spawner| spawner.larva.as_ref())
     }
 
     /// Gives each ability, mode, command and upgrade its sentence from `words`, and each cast the
@@ -639,12 +670,8 @@ fn commands_of(
             .map(|target| target.unit_type_id)
             .collect(),
         hatching: hatching_of(archetype, units),
-        larva_products: archetype
-            .capabilities
-            .larva
-            .as_ref()
-            .and_then(|spec| units.get(spec.larva).ok())
-            .map_or_else(Vec::new, |larva| hatching_of(larva, units)),
+        larva_products: Vec::new(),
+        larva: None,
         warps: archetype
             .capabilities
             .warp_train
@@ -732,6 +759,44 @@ fn intern_autocasts(units: &UnitCatalog) -> BTreeMap<AutocastKey, AutocastLabels
         }
     }
     names
+}
+
+/// The words on the larva of `archetype`, if it spawns any: its own timer, the hall of its faction
+/// a builder can raise, and the ability of its faction that injects larva.
+fn larva_words(archetype: &UnitArchetype, units: &UnitCatalog) -> Option<LarvaWords> {
+    let spec = archetype.capabilities.larva.as_ref()?;
+    let own = |other: &&UnitArchetype| other.faction == archetype.faction;
+    let hall = units
+        .archetypes()
+        .filter(own)
+        .find(|other| other.capabilities.larva.is_some() && !other.morph_only)
+        .unwrap_or(archetype);
+    let spells = units.spells();
+    let injects = |ability: &&AbilitySpec| {
+        matches!(&ability.effect, AbilityEffectSpec::Effect(name) if spells
+            .effect_id(name)
+            .and_then(|id| spells.node(id))
+            .is_some_and(|node| matches!(node.kind, EffectNode::QueueLarvaInject { .. })))
+    };
+    let inject = units.archetypes().filter(own).find_map(|caster| {
+        let ability = caster.abilities.iter().find(injects)?;
+        Some(format!(", or {} ({})", ability.name, caster.display_name))
+    });
+    let more = format!(
+        "For more: another {}{}.",
+        hall.display_name,
+        inject.unwrap_or_default()
+    );
+    let period = SIM_TICK_PERIOD.as_secs_f32() * spec.period_ticks.to_f32();
+    Some(LarvaWords {
+        help: format!(
+            "This unit hatches from a larva. Your {} grows one every {period:.0} s while fewer than \
+             {} are there.\n{more}",
+            archetype.display_name, spec.natural_cap
+        ),
+        hint: format!("No larva is left to hatch a unit from. {more}"),
+        hall_minerals: hall.mineral_cost,
+    })
 }
 
 /// The targets of `archetype`'s morphs that hatch as new units (a hatch range), in authored

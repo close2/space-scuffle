@@ -313,14 +313,22 @@ pub enum NetButton {
     Leave,
     /// Wait for a player again after a match whose guest has gone.
     WaitAgain,
-    /// Go back to the setup screen after a match.
+    /// Go to the choices of the setup screen, after a match or past one that cannot go on here.
     Setup,
     /// Leave the game.
     Exit,
+    /// Do leave the way back into a match.
+    YesLeave,
+    /// Do leave it and the game.
+    YesExit,
+    /// Do give up the offered match.
+    YesGiveUp,
+    /// Take none of these three.
+    Keep,
 }
 
 /// Number of [`NetButton`]s.
-pub const NET_BUTTONS: usize = 10;
+pub const NET_BUTTONS: usize = 14;
 
 impl NetButton {
     /// The word on the button.
@@ -337,6 +345,10 @@ impl NetButton {
             Self::WaitAgain => "Wait for a player",
             Self::Setup => "Match setup",
             Self::Exit => "Exit",
+            Self::YesLeave => "Yes, leave",
+            Self::YesExit => "Yes, exit",
+            Self::YesGiveUp => "Yes, give up",
+            Self::Keep => "Keep the match",
         }
     }
 }

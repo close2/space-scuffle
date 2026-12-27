@@ -22,6 +22,8 @@
 //! - Content that is not offered is listed with its reason, so an empty list explains itself.
 //! - [`SetupGeometry`] holds only rectangles drawn on the current frame.
 
+use std::time::Duration;
+
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
@@ -32,6 +34,7 @@ use super::map_pictures::MapPictures;
 use super::network::draw::{
     draw_guest_fields, draw_host_fields, draw_panes, draw_sign, NetGeometry,
 };
+use super::network::parting::Parting;
 use super::network::view::{find_map, Leaving, NetButton, NetView, Sign};
 use super::network::{NetScreens, Pane};
 use super::{MenuQuestion, SetupPhase, SkirmishSetup};
@@ -215,8 +218,9 @@ pub(super) fn skirmish_setup_screen(
     ),
     (mouse, time): (Res<'_, ButtonInput<MouseButton>>, Res<'_, Time<Real>>),
     mut controls: Local<'_, ControlsShown>,
-    // A press that was meant for `Cancel`, for the guest before or for a choice, answers nobody.
-    mut arming: Local<'_, ResultArming<(Option<u64>, bool)>>,
+    // A press that was meant for the guest before, for a choice or for the button of the screen
+    // before, which may have stood in the same place, does nothing.
+    mut arming: Local<'_, SignArming>,
 ) {
     *net_geometry = NetGeometry::default();
     // The cover of a match that ends comes before it ([`cover_the_ending_match`]), and the loading
@@ -226,6 +230,7 @@ pub(super) fn skirmish_setup_screen(
             *geometry = SetupGeometry::default();
         }
         *controls = ControlsShown::default();
+        *arming = SignArming::default();
         return;
     }
     *geometry = SetupGeometry::default();
@@ -236,10 +241,6 @@ pub(super) fn skirmish_setup_screen(
     let forms = dress.forms_filling(ctx.screen_rect().size());
     let mouse_down =
         mouse.get_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
-    let question = net.question();
-    let offer = net.offers_way_back();
-    let armed = arming.advance((question, offer), time.delta(), mouse_down);
-    let sign_ready = armed || (question.is_none() && !offer);
     let mut screen = Screen {
         forms,
         faces: &faces,
@@ -249,7 +250,8 @@ pub(super) fn skirmish_setup_screen(
         geometry: &mut geometry,
         net_geometry: &mut net_geometry,
         controls: &mut controls,
-        sign_ready,
+        arming: &mut arming,
+        frame: (time.delta(), mouse_down),
     };
     let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
     let leave = panel.show(ctx, |ui| {
@@ -282,6 +284,10 @@ pub(super) fn skirmish_setup_screen(
     }
 }
 
+/// When the buttons of the sign on screen take a press. Another question or other buttons are another
+/// sign.
+type SignArming = ResultArming<(Option<u64>, &'static [NetButton])>;
+
 /// What the parts of the setup screen draw from and write to.
 struct Screen<'a> {
     forms: Forms<'a>,
@@ -292,12 +298,14 @@ struct Screen<'a> {
     geometry: &'a mut SetupGeometry,
     net_geometry: &'a mut NetGeometry,
     controls: &'a mut ControlsShown,
-    /// Whether the buttons of a sign take a press.
-    sign_ready: bool,
+    /// Whether the buttons of a sign take a press yet.
+    arming: &'a mut SignArming,
+    /// Real time since the last frame, and whether a mouse button is or was down on this one.
+    frame: (Duration, bool),
 }
 
 impl Screen<'_> {
-    /// Draws the sheet, and returns whether `Exit` was pressed.
+    /// Draws the sheet, and returns whether the player leaves the game.
     fn draw(&mut self, ui: &mut egui::Ui) -> bool {
         let forms = self.forms;
         let bottom = ui.cursor().top() + forms.sheet_room(SHEET_HEIGHT);
@@ -307,6 +315,7 @@ impl Screen<'_> {
         self.controls
             .follow(sign.as_ref().map_or("", |sign| &sign.title));
         if sign.is_none() {
+            *self.arming = SignArming::default();
             let pane = self.net.pane;
             draw_panes(ui, &forms, &mut self.net.pane, self.net_geometry);
             if self.net.pane != pane {
@@ -315,6 +324,13 @@ impl Screen<'_> {
                 self.controls.shown = false;
             }
         }
+        let (delta, mouse_down) = self.frame;
+        let question = self.net.question();
+        let ready = sign.as_ref().is_some_and(|sign| {
+            let key = (question, sign.buttons);
+            self.arming.advance(key, delta, mouse_down)
+        });
+        let mut exits = false;
         let foot =
             forms.points(START_SIZE.y) + forms.points(FOOT_GAP) + ui.spacing().item_spacing.y;
         let height = bottom - foot - ui.cursor().top();
@@ -325,13 +341,13 @@ impl Screen<'_> {
                 draw_controls_in_columns(ui, &forms, SETUP_CONTROLS);
                 ui.min_rect()
             }));
-        } else if let Some(sign) = sign {
-            self.draw_sign(ui, room, &sign);
+        } else if let Some(sign) = &sign {
+            exits = self.draw_sign(ui, room, sign, ready);
         } else {
             self.draw_choices(ui, room);
         }
         ui.add_space(forms.points(FOOT_GAP));
-        self.draw_buttons(ui)
+        exits | self.draw_buttons(ui)
     }
 
     /// Draws the map of the match a guest asks for at the left of `ui`, and returns the room beside
@@ -360,8 +376,9 @@ impl Screen<'_> {
         room.with_min_x(place.right() + forms.points(12.0))
     }
 
-    /// Draws the sign of a session that is being arranged, in the middle of a well of `size`.
-    fn draw_sign(&mut self, ui: &mut egui::Ui, size: egui::Vec2, sign: &Sign) {
+    /// Draws the sign of a session that is being arranged, in the middle of a well of `size`, whose
+    /// buttons take a press if `ready`. Returns whether the player leaves the game.
+    fn draw_sign(&mut self, ui: &mut egui::Ui, size: egui::Vec2, sign: &Sign, ready: bool) -> bool {
         let (forms, faces) = (self.forms, self.faces);
         let pressed = forms.well(ui, size, "", |ui| {
             // Measured unseen first, so that it stands where it stays on the frame it appears.
@@ -374,14 +391,7 @@ impl Screen<'_> {
             let top = (room.height() - measure.min_rect().height()) / 2.0;
             let place = room.with_min_y(room.top() + top.max(0.0));
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
-            draw_sign(
-                &mut ui,
-                &forms,
-                lines,
-                faces,
-                self.sign_ready,
-                self.net_geometry,
-            )
+            draw_sign(&mut ui, &forms, lines, faces, ready, self.net_geometry)
         });
         match pressed {
             Some(NetButton::Accept) => self.net.answer(true),
@@ -390,18 +400,25 @@ impl Screen<'_> {
                 self.setup.failure = None;
                 self.net.go_back(&self.setup.content);
             }
-            Some(NetButton::GiveUp) => {
+            Some(NetButton::GiveUp) => self.net.ask_about(Parting::GiveUp),
+            Some(NetButton::Leave) => self.net.ask_about(Parting::Leave),
+            Some(NetButton::Keep) => self.net.keep_match(),
+            Some(NetButton::YesGiveUp) => {
                 self.setup.failure = None;
                 self.net.give_up();
             }
+            Some(NetButton::Setup) => self.net.put_offer_aside(),
+            Some(NetButton::YesExit) => return true,
             Some(_) => self.net.leave(),
             None => {}
         }
+        false
     }
 
     /// Draws `Exit` and `Controls`, and `Start`, `Host` or `Join`, at the two ends of one row, so
     /// neither is pressed for the other. While a session is being arranged, or a match offered to go
-    /// back into, only the first two are there. Returns whether `Exit` was pressed.
+    /// back into, only the first two are there. Returns whether the player leaves the game, which is
+    /// asked about first on the way back into a match.
     fn draw_buttons(&mut self, ui: &mut egui::Ui) -> bool {
         let forms = self.forms;
         let row = egui::vec2(ui.available_width(), forms.points(START_SIZE.y));
@@ -423,7 +440,11 @@ impl Screen<'_> {
                         self.draw_again(ui);
                     });
                 }
-                leave.clicked()
+                let asks = leave.clicked() && self.net.is_coming_back();
+                if asks {
+                    self.net.ask_about(Parting::Exit);
+                }
+                leave.clicked() && !asks
             },
         )
         .inner
@@ -762,7 +783,12 @@ pub(super) fn match_menu_system(
         ResMut<'_, UnitHaze>,
         ScreenDress<'_>,
     ),
+    (mouse, time): (Res<'_, ButtonInput<MouseButton>>, Res<'_, Time<Real>>),
+    mut arming: Local<'_, ResultArming<()>>,
 ) {
+    if !matches!(setup.asked, Some(MenuQuestion::Leave(_))) {
+        *arming = ResultArming::default();
+    }
     if !setup.menu_open {
         // The resource bar's button closes the menu without `SkirmishSetup::close_menu`.
         if setup.asked.is_some() {
@@ -814,7 +840,11 @@ pub(super) fn match_menu_system(
                                 draw_surrender_question(ui, &forms, &mut setup, &mut geometry);
                         }
                         Some(MenuQuestion::Leave(leaving)) => {
-                            draw_leave_question(ui, &forms, leaving, &mut setup, &mut geometry);
+                            let mouse_down = mouse.get_pressed().next().is_some()
+                                || mouse.get_just_pressed().next().is_some();
+                            let ready = arming.advance((), time.delta(), mouse_down);
+                            let asked = (leaving, ready);
+                            draw_leave_question(ui, &forms, asked, &mut setup, &mut geometry);
                         }
                         None => {
                             let offers = MenuOffers {
@@ -1009,12 +1039,12 @@ fn draw_question(ui: &mut egui::Ui, forms: &Forms<'_>, question: &str) {
 /// Draws the question whether to leave a network match, in place of the menu's buttons.
 ///
 /// `Back` stands where `Leave for match setup` stood, so a double click gives nothing up. The
-/// `Leave` of a sign over the match asks here too and may stand where the yes then does, so the
-/// second press of a double click answers nothing.
+/// `Leave` of a sign over the match asks here too and may stand where the yes then does, so that
+/// takes a press only when it is `ready`: a moment after the last one.
 fn draw_leave_question(
     ui: &mut egui::Ui,
     forms: &Forms<'_>,
-    leaving: Leaving,
+    (leaving, ready): (Leaving, bool),
     setup: &mut SkirmishSetup,
     geometry: &mut HudGeometry,
 ) {
@@ -1024,14 +1054,10 @@ fn draw_leave_question(
         setup.asked = None;
     }
     draw_question(ui, forms, leaving.question());
-    let (confirm, place) = menu_button(ui, forms, "Yes, leave", Weight::Plain);
-    geometry.menu_leave_confirm = place;
-    let again = ui.input(|input| {
-        let pointer = &input.pointer;
-        pointer.button_double_clicked(egui::PointerButton::Primary)
-            || pointer.button_triple_clicked(egui::PointerButton::Primary)
-    });
-    if confirm.clicked() && !again {
+    let confirm = forms.button(ui, "Yes, leave", MENU_BUTTON, Weight::Plain, ready);
+    geometry.menu_leave_confirm = visible(&confirm, ui.clip_rect());
+    geometry.menu_leave_ready = ready;
+    if confirm.clicked() {
         setup.request_open();
     }
 }

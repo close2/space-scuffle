@@ -230,8 +230,14 @@ pub struct HudModel {
     pub morph_line: String,
     /// The target, count and hatching `morph_line` was written for.
     shown_morph: Option<(UnitTypeId, u8, bool)>,
-    /// Cached larva line of the focused spawner (plan `2026-12-02-morphs-larva-warpin-power`
-    /// WP8): "Larva 2 · inject +3 in 12 s", rewritten only when one of its numbers changes; empty
+    /// Cached count of the focused spawner's larva, "Larva 2", and when it grows the next one by
+    /// itself, "next in 8 s" or "next when below 3"; the bar of its timer holds both. Rewritten
+    /// with [`Self::larva_line`].
+    pub larva_count: String,
+    /// See [`Self::larva_count`].
+    pub larva_next: String,
+    /// Cached inject line of the focused spawner (plan `2026-12-02-morphs-larva-warpin-power`
+    /// WP8): "Inject +3 in 12 s", rewritten only when one of its numbers changes; empty
     /// when the focus is no spawner of the viewer's.
     pub larva_line: String,
     /// The numbers `larva_line` was written for.
@@ -352,6 +358,8 @@ impl HudModel {
             buffer!("hud.shield_line", self.shield_line),
             buffer!("hud.morph_line", self.morph_line),
             buffer!("hud.larva_line", self.larva_line),
+            buffer!("hud.larva_count", self.larva_count),
+            buffer!("hud.larva_next", self.larva_next),
             buffer!("hud.cargo_line", self.cargo_line),
             buffer!("hud.power_line", self.power_line),
             buffer!("hud.unpowered", self.unpowered),
@@ -759,10 +767,10 @@ impl HudModel {
         };
     }
 
-    /// Rewrites `larva_line` when the focused spawner's larva or inject numbers changed (plan
-    /// `2026-12-02-morphs-larva-warpin-power` WP8): "Larva 2", then " · inject +3 in 12 s" while
-    /// an inject runs, " (+1 queued)" for injects behind it, and " · releasing 2" while released
-    /// larva wait. Seconds are match seconds, rounded up.
+    /// Rewrites the lines of the focused spawner when its larva or inject numbers changed (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP8): "Larva 2" and "next in 8 s", and below them
+    /// "Inject +3 in 12 s" while an inject runs, " (+1 queued)" for injects behind it, and
+    /// "Releasing 2" while released larva wait. Seconds are match seconds, rounded up.
     fn rewrite_larva_line(&mut self) {
         let shown = self
             .focus
@@ -773,14 +781,23 @@ impl HudModel {
         }
         self.shown_larva = shown;
         self.larva_line.clear();
+        self.larva_count.clear();
+        self.larva_next.clear();
         let Some(facts) = shown else {
             return;
         };
-        let _ = write!(self.larva_line, "Larva {}", facts.larva);
+        let _ = write!(self.larva_count, "Larva {}", facts.larva);
+        let _ = if facts.larva >= facts.natural_cap {
+            write!(self.larva_next, "next when below {}", facts.natural_cap)
+        } else if facts.next_seconds > 0 {
+            write!(self.larva_next, "next in {} s", facts.next_seconds)
+        } else {
+            Ok(())
+        };
         if facts.injects > 0 {
             let _ = write!(
                 self.larva_line,
-                " · inject +{} in {} s",
+                "Inject +{} in {} s",
                 facts.inject_larva, facts.inject_seconds
             );
             if facts.injects > 1 {
@@ -788,7 +805,8 @@ impl HudModel {
             }
         }
         if facts.releasing > 0 {
-            let _ = write!(self.larva_line, " · releasing {}", facts.releasing);
+            let gap = if facts.injects > 0 { " · " } else { "" };
+            let _ = write!(self.larva_line, "{gap}Releasing {}", facts.releasing);
         }
     }
 
@@ -872,6 +890,8 @@ impl HudModel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LarvaLineFacts {
     larva: u8,
+    natural_cap: u8,
+    next_seconds: u64,
     injects: u8,
     inject_larva: u8,
     inject_seconds: u64,
@@ -882,6 +902,8 @@ impl LarvaLineFacts {
     fn of(spawner: LarvaSpawnerView) -> Self {
         Self {
             larva: spawner.larva,
+            natural_cap: spawner.natural_cap,
+            next_seconds: seconds_up(spawner.spawn_remaining_ticks),
             injects: spawner.injects,
             inject_larva: spawner.inject_larva,
             inject_seconds: seconds_up(spawner.inject_remaining_ticks),
@@ -1202,6 +1224,8 @@ mod tests {
             inject_larva: if injects > 0 { 3 } else { 0 },
             inject_remaining_ticks,
             releasing: 0,
+            spawn_remaining_ticks: if larva < 3 { 190 } else { 0 },
+            spawn_total_ticks: 268,
         }
     }
 
@@ -1214,21 +1238,26 @@ mod tests {
             ..HudModel::default()
         };
         model.rewrite_larva_line();
-        assert_eq!(model.larva_line, "Larva 2");
-        model.larva_line.push_str(" kept");
+        assert_eq!(model.larva_count, "Larva 2");
+        assert_eq!(model.larva_next, "next in 8 s");
+        assert_eq!(model.larva_line, "");
+        model.larva_count.push_str(" kept");
         model.rewrite_larva_line();
-        assert_eq!(model.larva_line, "Larva 2 kept", "nothing changed");
+        assert_eq!(model.larva_count, "Larva 2 kept", "nothing changed");
         model.focus = Some(focused(None, Some(spawner(1, 2, 301))));
         model.rewrite_larva_line();
-        assert_eq!(model.larva_line, "Larva 1 · inject +3 in 13 s (+1 queued)");
+        assert_eq!(model.larva_line, "Inject +3 in 13 s (+1 queued)");
         let mut releasing = spawner(19, 0, 0);
         releasing.releasing = 2;
         model.focus = Some(focused(None, Some(releasing)));
         model.rewrite_larva_line();
-        assert_eq!(model.larva_line, "Larva 19 · releasing 2");
+        assert_eq!(model.larva_line, "Releasing 2");
+        assert_eq!(model.larva_count, "Larva 19");
+        assert_eq!(model.larva_next, "next when below 3");
         model.focus = Some(focused(None, None));
         model.rewrite_larva_line();
         assert!(model.larva_line.is_empty(), "no spawner, no line");
+        assert!(model.larva_count.is_empty() && model.larva_next.is_empty());
     }
 
     /// Plan WP8: a cocoon morphs into its target; an egg hatches its product, with the count

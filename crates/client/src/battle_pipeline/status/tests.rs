@@ -90,14 +90,14 @@ fn production_admission_distinguishes_acceptance_and_resource_shortage() {
                 required: 100,
                 available: 50,
             }),
-            "Production order rejected: not enough minerals (need 100, have 50)",
+            "Order rejected: not enough minerals (need 100, have 50)",
         ),
         (
             Err(ProductionAdmissionError::Gas {
                 required: 40,
                 available: 10,
             }),
-            "Production order rejected: not enough gas (need 40, have 10)",
+            "Order rejected: not enough gas (need 40, have 10)",
         ),
         (
             Err(ProductionAdmissionError::Supply {
@@ -105,7 +105,7 @@ fn production_admission_distinguishes_acceptance_and_resource_shortage() {
                 required: Supply::whole(2),
                 capacity: Supply::whole(20),
             }),
-            "Production order rejected: not enough supply (20 used, 2 needed, 20 capacity)",
+            "Order rejected: not enough supply (20 used, 2 needed, 20 capacity)",
         ),
         (
             // Plan `2026-12-05-half-unit-supply` D-9: halves are shown exactly.
@@ -114,7 +114,7 @@ fn production_admission_distinguishes_acceptance_and_resource_shortage() {
                 required: Supply::HALF,
                 capacity: Supply::whole(200),
             }),
-            "Production order rejected: not enough supply (199.5 used, 0.5 needed, 200 capacity)",
+            "Order rejected: not enough supply (199.5 used, 0.5 needed, 200 capacity)",
         ),
     ];
     for (result, expected) in results {
@@ -567,7 +567,7 @@ fn unpowered_refusals_say_so() {
 fn larva_refusals_say_so() {
     let mut text = String::new();
     write_production_reason(&mut text, &ProductionAdmissionError::NoLarva(ID));
-    assert_eq!(text, "no larva is waiting");
+    assert_eq!(text, NO_LARVA_REASON);
     text.clear();
     write_production_reason(
         &mut text,

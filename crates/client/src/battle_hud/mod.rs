@@ -145,7 +145,9 @@ pub struct HudGeometry {
     /// The focused structure's, cocoon's or egg's morph line in the selection column (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP3, WP8).
     pub morph_line: Option<egui::Rect>,
-    /// The focused larva spawner's larva and inject line in the selection column (plan
+    /// The bar of the focused larva spawner's larva count and own timer.
+    pub larva_bar: Option<egui::Rect>,
+    /// The focused larva spawner's inject line in the selection column (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP8).
     pub larva_line: Option<egui::Rect>,
     /// The focused unit's interim placeholder line in the selection column (plan
@@ -191,6 +193,8 @@ pub struct HudGeometry {
     pub menu_surrender_back: Option<egui::Rect>,
     /// The button that answers the match menu's question about leaving with yes.
     pub menu_leave_confirm: Option<egui::Rect>,
+    /// Whether that button takes input on this frame.
+    pub menu_leave_ready: bool,
     /// The button that takes the match menu's question about leaving back.
     pub menu_leave_back: Option<egui::Rect>,
     /// The button of the failure banner that returns to the setup screen.

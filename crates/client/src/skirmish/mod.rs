@@ -353,6 +353,10 @@ impl Plugin for SkirmishPlugin {
                     )
                         .chain()
                         .in_set(BattleSet::PreparePresentation),
+                    network::kept_view::keep_view
+                        .after(network::link::report_session)
+                        .after(crate::sync_live_battle_system)
+                        .in_set(BattleSet::PreparePresentation),
                     preload_textures
                         .run_if(|setup: Res<'_, SkirmishSetup>, load: Res<'_, MatchLoad>| {
                             setup.covers_window() || load.covers_window()

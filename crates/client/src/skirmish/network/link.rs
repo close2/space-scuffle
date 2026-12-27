@@ -38,7 +38,7 @@ use lockstep::{
 };
 
 use super::back::WayBack;
-use super::ticket::{Course, HeldTicket, ReturnTicket, TicketFolder, TicketKeeper};
+use super::ticket::{Course, HeldTicket, OtherVersion, ReturnTicket, TicketFolder, TicketKeeper};
 use super::view::{Role, SessionReport};
 use super::{NetRequest, NetScreens};
 use crate::battle_pipeline::session::BattleSession;
@@ -193,6 +193,7 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
         NetRequest::Answer { .. }
         | NetRequest::Return
         | NetRequest::GiveUp
+        | NetRequest::GiveUpOther(_)
         | NetRequest::SetPaused(_)
         | NetRequest::Decline
         | NetRequest::Leave => return None,
@@ -256,6 +257,11 @@ impl SessionLink {
     #[must_use]
     pub const fn address(&self) -> Option<SocketAddr> {
         self.address
+    }
+
+    /// The file of the ticket back into the match, as long as there is one.
+    pub(super) fn ticket_path(&self) -> Option<&Path> {
+        self.ticket.held().map(HeldTicket::path)
     }
 
     /// Ends whatever is there, and writes the match down if every match is recorded.
@@ -470,6 +476,22 @@ fn tell_given_up(ticket: &ReturnTicket, farewells: &mut Farewells) {
     }
 }
 
+/// Gives up the match of a ticket that only another version of the game can use, and returns why
+/// that was not possible. Telling the other player is safe whatever version they have: a game that
+/// speaks another version of the protocol does not listen, and waits on.
+fn give_up_other(other: &OtherVersion, farewells: &mut Farewells) -> Option<String> {
+    if !other.discard() {
+        return Some(
+            "The match was not given up: another copy of the game is back in it, or it is over."
+                .into(),
+        );
+    }
+    if let Some(ticket) = other.ticket() {
+        tell_given_up(ticket, farewells);
+    }
+    None
+}
+
 /// Does what the player asked, and moves the session on to its battle.
 #[expect(
     clippy::needless_pass_by_value,
@@ -484,7 +506,7 @@ pub(in crate::skirmish) fn serve_requests(
     mut screens: ResMut<'_, NetScreens>,
     mut link: ResMut<'_, SessionLink>,
     mut net: Option<ResMut<'_, NetMatch>>,
-    setup: Res<'_, SkirmishSetup>,
+    mut setup: ResMut<'_, SkirmishSetup>,
     load: Res<'_, MatchLoad>,
     battle: Res<'_, BattleSession>,
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
@@ -505,6 +527,9 @@ pub(in crate::skirmish) fn serve_requests(
                     tell_given_up(held.ticket(), &mut farewells);
                     held.discard();
                 }
+            }
+            NetRequest::GiveUpOther(other) => {
+                setup.failure = give_up_other(&other, &mut farewells);
             }
             NetRequest::Answer { question, yes } => {
                 if let Some(net) = &mut net {

@@ -77,6 +77,7 @@ fn dummy_target_archetype(
         shield_regen_delay_ticks: Some(10),
         energy_regen_per_tick: SimScalar::ZERO,
         collision_radius: SimScalar::HALF,
+        look_radius: None,
         separation_radius: SimScalar::HALF,
         push_priority: 10,
         sight_radius: SimScalar::from_num(8),

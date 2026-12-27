@@ -2,7 +2,8 @@
 //!
 //! # Responsibility
 //! [`match_loading_screen`] shows what [`MatchLoad`] is waiting for, how far it is and a way out of
-//! the game, or of a match against another player, whom it names. It covers everything, from the moment a match was asked for to its first complete
+//! the game, or of a match against another player, whom it names. A player who comes back into a match
+//! is asked before they leave it ([`Parting`]). It covers everything, from the moment a match was asked for to its first complete
 //! picture, so no half-drawn world is ever seen.
 //!
 //! # How it fits
@@ -14,16 +15,25 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
+use super::faces::FactionFaces;
+use super::network::draw::{draw_sign, NetGeometry};
+use super::network::parting::Parting;
+use super::network::view::NetButton;
 use super::network::{back_out, NetScreens};
 use super::SkirmishSetup;
-use crate::battle_hud::forms::{self, ScreenDress};
+use crate::battle_hud::forms::{self, Forms, ScreenDress};
 use crate::battle_hud::look::{self, Weight};
 use crate::battle_hud::model::{clock_seconds, write_clock};
 use crate::battle_hud::panels::visible;
+use crate::battle_hud::result::ResultArming;
 use crate::runtime_battle::loading::{LoadStep, MatchLoad};
 
 /// Width of the sheet, in points of a 1280 × 720 window.
 const SHEET_WIDTH: f32 = 520.0;
+
+/// Width of the sheet of a player who comes back into a match: room for the question whether they
+/// want to leave it.
+const RETURN_SHEET_WIDTH: f32 = 660.0;
 
 /// Size of the progress bar, in the same points.
 const BAR_SIZE: egui::Vec2 = egui::Vec2::new(440.0, 16.0);
@@ -44,12 +54,23 @@ pub struct LoadingGeometry {
     pub exit: Option<egui::Rect>,
     /// The button that leaves a match against another player for the setup screen.
     pub back: Option<egui::Rect>,
+    /// Whether these buttons, or those of the question whether to leave, take input on this frame.
+    pub ready: bool,
+}
+
+/// What the player presses to get out of a load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WayOut {
+    /// For the setup screen.
+    Setup,
+    /// Out of the game.
+    Exit,
 }
 
 /// Draws the loading screen while a match loads.
 #[expect(
-    clippy::needless_pass_by_value,
-    reason = "Bevy passes system parameters by value"
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
 )]
 pub(super) fn match_loading_screen(
     mut contexts: EguiContexts<'_, '_>,
@@ -57,9 +78,14 @@ pub(super) fn match_loading_screen(
     (mut net, mut setup): (ResMut<'_, NetScreens>, ResMut<'_, SkirmishSetup>),
     mut geometry: ResMut<'_, LoadingGeometry>,
     mut exit: EventWriter<'_, AppExit>,
-    dress: ScreenDress<'_>,
+    (dress, faces): (ScreenDress<'_>, Res<'_, FactionFaces>),
+    mut net_geometry: ResMut<'_, NetGeometry>,
+    (mouse, time): (Res<'_, ButtonInput<MouseButton>>, Res<'_, Time<Real>>),
+    // The buttons may stand where `Accept` or `Back into the match` was, or one another.
+    mut arming: Local<'_, ResultArming<(bool, Option<Parting>)>>,
 ) {
     let Some(progress) = load.progress() else {
+        *arming = ResultArming::default();
         if geometry.screen.is_some() {
             *geometry = LoadingGeometry::default();
         }
@@ -72,7 +98,15 @@ pub(super) fn match_loading_screen(
     let window = ctx.screen_rect();
     let forms = dress.forms_filling(window.size());
     let peer = net.players().map(|players| players.peer.shown());
-    let mut goes_back = false;
+    let is_back = net.is_coming_back();
+    let mouse_down =
+        mouse.get_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
+    let armed = arming.advance((peer.is_some(), net.parting()), time.delta(), mouse_down);
+    // A load against the computer ends nothing.
+    geometry.ready = armed || peer.is_none();
+    let question = net.parting_sign();
+    let mut chosen = None;
+    let mut answer = None;
     let cover = egui::Id::new("match_loading");
     // egui measures an area it does not know yet and paints nothing of it, which left the window
     // bare for the first frame of a client's first load. So an empty one is measured before.
@@ -94,10 +128,15 @@ pub(super) fn match_loading_screen(
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(window), |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(window.height() * 0.32);
-                    ui.set_max_width(forms.points(SHEET_WIDTH));
+                    let width = if is_back {
+                        RETURN_SHEET_WIDTH
+                    } else {
+                        SHEET_WIDTH
+                    };
+                    ui.set_max_width(forms.points(width));
                     forms.sheet(ui, look::RIM, |ui| {
                         ui.set_width(ui.available_width());
-                        let title = title(progress.step, net.is_coming_back());
+                        let title = title(progress.step, is_back);
                         ui.label(forms.strong(title, forms::TITLE_SIZE, look::BRIGHT));
                         if let Some(peer) = peer {
                             ui.label(format!("Against {peer}"));
@@ -106,22 +145,14 @@ pub(super) fn match_loading_screen(
                         forms.bar(ui, BAR_SIZE, progress.fraction);
                         ui.label(step_words(progress.step));
                         ui.add_space(forms.points(12.0));
-                        geometry.back = None;
-                        if peer.is_some() {
-                            let words = if net.is_coming_back() {
-                                "Leave the match"
-                            } else {
-                                "Back to the setup"
-                            };
-                            let back = forms.button(ui, words, BACK_SIZE, Weight::Plain, true);
-                            geometry.back = visible(&back, ui.clip_rect());
-                            goes_back = back.clicked();
-                            ui.add_space(forms.points(14.0));
-                        }
-                        let leave = forms.button(ui, "Exit", EXIT_SIZE, Weight::Plain, true);
-                        geometry.exit = visible(&leave, ui.clip_rect());
-                        if leave.clicked() {
-                            exit.send(AppExit::Success);
+                        if let Some(sign) = &question {
+                            (geometry.back, geometry.exit) = (None, None);
+                            let (lines, ready) = ((sign, forms::LINE_SIZE), geometry.ready);
+                            let places = &mut net_geometry;
+                            answer = draw_sign(ui, &forms, lines, &faces, ready, places);
+                        } else {
+                            let back = peer.map(|_| is_back);
+                            chosen = draw_ways_out(ui, &forms, back, &mut geometry);
                         }
                     });
                 });
@@ -129,9 +160,49 @@ pub(super) fn match_loading_screen(
             });
         });
     geometry.screen = Some(area.response.rect);
-    if goes_back {
-        back_out(&mut net, &mut setup, &mut load);
+    match (chosen, answer) {
+        (Some(WayOut::Setup), _) if is_back => net.ask_about(Parting::Leave),
+        (Some(WayOut::Exit), _) if is_back => net.ask_about(Parting::Exit),
+        (Some(WayOut::Setup), _) | (_, Some(NetButton::YesLeave)) => {
+            back_out(&mut net, &mut setup, &mut load);
+        }
+        (Some(WayOut::Exit), _) | (_, Some(NetButton::YesExit)) => {
+            exit.send(AppExit::Success);
+        }
+        (_, Some(_)) => net.keep_match(),
+        (None, None) => {}
     }
+}
+
+/// Draws the buttons that lead out of a load, and returns the one that was pressed. `back` is there
+/// for a match against another player, and says whether this one comes back into it.
+fn draw_ways_out(
+    ui: &mut egui::Ui,
+    forms: &Forms<'_>,
+    back: Option<bool>,
+    geometry: &mut LoadingGeometry,
+) -> Option<WayOut> {
+    let mut chosen = None;
+    geometry.back = None;
+    if let Some(is_back) = back {
+        let words = if is_back {
+            "Leave the match"
+        } else {
+            "Back to the setup"
+        };
+        let button = forms.button(ui, words, BACK_SIZE, Weight::Plain, geometry.ready);
+        geometry.back = visible(&button, ui.clip_rect());
+        if button.clicked() {
+            chosen = Some(WayOut::Setup);
+        }
+        ui.add_space(forms.points(14.0));
+    }
+    let leave = forms.button(ui, "Exit", EXIT_SIZE, Weight::Plain, geometry.ready);
+    geometry.exit = visible(&leave, ui.clip_rect());
+    if leave.clicked() {
+        chosen = Some(WayOut::Exit);
+    }
+    chosen
 }
 
 /// The title over `step`, for a player who comes back into the match if `is_back`.

@@ -875,6 +875,11 @@ pub struct LarvaSpawnerView {
     pub inject_remaining_ticks: u32,
     /// Larva waiting to be released after an expired inject, saturating at 255.
     pub releasing: u8,
+    /// Whole ticks until it spawns the next larva by itself, rounded up; 0 while none is on the
+    /// way: `natural_cap` stand, or the spawner is not completed.
+    pub spawn_remaining_ticks: u32,
+    /// Whole ticks from one such larva to the next at the spawner's present rate, rounded up.
+    pub spawn_total_ticks: u32,
 }
 
 /// One of the viewer's units in a unit morph (plan `2026-12-02-morphs-larva-warpin-power` D-5,
@@ -1292,6 +1297,8 @@ mod tests {
                 inject_larva: 3,
                 inject_remaining_ticks: 400,
                 releasing: 0,
+                spawn_remaining_ticks: 90,
+                spawn_total_ticks: 268,
             }],
             unit_morphs: vec![UnitMorphView {
                 entity: EntityId(52),
