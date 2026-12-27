@@ -521,7 +521,8 @@ fn play_bare(client: &mut Harness, mut session: Lockstep, mut link: UdpLink) -> 
         link.receive(&mut session, FRAME).unwrap();
         link.send(&mut session).unwrap();
         client.step(1);
-        std::thread::sleep(Duration::from_millis(2));
+        // Frames of real length, so that the session's time does not run ahead of the answers.
+        std::thread::sleep(FRAME);
         if let Phase::Ended(reason) = session.phase() {
             return reason.clone();
         }
@@ -963,12 +964,17 @@ fn a_guest_plays_again_first_and_the_hosts_one_press_is_enough() {
     };
     let mut stranger = Lockstep::join(stranger, 7);
     let mut link = UdpLink::join(place).unwrap();
-    for _ in 0..50 {
+    let begun = Instant::now();
+    let mut frames = 0;
+    // At least 50 frames, and then until the answer is there: the system may deliver it late.
+    while frames < 50 || (stranger.phase() != Phase::Busy && begun.elapsed() < LIMIT) {
         link.receive(&mut stranger, FRAME).unwrap();
         link.send(&mut stranger).unwrap();
         ada.step(1);
         ben.step(1);
         assert_eq!(note(&ada), "Ben wants to play again.");
+        std::thread::sleep(Duration::from_millis(2));
+        frames += 1;
     }
     assert_eq!(stranger.phase(), Phase::Busy);
     drop(link);
@@ -1121,7 +1127,7 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
         if read.last() != Some(&words) {
             read.push(words);
         }
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::sleep(FRAME);
     }
     assert!(ada.world().current_tick > 20);
     assert!(read[0].starts_with("Waiting for Ben"), "{read:?}");
