@@ -33,6 +33,7 @@ pub mod again;
 pub mod back;
 pub mod draw;
 pub mod entry;
+pub(super) mod kept_view;
 pub mod link;
 pub mod names;
 pub mod parting;

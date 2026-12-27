@@ -141,6 +141,8 @@ const CONCERNS: &[Concern] = &[
             // The battle input systems that select.
             "Update: client::battle_input::collect_key_intent",
             "Update: client::battle_input::collect_pointer_intent",
+            // Gives a player who is back after a crash their control groups.
+            "Update: client::skirmish::network::kept_view::keep_view",
             // Reconciles units that have left the battle.
             "Update: client::scene_controller::sync_live_battle_system",
         ],
@@ -249,6 +251,8 @@ const CONCERNS: &[Concern] = &[
             "Update: client::battle_hud::idle_workers::select_idle_worker",
             // Space jumps to the latest alert (plan 2026-12-01-minimap D-13).
             "Update: client::minimap::collect_minimap_keys",
+            // Points the camera of a player who is back after a crash where it was.
+            "Update: client::skirmish::network::kept_view::keep_view",
             // Frames a newly committed battle.
             "Update: client::runtime_battle::scene::manage_battle_scene",
             "Update: client::runtime_battle::loading::finish_match_load",

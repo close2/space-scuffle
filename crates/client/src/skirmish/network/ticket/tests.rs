@@ -350,3 +350,29 @@ fn a_folder_that_cannot_be_written_stops_nothing() -> TestResult {
     assert!(folder.take(&ticket(Role::Host)?.identity)?.is_none());
     Ok(())
 }
+
+#[test]
+fn what_is_kept_beside_a_ticket_goes_with_it() -> TestResult {
+    let (_home, folder) = folder()?;
+    let held = folder.write(ticket(Role::Guest)?)?;
+    let kept = kept_view::beside(held.path());
+    std::fs::write(&kept, b"groups")?;
+    let own = held.ticket().identity.clone();
+    drop(held);
+    let held = folder.take(&own)?.ok_or("a ticket")?;
+    assert!(kept.exists(), "it is wanted after the way back");
+    // One whose ticket is gone, as a crash between the two removals leaves it.
+    let left = leave(&folder, "left.groups", b"groups")?;
+    assert!(folder.take(&own)?.is_none());
+    assert!(!left.exists());
+    assert!(kept.exists());
+    held.discard();
+    assert_eq!(count(&folder), 0);
+
+    // A ticket of no use any more takes it along too.
+    leave(&folder, "bad.ticket", b"bad")?;
+    leave(&folder, "bad.groups", b"groups")?;
+    assert!(folder.take(&own)?.is_none());
+    assert_eq!(count(&folder), 0);
+    Ok(())
+}

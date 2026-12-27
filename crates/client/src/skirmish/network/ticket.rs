@@ -50,6 +50,7 @@ use lockstep::{
 };
 use xxhash_rust::xxh64::xxh64;
 
+use super::kept_view;
 use super::view::Role;
 use crate::skirmish::match_up::fresh_seed;
 use crate::user_folders;
@@ -64,10 +65,10 @@ const FORMAT: u8 = 1;
 pub const FILE_LIMIT: u64 = 1 << 10;
 
 /// The ending of a ticket's file name.
-const EXTENSION: &str = "ticket";
+pub(super) const EXTENSION: &str = "ticket";
 
 /// The ending of one that is being written.
-const PART_EXTENSION: &str = "part";
+pub(super) const PART_EXTENSION: &str = "part";
 
 /// Time between two signs in the file that the match still runs.
 const BEAT: Duration = Duration::from_secs(20);
@@ -275,7 +276,7 @@ fn take_address(rest: &mut &[u8]) -> Option<SocketAddr> {
 }
 
 /// Takes `N` bytes off the front of `rest`.
-fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
+pub(super) fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
     let (taken, after) = rest.split_first_chunk()?;
     *rest = after;
     Some(*taken)
@@ -383,7 +384,7 @@ impl TicketFolder {
 
 /// Makes the file at `path`, which on Unix only its owner can read. Elsewhere the user's own folders
 /// are closed to others.
-fn create_private(path: &Path) -> io::Result<File> {
+pub(super) fn create_private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
     #[cfg(unix)]
@@ -391,8 +392,16 @@ fn create_private(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Removes the file at `path`. One that is gone already is no failure.
+/// Removes the file at `path`, and with a ticket what is kept beside it ([`kept_view`]).
 fn remove(path: &Path) {
+    remove_file(path);
+    if path.extension().is_some_and(|it| it == EXTENSION) {
+        remove_file(&kept_view::beside(path));
+    }
+}
+
+/// Removes the file at `path`. One that is gone already is no failure.
+fn remove_file(path: &Path) {
     if let Err(error) = std::fs::remove_file(path) {
         if error.kind() != ErrorKind::NotFound {
             warn!("{} is left behind: {error}", path.display());
@@ -417,6 +426,10 @@ fn claim(path: PathBuf, now: SystemTime) -> Option<Claimed> {
     let is_part = extension == PART_EXTENSION;
     // Opening what is no file could block.
     let is_file = std::fs::symlink_metadata(&path).ok()?.is_file();
+    if is_file && kept_view::is_left_over(&path) {
+        remove(&path);
+        return None;
+    }
     if !(is_part || extension == EXTENSION) || !is_file {
         return None;
     }
@@ -496,6 +509,11 @@ impl HeldTicket {
     #[must_use]
     pub const fn ticket(&self) -> &ReturnTicket {
         &self.ticket
+    }
+
+    /// Where it is kept.
+    pub(super) fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Notes that the match runs, or that its player is on the way back: the other player waits
@@ -650,6 +668,14 @@ impl TicketKeeper {
                 warn!("After a crash there may be no way back into this match: {error}");
             }
             Err(_) => {}
+        }
+    }
+
+    /// The ticket there is.
+    pub(super) fn held(&self) -> Option<&HeldTicket> {
+        match &self.keeping {
+            Keeping::Held(held) => Some(held),
+            Keeping::Before | Keeping::Done => None,
         }
     }
 
