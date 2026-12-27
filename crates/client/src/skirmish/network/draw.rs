@@ -56,6 +56,9 @@ const SIGN_WIDTH: f32 = 440.0;
 /// Smallest size of a sign's buttons, in points.
 const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(170.0, 38.0);
 
+/// Size of the one with the longest words, in points.
+const GO_BACK_SIZE: egui::Vec2 = egui::Vec2::new(230.0, 38.0);
+
 /// Size of the picture of what one side plays, in points.
 const SIDE_SIZE: egui::Vec2 = egui::Vec2::new(230.0, 150.0);
 
@@ -179,12 +182,24 @@ pub(in crate::skirmish) fn draw_guest_fields(
 fn weight(kind: NetButton, buttons: &[NetButton]) -> Weight {
     match kind {
         NetButton::Setup if buttons.contains(&NetButton::WaitAgain) => Weight::Plain,
-        NetButton::Accept | NetButton::Resume | NetButton::WaitAgain | NetButton::Setup => {
-            Weight::Main
-        }
-        NetButton::Cancel | NetButton::Decline | NetButton::Leave | NetButton::Exit => {
-            Weight::Plain
-        }
+        NetButton::Accept
+        | NetButton::GoBack
+        | NetButton::Resume
+        | NetButton::WaitAgain
+        | NetButton::Setup => Weight::Main,
+        NetButton::Cancel
+        | NetButton::Decline
+        | NetButton::GiveUp
+        | NetButton::Leave
+        | NetButton::Exit => Weight::Plain,
+    }
+}
+
+/// Size of the button `kind` of a sign, in points.
+fn button_size(kind: NetButton) -> egui::Vec2 {
+    match kind {
+        NetButton::GoBack => GO_BACK_SIZE,
+        _ => BUTTON_SIZE,
     }
 }
 
@@ -261,15 +276,15 @@ pub(in crate::skirmish) fn draw_sign(
         }
         ui.add_space(forms.points(8.0));
         let gap = ui.spacing().item_spacing.x;
-        let button = BUTTON_SIZE * forms.scale();
-        let width = sign.buttons.iter().map(|_| button.x + gap).sum::<f32>() - gap;
-        let row = egui::vec2(width.max(0.0), button.y);
+        let widths = sign.buttons.iter().map(|&kind| button_size(kind).x);
+        let width = widths.map(|width| forms.points(width) + gap).sum::<f32>() - gap;
+        let row = egui::vec2(width.max(0.0), forms.points(BUTTON_SIZE.y));
         // `horizontal` starts at the left edge, so the row is given its own width to be centred.
         ui.allocate_ui(row, |ui| {
             ui.horizontal(|ui| {
                 for &kind in sign.buttons {
                     let weight = weight(kind, sign.buttons);
-                    let button = forms.button(ui, kind.label(), BUTTON_SIZE, weight, ready);
+                    let button = forms.button(ui, kind.label(), button_size(kind), weight, ready);
                     geometry.buttons[kind as usize] = visible(&button, ui.clip_rect());
                     if button.clicked() {
                         pressed = Some(kind);

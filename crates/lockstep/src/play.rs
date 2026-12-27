@@ -135,8 +135,9 @@ pub enum Step {
 pub struct Turn {
     /// The commands of both players, for `SimWorld::step_into`.
     pub bundle: TickBundle,
-    /// Which of them the local player gave, in the order given. Commands are never dropped on the
-    /// way, so these answer the submissions one by one.
+    /// Which of them the local player gave to this session, in the order given. Commands are never
+    /// dropped on the way, so these answer the submissions one by one. Those a player gave before
+    /// their game was closed answer none, and are not among them.
     pub local: Range<usize>,
 }
 
@@ -253,6 +254,8 @@ pub(crate) struct Play {
     pending: VecDeque<PlayerCommand>,
     /// Sealed turns of this side from `tick` on.
     own_turns: VecDeque<Vec<PlayerCommand>>,
+    /// How many of them, at the front, are of this player's closed game.
+    inherited: usize,
     /// Received turns of the peer from `tick` on.
     peer_turns: VecDeque<Vec<PlayerCommand>>,
     own_budget: Budget,
@@ -292,6 +295,7 @@ impl Play {
             unfinished: false,
             pending: VecDeque::new(),
             own_turns: VecDeque::new(),
+            inherited: 0,
             peer_turns: VecDeque::new(),
             own_budget: Budget::default(),
             peer_budget: Budget::default(),
@@ -322,6 +326,7 @@ impl Play {
         let mut play = Self {
             begun: true,
             tick: standing.tick,
+            inherited: standing.sealed.len(),
             own_turns: standing.sealed,
             own_budget: Budget {
                 recent: standing.spent,
@@ -599,7 +604,11 @@ impl Play {
         } else {
             self.log.push(&theirs, &ours);
         }
-        let turn = merge(self.tick, is_lower, ours, theirs);
+        let mut turn = merge(self.tick, is_lower, ours, theirs);
+        if let Some(left) = self.inherited.checked_sub(1) {
+            self.inherited = left;
+            turn.local = 0..0;
+        }
         self.tick += 1;
         self.unfinished = true;
         Step::Run(turn)
@@ -839,6 +848,7 @@ mod tests {
         let mut back = Play::new(PEER, PlayerSlot::ALL[1]).resume(standing, Log::default());
         assert_eq!(back.submit(stop(PEER, 4)), Ok(()));
         let mut worlds = [Vec::new(), Vec::new()];
+        let mut answered = Vec::new();
         for _ in 0..12 {
             let sent = [&partner, &back].map(|side| {
                 let chunks = side.outgoing.chunks();
@@ -854,6 +864,9 @@ mod tests {
             for (side, world) in [&mut partner, &mut back].into_iter().zip(&mut worlds) {
                 if let Step::Run(turn) = step(side) {
                     let checksum = 8 + u64::from(turn.bundle.tick.0);
+                    if side.own == PEER {
+                        answered.push(turn.local.len());
+                    }
                     world.push(turn.bundle);
                     assert_eq!(side.finish(checksum), Ok(()));
                 }
@@ -863,6 +876,9 @@ mod tests {
         // The returning side catches up with the two ticks the partner ran meanwhile.
         assert_eq!(backs[0].commands, [stop(PEER, 1)]);
         assert_eq!(backs[1].commands, [stop(PEER, 2)]);
+        // Those were the closed game's; the new one gave a single command.
+        assert_eq!(answered[..2], [0, 0]);
+        assert_eq!(answered.iter().sum::<usize>(), 1);
         let common = partners.len().min(backs.len() - 2);
         assert!(common > 7, "{common} ticks");
         assert_eq!(partners[..common], backs[2..2 + common]);

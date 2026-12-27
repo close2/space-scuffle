@@ -976,7 +976,7 @@ pub fn share_done(remaining: u32, total: u32) -> f32 {
 }
 
 /// Whole seconds of match time at `tick`.
-pub(super) fn clock_seconds(tick: Tick) -> u64 {
+pub(crate) fn clock_seconds(tick: Tick) -> u64 {
     (SIM_TICK_PERIOD * tick.0).as_secs()
 }
 

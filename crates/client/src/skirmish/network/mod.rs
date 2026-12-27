@@ -19,15 +19,18 @@
 //!                          whose guest is gone waits again with one press
 //! a decided match       -> the result window offers another one with the same player ([`again`])
 //! leaving in any way    -> NetRequest::Leave or Decline, view Off
+//! a closed game's match -> offered on the setup screen, and entered again from there ([`back`])
 //! ```
 //!
 //! # Invariants
-//! - No request is made, and so no socket opened, before the player presses `Host` or `Join`.
+//! - No request is made, and so no socket opened, before the player presses `Host`, `Join` or `Back
+//!   into the match`.
 //! - Reports count only while [`NetScreens::is_on`]: a session that is still saying goodbye cannot
 //!   bring back a screen the player has left.
 
 pub mod addresses;
 pub mod again;
+pub mod back;
 pub mod draw;
 pub mod entry;
 pub mod link;
@@ -39,13 +42,14 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use bevy::prelude::*;
-use lockstep::{EndReason, Phase, Question, Seat};
+use lockstep::{EndReason, Phase, Question, ReturnStage, Seat};
 
 use super::content::SkirmishContent;
 use super::{Choices, SetupPhase, SkirmishSetup};
 use crate::runtime_battle::loading::MatchLoad;
 use addresses::host_addresses;
 use again::LastMatch;
+use back::Offer;
 use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
 use names::{Named, Players};
 use view::{AgreedMatch, Guest, Leaving, NetView, Role, SessionReport, Sign, Stand};
@@ -100,6 +104,10 @@ pub enum NetRequest {
     Host(HostRequest),
     /// Ask a host.
     Join(JoinRequest),
+    /// Go back into the match of the offered ticket ([`back::WayBack`]).
+    Return,
+    /// Forget that ticket.
+    GiveUp,
     /// Say to a guest whether they may play.
     Answer {
         /// The question that is answered.
@@ -117,6 +125,10 @@ pub enum NetRequest {
 
 /// The state of the screens of a network match.
 #[derive(Resource, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says one thing of the session that the others do not follow from"
+)]
 pub struct NetScreens {
     /// What the setup screen shows. Kept between matches.
     pub pane: Pane,
@@ -142,6 +154,10 @@ pub struct NetScreens {
     /// The address a guest asked.
     address: JoinAddress,
     pause_left: Duration,
+    /// The match a closed game was in, while the setup screen offers it.
+    offer: Option<Box<Offer>>,
+    /// Whether this session is the way back into a match, until that goes on.
+    coming_back: bool,
     /// Whether the local player's surrender waits for its tick.
     surrender_waits: bool,
     requests: VecDeque<NetRequest>,
@@ -232,6 +248,7 @@ impl NetScreens {
     /// is no reason to stop waiting, and afterwards the player may wait again.
     const fn lost_its_guest(&self) -> bool {
         matches!(self.role, Some(Role::Host))
+            && !self.coming_back
             && matches!(
                 self.view,
                 NetView::Ended {
@@ -275,6 +292,7 @@ impl NetScreens {
         self.players = None;
         self.pause_left = Duration::ZERO;
         self.surrender_waits = false;
+        self.coming_back = false;
         self.requests.push_back(request);
     }
 
@@ -379,7 +397,7 @@ impl NetScreens {
         }
         let is_news = match (report.phase, &self.view) {
             (Phase::Asking(setup), NetView::Asking { setup: known, .. }) => **known != *setup,
-            (Phase::Loading(_), NetView::Agreed { .. }) => false,
+            (Phase::Loading(_) | Phase::Replaying(_), NetView::Agreed { .. }) => false,
             (Phase::Playing(_), _) => self.players.is_none(),
             _ => true,
         };
@@ -390,8 +408,12 @@ impl NetScreens {
         }
         match (report.phase, &mut self.view) {
             (Phase::Waiting, _) => self.observe_guests(report),
-            // No screen starts a session that comes back into a match yet.
-            (Phase::Joining | Phase::Returning | Phase::Replaying(_), _) => {}
+            (Phase::Joining, _) => {}
+            (Phase::Returning, view) => {
+                if let Some(stage) = report.coming_back {
+                    *view = NetView::Returning(stage);
+                }
+            }
             (Phase::Busy, view) => *view = NetView::Busy,
             (Phase::Asking(_), NetView::Asking { map_differs, .. }) if !is_news => {
                 *map_differs = report.map_differs;
@@ -402,17 +424,20 @@ impl NetScreens {
                     map_differs: report.map_differs,
                 };
             }
-            (Phase::Loading(_), NetView::Agreed { map_differs, .. }) => {
+            (Phase::Loading(_) | Phase::Replaying(_), NetView::Agreed { map_differs, .. }) => {
                 *map_differs = report.map_differs;
             }
-            (Phase::Loading(setup), view) => {
+            (Phase::Loading(setup) | Phase::Replaying(setup), view) => {
                 *view = NetView::Agreed {
                     setup: Box::new(setup.clone()),
                     map_differs: report.map_differs,
                 };
             }
             (Phase::Playing(_), NetView::Playing(stand)) => *stand = Stand::of(report),
-            (Phase::Playing(_), view) => *view = NetView::Playing(Stand::of(report)),
+            (Phase::Playing(_), view) => {
+                *view = NetView::Playing(Stand::of(report));
+                self.coming_back = false;
+            }
             (Phase::Ended(reason), view) => {
                 *view = NetView::Ended {
                     reason: reason.clone(),
@@ -512,7 +537,13 @@ impl NetScreens {
                 let expected = self.expected_host_sign();
                 Some(expected.unwrap_or_else(|| view::busy_sign(host)))
             }
+            NetView::Returning(stage) => Some(back::returning_sign(*stage, self.peer())),
+            NetView::Off => self.offer_sign(content),
             // Shown until the match loads, which it does at once.
+            NetView::Agreed { .. } if self.coming_back => {
+                let there = ReturnStage::Receives;
+                Some(back::returning_sign(there, self.peer()))
+            }
             NetView::Agreed { .. } => Some(Sign {
                 title: format!("{} joins", self.peer()),
                 ..Sign::default()
@@ -562,9 +593,17 @@ impl NetScreens {
     /// Why a session ended before its match began, for the setup screen.
     #[must_use]
     pub fn failure(&self) -> Option<String> {
-        let NetView::Ended { played: false, .. } = self.view else {
+        let NetView::Ended {
+            reason,
+            played: false,
+            detail,
+        } = &self.view
+        else {
             return None;
         };
+        if self.coming_back {
+            return Some(self.way_back_failure(reason, detail.as_deref()));
+        }
         let (title, lines) = self.end_words()?;
         Some(if lines.is_empty() {
             format!("{title}.")

@@ -3,12 +3,14 @@
 //! may clear them; presentation failure never erases already completed evidence.
 //!
 //! The ticks and commands come from the client's own clock and queue, or in a network match from
-//! its session ([`NetMatch`]); how a tick runs is the same.
+//! its session ([`NetMatch`]); how a tick runs is the same. That holds for the ticks of a match that
+//! a player whose game was closed runs again too: only what they would show and tell is dropped.
 
 use std::fmt::Write;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
+use lockstep::Turn;
 use sim_core::{
     economy::{GameCommandOutcome, GameCommandReceipt},
     movement::{MovementOutcome, RouteOutcomeKind},
@@ -25,6 +27,10 @@ use super::fog::BattleFog;
 use super::session::BattleSession;
 use super::timeline::TimelineError;
 use crate::net_match::NetMatch;
+
+/// Time one frame spends on running a match again: long enough that drawing takes the smaller part,
+/// and short enough that the progress moves and a button answers.
+const REPLAY_SLICE: Duration = Duration::from_millis(40);
 
 /// Original authoritative admission result with local request correlation.
 #[derive(Debug, Clone)]
@@ -186,28 +192,18 @@ impl BattleSession {
         ) -> Result<(), crate::media::ClientMediaError>,
     ) -> Result<(), PipelineError> {
         self.begin_frame(&mut validate_media)?;
+        if net.is_replaying() {
+            return self.replay_net(world, net, &mut validate_media);
+        }
         self.commands
             .send_pending(&mut self.rejected, |command| net.submit(command))?;
         for _ in 0..BattleClockPolicy::default().ticks_per_frame {
             self.check_boundary(world)?;
             self.frames.preflight_next_tick()?;
-            let Some(mut turn) = net.next_turn() else {
+            let Some(turn) = net.next_turn() else {
                 break;
             };
-            let tick = turn.bundle.tick.0;
-            if tick != world.current_tick {
-                return Err(PipelineError::Turn {
-                    world: world.current_tick,
-                    turn: tick,
-                });
-            }
-            retain_present_recipients(world, &mut turn);
-            self.commands
-                .take_sent(turn.local.len(), &mut self.sequences)
-                .map_err(|sent| PipelineError::Unsent { tick, sent })?;
-            self.first_local = turn.local.start;
-            self.input = turn.bundle;
-            self.run_tick(world, &mut validate_media)?;
+            self.run_turn(world, turn, &mut validate_media)?;
             net.finish_tick(&self.input, world.last_checksum())?;
         }
         if let Some(fraction) = net.tick_fraction() {
@@ -219,6 +215,59 @@ impl BattleSession {
         Ok(())
     }
 
+    /// Runs the tick of `turn`, one that both sides of a network match run alike.
+    fn run_turn(
+        &mut self,
+        world: &mut SimWorld,
+        mut turn: Turn,
+        validate_media: &mut impl FnMut(
+            &sim_types::RenderSnapshot,
+        ) -> Result<(), crate::media::ClientMediaError>,
+    ) -> Result<(), PipelineError> {
+        let tick = turn.bundle.tick.0;
+        if tick != world.current_tick {
+            return Err(PipelineError::Turn {
+                world: world.current_tick,
+                turn: tick,
+            });
+        }
+        retain_present_recipients(world, &mut turn);
+        self.commands
+            .take_sent(turn.local.len(), &mut self.sequences)
+            .map_err(|sent| PipelineError::Unsent { tick, sent })?;
+        self.first_local = turn.local.start;
+        self.input = turn.bundle;
+        self.run_tick(world, validate_media)
+    }
+
+    /// Runs recorded ticks of `net` again for [`REPLAY_SLICE`], and takes this side's place in the
+    /// match after the last. What happened in them is news to nobody, so nothing of it is kept.
+    fn replay_net(
+        &mut self,
+        world: &mut SimWorld,
+        net: &mut NetMatch,
+        validate_media: &mut impl FnMut(
+            &sim_types::RenderSnapshot,
+        ) -> Result<(), crate::media::ClientMediaError>,
+    ) -> Result<(), PipelineError> {
+        let begun = Instant::now();
+        while begun.elapsed() < REPLAY_SLICE {
+            self.check_boundary(world)?;
+            self.frames.preflight_next_tick()?;
+            let Some(turn) = net.next_recorded() else {
+                net.rejoin(Tick(world.current_tick), world.last_checksum());
+                break;
+            };
+            self.run_turn(world, turn, validate_media)?;
+            net.note_ran(&self.input, world.last_checksum());
+        }
+        self.clear_evidence();
+        self.frames.forget_events();
+        self.frames.hold_exact();
+        self.frames.present(1.0)?;
+        Ok(())
+    }
+
     /// Clears the evidence of the frame before and checks the starting world's media once.
     fn begin_frame(
         &mut self,
@@ -226,6 +275,16 @@ impl BattleSession {
             &sim_types::RenderSnapshot,
         ) -> Result<(), crate::media::ClientMediaError>,
     ) -> Result<(), PipelineError> {
+        self.clear_evidence();
+        if !self.ready {
+            self.validate_output(validate_media)?;
+            self.ready = true;
+        }
+        Ok(())
+    }
+
+    /// Clears what the ticks of a frame have told.
+    fn clear_evidence(&mut self) {
         self.notices.clear();
         self.rejected.clear();
         self.task_events.clear();
@@ -235,11 +294,6 @@ impl BattleSession {
         self.merges.clear();
         self.diagnostics.clear();
         self.unmatched_outcomes.clear();
-        if !self.ready {
-            self.validate_output(validate_media)?;
-            self.ready = true;
-        }
-        Ok(())
     }
 
     fn check_boundary(&self, world: &SimWorld) -> Result<(), PipelineError> {

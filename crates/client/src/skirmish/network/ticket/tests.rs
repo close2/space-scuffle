@@ -64,16 +64,16 @@ fn a_ticket_comes_back_as_it_was_and_then_belongs_to_whoever_took_it() -> TestRe
     let mut host = ticket(Role::Host)?;
     host.peer = SocketAddrV6::new("fe80::1".parse()?, 40_000, 0, 3).into();
     let own = host.identity.clone();
-    assert!(folder.take(&own).is_none(), "there is no folder yet");
+    assert!(folder.take(&own)?.is_none(), "there is no folder yet");
     let running = folder.write(host.clone())?;
     let guest = folder.write(ticket(Role::Guest)?)?;
     drop(guest);
     // Two games on one computer: the host runs, and the guest was closed.
-    let taken = folder.take(&own).ok_or("the guest's")?;
+    let taken = folder.take(&own)?.ok_or("the guest's")?;
     assert_eq!(*taken.ticket(), ticket(Role::Guest)?);
-    assert!(folder.take(&own).is_none(), "both belong to a game");
+    assert!(folder.take(&own)?.is_none(), "both belong to a game");
     drop(running);
-    assert_eq!(*folder.take(&own).ok_or("the host's")?.ticket(), host);
+    assert_eq!(*folder.take(&own)?.ok_or("the host's")?.ticket(), host);
     taken.discard();
     assert_eq!(count(&folder), 1, "only its own goes");
     Ok(())
@@ -92,7 +92,7 @@ fn the_longest_names_fit_the_limit_on_a_file() -> TestResult {
     long.own = "[::]:1".parse()?;
     long.peer = "[2001:db8::1]:1".parse()?;
     drop(folder.write(long.clone())?);
-    let taken = folder.take(&long.identity).ok_or("a ticket")?;
+    let taken = folder.take(&long.identity)?.ok_or("a ticket")?;
     assert_eq!(*taken.ticket(), long);
     Ok(())
 }
@@ -119,13 +119,13 @@ fn a_damaged_file_is_no_ticket_and_goes() -> TestResult {
     long.resize(1 << 20, 0);
     for content in [&whole[..40], b"", b"something else", &long] {
         let path = leave(&folder, "left.ticket", content)?;
-        assert!(folder.take(&good.identity).is_none());
+        assert!(folder.take(&good.identity)?.is_none());
         assert!(!path.exists());
     }
     // What is no ticket by its name is not touched.
     let other = leave(&folder, "notes.txt", b"mine")?;
     std::fs::create_dir(folder.0.join("folder.ticket"))?;
-    assert!(folder.take(&good.identity).is_none());
+    assert!(folder.take(&good.identity)?.is_none());
     assert!(other.exists());
     Ok(())
 }
@@ -144,7 +144,8 @@ fn a_ticket_of_another_build_or_rules_goes() -> TestResult {
     };
     for other in [build, rules] {
         drop(folder.write(good.clone())?);
-        assert!(folder.take(&other).is_none());
+        let OtherVersion(named) = folder.take(&other).err().ok_or("another version")?;
+        assert_eq!(*named, good);
         assert_eq!(count(&folder), 0);
     }
     Ok(())
@@ -160,14 +161,14 @@ fn a_ticket_counts_from_the_last_sign_of_its_match() -> TestResult {
     held.file.set_modified(old)?;
     held.touch()?;
     drop(held);
-    let held = folder.take(&good.identity).ok_or("it ran just now")?;
+    let held = folder.take(&good.identity)?.ok_or("it ran just now")?;
 
     held.file.set_modified(old)?;
     let part = leave(&folder, "cut.part", b"SSTI")?;
     File::options().write(true).open(&part)?.set_modified(old)?;
     let young = leave(&folder, "young.part", b"SSTI")?;
     drop(held);
-    assert!(folder.take(&good.identity).is_none(), "nobody waits");
+    assert!(folder.take(&good.identity)?.is_none(), "nobody waits");
     assert!(!part.exists() && young.exists());
     assert_eq!(count(&folder), 1);
     Ok(())
@@ -242,6 +243,47 @@ fn a_ticket_stays_only_while_the_other_player_waits() -> TestResult {
 }
 
 #[test]
+fn the_ticket_of_a_way_back_stays_until_the_partner_has_heard_of_its_end() -> TestResult {
+    let silent = Course::Returning { heard: false };
+    let heard = Course::Returning { heard: true };
+    for (courses, left) in [
+        (&[silent][..], 1),
+        (&[silent, heard], 0),
+        (&[heard, RUNS], 0),
+        (&[heard, RUNS, INTERRUPTED], 1),
+        (&[heard, Course::Over], 0),
+    ] {
+        let (_home, folder) = folder()?;
+        let mut keeper = TicketKeeper::carrying(folder.write(ticket(Role::Guest)?)?);
+        for &course in courses {
+            keeper.follow(Some(&folder), course, Duration::ZERO, || {
+                ticket(Role::Guest).ok()
+            });
+        }
+        keeper.close();
+        assert_eq!(count(&folder), left, "{courses:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_match_entered_again_has_the_ticket_of_its_new_addresses() -> TestResult {
+    let (_home, folder) = folder()?;
+    let old = ticket(Role::Guest)?;
+    let new = ReturnTicket {
+        own: "10.0.0.7:4000".parse()?,
+        ..old.clone()
+    };
+    let mut keeper = TicketKeeper::carrying(folder.write(old.clone())?);
+    keeper.follow(Some(&folder), RUNS, Duration::ZERO, || Some(new.clone()));
+    assert_eq!(count(&folder), 1);
+    drop(keeper);
+    let held = folder.take(&old.identity)?.ok_or("a ticket")?;
+    assert_eq!(*held.ticket(), new);
+    Ok(())
+}
+
+#[test]
 fn a_player_with_a_new_address_is_found_there() -> TestResult {
     let (_home, folder) = folder()?;
     let mut keeper = TicketKeeper::default();
@@ -253,7 +295,7 @@ fn a_player_with_a_new_address_is_found_there() -> TestResult {
     keeper.follow(Some(&folder), RUNS, BEAT, || Some(moved.clone()));
     assert_eq!(count(&folder), 1);
     drop(keeper);
-    assert_eq!(*folder.take(&own).ok_or("a ticket")?.ticket(), moved);
+    assert_eq!(*folder.take(&own)?.ok_or("a ticket")?.ticket(), moved);
     Ok(())
 }
 
@@ -273,6 +315,6 @@ fn a_folder_that_cannot_be_written_stops_nothing() -> TestResult {
         keeper.follow(Some(&folder), RUNS, BEAT, || ticket(Role::Host).ok());
     }
     keeper.follow(Some(&folder), Course::Over, BEAT, || None);
-    assert!(folder.take(&ticket(Role::Host)?.identity).is_none());
+    assert!(folder.take(&ticket(Role::Host)?.identity)?.is_none());
     Ok(())
 }

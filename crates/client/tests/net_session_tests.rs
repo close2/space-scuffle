@@ -14,10 +14,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::net::{SocketAddr, UdpSocket};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
+use client::battle_hud::feed::BattleFeed;
 use client::battle_hud::match_notices::MatchNotices;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::{ResultScreen, ViewerResult};
@@ -46,7 +48,9 @@ use lockstep::{
     EndReason, GuestConfig, HostConfig, Identity, Label, LastGuest, Lockstep, Phase, Refusal,
     RulesDigest, Seat, Slug, Step, UdpLink,
 };
-use sim_types::{PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, UnitOrder};
+use sim_types::{
+    AttackOrigin, EntityId, PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, UnitOrder,
+};
 
 #[allow(
     dead_code,
@@ -124,7 +128,12 @@ fn press(harness: &mut Harness, button: NetButton) {
 fn until(clients: &mut [&mut Harness], what: &str, done: impl Fn(&[&mut Harness]) -> bool) {
     let begun = Instant::now();
     while !done(clients) {
-        assert!(begun.elapsed() < LIMIT, "never: {what}");
+        if begun.elapsed() >= LIMIT {
+            let states = clients
+                .iter()
+                .map(|client| (net(client).view(), failure(client)));
+            panic!("never: {what}: {:?}", states.collect::<Vec<_>>());
+        }
         let frame = Instant::now();
         for client in &mut *clients {
             client.step(1);
@@ -220,6 +229,14 @@ fn play(clients: &mut [&mut Harness; 2], ticks: usize, march_at: usize) -> [Vec<
 
 /// Sends the local player's walking units towards the middle of the map.
 fn march(harness: &mut Harness) {
+    let middle = SimScalar::from_i32(32);
+    order(harness, |_| UnitOrder::Move {
+        target: SimVec2::new(middle, middle),
+    });
+}
+
+/// Gives the local player's walking units the order that `choose` makes of them.
+fn order(harness: &mut Harness, choose: impl Fn(&[EntityId]) -> UnitOrder) {
     let player = harness
         .app
         .world()
@@ -228,18 +245,19 @@ fn march(harness: &mut Harness) {
         .local_player_id()
         .unwrap();
     let units = harness.world().entities.values();
-    let entities = units
+    let mut entities = units
         .filter(|unit| unit.owner == player && !unit.is_immobile && !unit.is_hidden())
         .map(|unit| unit.id)
         .collect::<Vec<_>>();
     assert!(entities.len() > 1, "{entities:?}");
-    let middle = SimScalar::from_i32(32);
+    let order = choose(&entities);
+    if let UnitOrder::AttackTarget { target, .. } = order {
+        entities.retain(|unit| *unit != target);
+    }
     let command = PlayerCommand {
         player_id: player,
+        order,
         entities,
-        order: UnitOrder::Move {
-            target: SimVec2::new(middle, middle),
-        },
         queue: false,
     };
     let mut battle = harness.app.world_mut().resource_mut::<BattleSession>();
@@ -1054,7 +1072,7 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     assert_eq!(tickets(home.path()), 2);
     let folder = TicketFolder::within(home.path());
     let own = identity(&assets()).unwrap();
-    assert!(folder.take(&own).is_none(), "both games run");
+    assert!(folder.take(&own).unwrap().is_none(), "both games run");
     let place = address(&ada).unwrap();
     let own_end = address(&ben).unwrap();
     // A crash says no goodbye, which dropping the match would, and lets go of the files.
@@ -1066,7 +1084,7 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     });
     let mut read = vec![standing_words(&ada)];
 
-    let held = folder.take(&own).expect("Ben's ticket");
+    let held = folder.take(&own).unwrap().expect("Ben's ticket");
     let ticket = held.ticket();
     assert_eq!((ticket.peer, ticket.own), (place, own_end));
     let mut session = ticket.session(77).unwrap();
@@ -1107,7 +1125,8 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     let last = read.pop().unwrap();
     assert_eq!(last, "", "the match runs");
     let catching_up = read.iter().filter(|words| words.contains("catching up"));
-    assert!(catching_up.count() > 5, "{read:?}");
+    // The returning side tells how far it is every fifth frame.
+    assert!(catching_up.count() > 2, "{read:?}");
     let back = |words: &String| words.starts_with("Ben is coming back");
     let first = read.iter().position(back).unwrap();
     assert!(read[first..].iter().all(back), "{read:?}");
@@ -1164,4 +1183,219 @@ fn a_window_closed_while_the_match_is_interrupted_leaves_the_ticket_and_a_leave_
         }
         assert_eq!(tickets(home.path()), usize::from(!leaves));
     }
+}
+
+/// Ends `client` as a crash does: nobody is told, and its socket and files are let go of.
+fn crash(client: Harness) {
+    let crashed = catch_unwind(AssertUnwindSafe(move || {
+        let _gone = client;
+        resume_unwind(Box::new("a crash"));
+    }));
+    assert!(crashed.is_err());
+}
+
+/// Starts the game again for a player whose game has crashed, and waits for the offer to go back.
+fn restart(partner: &mut Harness, home: &Path) -> Harness {
+    let mut back = boot_with_tickets(home);
+    until(&mut [partner, &mut back], "an offer", |all| {
+        net(all[1]).offers_way_back() && all[1].app.world().resource::<NetGeometry>().ready
+    });
+    back
+}
+
+/// Takes `back` into its match again.
+fn go_back(partner: &mut Harness, back: &mut Harness) {
+    press(back, NetButton::GoBack);
+    until(&mut [partner, back], "the match again", |all| {
+        matches!(net(all[1]).view(), NetView::Playing(_))
+    });
+}
+
+fn feed_lines(harness: &Harness) -> usize {
+    let feed = harness.app.world().resource::<BattleFeed>();
+    feed.lines().count()
+}
+
+/// Checks that both sides had the same world after every tick that both `ran`.
+fn assert_equal_worlds(ran: &[Vec<RanTick>; 2], at_least: usize) {
+    let first = ran[0][0].bundle.tick.max(ran[1][0].bundle.tick);
+    let [ours, theirs] = [0, 1].map(|side| {
+        let ticks = ran[side].iter();
+        ticks.skip_while(|tick| tick.bundle.tick < first)
+    });
+    let both: Vec<_> = ours.zip(theirs).collect();
+    assert!(both.len() >= at_least, "{} ticks", both.len());
+    assert!(both.iter().all(|(ours, theirs)| ours == theirs));
+}
+
+/// The guest's game crashes twice, then, in another match, the host's. Each time its player goes back into the match from the setup
+/// screen and plays on, and then the match ends and is followed by another like any other.
+#[test]
+fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() {
+    for host_crashes in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let boots = [(); 2].map(|()| boot_with_tickets(home.path()));
+        let [ada, ben] = boots;
+        let (ada, ben) = playing_from(ada, ben);
+        let place = address(&ada).unwrap();
+        let (mut partner, mut lost) = if host_crashes { (ben, ada) } else { (ada, ben) };
+        // News that is old when the player is back.
+        order(&mut lost, |units| UnitOrder::AttackTarget {
+            target: units[0],
+            origin: AttackOrigin::Explicit,
+        });
+        play(&mut [&mut partner, &mut lost], 150, usize::MAX);
+        assert_ne!(feed_lines(&lost), 0);
+
+        for _ in 0..if host_crashes { 1 } else { 2 } {
+            crash(lost);
+            lost = restart(&mut partner, home.path());
+            assert!(lost.app.world().resource::<SetupGeometry>().start.is_none());
+            go_back(&mut partner, &mut lost);
+            assert_eq!(feed_lines(&lost), 0, "the past is no news");
+            // Orders of the closed game are still on their way when this one is given.
+            march(&mut lost);
+            let ran = play(&mut [&mut partner, &mut lost], 300, 20);
+            assert_equal_worlds(&ran, 250);
+            assert_eq!(setup(&lost).phase(), SetupPhase::Closed);
+            assert_eq!(tickets(home.path()), 2);
+        }
+
+        let (mut ada, mut ben) = if host_crashes {
+            (lost, partner)
+        } else {
+            (partner, lost)
+        };
+        assert_eq!(decide(&mut ada, &mut ben), place);
+        assert_eq!(tickets(home.path()), 0);
+        click(&mut ada, |hud| hud.play_again);
+        click(&mut ben, |hud| hud.play_again);
+        assert_plays_again(&mut ada, &mut ben, place);
+    }
+}
+
+/// Two clients with a ticket each in a folder of their own, after Ben's game has crashed.
+fn crashed_guest() -> (Harness, [tempfile::TempDir; 2]) {
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let (ada, ben) = playing_from(ada, ben);
+    crash(ben);
+    assert_eq!(tickets(homes[1].path()), 1);
+    (ada, homes)
+}
+
+fn is_on_choices(harness: &Harness) -> bool {
+    let start = harness.app.world().resource::<SetupGeometry>().start;
+    start.is_some() && !net(harness).is_on()
+}
+
+#[test]
+fn a_partner_who_does_not_answer_can_be_asked_again() {
+    let (ada, [_, home]) = crashed_guest();
+    let mut idle = boot(&assets());
+    let mut ben = restart(&mut idle, home.path());
+    let silent = ada;
+    press(&mut ben, NetButton::GoBack);
+    until(&mut [&mut ben], "the end of the try", |all| {
+        !net(all[0]).is_on()
+    });
+    assert!(failure(&ben).starts_with("Ada's game does not answer."));
+    until(&mut [&mut ben], "another offer", |all| {
+        net(all[0]).offers_way_back() && all[0].app.world().resource::<NetGeometry>().ready
+    });
+    // Ada's computer slept. The match goes on where it stood.
+    let mut ada = silent;
+    go_back(&mut ada, &mut ben);
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 40);
+}
+
+#[test]
+fn a_match_that_is_over_or_given_up_is_not_offered_again() {
+    let (mut ada, [_, home]) = crashed_guest();
+    let mut ben = restart(&mut ada, home.path());
+    let mut screen = ada.app.world_mut().resource_mut::<SkirmishSetup>();
+    screen.request_open();
+    ada.step(2);
+    press(&mut ben, NetButton::GoBack);
+    until(&mut [&mut ada, &mut ben], "the end of the try", |all| {
+        is_on_choices(all[1])
+    });
+    assert_eq!(failure(&ben), "The match with Ada is already over.");
+    assert_eq!(tickets(home.path()), 0);
+
+    let (mut ada, [_, home]) = crashed_guest();
+    let mut ben = restart(&mut ada, home.path());
+    press(&mut ben, NetButton::GiveUp);
+    ben.step(2);
+    assert!(is_on_choices(&ben));
+    assert_eq!(tickets(home.path()), 0);
+}
+
+#[test]
+fn a_player_on_the_way_back_can_leave_before_an_answer_and_while_the_map_loads() {
+    let (mut ada, [_, home]) = crashed_guest();
+    let mut ben = restart(&mut ada, home.path());
+    press(&mut ben, NetButton::GoBack);
+    ben.step(1);
+    press(&mut ben, NetButton::Leave);
+    ben.step(2);
+    assert!(is_on_choices(&ben));
+    assert_eq!(tickets(home.path()), 0);
+
+    let (mut ada, [_, home]) = crashed_guest();
+    let mut ben = restart(&mut ada, home.path());
+    ben.app.world_mut().resource_mut::<MatchLoad>().hold(true);
+    press(&mut ben, NetButton::GoBack);
+    let leave = |harness: &Harness| harness.app.world().resource::<LoadingGeometry>().back;
+    until(&mut [&mut ada, &mut ben], "the loading screen", |all| {
+        leave(all[1]).is_some()
+    });
+    let center = leave(&ben).unwrap().center();
+    ben.click(MouseButton::Left, Vec2::new(center.x, center.y));
+    until(&mut [&mut ada, &mut ben], "the news", |all| {
+        net(all[0]).is_over() && is_on_choices(all[1])
+    });
+    assert_eq!(tickets(home.path()), 0);
+    let sign = net(&ada).match_sign().unwrap();
+    assert_eq!(sign.title, "Ben left the match");
+}
+
+#[test]
+fn a_match_on_another_map_or_of_another_version_is_not_entered() {
+    let (mut ada, [_, home]) = crashed_guest();
+    let map = &ada.app.world().resource::<BattleDefinition>().scenario.map;
+    let root = root_without_map(&map.clone());
+    let mut ben = boot(root.path());
+    ben.app.insert_resource(TicketFolder::within(home.path()));
+    until(&mut [&mut ada, &mut ben], "an offer", |all| {
+        all[1].app.world().resource::<NetGeometry>().ready
+    });
+    press(&mut ben, NetButton::GoBack);
+    until(&mut [&mut ada, &mut ben], "the reason", |all| {
+        is_on_choices(all[1])
+    });
+    assert!(
+        failure(&ben).contains("is missing here"),
+        "{}",
+        failure(&ben)
+    );
+    assert_eq!(tickets(home.path()), 0);
+
+    // Ben has got a new version meanwhile.
+    let (mut ada, [_, home]) = crashed_guest();
+    let rules = std::fs::read_to_string(assets().join("catalog/match_rules.ron")).unwrap();
+    let root = root_with_catalog_files(&[("match_rules.ron", format!("{rules}\n// new\n"))]);
+    let mut ben = boot(root.path());
+    ben.app.insert_resource(TicketFolder::within(home.path()));
+    until(&mut [&mut ada, &mut ben], "the reason", |all| {
+        !failure(all[1]).is_empty()
+    });
+    assert!(
+        failure(&ben).contains("another version"),
+        "{}",
+        failure(&ben)
+    );
+    assert!(is_on_choices(&ben));
+    assert_eq!(tickets(home.path()), 0);
 }

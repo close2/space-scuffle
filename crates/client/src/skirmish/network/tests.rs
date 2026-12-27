@@ -4,16 +4,18 @@
 use std::time::Duration;
 
 use lockstep::{
-    Desync, EndReason, GoneHint, Label, LastGuest, MatchSetup, Phase, Question, Refusal,
-    ReturnStage, RulesDigest, Seat, Slug, Violation, Wait,
+    Desync, EndReason, GoneHint, Identity, Label, LastGuest, MatchKey, MatchSetup, Phase, Question,
+    Refusal, ReturnStage, RulesDigest, Seat, Slug, Violation, Wait,
 };
 use sim_types::{PlayerSlot, Tick};
 
 use super::addresses::HostAddress;
+use super::back::Offer;
 use super::entry::JoinAddress;
+use super::ticket::ReturnTicket;
 use super::view::{
-    end_words, hosting_sign, shown_name, Leaving, NetButton, NetView, SessionReport, QUIET_NOTICE,
-    SAME_VERSION_NOTE,
+    end_words, hosting_sign, shown_name, Leaving, NetButton, NetView, Role, SessionReport,
+    QUIET_NOTICE, SAME_VERSION_NOTE,
 };
 use super::{NetRequest, NetScreens};
 use crate::skirmish::content::{FactionChoice, MapChoice, SkirmishContent};
@@ -701,6 +703,75 @@ fn a_session_that_ends_before_its_match_leads_back_with_the_reason() -> TestResu
         assert!(!failure.contains("winner"), "{failure}");
         assert_eq!(net.match_sign(), None);
         assert_eq!(net.lobby_sign(&content()), None);
+    }
+    Ok(())
+}
+
+/// The screens of Ada, the host, whose closed game has left a ticket.
+fn offered() -> Result<NetScreens, Box<dyn std::error::Error>> {
+    let ticket = ReturnTicket {
+        identity: Identity {
+            build: Label::new("test")?,
+            rules: RulesDigest(1),
+        },
+        role: Role::Host,
+        own: "0.0.0.0:7250".parse()?,
+        peer: "10.0.0.7:4000".parse()?,
+        setup: setup("pit")?,
+        key: MatchKey::from_bytes([1; 8]),
+    };
+    Ok(NetScreens {
+        offer: Some(Box::new(Offer::of(&ticket))),
+        ..NetScreens::default()
+    })
+}
+
+#[test]
+fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestResult {
+    let mut net = offered()?;
+    let sign = net.lobby_sign(&content()).ok_or("an offer")?;
+    assert_eq!(sign.title, "Your match with Ben is still going on");
+    assert_eq!(sign.buttons, [NetButton::GoBack, NetButton::GiveUp]);
+    net.go_back(&content());
+    assert_eq!(net.take_request(), Some(NetRequest::Return));
+    let agreed = setup("pit")?;
+    for (stage, title) in [
+        (ReturnStage::Asks, "Looking for Ben"),
+        (ReturnStage::Receives, "Fetching the match"),
+    ] {
+        net.observe(&SessionReport {
+            coming_back: Some(stage),
+            ..report(Phase::Returning, None)
+        });
+        let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+        assert_eq!(sign.title, title);
+        assert_eq!(sign.buttons, [NetButton::Leave]);
+    }
+    net.observe(&report(Phase::Replaying(&agreed), None));
+    assert!(matches!(net.view(), NetView::Agreed { .. }));
+    net.observe(&report(Phase::Playing(&agreed), None));
+    assert!(!net.is_coming_back());
+    net.observe(&report(Phase::Ended(&EndReason::PeerLeft), None));
+    net.wait_again();
+    assert_eq!(net.take_request(), Some(NetRequest::Leave));
+    net.resume_hosting();
+    assert!(matches!(net.take_request(), Some(NetRequest::Host(it)) if it.port == 7250));
+    Ok(())
+}
+
+#[test]
+fn a_way_back_that_ends_early_says_why_and_waits_for_nobody_else() -> TestResult {
+    for (reason, _, _) in every_end()? {
+        let mut net = offered()?;
+        net.go_back(&content());
+        net.observe(&SessionReport {
+            detail: Some("More."),
+            ..report(Phase::Ended(&reason), None)
+        });
+        let failure = net.failure().ok_or("a failure")?;
+        assert!(failure.contains("Ben"), "{failure}");
+        assert!(failure.ends_with(". More."), "{failure}");
+        assert!(!net.lost_its_guest());
     }
     Ok(())
 }

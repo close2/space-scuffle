@@ -284,6 +284,13 @@ impl BattleFrameState {
         self.hold_current = true;
     }
 
+    /// Drops the visual events and struck entities nobody has been shown, after ticks that only
+    /// rebuilt the past.
+    pub(super) fn forget_events(&mut self) {
+        self.pending_events.clear();
+        self.pending_struck.clear();
+    }
+
     /// Returns the latest authoritative snapshot, without consuming its event bridge.
     #[must_use]
     pub fn current(&self) -> &RenderSnapshot {

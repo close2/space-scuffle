@@ -13,7 +13,7 @@
 //! CollectIntent  skirmish_setup_screen and match_menu_system draw and record requests
 //!                hold_world_back, after lab_ui_system: no camera and no world input behind
 //!                the screen
-//! CommitSession  open_setup, follow_session, network::link::serve_requests, start_match,
+//! CommitSession  open_setup, follow_session, serve_requests, look_for_ticket, start_match,
 //!                begin_rematch, reseed_rematch, before finish_match_load and
 //!                manage_battle_scene; settle_load after them
 //! ```
@@ -281,6 +281,7 @@ impl Plugin for SkirmishPlugin {
             .init_resource::<NetScreens>()
             .init_resource::<network::draw::NetGeometry>()
             .init_resource::<network::link::SessionLink>()
+            .init_resource::<network::back::WayBack>()
             .init_resource::<NetTrial>()
             .init_resource::<Farewells>()
             .init_resource::<screen::SetupGeometry>()
@@ -337,6 +338,7 @@ impl Plugin for SkirmishPlugin {
                         open_setup,
                         network::follow_session,
                         network::link::serve_requests,
+                        network::back::look_for_ticket,
                         start_match,
                         begin_rematch,
                         reseed_rematch,
