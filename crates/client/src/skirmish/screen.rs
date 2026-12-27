@@ -403,6 +403,11 @@ impl Screen<'_> {
         match pressed {
             Some(NetButton::Accept) => self.net.answer(true),
             Some(NetButton::Decline) => self.net.answer(false),
+            Some(NetButton::Copy | NetButton::Copied) => {
+                if let Some(address) = self.net.copy_address() {
+                    ui.ctx().copy_text(address);
+                }
+            }
             Some(NetButton::GoBack) => {
                 self.setup.failure = None;
                 self.net.go_back(&self.setup.content);

@@ -1317,6 +1317,35 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
     }
 }
 
+/// The host opens both families as in play, and Ben comes over IPv6. After Ada's crash her port is open
+/// in that family alone, so the next match has to open the other one again.
+#[test]
+fn a_host_on_both_families_comes_back_over_ipv6_and_hosts_on_both_again() {
+    if let Err(error) = UdpSocket::bind("[::1]:0") {
+        println!("left out: this computer has no IPv6 ({error})");
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let [mut ada, mut ben] = [(); 2].map(|()| boot_with_tickets(home.path()));
+    ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some("[::]:0".parse().unwrap());
+    let place = host(&mut ada);
+    let [ipv4, ipv6] =
+        ["127.0.0.1", "::1"].map(|ip| SocketAddr::new(ip.parse().unwrap(), place.port()));
+    agree(&mut ada, &mut ben, ipv6);
+    play(&mut [&mut ada, &mut ben], 100, usize::MAX);
+    crash(ada);
+    let mut ada = restart(&mut ben, home.path());
+    go_back(&mut ben, &mut ada);
+    let ran = play(&mut [&mut ada, &mut ben], 150, 20);
+    assert_equal_worlds(&ran, 100);
+
+    assert_eq!(decide(&mut ada, &mut ben), place);
+    click(&mut ada, |hud| hud.play_again);
+    click(&mut ben, |hud| hud.play_again);
+    assert_plays_again(&mut ada, &mut ben, place);
+    UdpSocket::bind(("0.0.0.0", ipv4.port())).expect_err("the port is open in IPv4 as well");
+}
+
 /// The control groups are set and recalled with their keys, on either side of a crash.
 #[test]
 fn a_player_who_comes_back_has_the_control_groups_and_the_camera_of_before() {

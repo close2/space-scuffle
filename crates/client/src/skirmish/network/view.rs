@@ -19,7 +19,7 @@ use lockstep::{
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 use sim_types::UnitTypeId;
 
-use super::addresses::HostAddress;
+use super::addresses::{HostAddress, Reach};
 use super::entry::{JoinAddress, NAME_CHARACTERS};
 use super::names::Named;
 use super::Pane;
@@ -244,6 +244,8 @@ pub enum NetView {
         quiet: bool,
         /// Whether anybody has got through to this computer.
         reached: bool,
+        /// Whether the player has copied the address for a friend elsewhere.
+        copied: bool,
     },
     /// This player asks a host, who has not answered.
     Joining {
@@ -299,6 +301,10 @@ impl NetView {
 pub enum NetButton {
     /// Stop hosting or asking.
     Cancel,
+    /// Put the IPv6 address into the clipboard.
+    Copy,
+    /// The same again, after it has been done.
+    Copied,
     /// Play with the guest that asks.
     Accept,
     /// Do not.
@@ -328,7 +334,7 @@ pub enum NetButton {
 }
 
 /// Number of [`NetButton`]s.
-pub const NET_BUTTONS: usize = 14;
+pub const NET_BUTTONS: usize = 16;
 
 impl NetButton {
     /// The word on the button.
@@ -336,6 +342,8 @@ impl NetButton {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Cancel => "Cancel",
+            Self::Copy => "Copy the IPv6 address",
+            Self::Copied => "Copied",
             Self::Accept => "Accept",
             Self::Decline => "Decline",
             Self::GoBack => "Back into the match",
@@ -470,12 +478,11 @@ fn faction_label<'a>(seat: &Seat, content: &'a SkirmishContent) -> Option<&'a st
     offered_faction(seat, content).map(|faction| faction.label.as_str())
 }
 
-/// The addresses of `all` that belong to a VPN or virtual machines, or those that do not, as a
-/// guest types them. `None` if there are none.
-fn joined(all: &[HostAddress], is_private_network: bool) -> Option<String> {
+/// The addresses of `all` that `reach` can use, as a guest types them. `None` if there are none.
+pub(super) fn joined(all: &[HostAddress], reach: Reach) -> Option<String> {
     let texts: Vec<String> = all
         .iter()
-        .filter(|known| known.is_private_network == is_private_network)
+        .filter(|known| known.reach == reach)
         .map(|known| known.address.to_string())
         .collect();
     (!texts.is_empty()).then(|| texts.join(" or "))
@@ -483,18 +490,28 @@ fn joined(all: &[HostAddress], is_private_network: bool) -> Option<String> {
 
 /// What a host on `port` with `addresses` passes on to a friend at home, in a VPN and elsewhere.
 fn ways_to_join(port: u16, addresses: &[HostAddress]) -> Vec<String> {
-    let mut lines = vec![match joined(addresses, false) {
+    let mut lines = vec![match joined(addresses, Reach::Home) {
         Some(home) => format!("In your home network, the other player joins {home}"),
         None => "This computer has no address in a home network.".into(),
     }];
-    if let Some(private) = joined(addresses, true) {
+    if let Some(private) = joined(addresses, Reach::PrivateNetwork) {
         lines.push(format!(
             "Only inside the same VPN or virtual network: {private}"
         ));
     }
-    lines.push(format!(
-        "For a friend outside your home, forward UDP port {port} in your router to this computer."
-    ));
+    if let Some(public) = joined(addresses, Reach::Everywhere) {
+        lines.push(format!(
+            "For a friend outside your home who has IPv6 too, allow UDP port {port} to this computer \
+             in your router's IPv6 firewall. They join {public}"
+        ));
+        lines.push(format!(
+            "If that does not work, forward UDP port {port} over IPv4 in your router to this computer."
+        ));
+    } else {
+        lines.push(format!(
+            "For a friend outside your home, forward UDP port {port} in your router to this computer."
+        ));
+    }
     lines.push(format!(
         "They join your internet address with :{port} after it. Your router's page shows it, or \
          a web search for \"what is my IP\"."
@@ -503,12 +520,13 @@ fn ways_to_join(port: u16, addresses: &[HostAddress]) -> Vec<String> {
 }
 
 /// The sign of a host on `port` that nobody has joined, for [`QUIET_NOTICE`] if `quiet` and
-/// nobody has got through to it.
+/// nobody has got through to it. Its long address can be copied, or has been if `copied`.
 pub(super) fn hosting_sign(
     port: u16,
     addresses: &[HostAddress],
     last_guest: Option<&LastGuest>,
     quiet: bool,
+    copied: bool,
 ) -> Sign {
     let mut lines = if addresses.is_empty() {
         vec![
@@ -535,7 +553,11 @@ pub(super) fn hosting_sign(
     Sign {
         title: "Waiting for a player".into(),
         lines,
-        buttons: &[NetButton::Cancel],
+        buttons: match (joined(addresses, Reach::Everywhere), copied) {
+            (None, _) => &[NetButton::Cancel],
+            (Some(_), false) => &[NetButton::Cancel, NetButton::Copy],
+            (Some(_), true) => &[NetButton::Cancel, NetButton::Copied],
+        },
         aloud: addresses
             .iter()
             .map(|known| known.address.to_string())

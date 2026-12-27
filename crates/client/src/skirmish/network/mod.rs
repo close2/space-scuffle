@@ -49,7 +49,7 @@ use lockstep::{EndReason, Phase, Question, ReturnStage, Seat};
 use super::content::SkirmishContent;
 use super::{Choices, SetupPhase, SkirmishSetup};
 use crate::runtime_battle::loading::MatchLoad;
-use addresses::host_addresses;
+use addresses::{host_addresses, Reach};
 use again::LastMatch;
 use back::Offer;
 use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
@@ -246,6 +246,7 @@ impl NetScreens {
             last_guest: None,
             quiet: false,
             reached: last_match.is_some() || request.last_match.is_some(),
+            copied: false,
             last_match,
         };
         self.hosted = Some(request.clone());
@@ -324,6 +325,19 @@ impl NetScreens {
             self.requests
                 .push_back(NetRequest::Answer { question, yes });
         }
+    }
+
+    /// The address a waiting host copies for a friend elsewhere, which the screen then says it has.
+    pub fn copy_address(&mut self) -> Option<String> {
+        let NetView::Hosting {
+            addresses, copied, ..
+        } = &mut self.view
+        else {
+            return None;
+        };
+        let address = view::joined(addresses, Reach::Everywhere)?;
+        *copied = true;
+        Some(address)
     }
 
     /// The question on screen that the player has not answered.
@@ -548,9 +562,11 @@ impl NetScreens {
                 last_guest,
                 last_match,
                 quiet,
+                copied,
                 ..
             } => {
-                let mut sign = view::hosting_sign(*port, addresses, last_guest.as_ref(), *quiet);
+                let last_guest = last_guest.as_ref();
+                let mut sign = view::hosting_sign(*port, addresses, last_guest, *quiet, *copied);
                 sign.lines.splice(0..0, last_match.clone());
                 self.name_expected_guest(&mut sign);
                 Some(sign)

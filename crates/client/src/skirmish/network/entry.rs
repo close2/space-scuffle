@@ -51,16 +51,23 @@ pub enum EntryError {
     #[error("Type the address the host gave you.")]
     NoAddress,
     /// The address is neither a number nor a name of a computer.
-    #[error("This is not an address. It looks like 192.168.1.20 or 192.168.1.20:{DEFAULT_PORT}.")]
+    #[error(
+        "This is not an address. It looks like 192.168.1.20, 192.168.1.20:{DEFAULT_PORT} or \
+         [2001:db8::1]:{DEFAULT_PORT}."
+    )]
     Address,
     /// The address is written like one of a web page.
     #[error(
         "Type the address without \"http://\", like 192.168.1.20 or 192.168.1.20:{DEFAULT_PORT}."
     )]
     WebAddress,
-    /// The address is an IPv6 one, on which no match is hosted.
-    #[error("This is an IPv6 address. A host has an IPv4 address, which looks like 192.168.1.20.")]
-    Ipv6,
+    /// The address is an IPv6 one that means nothing without the interface it is reached over, whose
+    /// name differs on every computer.
+    #[error(
+        "An address that begins with fe80 does not lead to the host. Type another one that the \
+         host's screen shows."
+    )]
+    LinkLocal,
     /// The port is no number a port can have.
     #[error("The port must be a number from 1 to 65535.")]
     Port,
@@ -100,14 +107,15 @@ impl Default for Entry {
 /// Where a host can be reached.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JoinAddress {
-    /// An IPv4 address, or the name of a computer, which has yet to be looked up.
+    /// An IPv4 address, an IPv6 address without brackets, or the name of a computer, which has yet to be looked up.
     pub host: String,
     /// The host's UDP port.
     pub port: u16,
 }
 
 impl JoinAddress {
-    /// Reads `text`, which names [`DEFAULT_PORT`] when it holds no port.
+    /// Reads `text`, which names [`DEFAULT_PORT`] when it holds no port. An IPv6 address stands in
+    /// brackets before a port and may do so without one.
     ///
     /// # Errors
     /// Refuses what cannot be an address, without looking it up.
@@ -119,33 +127,56 @@ impl JoinAddress {
         if text.contains("://") {
             return Err(EntryError::WebAddress);
         }
-        let (host, port) = match text.rsplit_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (text, None),
+        let (host, port) = if let Some(rest) = text.strip_prefix('[') {
+            let (host, rest) = rest.split_once(']').ok_or(EntryError::Address)?;
+            let port = match rest.strip_prefix(':') {
+                None if !rest.is_empty() => return Err(EntryError::Address),
+                port => port,
+            };
+            (parse_ipv6(host)?, port)
+        } else if text.matches(':').count() > 1 {
+            // Without brackets, every colon is the address's own.
+            (parse_ipv6(text)?, None)
+        } else {
+            let (host, port) = match text.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (text, None),
+            };
+            if host.parse::<Ipv4Addr>().is_err() && !is_host_name(host) {
+                return Err(EntryError::Address);
+            }
+            (host.to_owned(), port)
         };
-        // Without a port, the last colon is the address's own.
-        let is_ipv6 = |text: &str| {
-            let bare = text.trim_start_matches('[').trim_end_matches(']');
-            bare.parse::<Ipv6Addr>().is_ok()
-        };
-        if is_ipv6(text) || is_ipv6(host) {
-            return Err(EntryError::Ipv6);
-        }
-        if host.parse::<Ipv4Addr>().is_err() && !is_host_name(host) {
-            return Err(EntryError::Address);
-        }
         let port = port.map_or(Ok(DEFAULT_PORT), parse_port)?;
-        Ok(Self {
-            host: host.to_owned(),
-            port,
-        })
+        Ok(Self { host, port })
     }
 }
 
 impl fmt::Display for JoinAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.host, self.port)
+        if self.host.contains(':') {
+            write!(f, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
     }
+}
+
+/// Reads an IPv6 address without brackets, in its shortest form.
+fn parse_ipv6(text: &str) -> Result<String, EntryError> {
+    // The name of an interface may follow, after a `%`.
+    let (address, interface) = match text.split_once('%') {
+        Some((address, interface)) => (address, Some(interface)),
+        None => (text, None),
+    };
+    let address: Ipv6Addr = address.parse().map_err(|_| EntryError::Address)?;
+    if address.is_unicast_link_local() {
+        return Err(EntryError::LinkLocal);
+    }
+    if interface.is_some() || address.is_unspecified() || address.is_multicast() {
+        return Err(EntryError::Address);
+    }
+    Ok(address.to_canonical().to_string())
 }
 
 /// Whether `text` could name a computer. A name whose last part is a number is a mistyped IP
@@ -291,9 +322,18 @@ mod tests {
             (" 192.168.1.20:99 ", "192.168.1.20:99"),
             ("bens-pc.local", "bens-pc.local:7250"),
             ("bens-pc:8000", "bens-pc:8000"),
+            ("[2001:db8::1]:99", "[2001:db8::1]:99"),
+            ("[2001:db8::1]", "[2001:db8::1]:7250"),
+            (" 2001:0DB8:0::1 ", "[2001:db8::1]:7250"),
+            ("fd00::20", "[fd00::20]:7250"),
+            ("::1", "[::1]:7250"),
+            ("::ffff:192.168.1.20", "192.168.1.20:7250"),
         ] {
             let read = JoinAddress::parse(text).map(|address| address.to_string());
             assert_eq!(read.as_deref(), Ok(shown), "{text:?}");
+            // What a screen shows can be typed.
+            let again = JoinAddress::parse(shown).map(|address| address.to_string());
+            assert_eq!(again.as_deref(), Ok(shown));
         }
     }
 
@@ -306,9 +346,20 @@ mod tests {
             ("ben's pc", EntryError::Address),
             ("http://192.168.1.20", EntryError::WebAddress),
             ("http://ben:80", EntryError::WebAddress),
-            ("::1", EntryError::Ipv6),
-            ("[fd00::20]", EntryError::Ipv6),
-            ("[fd00::20]:7250", EntryError::Ipv6),
+            ("fe80::1", EntryError::LinkLocal),
+            ("fe80::1%eth0", EntryError::LinkLocal),
+            ("[fe80::1%12]:7250", EntryError::LinkLocal),
+            ("2001:db8::1%eth0", EntryError::Address),
+            ("::", EntryError::Address),
+            ("ff02::1", EntryError::Address),
+            ("2001:db8::1::2", EntryError::Address),
+            ("2001:db8:1:2:3:4:5:6:7250", EntryError::Address),
+            ("[2001:db8::1", EntryError::Address),
+            ("[2001:db8::1]7250", EntryError::Address),
+            ("[192.168.1.20]:7250", EntryError::Address),
+            ("192.168.1.20:7250:1", EntryError::Address),
+            ("[2001:db8::1]:", EntryError::Port),
+            ("[2001:db8::1]:0", EntryError::Port),
             ("192.168.1.300:80", EntryError::Address),
             ("a..b", EntryError::Address),
             (":80", EntryError::Address),
