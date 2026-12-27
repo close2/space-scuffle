@@ -406,17 +406,19 @@ impl Lockstep {
     /// How long an interrupted match still waits for the other player before it ends. `None`
     /// while it is not interrupted: before its first tick, and until the peer has been silent, or
     /// its turn late, for [`OUTAGE_NOTICE`]. A match whose other player is on the way back is
-    /// interrupted, and waits anew for each try of theirs.
+    /// interrupted too, but its time runs only while they are not heard.
     #[must_use]
     pub fn outage_left(&self) -> Option<Duration> {
         let play = self.play().filter(|play| play.tick() > 0)?;
+        if self.awaits_return() {
+            return Some(OUTAGE_LIMIT.saturating_sub(self.silence));
+        }
         let outage = self.silence.max(play.waited());
-        (outage >= OUTAGE_NOTICE || self.awaits_return())
-            .then(|| OUTAGE_LIMIT.saturating_sub(outage))
+        (outage >= OUTAGE_NOTICE).then(|| OUTAGE_LIMIT.saturating_sub(outage))
     }
 
     /// What speaks for the other player's game having been closed, in which case the interrupted
-    /// match cannot go on. `None` while it is not interrupted or nothing is
+    /// match goes on only if they come back into it. `None` while it is not interrupted or nothing is
     /// known, and while they come back.
     #[must_use]
     pub fn gone_hint(&self) -> Option<GoneHint> {
@@ -669,7 +671,12 @@ impl Lockstep {
                     link.arranging += elapsed;
                     arrangement_ending(link, silence)
                 } else {
-                    let outage = silence.max(link.play.waited());
+                    // Whoever runs the match again sends no turns, for as long as that takes.
+                    let late = match link.shipment {
+                        Some(_) => Duration::ZERO,
+                        None => link.play.waited(),
+                    };
+                    let outage = silence.max(late);
                     (outage >= OUTAGE_LIMIT).then_some((EndReason::TimedOut, Goodbye::TimedOut))
                 };
                 if let Some((reason, goodbye)) = ending {
@@ -978,7 +985,9 @@ impl Lockstep {
         link.answered = true;
         // Whoever was on the way back plays again.
         link.asked_at = None;
-        link.shipment = None;
+        if link.shipment.take().is_some() {
+            link.play.forget_wait();
+        }
         match link.take(&update) {
             Ok(()) => {}
             Err(Fault::Desync(desync)) => self.end_on_desync(Err(desync)),

@@ -403,6 +403,11 @@ impl Play {
         self.waited
     }
 
+    /// Counts the wait for the peer's turn anew, for a peer that starts to send turns now.
+    pub(crate) const fn forget_wait(&mut self) {
+        self.waited = Duration::ZERO;
+    }
+
     /// Position in the peer's stream to confirm.
     pub(crate) const fn received(&self) -> u64 {
         self.incoming.received()

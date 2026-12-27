@@ -3,7 +3,7 @@
 //! # Responsibility
 //! [`Interruptions`] measures the time in which the other player was not heard and keeps the latest
 //! one that is over. A cut line and a computer that slept both count: whoever wakes a computer has
-//! seen nothing of the time that is gone.
+//! seen nothing of the time that is gone. So does a game that was closed and came back.
 //!
 //! # Invariants
 //! - The length is the longer of what the frames and the computer's calendar clock say, because the
@@ -21,6 +21,19 @@ pub struct Interruption {
     pub length: Duration,
     /// Time that has passed since the match went on.
     pub ago: Duration,
+    /// Whether the other player's game was closed and has come back into the match.
+    pub returned: bool,
+}
+
+/// How the line to the other player stands on one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LineState {
+    /// The match runs, or waits too briefly to count.
+    Up,
+    /// The match counts as interrupted.
+    Interrupted,
+    /// It does, and the other player gets it anew or runs it again.
+    Returning,
 }
 
 /// What is measured of a running match.
@@ -30,6 +43,9 @@ pub(super) struct Interruptions {
     ran: Option<(u64, SystemTime)>,
     /// Time of the frames since then.
     frames: Duration,
+    /// Whether the other player has begun to come back since then. Their new game numbers its
+    /// updates from the start again.
+    returned: bool,
     latest: Option<Interruption>,
 }
 
@@ -39,12 +55,11 @@ impl Interruptions {
     }
 
     /// Takes in a frame at `now`, `elapsed` after the last one. `heard` is the number of the other
-    /// player's newest update, or `None` when no match runs, and `interrupted` says whether the
-    /// match counts as interrupted.
+    /// player's newest update, or `None` when no match runs.
     pub(super) fn follow(
         &mut self,
         heard: Option<u64>,
-        interrupted: bool,
+        state: LineState,
         now: SystemTime,
         elapsed: Duration,
     ) {
@@ -57,9 +72,11 @@ impl Interruptions {
         };
         self.frames += elapsed;
         let (before, at) = *self.ran.get_or_insert((heard, now));
-        if interrupted || heard <= before {
+        self.returned |= state == LineState::Returning;
+        if state != LineState::Up || (heard <= before && !self.returned) {
             return;
         }
+        let returned = std::mem::take(&mut self.returned);
         self.ran = Some((heard, now));
         // A calendar clock that was set back measures nothing.
         let length = now.duration_since(at).unwrap_or_default().max(self.frames);
@@ -68,6 +85,7 @@ impl Interruptions {
             self.latest = Some(Interruption {
                 length,
                 ago: Duration::ZERO,
+                returned,
             });
         }
     }
@@ -83,7 +101,12 @@ mod tests {
     /// milliseconds, with the time since.
     fn frame(all: &mut Interruptions, heard: u64, interrupted: bool, at: u64) -> Option<[u128; 2]> {
         let now = SystemTime::UNIX_EPOCH + Duration::from_millis(at);
-        all.follow(Some(heard), interrupted, now, FRAME);
+        let state = if interrupted {
+            LineState::Interrupted
+        } else {
+            LineState::Up
+        };
+        all.follow(Some(heard), state, now, FRAME);
         all.latest()
             .map(|latest| [latest.length.as_millis(), latest.ago.as_millis()])
     }
@@ -105,8 +128,31 @@ mod tests {
         }
         assert_eq!(frame(&mut all, 7, false, 60_920), Some([4_020, 0]));
         // The end of the match ends the news.
-        all.follow(None, false, SystemTime::UNIX_EPOCH, FRAME);
+        all.follow(None, LineState::Up, SystemTime::UNIX_EPOCH, FRAME);
         assert_eq!(all.latest(), None);
+    }
+
+    #[test]
+    fn a_player_who_comes_back_is_told_once_though_the_updates_are_numbered_anew() {
+        let mut all = Interruptions::default();
+        assert_eq!(frame(&mut all, 900, false, 0), None);
+        assert_eq!(frame(&mut all, 900, true, 40_000), None);
+        for (heard, at) in [(900, 60_000), (0, 61_000), (0, 89_000)] {
+            let now = SystemTime::UNIX_EPOCH + Duration::from_millis(at);
+            all.follow(Some(heard), LineState::Returning, now, FRAME);
+            assert_eq!(all.latest(), None);
+        }
+        assert_eq!(frame(&mut all, 1, false, 90_000), Some([90_000, 0]));
+        assert!(all.latest().is_some_and(|latest| latest.returned));
+        // The numbers pass the one from before the crash, which is no news.
+        for heard in 2..1_000 {
+            let at = 90_000 + 20 * (heard - 1);
+            let told = [90_000, 20 * u128::from(heard - 1)];
+            assert_eq!(frame(&mut all, heard, false, at), Some(told));
+        }
+        // The next cut line is only that.
+        assert_eq!(frame(&mut all, 1_000, false, 199_960), Some([90_000, 0]));
+        assert!(all.latest().is_some_and(|latest| !latest.returned));
     }
 
     #[test]
