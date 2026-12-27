@@ -9,7 +9,8 @@
 //!   ability that opened it ([`UnitEffectTables::ability`]), anchored at the area's centre and
 //!   bound to `AreaRadius`, `AreaRemaining` and `AreaTotal`; an area effect that `emit`s lays
 //!   that effect again at its beat while the area holds (a storm's churning flares), and one that
-//!   names an `impact` lays that where it runs out (a shell that was on its way);
+//!   names an `impact` lays that where it runs out (a shell that was on its way); one that
+//!   counts its area down ([`Effect::counts_down`]) is kept at the area's own age;
 //! - a tether holds its ability's `Link` effect along a line from the caster's bubble to the
 //!   target's, each end on its bubble's surface, moved with both bubbles every frame and bound
 //!   to `LinkLength`;
@@ -45,7 +46,7 @@
 
 use super::binding::BoundValues;
 use super::catalog::schema::{Binding, EventKind};
-use super::catalog::{EffectCatalog, EffectId, UnitEffectTables};
+use super::catalog::{Effect, EffectCatalog, EffectId, UnitEffectTables};
 use super::particles::LineClip;
 use super::placement::WorldLine;
 use super::pool::EffectHandle;
@@ -347,6 +348,12 @@ fn area_bound(area: &AreaView) -> BoundValues {
         )
 }
 
+/// Seconds of simulation time since `area` opened, `fraction` of a tick after it was published.
+fn area_age(area: &AreaView, fraction: f32) -> f64 {
+    let ticks = area.total_ticks.saturating_sub(area.remaining_ticks);
+    (f64::from(ticks) + f64::from(fraction)) / f64::from(sim_types::TICKS_PER_SECOND)
+}
+
 /// The effect of `kind` the source's ability names, if any.
 fn ability_effect(
     catalog: &EffectCatalog,
@@ -370,6 +377,9 @@ pub struct Keep<'a> {
     pub now: f64,
     /// Seconds since the previous frame.
     pub delta: f64,
+    /// How far the presented instant is past the tick the areas were published on, in ticks,
+    /// `[0, 1)` (`BattleFrameState::presented_instant`).
+    pub fraction: f32,
 }
 
 /// Cuts `slot`'s look and every effect it laid that is still live to `clip`, its ends faded
@@ -410,6 +420,11 @@ fn keep_area(looks: &mut AreaLooks, area: &AreaView, sight: AreaSight, keep: &mu
     };
     let anchor = world(area.center);
     let bound = area_bound(area);
+    // A look that counts its area down is as old as the area on every frame, whenever it was
+    // first seen and however the ticks arrive, so it ends when the area does.
+    let counted = (area.total_ticks > 0
+        && keep.catalog.effect(effect).is_some_and(Effect::counts_down))
+    .then(|| area_age(area, keep.fraction));
     let index = match found {
         Ok(index) if looks.areas[index].effect == effect => {
             if !keep
@@ -417,6 +432,10 @@ fn keep_area(looks: &mut AreaLooks, area: &AreaView, sight: AreaSight, keep: &mu
                 .update_held(looks.areas[index].handle, anchor, bound)
             {
                 return;
+            }
+            if let Some(age) = counted {
+                keep.runtime
+                    .set_held_age(looks.areas[index].handle, keep.now, age);
             }
             index
         }
@@ -427,7 +446,8 @@ fn keep_area(looks: &mut AreaLooks, area: &AreaView, sight: AreaSight, keep: &mu
                 return;
             }
             // An area seen on the tick it opened comes in; one first seen later (out of the
-            // fog, or after a scene load) is shown settled.
+            // fog, on a slow frame or after a scene load) is shown settled, or part-way when it
+            // counts down.
             let fresh = area.total_ticks.saturating_sub(area.remaining_ticks) <= 1;
             let request = SpawnRequest {
                 effect,
@@ -436,7 +456,14 @@ fn keep_area(looks: &mut AreaLooks, area: &AreaView, sight: AreaSight, keep: &mu
                 line: None,
                 delay: 0.0,
             };
-            let Some(handle) = keep.runtime.hold(keep.catalog, &request, keep.now, !fresh) else {
+            let held = match counted {
+                Some(age) => {
+                    keep.runtime
+                        .hold_aged(keep.catalog, &request, keep.now, (age, !fresh))
+                }
+                None => keep.runtime.hold(keep.catalog, &request, keep.now, !fresh),
+            };
+            let Some(handle) = held else {
                 return;
             };
             looks.areas.insert(
@@ -633,6 +660,9 @@ pub fn present_areas_and_links(
         runtime: &mut runtime,
         now: time.elapsed_secs_f64(),
         delta: time.delta_secs_f64(),
+        fraction: session
+            .as_deref()
+            .map_or(0.0, |session| session.frames.presented_instant().1),
     };
     let (views, bubbles) = session
         .as_deref()
@@ -1197,6 +1227,7 @@ mod tests {
             runtime: &mut runtime,
             now: 1.0,
             delta: 0.04,
+            fraction: 0.0,
         };
         let laid = lay_spell_impact_seen(
             &impact_at(source, 3, [7.25, 4.5, 0.3]),
@@ -1234,6 +1265,7 @@ mod tests {
             runtime: &mut runtime,
             now: 1.0,
             delta: 0.04,
+            fraction: 0.0,
         };
         let hidden = lay_spell_impact_seen(
             &impact_at(source, 4, [20.0, 20.0, 0.0]),
@@ -1272,6 +1304,7 @@ mod tests {
                     runtime: &mut runtime,
                     now,
                     delta: 0.04,
+                    fraction: 0.0,
                 };
                 keep_views_seen(&mut looks, (areas, &[]), &[], sight, |_| true, &mut keep);
             };
@@ -1296,6 +1329,181 @@ mod tests {
             );
             assert!(anchors.iter().all(|at| *at == Vec3::new(7.25, 0.3, 4.5)));
         }
+    }
+
+    /// The frames of one viewer's screen: a runtime and its held looks.
+    struct Screen {
+        runtime: EffectRuntime,
+        looks: AreaLooks,
+    }
+
+    impl Screen {
+        fn new(catalog: &EffectCatalog) -> Self {
+            Self {
+                runtime: EffectRuntime::new(catalog),
+                looks: AreaLooks::default(),
+            }
+        }
+
+        /// Draws `area` as presented `fraction` of a tick after its snapshot, at `now` seconds
+        /// of `Time<Virtual>`, and returns its cards as (half size, height, intensity) by size.
+        fn draw(
+            &mut self,
+            (catalog, tables): (&EffectCatalog, &UnitEffectTables),
+            area: AreaView,
+            fraction: f32,
+            now: f64,
+        ) -> Vec<[f32; 3]> {
+            let mut keep = Keep {
+                catalog,
+                tables,
+                runtime: &mut self.runtime,
+                now,
+                delta: 0.04,
+                fraction,
+            };
+            let whole = |_: &AreaView| AreaSight::Whole;
+            keep_views_seen(
+                &mut self.looks,
+                (&[area], &[]),
+                &[],
+                whole,
+                |_| true,
+                &mut keep,
+            );
+            self.runtime.build_frame(catalog, now, None);
+            let mut cards: Vec<_> = self
+                .runtime
+                .frame
+                .sorted
+                .iter()
+                .map(|card| [card.half_size, card.center[1], card.intensity])
+                .collect();
+            cards.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+            cards
+        }
+    }
+
+    /// Asserts that two frames draw the same cards.
+    fn assert_same(seen: &[[f32; 3]], expected: &[[f32; 3]], when: &str) {
+        assert_eq!(seen.len(), expected.len(), "{when}: {seen:?}, {expected:?}");
+        for (card, other) in seen.iter().flatten().zip(expected.iter().flatten()) {
+            assert!(
+                (card - other).abs() < 2e-3,
+                "{when}: {seen:?}, {expected:?}"
+            );
+        }
+    }
+
+    /// A 54-tick area opened by `source`, `tick` ticks after it opened.
+    fn warning(source: AbilitySource, tick: u16) -> AreaView {
+        AreaView {
+            id: 5,
+            owner: PlayerId(1),
+            center: [7.25, 4.5, 0.3],
+            radius: 0.5,
+            remaining_ticks: 54 - tick,
+            total_ticks: 54,
+            source: Some(source),
+        }
+    }
+
+    /// A shell's warning first drawn late (a slow frame, a unit walking into sight) shows the
+    /// closing ring and the falling shell where they are for one who saw it open, on every frame
+    /// from the first to the last, though its `Time<Virtual>` has nothing to do with the ticks.
+    #[test]
+    fn a_countdown_first_seen_late_runs_as_if_seen_from_its_start() {
+        let (catalog, tables) = shipped();
+        let (source, _) = ability_with_impact(&catalog, &tables, EventKind::Area);
+        let data = (&catalog, &tables);
+        for first in [0, 1, 5, 30, 53] {
+            let (mut whole, mut late) = (Screen::new(&catalog), Screen::new(&catalog));
+            for tick in 0..54_u16 {
+                let area = warning(source, tick);
+                let expected = whole.draw(data, area, 0.5, 10.0 + f64::from(tick) * 0.04);
+                if tick >= first {
+                    let seen = late.draw(data, area, 0.5, 90.0 + f64::from(tick / 4) * 0.3);
+                    assert_same(&seen, &expected, &format!("first {first}, tick {tick}"));
+                }
+                // The ring closes evenly from five radii to the still circle's two.
+                let ring = expected.iter().map(|card| card[0]).fold(0.0, f32::max);
+                let gone = (f32::from(tick) + 0.5) / 54.0;
+                let closing = (5.0 - 3.0 * gone) * area.radius;
+                assert!(
+                    (ring / closing.max(2.4 * area.radius) - 1.0).abs() < 0.02,
+                    "tick {tick}: {ring} against {closing}"
+                );
+                // The shell and its glow fall over the last 0.62 s.
+                assert_eq!(expected.len(), if tick < 38 { 3 } else { 5 }, "tick {tick}");
+            }
+        }
+    }
+
+    /// An opening burst of a countdown is thrown for one who sees it open and is over for one who
+    /// sees it later.
+    #[test]
+    fn a_countdown_first_seen_late_throws_no_past_burst() {
+        let (mut catalog, tables) = shipped();
+        let (source, impact) = ability_with_impact(&catalog, &tables, EventKind::Area);
+        let burst = catalog.effects[usize::from(impact.0)]
+            .layers
+            .iter()
+            .find(|layer| matches!(layer.block, super::super::catalog::Block::Particles(_)))
+            .cloned()
+            .expect("the splash throws particles");
+        let effect = tables.ability(source).expect("the look");
+        catalog.effects[usize::from(effect.0)].layers.push(burst);
+        let data = (&catalog, &tables);
+        for (first, thrown) in [(0, true), (1, true), (2, false), (30, false)] {
+            let mut screen = Screen::new(&catalog);
+            for tick in first..first + 3 {
+                screen.draw(data, warning(source, tick), 0.0, f64::from(tick) * 0.04);
+            }
+            assert_eq!(
+                !screen.runtime.particles.is_empty(),
+                thrown,
+                "first seen at tick {first}"
+            );
+        }
+    }
+
+    /// In a pause the presented tick stands still while `Time<Virtual>` runs on: so does the
+    /// countdown, which goes on with the ticks.
+    #[test]
+    fn a_pause_does_not_move_a_countdown() {
+        let (catalog, tables) = shipped();
+        let (source, _) = ability_with_impact(&catalog, &tables, EventKind::Area);
+        let data = (&catalog, &tables);
+        let mut screen = Screen::new(&catalog);
+        screen.draw(data, warning(source, 0), 0.0, 1.0);
+        let before = screen.draw(data, warning(source, 45), 0.0, 2.8);
+        assert_eq!(before.len(), 5, "the shell is falling");
+        let paused = screen.draw(data, warning(source, 45), 0.0, 30.0);
+        assert_same(&paused, &before, "paused");
+        let after = screen.draw(data, warning(source, 46), 0.0, 30.04);
+        assert_eq!(after.len(), 5);
+        assert!(after[0][1] < before[0][1], "it falls on");
+    }
+
+    /// The same look without a layer that lasts the area's time is a field with an opening: seen
+    /// from the start it plays it, first seen late it stands settled.
+    #[test]
+    fn an_area_that_counts_nothing_down_comes_settled_when_seen_late() {
+        let (mut catalog, tables) = shipped();
+        let (source, _) = ability_with_impact(&catalog, &tables, EventKind::Area);
+        let effect = tables.ability(source).expect("the look");
+        let look = &mut catalog.effects[usize::from(effect.0)];
+        assert!(look.counts_down());
+        for layer in &mut look.layers {
+            layer.lasts = None;
+        }
+        assert!(!look.counts_down());
+        let held = look.layers.iter().filter(|layer| layer.held).count();
+        let data = (&catalog, &tables);
+        let fresh = Screen::new(&catalog).draw(data, warning(source, 1), 0.0, 1.0);
+        assert!(fresh.len() > held, "{fresh:?}");
+        let late = Screen::new(&catalog).draw(data, warning(source, 5), 0.0, 1.0);
+        assert_eq!(late.len(), held, "{late:?}");
     }
 
     /// Review condition 2 (plan `2026-11-17-effect-snapshot-identity` Amendment 3): through a
@@ -1336,6 +1544,7 @@ mod tests {
             runtime: &mut runtime,
             now: 1.0,
             delta: 0.04,
+            fraction: 0.0,
         };
         // The enemy's impact far inside the unseen columns, its whole reach unseen.
         let reach = keep
@@ -1384,6 +1593,7 @@ mod tests {
                 #[expect(clippy::cast_precision_loss, reason = "a frame index")]
                 now: index as f64 * 0.04,
                 delta: 0.04,
+                fraction: 0.0,
             };
             keep_missiles_seen(
                 &mut looks,
@@ -1427,6 +1637,7 @@ mod tests {
             runtime: &mut runtime,
             now: 0.5,
             delta: 0.04,
+            fraction: 0.0,
         };
         let mut shown = 0;
         while let Some(event) = frames.pop_presented_event() {

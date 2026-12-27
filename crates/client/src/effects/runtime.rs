@@ -515,19 +515,33 @@ impl EffectRuntime {
         now: f64,
         settled: bool,
     ) -> Option<EffectHandle> {
-        let effect = catalog.effect(request.effect)?;
-        let birth = if settled {
-            now - f64::from(effect.lifetime) - SETTLED_AGE
+        let age = if settled {
+            f64::from(catalog.effect(request.effect)?.lifetime) + SETTLED_AGE
         } else {
-            now
+            0.0
         };
+        self.hold_aged(catalog, request, now, (age, settled))
+    }
+
+    /// Holds `request`'s effect from time `now` as one that began `age` seconds ago: every layer
+    /// is drawn as if the effect had been watched from its start. With `late`, the particle
+    /// bursts that fell due before `now` are over and are not fired.
+    pub fn hold_aged(
+        &mut self,
+        catalog: &EffectCatalog,
+        request: &SpawnRequest,
+        now: f64,
+        (age, late): (f64, bool),
+    ) -> Option<EffectHandle> {
+        let effect = catalog.effect(request.effect)?;
+        let birth = now - age;
         let spans = effect_spans(effect, request);
         let decal_slots = self.reserve_marks(catalog, effect.class, false, spans.decals, now);
         #[expect(
             clippy::cast_possible_truncation,
             reason = "an effect's age in seconds fits f32"
         )]
-        let bursts_through = if settled {
+        let bursts_through = if late {
             (now - birth) as f32
         } else {
             f32::NEG_INFINITY
@@ -581,6 +595,28 @@ impl EffectRuntime {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Makes the held effect `handle` `age` seconds old at `now`, so that its layers follow a
+    /// clock other than `Time<Virtual>` (a countdown keeps to the simulation's ticks: it stands
+    /// still in a pause and catches up when ticks arrive in a bunch). A burst already fired is
+    /// not fired again. A released or stale handle does nothing.
+    pub fn set_held_age(&mut self, handle: EffectHandle, now: f64, age: f64) {
+        let Some(instance) = self.pool.get_mut(handle) else {
+            return;
+        };
+        let shift = now - age - instance.birth;
+        if !instance.held || instance.released_at.is_some() || shift == 0.0 {
+            return;
+        }
+        instance.birth += shift;
+        instance.fire_end += shift;
+        instance.decal_end += shift;
+        instance.oneshot_end += shift;
+        if instance.decal_slots > 0 {
+            instance.marks.valid = false;
+            self.table.mark(handle.index);
         }
     }
 

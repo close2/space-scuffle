@@ -457,6 +457,7 @@ fn a_spell_missile_holds_its_look_and_lands_its_impact_where_it_ends() {
             #[expect(clippy::cast_precision_loss, reason = "a frame index")]
             now: index as f64 * 0.04,
             delta: 0.04,
+            fraction: 0.0,
         };
         keep_missiles_seen(
             &mut looks,
@@ -510,6 +511,7 @@ fn an_unseen_missile_is_not_drawn_and_lands_no_impact() {
             #[expect(clippy::cast_precision_loss, reason = "a frame index")]
             now: index as f64 * 0.04,
             delta: 0.04,
+            fraction: 0.0,
         };
         keep_missiles_seen(
             &mut looks,
