@@ -76,10 +76,15 @@ tried this on a person's Mac yet; `README.txt` says what else there is.
 - "… is still in a match": the host has not left their last match. The guest may simply wait: the host's
   screen offers *Wait for a player* when a guest has left, and then shows who asks.
 - "The connection to … is interrupted": the match stands and goes on by itself when the line is back, for up to ten
-  minutes. A router may restart and a computer may sleep meanwhile. A game that crashed or was closed cannot come back
-  into its match; then leave, and play a new one. The screen says so when it finds signs of that, such as a friend who
-  asks for a new match, but it cannot be sure and leaves the choice to you. Whoever leaves then ends the match without a winner, and the other player
-  should leave too: the game cannot tell them.
+  minutes. A router may restart and a computer may sleep meanwhile. Whoever leaves then ends the match without a
+  winner, and the other player should leave too: the game cannot tell them.
+- "Your match with … is still going on": your game crashed in the middle of a match. Press *Back into the match*. Your
+  game looks for your friend's, fetches what has happened and plays through it, which takes one or two minutes for every
+  quarter of an hour of the match; then both play on. It works for the host and for the guest, as long as the friend has
+  not left, and for ten minutes. Start the game itself again, and not a new match: *Give it up* ends the old one. If
+  "…'s game does not answer", check the line and try again. A host whose friend is outside the home needs the same UDP
+  port as before; the game opens it by itself. After closing the window yourself there is no way back: that counts as
+  leaving.
 - "UDP port 7250 is already in use on this computer": the game is perhaps open twice. Close the other one, or type
   another port; the guest then types that port after the address.
 - "The host has another version of the game" or "The host's game data differs from yours": both take the file from the

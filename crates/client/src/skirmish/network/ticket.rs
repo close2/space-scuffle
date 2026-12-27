@@ -14,6 +14,8 @@
 //!                             was interrupted, since the goodbye was not heard then
 //! crash, or a dead socket     kept: the other player waits, and the system lets go of the lock
 //! next start of the game      TicketFolder::take gives it, or removes it if it is of no use
+//! way back into the match     held and, once the other player is heard, touched. It stays the match's ticket
+//!                             when the match runs again, and is left for another try if nobody answered
 //! ```
 //!
 //! # The file
@@ -75,6 +77,12 @@ pub struct TicketError {
     #[source]
     source: io::Error,
 }
+
+/// The match of a ticket cannot be entered by this game, which is of another version than the one it
+/// was played with.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the match was played with another version of the game")]
+pub struct OtherVersion(pub Box<ReturnTicket>);
 
 /// What a restarted game must know to come back into its match.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,22 +295,34 @@ impl TicketFolder {
     ///
     /// Removes every file that is of no use: damaged, foreign, of another build or other rules, or
     /// too old. Leaves the tickets of games that run, and other usable ones.
-    #[must_use]
-    pub fn take(&self, own: &Identity) -> Option<HeldTicket> {
+    ///
+    /// # Errors
+    /// [`OtherVersion`] when no ticket is of use, but one would be for another build or other rules.
+    pub fn take(&self, own: &Identity) -> Result<Option<HeldTicket>, OtherVersion> {
         let entries = match std::fs::read_dir(&self.0) {
             Ok(entries) => entries,
             Err(error) => {
                 if error.kind() != ErrorKind::NotFound {
                     warn!("{} cannot be read: {error}", self.0.display());
                 }
-                return None;
+                return Ok(None);
             }
         };
         let now = SystemTime::now();
-        entries
-            .filter_map(|entry| claim(entry.ok()?.path(), own, now))
-            .max_by_key(|&(seen, _)| seen)
-            .map(|(_, held)| held)
+        let (usable, others): (Vec<_>, Vec<_>) = entries
+            .filter_map(|entry| claim(entry.ok()?.path(), now))
+            .partition(|(_, held)| held.ticket.identity == *own);
+        let mut other = None;
+        for (_, held) in others {
+            other = Some(OtherVersion(Box::new(held.ticket.clone())));
+            held.discard();
+        }
+        let newest = usable.into_iter().max_by_key(|&(seen, _)| seen);
+        match (newest, other) {
+            (Some((_, held)), _) => Ok(Some(held)),
+            (None, Some(other)) => Err(other),
+            (None, None) => Ok(None),
+        }
     }
 }
 
@@ -326,8 +346,8 @@ fn remove(path: &Path) {
 }
 
 /// The ticket at `path` and when its match was last known to run, unless a running game holds it.
-/// Removes it if it is of no use for a game of `own` build and rules at the time `now`.
-fn claim(path: PathBuf, own: &Identity, now: SystemTime) -> Option<(SystemTime, HeldTicket)> {
+/// Removes it if it is of no use to any game at the time `now`.
+fn claim(path: PathBuf, now: SystemTime) -> Option<(SystemTime, HeldTicket)> {
     let extension = path.extension()?.to_str()?;
     let is_part = extension == PART_EXTENSION;
     // Opening what is no file could block.
@@ -365,9 +385,7 @@ fn claim(path: PathBuf, own: &Identity, now: SystemTime) -> Option<(SystemTime, 
         }
         return None;
     }
-    let ticket = seen
-        .and_then(|_| read(&file))
-        .filter(|ticket| ticket.identity == *own);
+    let ticket = seen.and_then(|_| read(&file));
     let Some((seen, ticket)) = seen.zip(ticket) else {
         info!("A ticket back into a match is of no use any more");
         remove(&path);
@@ -420,6 +438,16 @@ impl HeldTicket {
         self.file.set_modified(SystemTime::now())
     }
 
+    /// Whether the other player may still wait. No failure to find out counts against it.
+    #[must_use]
+    pub fn is_useful(&self) -> bool {
+        let seen = self
+            .file
+            .metadata()
+            .and_then(|metadata| metadata.modified());
+        seen.map_or(true, |seen| is_recent(seen, SystemTime::now()))
+    }
+
     /// Removes the file, because the match is over for this player.
     pub fn discard(self) {
         // Before the lock goes, so that no other game takes it meanwhile.
@@ -443,6 +471,9 @@ enum Keeping {
 pub(super) enum Course {
     /// It has not begun.
     Ahead,
+    /// This player is on the way back into it. `heard`: the other player's game answers, and so
+    /// waits.
+    Returning { heard: bool },
     /// It runs. `interrupted`: the other player is not heard.
     Runs { interrupted: bool },
     /// It is over, and the other player knows or finds out by itself.
@@ -457,11 +488,24 @@ pub(super) struct TicketKeeper {
     keeping: Keeping,
     since_beat: Duration,
     interrupted: bool,
+    /// Whether the ticket is of the game before, whose addresses may not be those of this one.
+    is_carried: bool,
     /// Whether the log says that a ticket could not be written.
     has_warned: bool,
 }
 
 impl TicketKeeper {
+    /// Has the ticket `held` for the match this player is on the way back into.
+    pub(super) fn carrying(held: HeldTicket) -> Self {
+        Self {
+            keeping: Keeping::Held(Box::new(held)),
+            // Nobody has answered yet.
+            interrupted: true,
+            is_carried: true,
+            ..Self::default()
+        }
+    }
+
     /// Follows the match through a frame that took `elapsed`. `ticket` says how to come back now.
     pub(super) fn follow(
         &mut self,
@@ -472,6 +516,14 @@ impl TicketKeeper {
     ) {
         match course {
             Course::Ahead => return,
+            Course::Returning { heard } => {
+                self.interrupted = !heard;
+                self.since_beat += elapsed;
+                if heard && self.since_beat >= BEAT {
+                    self.beat();
+                }
+                return;
+            }
             Course::Runs { interrupted } => self.interrupted = interrupted,
             Course::Over => return self.discard(),
             Course::Lost => {
@@ -487,18 +539,32 @@ impl TicketKeeper {
                     self.write(folder, ticket);
                 }
             }
-            Keeping::Held(held) if self.since_beat >= BEAT => {
-                self.since_beat = Duration::ZERO;
-                if let Err(error) = held.touch() {
-                    debug!("{} cannot be touched: {error}", held.path.display());
-                }
+            Keeping::Held(_) if self.since_beat >= BEAT || self.is_carried => {
+                self.is_carried = false;
+                self.beat();
                 // The other player may have a new address by now.
-                let moved = ticket().filter(|ticket| ticket != held.ticket());
-                if let Some((folder, ticket)) = folder.zip(moved) {
-                    self.write(folder, ticket);
+                if let Some((folder, ticket)) = folder.zip(ticket()) {
+                    self.renew(folder, ticket);
                 }
             }
             Keeping::Held(_) | Keeping::Done => {}
+        }
+    }
+
+    /// Notes in the file that the match still runs.
+    fn beat(&mut self) {
+        self.since_beat = Duration::ZERO;
+        if let Keeping::Held(held) = &self.keeping {
+            if let Err(error) = held.touch() {
+                debug!("{} cannot be touched: {error}", held.path.display());
+            }
+        }
+    }
+
+    /// Writes `ticket` if it says something else than the one there is.
+    fn renew(&mut self, folder: &TicketFolder, ticket: ReturnTicket) {
+        if matches!(&self.keeping, Keeping::Held(held) if *held.ticket() != ticket) {
+            self.write(folder, ticket);
         }
     }
 
@@ -523,6 +589,11 @@ impl TicketKeeper {
         if let Keeping::Held(held) = std::mem::replace(&mut self.keeping, Keeping::Done) {
             held.discard();
         }
+    }
+
+    /// Leaves the ticket for another try, because the other player was not reached.
+    pub(super) fn leave_behind(&mut self) {
+        self.keeping = Keeping::Done;
     }
 
     /// The program closes, and has said goodbye. An interrupted match was not there to hear it, so

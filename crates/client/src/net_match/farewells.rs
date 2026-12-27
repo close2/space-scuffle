@@ -59,6 +59,13 @@ impl Farewells {
         }
     }
 
+    /// Closes the socket kept here that has `address`, if one does: its port is wanted for a session
+    /// that has a peer already.
+    pub(crate) fn let_go(&mut self, address: SocketAddr) {
+        self.links
+            .retain(|link| link.local_address().map_or(true, |own| own != address));
+    }
+
     /// Lets `elapsed` real time pass. A socket that can never work again goes.
     fn linger(&mut self, elapsed: Duration) {
         self.links

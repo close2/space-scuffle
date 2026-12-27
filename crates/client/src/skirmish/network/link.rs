@@ -4,13 +4,17 @@
 //! [`SessionLink`] opens the socket a [`NetRequest`] asks for, puts the [`NetMatch`] in place and
 //! takes it away again, starts it with the battle that was loaded for it, reports it to
 //! [`NetScreens`], and keeps the [`CommandLog`] that is written when the two games part and the
-//! ticket back into the match ([`super::ticket`]).
+//! ticket back into the match ([`super::ticket`]). For a player whose game was closed it opens the way
+//! back with such a ticket ([`super::back`]).
 //!
 //! # How it fits
 //! ```text
 //! CommitSession        serve_requests, after the flow of the setup screen: a match that is left
 //!                      goes together with its battle
 //! PreparePresentation  report_session, once the frame's ticks have run
+//!
+//! NetRequest::Return   the ticket's session, on the port the closed game had. Its battle is started
+//!                      behind the loading screen, which the replay of the past keeps up
 //! ```
 //!
 //! # Invariants
@@ -24,15 +28,16 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use lockstep::{
-    Desync, EndReason, GuestConfig, HostConfig, Identity, Lockstep, MatchKey, Phase, RulesDigest,
-    Seat, Slug, UdpLink,
+    Desync, EndReason, GuestConfig, HostConfig, Identity, Lockstep, MatchKey, Phase, ReopenError,
+    ReturnStage, RulesDigest, Seat, Slug, UdpLink,
 };
 
-use super::ticket::{Course, ReturnTicket, TicketFolder, TicketKeeper};
+use super::back::WayBack;
+use super::ticket::{Course, HeldTicket, ReturnTicket, TicketFolder, TicketKeeper};
 use super::view::{Role, SessionReport};
 use super::{NetRequest, NetScreens};
 use crate::battle_pipeline::session::BattleSession;
@@ -53,6 +58,14 @@ enum Place {
     Joined(UdpLink),
     /// The address a host is to open. That takes no time, and an earlier match may still have it.
     Host(SocketAddr),
+    /// The address a closed game had, and where its partner was last heard. The closed game may
+    /// still have the port for a moment.
+    Back {
+        own: SocketAddr,
+        peer: SocketAddr,
+        /// When it was first to be opened.
+        since: Instant,
+    },
 }
 
 /// A session ready to be driven.
@@ -80,6 +93,10 @@ enum OpenError {
     Address(String, #[source] io::Error),
     #[error(transparent)]
     Session(#[from] lockstep::CallError),
+    #[error("The map \"{0}\" is missing here, or is not the one the match is played on.")]
+    OtherMap(Slug),
+    #[error("No socket can be opened on this computer: {0}.")]
+    Socket(#[source] io::Error),
 }
 
 impl OpenError {
@@ -111,6 +128,12 @@ pub struct SessionLink {
     address: Option<SocketAddr>,
     /// How long the open socket has waited for a guest.
     waited: Duration,
+    /// The way back into a match, until the port of the closed game is free.
+    held_up: Option<Opened>,
+    /// Whether this is a way back into a match.
+    is_return: bool,
+    /// What a returning host should know if nobody answers: its guest knows it by another port.
+    port_note: Option<String>,
     /// What else the screen should say about the end.
     detail: Option<String>,
 }
@@ -167,9 +190,28 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
             })
         })(),
         NetRequest::Answer { .. }
+        | NetRequest::Return
+        | NetRequest::GiveUp
         | NetRequest::SetPaused(_)
         | NetRequest::Decline
         | NetRequest::Leave => return None,
+    })
+}
+
+/// The session back into the match of `ticket`. Runs on its own thread.
+fn open_return(root: &Path, ticket: &ReturnTicket) -> Result<Opened, OpenError> {
+    let map = &ticket.setup.map;
+    if map_digest(root, map).ok() != Some(ticket.setup.map_digest) {
+        return Err(OpenError::OtherMap(map.clone()));
+    }
+    Ok(Opened {
+        session: ticket.session(fresh_seed())?,
+        place: Place::Back {
+            own: ticket.own,
+            peer: ticket.peer,
+            since: Instant::now(),
+        },
+        identity: ticket.identity.clone(),
     })
 }
 
@@ -178,10 +220,30 @@ impl SessionLink {
     fn begin(&mut self, root: PathBuf, trial: NetTrial, request: NetRequest) {
         self.ticket.discard();
         *self = Self::default();
+        self.open_with(move || open(&root, &trial, request));
+    }
+
+    /// Begins the way back into the match of `held`, in place of whatever was there.
+    fn begin_return(&mut self, root: PathBuf, held: HeldTicket) {
+        self.ticket.discard();
+        let ticket = held.ticket().clone();
+        *self = Self {
+            ticket: TicketKeeper::carrying(held),
+            is_return: true,
+            ..Self::default()
+        };
+        self.open_with(move || Some(open_return(&root, &ticket)));
+    }
+
+    /// Runs `open` on a thread of its own.
+    fn open_with(
+        &mut self,
+        open: impl FnOnce() -> Option<Result<Opened, OpenError>> + Send + 'static,
+    ) {
         let (sender, receiver) = sync_channel(1);
         self.opening = Some(Mutex::new(receiver));
         std::thread::spawn(move || {
-            if let Some(opened) = open(&root, &trial, request) {
+            if let Some(opened) = open() {
                 // Nobody listens when the player has given up meanwhile.
                 let _ = sender.send(opened);
             }
@@ -211,8 +273,14 @@ impl SessionLink {
         elapsed: Duration,
     ) {
         let is_decided = || battle.frames.presented().match_result != MatchResult::InProgress;
-        let course = if net.carrier_error().is_some() {
+        // A partner that was not reached may be reached later.
+        let is_unheard = matches!(net.end_reason(), Some(EndReason::NoAnswer));
+        let course = if net.carrier_error().is_some() || is_unheard {
             Course::Lost
+        } else if net.is_returning() {
+            Course::Returning {
+                heard: net.coming_back_stage() != Some(ReturnStage::Asks),
+            }
         } else if net.end_reason().is_some() || (net.is_started() && is_decided()) {
             Course::Over
         } else if self.has_run {
@@ -258,6 +326,9 @@ impl SessionLink {
 
     /// What has been opened, once it is.
     fn opened(&mut self) -> Option<Opened> {
+        if let Some(opened) = self.held_up.take() {
+            return Some(opened);
+        }
         let receiver = self.opening.as_mut()?.get_mut().ok()?;
         match receiver.try_recv() {
             Err(TryRecvError::Empty) => return None,
@@ -274,7 +345,32 @@ impl SessionLink {
         None
     }
 
-    /// The match of what has been opened, with its socket.
+    /// The socket of a closed game's place in its match, or `None` while that game may still have
+    /// it. If something else has it, this side speaks from another port, which a guest may, and a
+    /// host whose guest is in the same network.
+    fn reopen(
+        &mut self,
+        [own, peer]: [SocketAddr; 2],
+        since: Instant,
+        farewells: &mut Farewells,
+    ) -> Option<Result<UdpLink, OpenError>> {
+        // An earlier try may have it.
+        farewells.let_go(own);
+        let error = match UdpLink::reopen(own, peer, since.elapsed()) {
+            Ok(socket) => return Some(Ok(socket)),
+            Err(ReopenError::Held(_)) => return None,
+            Err(error) => error,
+        };
+        warn!("The way back into the match starts from another port: {error}");
+        self.port_note = Some(format!(
+            "UDP port {} could not be opened again on this computer, perhaps because another \
+             program has it. Outside your home network nobody is reached without it.",
+            own.port()
+        ));
+        Some(UdpLink::join(peer).map_err(OpenError::Socket))
+    }
+
+    /// The match of what has been opened, with its socket. `None` if there is none, or not yet.
     fn connect(
         &mut self,
         opened: Opened,
@@ -287,6 +383,18 @@ impl SessionLink {
                 Ok(socket) => socket,
                 Err(error) => {
                     self.detail = Some(OpenError::port(address.port(), error).to_string());
+                    return None;
+                }
+            },
+            Place::Back { own, peer, since } => match self.reopen([own, peer], since, farewells) {
+                Some(Ok(socket)) => socket,
+                Some(Err(error)) => {
+                    self.detail = Some(error.to_string());
+                    self.ticket.leave_behind();
+                    return None;
+                }
+                None => {
+                    self.held_up = Some(opened);
                     return None;
                 }
             },
@@ -339,7 +447,8 @@ impl SessionLink {
 
     /// Adds the frame's ticks to the record, and writes it down once the match is over.
     fn record(&mut self, net: &NetMatch, trial: &NetTrial) {
-        self.has_run |= !net.ran().is_empty();
+        // The ticks of the past that are run again are recorded too.
+        self.has_run |= !net.ran().is_empty() && !net.is_returning();
         if let Some(log) = &mut self.log {
             for tick in net.ran() {
                 log.record(&tick.bundle.commands, tick.checksum);
@@ -371,12 +480,22 @@ pub(in crate::skirmish) fn serve_requests(
     load: Res<'_, MatchLoad>,
     battle: Res<'_, BattleSession>,
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
-    mut farewells: ResMut<'_, Farewells>,
+    (mut farewells, mut back): (ResMut<'_, Farewells>, ResMut<'_, WayBack>),
 ) {
     while let Some(request) = screens.take_request() {
         match request {
             NetRequest::Host(_) | NetRequest::Join(_) => {
                 link.begin(root.as_path().to_path_buf(), trial.clone(), request);
+            }
+            NetRequest::Return => match back.take() {
+                Some(held) => link.begin_return(root.as_path().to_path_buf(), held),
+                // The screens offer a match only while its ticket is there.
+                None => link.detail = Some("The ticket back into it is gone.".into()),
+            },
+            NetRequest::GiveUp => {
+                if let Some(held) = back.take() {
+                    held.discard();
+                }
             }
             NetRequest::Answer { question, yes } => {
                 if let Some(net) = &mut net {
@@ -391,6 +510,9 @@ pub(in crate::skirmish) fn serve_requests(
             NetRequest::Decline | NetRequest::Leave => {
                 if let (NetRequest::Decline, Some(net)) = (&request, &mut net) {
                     net.decline();
+                }
+                if link.is_return {
+                    back.look_again();
                 }
                 link.close(&trial);
                 // It tells the other side until that has heard it.
@@ -408,9 +530,27 @@ pub(in crate::skirmish) fn serve_requests(
     let Some(net) = &mut net else {
         return;
     };
-    let shown = setup.phase() == SetupPhase::Closed && !load.covers_window();
-    if shown && screens.is_on() && matches!(net.phase(), Phase::Loading(_)) {
+    let is_closed = setup.phase() == SetupPhase::Closed;
+    let is_ready = match net.phase() {
+        Phase::Loading(_) => is_closed && !load.covers_window(),
+        // The past is run again behind the loading screen.
+        Phase::Replaying(_) => is_closed && !load.is_preparing() && !net.is_started(),
+        _ => false,
+    };
+    if is_ready && screens.is_on() {
         link.start(net, &battle);
+    }
+}
+
+/// Keeps a match that its player comes back into covered as long as `net` runs its past again.
+fn cover_the_past(net: &NetMatch, load: &mut MatchLoad) {
+    match (net.phase(), net.coming_back_stage()) {
+        (Phase::Replaying(_), Some(ReturnStage::Replays { done, of })) => {
+            load.note_catch_up(Some((done, of)));
+        }
+        (Phase::Playing(_), _) => load.note_catch_up(None),
+        // A match that has ended meanwhile is put away with its cover.
+        _ => {}
     }
 }
 
@@ -419,11 +559,16 @@ pub(in crate::skirmish) fn serve_requests(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
+)]
 pub(in crate::skirmish) fn report_session(
     mut screens: ResMut<'_, NetScreens>,
     mut link: ResMut<'_, SessionLink>,
     net: Option<ResMut<'_, NetMatch>>,
     battle: Res<'_, BattleSession>,
+    mut load: ResMut<'_, MatchLoad>,
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
     folder: Option<Res<'_, TicketFolder>>,
     time: Res<'_, Time<Real>>,
@@ -435,6 +580,7 @@ pub(in crate::skirmish) fn report_session(
                 wait: None,
                 outage_left: None,
                 gone_hint: None,
+                coming_back: None,
                 pause_left: Duration::ZERO,
                 peer_pause_left: Duration::ZERO,
                 waited: Duration::ZERO,
@@ -446,6 +592,7 @@ pub(in crate::skirmish) fn report_session(
         }
         return;
     };
+    cover_the_past(&net, &mut load);
     link.record(&net, &trial);
     link.follow_ticket(&mut net, &battle, folder.as_deref(), time.delta());
     if matches!(net.phase(), Phase::Waiting) {
@@ -460,6 +607,15 @@ pub(in crate::skirmish) fn report_session(
     if let (None, Some(error)) = (&link.detail, net.carrier_error()) {
         link.detail = Some(format!("{error}."));
     }
+    if net.rejoin_error().is_some() {
+        let why = "This computer did not get the same match as the other one.";
+        link.detail = Some(why.into());
+    }
+    if let Some(EndReason::NoAnswer) = net.end_reason() {
+        if let Some(note) = link.port_note.take() {
+            link.detail = Some(note);
+        }
+    }
     let surrender = net
         .local_slot()
         .and_then(|slot| battle.commands.pending_surrender(slot.id()));
@@ -469,6 +625,7 @@ pub(in crate::skirmish) fn report_session(
         wait: net.wait(),
         outage_left: net.outage_left(),
         gone_hint: net.gone_hint(),
+        coming_back: net.coming_back_stage(),
         pause_left: net.pause_left().unwrap_or_default(),
         peer_pause_left: net.peer_pause_left().unwrap_or_default(),
         waited: link.waited,

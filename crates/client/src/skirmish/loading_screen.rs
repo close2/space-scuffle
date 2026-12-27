@@ -18,6 +18,7 @@ use super::network::{back_out, NetScreens};
 use super::SkirmishSetup;
 use crate::battle_hud::forms::{self, ScreenDress};
 use crate::battle_hud::look::{self, Weight};
+use crate::battle_hud::model::{clock_seconds, write_clock};
 use crate::battle_hud::panels::visible;
 use crate::runtime_battle::loading::{LoadStep, MatchLoad};
 
@@ -96,11 +97,8 @@ pub(super) fn match_loading_screen(
                     ui.set_max_width(forms.points(SHEET_WIDTH));
                     forms.sheet(ui, look::RIM, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(forms.strong(
-                            "Loading the match",
-                            forms::TITLE_SIZE,
-                            look::BRIGHT,
-                        ));
+                        let title = title(progress.step, net.is_coming_back());
+                        ui.label(forms.strong(title, forms::TITLE_SIZE, look::BRIGHT));
                         if let Some(peer) = peer {
                             ui.label(format!("Against {peer}"));
                         }
@@ -110,13 +108,12 @@ pub(super) fn match_loading_screen(
                         ui.add_space(forms.points(12.0));
                         geometry.back = None;
                         if peer.is_some() {
-                            let back = forms.button(
-                                ui,
-                                "Back to the setup",
-                                BACK_SIZE,
-                                Weight::Plain,
-                                true,
-                            );
+                            let words = if net.is_coming_back() {
+                                "Leave the match"
+                            } else {
+                                "Back to the setup"
+                            };
+                            let back = forms.button(ui, words, BACK_SIZE, Weight::Plain, true);
                             geometry.back = visible(&back, ui.clip_rect());
                             goes_back = back.clicked();
                             ui.add_space(forms.points(14.0));
@@ -137,11 +134,27 @@ pub(super) fn match_loading_screen(
     }
 }
 
+/// The title over `step`, for a player who comes back into the match if `is_back`.
+const fn title(step: LoadStep, is_back: bool) -> &'static str {
+    match step {
+        LoadStep::CatchUp { .. } => "Catching up with the match",
+        _ if is_back => "Back into the match",
+        _ => "Loading the match",
+    }
+}
+
 /// What the player reads about `step`.
 fn step_words(step: LoadStep) -> String {
     match step {
         LoadStep::Map => "Preparing the map".into(),
         LoadStep::Units { received, total } => format!("Loading units: {received} of {total}"),
         LoadStep::Picture => "Preparing the picture".into(),
+        LoadStep::CatchUp { done, of } => {
+            let mut words = String::from("Playing through what has happened: ");
+            write_clock(&mut words, clock_seconds(done));
+            words.push_str(" of ");
+            write_clock(&mut words, clock_seconds(of));
+            words
+        }
     }
 }

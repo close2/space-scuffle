@@ -891,6 +891,7 @@ pub fn apply_media_residency_system(
         return;
     }
     let covered = load.as_ref().is_some_and(|load| load.covers_window());
+    let catches_up = load.as_ref().is_some_and(|load| load.is_catching_up());
     // Only a load that waits for its media is looked at mutably below, so a match in play leaves
     // the resource untouched.
     let mut load = load.filter(|load| load.awaited().is_some());
@@ -908,8 +909,9 @@ pub fn apply_media_residency_system(
     if let Some(mut pace) = pace {
         pace.set_if_neq(now);
     }
-    // What the match does not start with would only keep it covered for longer.
-    if !covered || status.first_reads_pending().is_some() {
+    // What the match does not start with would only keep it covered for longer. A match whose past
+    // is run again is covered anyway, and by its end has made more than it started with.
+    if !covered || catches_up || status.first_reads_pending().is_some() {
         if let Err(error) = status.receive_reads(now.bytes(), &mut registry, &mut images) {
             if let Some(load) = load.as_deref_mut() {
                 requests.end_load(load, error);

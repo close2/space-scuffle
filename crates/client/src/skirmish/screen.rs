@@ -215,8 +215,8 @@ pub(super) fn skirmish_setup_screen(
     ),
     (mouse, time): (Res<'_, ButtonInput<MouseButton>>, Res<'_, Time<Real>>),
     mut controls: Local<'_, ControlsShown>,
-    // A press that was meant for `Cancel`, or for the guest before, answers nobody.
-    mut arming: Local<'_, ResultArming<Option<u64>>>,
+    // A press that was meant for `Cancel`, for the guest before or for a choice, answers nobody.
+    mut arming: Local<'_, ResultArming<(Option<u64>, bool)>>,
 ) {
     *net_geometry = NetGeometry::default();
     // The cover of a match that ends comes before it ([`cover_the_ending_match`]), and the loading
@@ -237,8 +237,9 @@ pub(super) fn skirmish_setup_screen(
     let mouse_down =
         mouse.get_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
     let question = net.question();
-    let armed = arming.advance(question, time.delta(), mouse_down);
-    let sign_ready = armed || question.is_none();
+    let offer = net.offers_way_back();
+    let armed = arming.advance((question, offer), time.delta(), mouse_down);
+    let sign_ready = armed || (question.is_none() && !offer);
     let mut screen = Screen {
         forms,
         faces: &faces,
@@ -385,14 +386,22 @@ impl Screen<'_> {
         match pressed {
             Some(NetButton::Accept) => self.net.answer(true),
             Some(NetButton::Decline) => self.net.answer(false),
+            Some(NetButton::GoBack) => {
+                self.setup.failure = None;
+                self.net.go_back(&self.setup.content);
+            }
+            Some(NetButton::GiveUp) => {
+                self.setup.failure = None;
+                self.net.give_up();
+            }
             Some(_) => self.net.leave(),
             None => {}
         }
     }
 
     /// Draws `Exit` and `Controls`, and `Start`, `Host` or `Join`, at the two ends of one row, so
-    /// neither is pressed for the other. While a session is being arranged only the first two are
-    /// there. Returns whether `Exit` was pressed.
+    /// neither is pressed for the other. While a session is being arranged, or a match offered to go
+    /// back into, only the first two are there. Returns whether `Exit` was pressed.
     fn draw_buttons(&mut self, ui: &mut egui::Ui) -> bool {
         let forms = self.forms;
         let row = egui::vec2(ui.available_width(), forms.points(START_SIZE.y));
@@ -407,7 +416,7 @@ impl Screen<'_> {
                 if list.clicked() {
                     self.controls.shown = !self.controls.shown;
                 }
-                if !self.net.is_on() {
+                if !self.net.is_on() && !self.net.offers_way_back() {
                     let layout = egui::Layout::right_to_left(egui::Align::Center);
                     ui.with_layout(layout, |ui| {
                         self.draw_start(ui);

@@ -11,6 +11,8 @@
 //! question() -> answer()                          a host's player says who may play
 //! phase() == Loading(setup)  -> build and commit the battle of `setup`, then start(&battle),
 //!                               or decline() when it cannot be built
+//! phase() == Replaying(_)    -> the same start(&battle) for a player whose game was closed; the
+//!                               battle then runs the recorded ticks again, and the match goes on
 //! phase() == Playing(_)      -> the battle's ticks and commands come from the session
 //! phase() == Ended(reason)   -> show it, remove the resource
 //! ```
@@ -26,7 +28,8 @@
 //!   committed for the match is still at its first tick when it starts.
 //! - It drives only the battle it was started with. When that battle is replaced, released or
 //!   fails, this side leaves.
-//! - A session that is dropped while it runs says goodbye first. One the player leaves goes on
+//! - A session that is dropped while it runs says goodbye first, except in a crash: the other player
+//!   then waits for this one to come back. One the player leaves goes on
 //!   saying it until it is heard, in [`farewells`].
 //!
 //! [`advance_battle_ticks`]: crate::battle_pipeline::driver::advance_battle_ticks
@@ -46,9 +49,10 @@ use std::time::{Duration, SystemTime};
 use bevy::prelude::*;
 use lockstep::{
     CallError, EndReason, GoneHint, LastGuest, Lockstep, MatchKey, MatchSetup, Phase, Question,
-    Seat, Step, SubmitError, Turn, UdpLink, Wait, Whereabouts, TICK_PERIOD,
+    RejoinError, ReturnStage, Seat, Step, SubmitError, Turn, UdpLink, Wait, Whereabouts,
+    TICK_PERIOD,
 };
-use sim_types::{PlayerCommand, PlayerSlot, TickBundle};
+use sim_types::{PlayerCommand, PlayerSlot, Tick, TickBundle};
 
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::session::BattleSession;
@@ -107,6 +111,8 @@ pub struct NetMatch {
     wait: Option<Wait>,
     ran: Vec<RanTick>,
     interruptions: Interruptions,
+    /// Why this side could not take its place in the match again.
+    rejoin_error: Option<RejoinError>,
 }
 
 impl NetMatch {
@@ -122,6 +128,7 @@ impl NetMatch {
             wait: None,
             ran: Vec::new(),
             interruptions: Interruptions::default(),
+            rejoin_error: None,
         };
         net.note_agreement();
         net
@@ -230,6 +237,25 @@ impl NetMatch {
         self.session.gone_hint()
     }
 
+    /// How far a player whose game was closed is on the way back into the match, this one or the
+    /// other. See [`Lockstep::coming_back_stage`].
+    #[must_use]
+    pub fn coming_back_stage(&self) -> Option<ReturnStage> {
+        self.session.coming_back_stage()
+    }
+
+    /// Whether this side is on the way back into the match its game was closed in.
+    #[must_use]
+    pub fn is_returning(&self) -> bool {
+        matches!(self.session.phase(), Phase::Returning | Phase::Replaying(_))
+    }
+
+    /// Why this side could not take its place in the match again, though it had the record.
+    #[must_use]
+    pub const fn rejoin_error(&self) -> Option<RejoinError> {
+        self.rejoin_error
+    }
+
     /// The latest interruption that is over, as long as the match runs.
     #[must_use]
     pub const fn interruption(&self) -> Option<Interruption> {
@@ -272,8 +298,11 @@ impl NetMatch {
     /// [`Self::setup`]. The first tick runs when the other side has begun too. A loading screen
     /// does not hold the match up, so call this on the frame that uncovers the battle.
     ///
+    /// In [`Phase::Replaying`] the recorded ticks run from the next frame on, and nothing need be
+    /// uncovered before they are done.
+    ///
     /// # Errors
-    /// No battle, one that has already run, or a session that is not in [`Phase::Loading`].
+    /// No battle, one that has already run, or a session that is in neither phase.
     /// Nothing has changed then.
     pub fn start(&mut self, battle: &BattleSession) -> Result<(), NetMatchError> {
         let world = battle.world().ok_or(NetMatchError::NoBattle)?;
@@ -284,7 +313,9 @@ impl NetMatch {
         if world.current_tick != 0 {
             return Err(NetMatchError::AlreadyRun(world.current_tick));
         }
-        self.session.begin(world.last_checksum())?;
+        if !self.is_replaying() {
+            self.session.begin(world.last_checksum())?;
+        }
         self.battle = Some(generation);
         Ok(())
     }
@@ -303,7 +334,11 @@ impl NetMatch {
 
     /// Whether the match is agreed and its battle not started, so that no battle may run.
     pub(crate) fn awaits_start(&self) -> bool {
-        self.battle.is_none() && matches!(self.session.phase(), Phase::Loading(_))
+        self.battle.is_none()
+            && matches!(
+                self.session.phase(),
+                Phase::Loading(_) | Phase::Replaying(_)
+            )
     }
 
     /// Ends the match for the local player, who gives it away unless it is interrupted. Does
@@ -426,7 +461,9 @@ impl NetMatch {
         if self.agreed.is_some() {
             return;
         }
-        let (Phase::Loading(setup) | Phase::Playing(setup)) = self.session.phase() else {
+        let (Phase::Loading(setup) | Phase::Replaying(setup) | Phase::Playing(setup)) =
+            self.session.phase()
+        else {
             return;
         };
         self.agreed = self.session.local_slot().map(|local| Agreed {
@@ -462,11 +499,36 @@ impl NetMatch {
         bundle: &TickBundle,
         checksum: u64,
     ) -> Result<(), CallError> {
+        self.note_ran(bundle, checksum);
+        self.session.finish_tick(checksum)
+    }
+
+    /// Notes a tick that was run.
+    pub(crate) fn note_ran(&mut self, bundle: &TickBundle, checksum: u64) {
         self.ran.push(RanTick {
             bundle: bundle.clone(),
             checksum,
         });
-        self.session.finish_tick(checksum)
+    }
+
+    /// Whether the battle has recorded ticks to run again.
+    pub(crate) fn is_replaying(&self) -> bool {
+        matches!(self.session.phase(), Phase::Replaying(_))
+    }
+
+    /// The next recorded tick to run again, or `None` after the last.
+    pub(crate) fn next_recorded(&mut self) -> Option<Turn> {
+        self.session.next_recorded()
+    }
+
+    /// Takes this side's place in the match with the world rebuilt to `tick`, which has `checksum`.
+    /// If it is not the other side's world, the match ends, and [`Self::rejoin_error`] says why.
+    pub(crate) fn rejoin(&mut self, tick: Tick, checksum: u64) {
+        if let Err(error) = self.session.rejoin(tick, checksum) {
+            error!("The match cannot be entered again: {error}");
+            self.rejoin_error = Some(error);
+            self.session.leave();
+        }
     }
 
     /// How far, from 0 to 1, the time between the last tick and the next has passed, or `None`
@@ -484,7 +546,10 @@ impl NetMatch {
 
 impl Drop for NetMatch {
     fn drop(&mut self) {
-        self.hang_up();
+        // The ticket back into the match is left, so the other player had better wait.
+        if !std::thread::panicking() {
+            self.hang_up();
+        }
     }
 }
 

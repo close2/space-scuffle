@@ -157,7 +157,11 @@ impl History {
         } else {
             (higher, lower)
         };
-        let turn = merge(self.next, self.own < self.peer, ours, theirs);
+        let turn = Turn {
+            // This session was given none of them.
+            local: 0..0,
+            ..merge(self.next, self.own < self.peer, ours, theirs)
+        };
         self.next += 1;
         Ok(Some(turn))
     }
@@ -291,9 +295,9 @@ mod tests {
             })
             .collect();
         let expected = [
-            (0, vec![0, 10], 1..2),
-            (1, vec![11, 1], 0..1),
-            (2, vec![2, 12], 1..2),
+            (0, vec![0, 10], 0..0),
+            (1, vec![11, 1], 0..0),
+            (2, vec![2, 12], 0..0),
         ];
         assert_eq!(units, expected);
         assert_eq!(history.progress(), (Tick(3), Tick(3)));

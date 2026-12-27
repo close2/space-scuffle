@@ -16,6 +16,8 @@
 //! Presenting: the match is there and its clock stands; ends when the terrain, every upload and
 //! every pipeline have been ready for two frames
 //! ```
+//! A match that a player comes back into is covered longer: until its past has been run again
+//! ([`MatchLoad::note_catch_up`]).
 //! [`crate::skirmish`] begins a load and is told how it ended; its loading screen covers the window
 //! as long as [`MatchLoad::covers_window`]. A battle a client is booted on, and a reset of the
 //! sandbox, are prepared on the spot instead ([`super::manage_battle_scene`]), with the same code.
@@ -41,7 +43,7 @@ use bevy::asset::AssetLoadError;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use sim_core::catalog::RuntimeCatalogs;
-use sim_types::{FactionId, UnitTypeId};
+use sim_types::{FactionId, Tick, UnitTypeId};
 
 use super::preload::TexturePreload;
 use super::scene::{BattleLooks, BattlePrepareError, BattleStage, PreparedBattle, PreparedStep};
@@ -184,6 +186,13 @@ pub enum LoadStep {
     },
     /// The renderer's first complete picture.
     Picture,
+    /// The ticks a match has had before its player came back into it.
+    CatchUp {
+        /// Those run again.
+        done: Tick,
+        /// All of them.
+        of: Tick,
+    },
 }
 
 /// The match being loaded, if any (module docs).
@@ -198,6 +207,8 @@ pub struct MatchLoad {
     held: bool,
     /// Keeps a committed match covered ([`Self::hold_picture`]).
     picture_held: bool,
+    /// Ticks run again and all to run, of a match its player comes back into.
+    catch_up: Option<(Tick, Tick)>,
 }
 
 impl MatchLoad {
@@ -245,11 +256,25 @@ impl MatchLoad {
         self.outcome.is_some()
     }
 
-    /// Whether a match is loading or not completely drawn yet, so the loading screen covers the
+    /// Keeps a match that is loading covered until its past has been run again: `progress` holds
+    /// the ticks run and all of them, and is `None` once the match goes on.
+    pub(crate) fn note_catch_up(&mut self, progress: Option<(Tick, Tick)>) {
+        if progress.is_none() || self.covers_window() {
+            self.catch_up = progress;
+        }
+    }
+
+    /// Whether the match's past has yet to be run again.
+    #[must_use]
+    pub const fn is_catching_up(&self) -> bool {
+        self.catch_up.is_some()
+    }
+
+    /// Whether a match is loading, not completely drawn yet or still catching up, so the loading screen covers the
     /// window, the world takes no input and no tick runs.
     #[must_use]
     pub const fn covers_window(&self) -> bool {
-        !matches!(self.phase, Phase::Idle)
+        !matches!(self.phase, Phase::Idle) || self.catch_up.is_some()
     }
 
     /// Whether the match is still to be committed.
@@ -268,18 +293,24 @@ impl MatchLoad {
     #[must_use]
     #[expect(
         clippy::cast_precision_loss,
-        reason = "step and atlas counts are small integers"
+        reason = "step and atlas counts are small integers, and no match has millions of ticks"
     )]
     pub fn progress(&self) -> Option<LoadProgress> {
-        let load = match &self.phase {
-            Phase::Idle => return None,
-            Phase::Presenting => {
+        let load = match (&self.phase, self.catch_up) {
+            (Phase::Idle | Phase::Presenting, Some((done, of))) => {
+                return Some(LoadProgress {
+                    fraction: done.0 as f32 / of.0.max(1) as f32,
+                    step: LoadStep::CatchUp { done, of },
+                })
+            }
+            (Phase::Idle, None) => return None,
+            (Phase::Presenting, None) => {
                 return Some(LoadProgress {
                     fraction: MAP_SHARE + MEDIA_SHARE,
                     step: LoadStep::Picture,
                 })
             }
-            Phase::Preparing(load) => load,
+            (Phase::Preparing(load), _) => load,
         };
         let steps = load.steps.load(Ordering::Relaxed).min(PREPARE_STEPS);
         let map = steps as f32 / PREPARE_STEPS as f32;
@@ -323,12 +354,13 @@ impl MatchLoad {
     /// the caller to end.
     pub(crate) fn abandon(&mut self) {
         self.phase = Phase::Idle;
+        self.catch_up = None;
     }
 
     /// Ends the load without a match.
     pub(crate) fn fail(&mut self, error: MatchLoadError) {
         error!("The match did not load: {error}");
-        self.phase = Phase::Idle;
+        self.abandon();
         self.outcome = Some(Err(error));
     }
 }
@@ -621,6 +653,27 @@ mod tests {
         idle.request_rematch();
         assert!(idle.take_rematch_request());
         assert!(!idle.take_rematch_request());
+    }
+
+    #[test]
+    fn a_match_that_catches_up_stays_covered_until_it_has() {
+        let mut load = MatchLoad::default();
+        load.note_catch_up(Some((Tick(1), Tick(4))));
+        assert!(!load.covers_window(), "nothing loads");
+        load.phase = Phase::Presenting;
+        load.note_catch_up(Some((Tick(1), Tick(4))));
+        // The picture is there first.
+        load.phase = Phase::Idle;
+        load.note_catch_up(Some((Tick(3), Tick(4))));
+        assert!(load.covers_window());
+        let shown = load.progress().map(|now| (now.fraction, now.step));
+        let step = LoadStep::CatchUp {
+            done: Tick(3),
+            of: Tick(4),
+        };
+        assert_eq!(shown, Some((0.75, step)));
+        load.note_catch_up(None);
+        assert!(!load.covers_window());
     }
 
     #[test]

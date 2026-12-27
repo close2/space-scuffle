@@ -189,8 +189,9 @@ fn fail_on_pipeline_error(
     // Asset imports are asynchronous, but a missing shader must not stall forever.
     // The frame-limit verifier can impose a stricter capture-specific deadline.
     const READINESS_TIMEOUT_SECONDS: f32 = 30.0;
-    // Uploads are left out: during play they are paced, and on a slow machine take longer.
-    if status.pipelines_settled() {
+    // Uploads are left out: during play they are paced, and on a slow machine take longer. A client
+    // without a renderer has no pipelines to wait for.
+    if status.pipelines_settled() || !status.renders() {
         *pending_seconds = 0.0;
     } else {
         *pending_seconds += time.delta_secs();

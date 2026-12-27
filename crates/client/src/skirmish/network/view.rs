@@ -13,8 +13,8 @@
 use std::time::Duration;
 
 use lockstep::{
-    EndReason, GoneHint, Label, LastGuest, MatchSetup, Phase, Question, Refusal, Seat, Wait,
-    LOADING_LIMIT, PROTOCOL_VERSION,
+    EndReason, GoneHint, Label, LastGuest, MatchSetup, Phase, Question, Refusal, ReturnStage, Seat,
+    Wait, LOADING_LIMIT, PROTOCOL_VERSION,
 };
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 use sim_types::UnitTypeId;
@@ -65,6 +65,8 @@ pub struct SessionReport<'a> {
     pub outage_left: Option<Duration>,
     /// What speaks for the other side's game having been closed.
     pub gone_hint: Option<GoneHint>,
+    /// How far a player whose game was closed is on the way back into the match.
+    pub coming_back: Option<ReturnStage>,
     /// Time this side may still pause.
     pub pause_left: Duration,
     /// Time the other side may still pause.
@@ -234,6 +236,8 @@ pub enum NetView {
         /// Whether the map of this name here is not the host's.
         map_differs: bool,
     },
+    /// This player's game was closed in the match, and is on the way back into it.
+    Returning(ReturnStage),
     /// The match runs or stands still.
     Playing(Stand),
     /// The session is over.
@@ -269,6 +273,10 @@ pub enum NetButton {
     Accept,
     /// Do not.
     Decline,
+    /// Go back into the match this player's game was closed in.
+    GoBack,
+    /// Do not, and forget it.
+    GiveUp,
     /// End the local player's pause.
     Resume,
     /// Leave a match that stands still.
@@ -282,7 +290,7 @@ pub enum NetButton {
 }
 
 /// Number of [`NetButton`]s.
-pub const NET_BUTTONS: usize = 8;
+pub const NET_BUTTONS: usize = 10;
 
 impl NetButton {
     /// The word on the button.
@@ -292,6 +300,8 @@ impl NetButton {
             Self::Cancel => "Cancel",
             Self::Accept => "Accept",
             Self::Decline => "Decline",
+            Self::GoBack => "Back into the match",
+            Self::GiveUp => "Give it up",
             Self::Resume => "Resume",
             Self::Leave => "Leave the match",
             Self::WaitAgain => "Wait for a player",
