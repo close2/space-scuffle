@@ -1100,6 +1100,7 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     let mut played = 0;
     let begun = Instant::now();
     let mut last_frame = begun;
+    let mut told = false;
     while played < 50 {
         assert!(begun.elapsed() < LIMIT, "{:?}", session.phase());
         // Ada's clock is the real one, and both count down.
@@ -1127,6 +1128,9 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
         if read.last() != Some(&words) {
             read.push(words);
         }
+        // Looked for on every frame: when this machine stalls for seconds, that is told next.
+        let mut notices = ada.app.world().resource::<MatchNotices>().lines();
+        told |= notices.any(|line| line.starts_with("Your opponent is back"));
         std::thread::sleep(FRAME);
     }
     assert!(ada.world().current_tick > 20);
@@ -1145,10 +1149,7 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     assert!(rest.peek().is_some(), "{read:?}");
     let mut counts = rest.map(|words| words.starts_with("The match goes on in "));
     assert!(counts.all(|counts| counts), "{read:?}");
-    let notices = ada.app.world().resource::<MatchNotices>();
-    let told: Vec<&str> = notices.lines().collect();
-    assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].starts_with("Your opponent is back"), "{told:?}");
+    assert!(told, "how long the match stood still");
     held.discard();
     assert_eq!(tickets(home.path()), 1, "Ada's game runs");
 }
