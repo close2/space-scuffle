@@ -18,6 +18,7 @@
     abilities: {
         "Repair": "Restores the health of a building or a mechanical unit, for a small part of its price.",
         "Heal": "Restores the health of a living unit; every point costs energy.",
+        "Recharge": "Restores the shields of a friend up to {range} away, never its health; every point costs energy.",
         "Graviton Beam": "Lifts a ground unit that is not massive into the air for up to {seconds:graviton_beam} s: it is helpless, and only weapons that reach the air can hit it.",
         "Blink": "Teleports up to {range} away.",
         "Shadow Stride": "Teleports up to {range} away; it cannot attack in the first {lasts:shadow_stride_attack_delay} s after.",

@@ -125,7 +125,10 @@ mod tests {
             if archetype.shows_attack_while_healing() {
                 mobile_armed += 1;
             }
-            if archetype.can_ever_heal() && !archetype.can_ever_be_armed() {
+            if archetype.can_ever_heal()
+                && archetype.can_ever_move()
+                && !archetype.can_ever_be_armed()
+            {
                 assert!(archetype.shows_attack_while_healing(), "{}", archetype.slug);
                 unarmed_healers += 1;
             }
@@ -136,7 +139,7 @@ mod tests {
         );
         assert!(
             unarmed_healers > 0,
-            "the shipped catalog has a healer with no weapon (Q0238 (b))"
+            "the shipped catalog has a mobile healer with no weapon (Q0238 (b))"
         );
     }
 

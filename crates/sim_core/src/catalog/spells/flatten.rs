@@ -442,6 +442,7 @@ impl Builder {
             not_warping: filter.not_warping,
             without_air_plane: filter.without_air_plane,
             garrison: filter.garrison,
+            without_hangar_members: filter.without_hangar_members,
         })
     }
 

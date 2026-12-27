@@ -574,6 +574,8 @@ pub struct ResolvedFilter {
     pub without_air_plane: bool,
     /// The garrison-carrier rule (plan `2026-12-09-bunker-garrison` D-8).
     pub garrison: GarrisonRule,
+    /// Whether a launched hangar member is refused (`NotInterceptor`).
+    pub without_hangar_members: bool,
 }
 
 /// A resolved [`sim_types::BarrierDef`].
@@ -959,6 +961,7 @@ impl SpellCatalog {
             not_warping: filter.not_warping,
             without_air_plane: filter.without_air_plane,
             garrison: filter.garrison,
+            without_hangar_members: filter.without_hangar_members,
         })
     }
 

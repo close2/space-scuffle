@@ -1634,7 +1634,7 @@
             name: "harmonic_recharge_dome",
             faction: "cosmic_enclave",
             display_name: "Harmonic Recharge Dome",
-            lore_description: "Psionic battery that wraps itself in strong plasma shields.",
+            lore_description: "Psionic battery that pours its stored energy into the plasma shields of friends close by.",
             sc2_inspiration: Some("Shield Battery"),
             footprint: (2, 2),
             // 5.0.14 Shape: Footprint2x2Contour (liberty:1614), Footprint:1951 Offsets.
@@ -1671,7 +1671,53 @@
             researches_upgrades: [],
             ground_weapon: None,
             air_weapon: None,
-            abilities: [],
+            // 5.0.14 ShieldBatteryRechargeEx5, a CAbilEffectTarget (voidmulti AbilData:881-918) whose
+            // effect of the same name is a CEffectCreateHealer (voidmulti EffectData:624-639); B-385.
+            // Not modelled: the 50 energy a battery near a town hall starts with on top (BatteryAddEnergy,
+            // EffectData:40-46), and the 0.125 s between two acquisitions (BatteryAcquireTargetCooldown),
+            // which the autocast's own search period covers.
+            abilities: [
+                (
+                    name: "Recharge",
+                    target_kind: TargetEntity,
+                    energy_cost: 0.0,               // no Cost: drained per point instead
+                    cooldown_ticks: 0,
+                    cast_range: 6.0,                // Range 6
+                    facing_arc_deg: 360.0,          // Arc 360
+                    // BestUnit 0: every selected dome recharges.
+                    single_caster: false,
+                    // TargetFilters "Visible;Self,Enemy,Missile,Stasis,UnderConstruction,Dead,Hidden,
+                    // Invulnerable" and the validator NotInterceptor.
+                    target_filter: Some((
+                        alliance: FriendlyButSelf,
+                        structures: Include,
+                        completed_only: true,
+                        without_hangar_members: true,
+                    )),
+                    effect: Healer((
+                        vital: Shields,
+                        // RechargeVitalRate 36 per Normal s x 1.4 / 25 = 2.016 per tick (50.4 a second).
+                        rate: PerTick(2.016),
+                        // DrainVital Energy, DrainVitalCostFactor 0.33 energy per point restored.
+                        drain: CasterEnergy(per_point: 0.33),
+                        range_slop: 1.0,            // RangeSlop 1, the core AbilData:41 default
+                        // AutoCastRange 6; CasterHas10Energy; TargetSorts TSAlliancePassive (a no-op with
+                        // one player a side), TSShieldsFraction, TSDistance; UnitOrAttackingStructure.
+                        autocast: Some((
+                            range: 6.0,
+                            min_caster_energy: 10.0,
+                            sorts: [VitalFraction, Distance],
+                            skips_unarmed_structures: true,
+                        )),
+                    )),
+                ),
+            ],
+            // Flags AutoCast and AutoCastOn: on at creation.
+            autocasts: [(source: Ability("Recharge"), name: "Recharge", on_at_creation: true)],
+            // Presentation: the beam to the unit it restores, held while it does.
+            effects: (
+                abilities: { "Recharge": "recharge_beam" },
+            ),
             // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Shield Battery's PowerUserQueueSmall
             // (liberty UnitData:1606; liberty BehaviorData:890-966): placed only where power reaches its centre
             // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
@@ -1842,7 +1888,7 @@
             name: "robotic_foundry_dome",
             faction: "cosmic_enclave",
             display_name: "Robotic Foundry Dome",
-            lore_description: "Automated robotics facility deploying observers, prisms, immortals, and colossi.",
+            lore_description: "Automated foundry turning out Stealth Eye Orbs, Phase Transporters, Hardened Shield Walkers and Thermal Tripods.",
             sc2_inspiration: Some("Robotics Facility"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3Contour (liberty:9571), Footprint:1936 Offsets.
@@ -2045,7 +2091,7 @@
             name: "celestial_beacon_dome",
             faction: "cosmic_enclave",
             display_name: "Celestial Beacon Dome",
-            lore_description: "Starlight guidance beacon unlocking advanced capital air upgrades and Carriers.",
+            lore_description: "Starlight guidance beacon that opens the higher ship weapons and plating and sharpens the flying saucers.",
             sc2_inspiration: Some("Fleet Beacon"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3Contour (liberty:9710), Footprint:1936 Offsets.
@@ -2824,7 +2870,7 @@
             name: "caustic_nursery_dome",
             faction: "sylvan_swarm",
             display_name: "Caustic Nursery Dome",
-            lore_description: "Volatile acid nursery enabling baneling tick incubation and Centrifugal Hooks.",
+            lore_description: "Volatile acid nursery where a Razor Mantis learns to ferment into an Acid-Burst Beetle and grows Centrifugal Hooks.",
             sc2_inspiration: Some("Baneling Nest"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3CreepContour (liberty:9968), Footprint:2206 Offsets.
@@ -2884,7 +2930,7 @@
             name: "spine_den_dome",
             faction: "sylvan_swarm",
             display_name: "Spine Den Dome",
-            lore_description: "Deep thorn den enabling hydralisk metamorphosis and Nanomuscular Swell sprint.",
+            lore_description: "Deep thorn den where larvae learn the shape of the Spine-Spitter Cobra and the sprint of the Nanomuscular Swell.",
             sc2_inspiration: Some("Hydralisk Den"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3CreepContour (liberty:8951), Footprint:2206 Offsets.
@@ -2944,7 +2990,7 @@
             name: "burrow_spire_dome",
             faction: "sylvan_swarm",
             display_name: "Burrow Spire Dome",
-            lore_description: "Subterranean spire enabling lurker metamorphosis and seismic wave tech.",
+            lore_description: "Subterranean spire where a Spine-Spitter Cobra coils itself into a Subterranean Ambush Scorpion.",
             sc2_inspiration: Some("Lurker Den"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3CreepContour (liberty:678), Footprint:2206 Offsets.
@@ -3005,7 +3051,7 @@
             name: "chitin_spire_dome",
             faction: "sylvan_swarm",
             display_name: "Chitin Spire Dome",
-            lore_description: "Towering organic spire enabling mutalisk and corruptor flight, and flyer upgrades.",
+            lore_description: "Towering organic spire that gives the grove its Glaive Wasps and Sky Leviathans, and hardens everything that flies.",
             sc2_inspiration: Some("Spire"),
             // 5.0.14 footprint 2x2 cells (B-138): Footprint2x2CreepContour, liberty:9013.
             footprint: (2, 2),
@@ -3082,7 +3128,7 @@
             name: "apex_spire_dome",
             faction: "sylvan_swarm",
             display_name: "Apex Spire Dome",
-            lore_description: "Colossal mutated spire enabling Brood Lord metamorphosis.",
+            lore_description: "Colossal mutated spire in whose shade a Sky Leviathan swells into a Spore Matriarch.",
             sc2_inspiration: Some("Greater Spire"),
             // 5.0.14 footprint 2x2 cells (B-138): Footprint2x2IgnoreCreepContour, liberty:9084.
             footprint: (2, 2),
@@ -3153,7 +3199,7 @@
             name: "infestation_nursery_dome",
             faction: "sylvan_swarm",
             display_name: "Infestation Nursery Dome",
-            lore_description: "Burrowing spore nursery enabling infestors, Microbial Shroud, and Hive morph.",
+            lore_description: "Burrowing spore nursery that raises Mycelium Shamans and ripens the grove for its last growth.",
             sc2_inspiration: Some("Infestation Pit"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3CreepContour (liberty:2079), Footprint:2206 Offsets.
@@ -3213,7 +3259,7 @@
             name: "subterranean_network_dome",
             faction: "sylvan_swarm",
             display_name: "Subterranean Network Dome",
-            lore_description: "Global mycelial hub summoning Nydus Canals for instant subterranean army relocation.",
+            lore_description: "Global mycelial hub whose Tunnel Maws open wherever the swarm can see and let an army out.",
             sc2_inspiration: Some("Nydus Network"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3CreepContour (liberty:9901), Footprint:2206 Offsets.
@@ -3317,7 +3363,7 @@
             name: "behemoth_den_dome",
             faction: "sylvan_swarm",
             display_name: "Behemoth Den Dome",
-            lore_description: "Cavernous den enabling ultralisk incubation, Chitinous Plating, and Anabolic Synthesis.",
+            lore_description: "Cavernous den where Armored Stag Behemoths are bred, plated in chitin and driven to a faster stride.",
             sc2_inspiration: Some("Ultralisk Cavern"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3CreepContour (liberty:9217), Footprint:2206 Offsets.

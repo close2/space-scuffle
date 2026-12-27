@@ -7752,8 +7752,8 @@ fn cast_stopping_flags_follow_starcraft() {
 /// the morph target's analogue), button name, `AutoCastOn`, source. Amendment 1 adds the
 /// Baneling's Attack Buildings toggle, a switch of the same kind (no target; off). Plan
 /// `2026-12-16-heal-and-repair` D-6, D-8 adds the Medivac's Heal (on) and the SCV's Repair (off),
-/// healer abilities (no target).
-const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 5] = [
+/// healer abilities (no target); B-385 the Shield Battery's Recharge (on).
+const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 6] = [
     (
         "Zealot",
         None,
@@ -7789,6 +7789,13 @@ const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 5] = [
         "Auto-Repair",
         false,
         "Repair: liberty AbilData:1136-1164 (AutoCast without AutoCastOn)",
+    ),
+    (
+        "Shield Battery",
+        None,
+        "Recharge",
+        true,
+        "ShieldBatteryRechargeEx5: voidmulti AbilData:881-918 (AutoCast, AutoCastOn)",
     ),
 ];
 

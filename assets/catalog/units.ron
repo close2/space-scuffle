@@ -1956,7 +1956,7 @@
                             autocast: Some((
                                 range: 6.0,
                                 min_caster_energy: 5.0,
-                                sorts: [LifeFraction, Distance],
+                                sorts: [VitalFraction, Distance],
                             )),
                         )),
                         // Flags AllowMovement and NoDeceleration.
@@ -3444,7 +3444,7 @@
                     effect: SwitchMode(
                         mode_name: "surveillance",
                     ),
-                    leave_name: Some("Observer Mode"),
+                    leave_name: Some("Roaming Mode"),
                 ),
             ],
             capabilities: (

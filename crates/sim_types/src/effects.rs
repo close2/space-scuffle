@@ -173,6 +173,10 @@ pub struct TargetFilter {
     /// `IsBunker`; plan `2026-12-09-bunker-garrison` D-8). Omitted, `Include`.
     #[serde(default)]
     pub garrison: GarrisonRule,
+    /// Whether a launched member of a hangar is refused (5.0.14 validator `NotInterceptor`, read
+    /// by capability, never by name); omitted, `false`.
+    #[serde(default)]
+    pub without_hangar_members: bool,
 }
 
 impl Default for TargetFilter {
@@ -188,6 +192,7 @@ impl Default for TargetFilter {
             spawns_larva: false,
             produces: false,
             without_cargo: false,
+            without_hangar_members: false,
             not_warping: false,
             without_air_plane: false,
             garrison: GarrisonRule::Include,

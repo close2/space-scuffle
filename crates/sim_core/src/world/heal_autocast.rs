@@ -1,18 +1,21 @@
 //! Starting a heal or a repair by itself: the healer autocast (plan `2026-12-16-heal-and-repair`
 //! D-6; 5.0.14 `MedivacHeal`'s `AutoCast`/`AutoCastOn`, `AutoCastRange 6`, `healCasterMinEnergy`
-//! and `TargetSorts`, and `Repair`'s `AutoCast`, `AutoCastRange 7`).
+//! and `TargetSorts`, `Repair`'s `AutoCast`, `AutoCastRange 7`, and the Shield
+//! Battery's Recharge, `voidmulti` AbilData:881-918).
 //!
 //! # Responsibility
 //! A unit whose archetype names a healer ability in an [`AutocastSource::Ability`] autocast, and
 //! whose switch for it is on, looks for a target by itself when it is free to: completed,
-//! visible, not channelling, not locked after a cast, holding no healing, holding at least the
-//! rule's minimum energy, and idle, holding position, attack-moving or scan-moving (Q0232 U-70
+//! visible, not channelling, not locked after a cast, not unpowered, holding no healing, holding
+//! at least the rule's minimum energy, and idle, holding position, attack-moving or scan-moving (Q0232 U-70
 //! (a)). It searches the spatial grid for a unit within the rule's range of its edge (within the
-//! ability's cast range while it holds position, since a holding unit never walks out) that the
+//! ability's cast range while it holds position or when it cannot walk, since it never walks out)
+//! that the
 //! ability admits ([`SimWorld::unit_target_admitted`] and [`SimWorld::healer_admits_target`]: the
 //! filter, damaged, seen, not loaded), ranks them by the rule's sorts and then by `EntityId`, and
 //! puts the cast at the front of its orders, ahead of the order it keeps: an attack-move resumes
-//! once the target is full.
+//! once the target is full. A healer that cannot walk commits the cast at once
+//! ([`SimWorld::heal_in_place`]).
 //!
 //! # How it fits
 //! `SimWorld::step_into` calls [`SimWorld::start_healer_autocasts`] right after acquisition,
@@ -31,10 +34,11 @@
 
 use crate::catalog::UnitArchetype;
 use crate::entity::Entity;
+use crate::world::healing::healed_vital;
 use crate::SimWorld;
 use sim_types::{
-    AbilitySpec, AutocastSource, EntityId, FollowKind, HealSort, HealerAutocast, SimScalar,
-    UnitOrder,
+    AbilitySpec, AutocastSource, EntityId, FollowKind, HealSort, HealerAutocast, ShapeKind,
+    SimScalar, UnitOrder,
 };
 
 // PERFORMANCE RATIONALE:
@@ -127,7 +131,10 @@ impl SimWorld {
         scans.clear();
         let tick = self.current_tick;
         for entity in self.entities.values() {
-            if !scans_on(tick, entity.id) || free_to_autocast(entity).is_none() {
+            if !scans_on(tick, entity.id)
+                || free_to_autocast(entity).is_none()
+                || self.is_unpowered(entity.id)
+            {
                 continue;
             }
             let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
@@ -154,8 +161,12 @@ impl SimWorld {
         for &(caster, index) in &scans {
             if let Some(target) = self.heal_autocast_target(caster, index, largest, &mut neighbors)
             {
-                if let Some(entity) = self.entities.get_mut(&caster) {
-                    entity.issue_unit_cast_at_front(index, target);
+                let issued = self
+                    .entities
+                    .get_mut(&caster)
+                    .is_some_and(|entity| entity.issue_unit_cast_at_front(index, target));
+                if issued && self.is_immobile_caster(caster) {
+                    self.heal_in_place(caster, index, target);
                 }
             }
         }
@@ -164,7 +175,8 @@ impl SimWorld {
     }
 
     /// The target `caster`'s healer at `index` starts on, if any: the best-ranked unit within
-    /// the rule's range (the cast range while holding position) that the ability admits.
+    /// the rule's range (the cast range while holding position or unable to walk) that the
+    /// ability admits.
     fn heal_autocast_target(
         &self,
         caster: EntityId,
@@ -173,11 +185,12 @@ impl SimWorld {
         neighbors: &mut Vec<EntityId>,
     ) -> Option<EntityId> {
         let entity = self.entities.get(&caster)?;
-        let holding = free_to_autocast(entity)?;
+        let stays = free_to_autocast(entity)? || self.is_immobile_caster(caster);
         let arch = self.catalog.get(entity.unit_type_id).ok()?;
         let ability = arch.abilities.get(usize::from(index))?;
-        let rule = ability.effect.healer()?.autocast.as_ref()?;
-        let range = if holding {
+        let spec = ability.effect.healer()?;
+        let rule = spec.autocast.as_ref()?;
+        let range = if stays {
             self.effective_cast_range(entity, ability)
         } else {
             rule.range
@@ -195,36 +208,46 @@ impl SimWorld {
                     return None;
                 }
                 let target = self.entities.get(&id)?;
-                let target_radius = self
-                    .catalog
-                    .get(target.unit_type_id)
-                    .map_or(SimScalar::ZERO, |target_arch| target_arch.collision_radius);
+                let target_arch = self.catalog.get(target.unit_type_id).ok()?;
                 let edge = entity
                     .position
                     .distance(target.position)
                     .saturating_sub(arch.collision_radius)
-                    .saturating_sub(target_radius);
+                    .saturating_sub(target_arch.collision_radius);
                 let admitted = edge <= range
+                    && !(rule.skips_unarmed_structures && is_unarmed_structure(target_arch))
                     && self.unit_target_admitted(entity, ability, index, id)
                     && self.healer_admits_target(ability, target);
-                admitted.then(|| (rank(rule, target, edge), id))
+                admitted.then(|| {
+                    (
+                        rank(rule, healed_vital(spec, target, target_arch), edge),
+                        id,
+                    )
+                })
             })
             .min()
             .map(|(_, id)| id)
     }
 }
 
-/// The ranking key of a candidate at `edge` world units for `rule` (5.0.14 `TargetSorts`): the
-/// rule's first two sorts in order, life fraction (life over maximum) and edge distance, each
+/// Whether `arch` is a structure that can hold no weapon.
+fn is_unarmed_structure(arch: &UnitArchetype) -> bool {
+    matches!(arch.shape, ShapeKind::BuildingDome { .. }) && !arch.can_ever_be_armed()
+}
+
+/// The ranking key of a candidate at `edge` world units with `current` of `max` points of the
+/// healed vital for `rule` (5.0.14 `TargetSorts`): the
+/// rule's first two sorts in order, the vital's fraction and edge distance, each
 /// lowest first; unused keys are zero, so the `EntityId` that follows decides.
-fn rank(rule: &HealerAutocast, target: &Entity, edge: SimScalar) -> [SimScalar; 2] {
+fn rank(
+    rule: &HealerAutocast,
+    (current, max): (SimScalar, SimScalar),
+    edge: SimScalar,
+) -> [SimScalar; 2] {
     let mut key = [SimScalar::ZERO; 2];
     for (slot, sort) in key.iter_mut().zip(&rule.sorts) {
         *slot = match sort {
-            HealSort::LifeFraction => target
-                .hp
-                .checked_div(target.max_hp)
-                .unwrap_or(SimScalar::ONE),
+            HealSort::VitalFraction => current.checked_div(max).unwrap_or(SimScalar::ONE),
             HealSort::Distance => edge,
         };
     }
@@ -263,7 +286,7 @@ mod tests {
             .find(|arch| {
                 arch.attributes
                     .contains(sim_types::AttributeFlags::BIOLOGICAL)
-                    && !matches!(arch.shape, sim_types::ShapeKind::BuildingDome { .. })
+                    && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
                     && arch.max_hp > SimScalar::from_i32(40)
             })
             .map(|arch| arch.unit_type_id)

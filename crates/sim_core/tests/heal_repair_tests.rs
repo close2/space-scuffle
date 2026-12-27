@@ -2,6 +2,9 @@
 //! 10; B-382): the healer capability's rate and price, its ends, its filter, its re-approach,
 //! and the autocast that starts it by itself.
 //!
+//! The last section is the Recharge of the Harmonic Recharge Dome (the Shield Battery analogue,
+//! B-385): the same capability on shields, by a structure that needs power.
+//!
 //! Units are named by slug, as tests may: the Repair Shuttle (the Medivac analogue) heals, the
 //! Welder Drone (the SCV analogue) repairs, the Pulse Bot (Light, Biological) and the Colossus
 //! Mech (the Thor analogue: 400 life, 300/200, 1,071 build ticks) are restored. Expected values
@@ -802,4 +805,202 @@ fn auto_repair_of_an_unreachable_friend_does_not_strand_an_attack_mover() {
     }
     let end = w.entities[&drone].position;
     assert!((end - at(28.0, 50.0)).length() < SimScalar::ONE, "{end:?}");
+}
+
+// ---- Recharge (B-385) ----
+
+/// The shield points Recharge restores a tick: 36 per Normal second (`voidmulti`
+/// EffectData:624-639) x 1.4 / 25.
+fn recharge_rate() -> SimScalar {
+    num(2.016)
+}
+
+/// A world with a Harmonic Recharge Dome on cells (30, 30) to (31, 31), beside a Psi Pylon Dome
+/// that powers it, its autocast on or off and its energy 50; the dome and the pylon.
+fn recharge(on: bool) -> (SimWorld, EntityId, EntityId) {
+    let mut w = world();
+    let pylon = structure(&mut w, "psi_pylon_dome", BLUE, 27, 30);
+    let dome = structure(&mut w, "harmonic_recharge_dome", BLUE, 30, 30);
+    if !on {
+        switch(&mut w, dome, "Recharge", false);
+    }
+    step(&mut w);
+    assert!(!w.is_unpowered(dome));
+    set_energy(&mut w, dome, 50.0);
+    (w, dome, pylon)
+}
+
+fn shields(w: &SimWorld, id: EntityId) -> SimScalar {
+    w.entities[&id].shields
+}
+
+/// Sets `unit`'s shields, as if it had just been hit: no regeneration of its own for a while.
+fn hit_shields(w: &mut SimWorld, unit: EntityId, left: f64) {
+    let entity = w.entities.get_mut(&unit).expect("spawned");
+    entity.shields = num(left);
+    entity.ticks_since_last_damage = 0;
+}
+
+/// A dome restores shields at its rate for its energy, by itself, and never life; it stops on a
+/// full target.
+#[test]
+fn a_dome_recharges_shields_by_itself_and_never_life() {
+    let (mut w, dome, _) = recharge(true);
+    let friend = spawn(&mut w, "void_goliath", BLUE, 35.0, 31.0);
+    let max = w
+        .catalog
+        .get(w.entities[&friend].unit_type_id)
+        .expect("registered")
+        .max_shields;
+    set_hp(&mut w, friend, 50.0);
+    step(&mut w);
+    for _ in 0..20 {
+        step(&mut w);
+    }
+    assert_eq!(
+        healing_target(&w, dome),
+        None,
+        "hurt, but its shields are full"
+    );
+
+    hit_shields(&mut w, friend, 10.0);
+    assert!(heals_within(&mut w, dome, 9), "the dome starts by itself");
+    let (before, paid_from) = (shields(&w, friend), energy(&w, dome));
+    step(&mut w);
+    assert_eq!(shields(&w, friend) - before, recharge_rate());
+    let regen = w
+        .catalog
+        .get(w.entities[&dome].unit_type_id)
+        .expect("registered")
+        .energy_regen_per_tick;
+    let paid = paid_from + regen - energy(&w, dome);
+    assert!(
+        (paid - recharge_rate() * num(0.33)).abs() < num(0.0001),
+        "paid {paid:?}"
+    );
+    assert_eq!(run_to_end(&mut w, dome, 200), HealEnd::Full);
+    assert_eq!(shields(&w, friend), max);
+    assert_eq!(hp(&w, friend), num(50.0), "life is never restored");
+}
+
+/// The dome stops when its energy runs out, and starts by itself again only from 10 energy.
+#[test]
+fn a_dome_without_energy_stops_and_waits_for_ten() {
+    let (mut w, dome, _) = recharge(true);
+    let friend = spawn(&mut w, "void_goliath", BLUE, 35.0, 31.0);
+    hit_shields(&mut w, friend, 0.0);
+    set_energy(&mut w, dome, 11.0);
+    assert!(heals_within(&mut w, dome, 9));
+    assert_eq!(run_to_end(&mut w, dome, 200), HealEnd::OutOfEnergy);
+    let given = shields(&w, friend);
+    // 11 energy at 0.33 a point, and what regenerates meanwhile.
+    assert!(given > num(33.0) && given < num(37.0), "{given:?}");
+    for _ in 0..40 {
+        step(&mut w);
+        assert_eq!(healing_target(&w, dome), None, "below 10 energy");
+    }
+    set_energy(&mut w, dome, 10.0);
+    hit_shields(&mut w, friend, 0.0);
+    assert!(heals_within(&mut w, dome, 9));
+}
+
+/// By an order the dome takes any own completed building or unit in reach; it refuses an enemy, a
+/// full or shieldless one, itself, and one out of its range, and never walks. By itself it passes
+/// over a building that cannot shoot.
+#[test]
+fn a_dome_recharges_only_what_it_may() {
+    let (mut w, dome, pylon) = recharge(true);
+    let far = spawn(&mut w, "void_goliath", BLUE, 41.0, 31.0);
+    let foe = spawn(&mut w, "void_goliath", RED, 33.5, 35.5);
+    let shieldless = spawn(&mut w, "pulse_bot", BLUE, 31.0, 35.0);
+    let full = spawn(&mut w, "void_goliath", BLUE, 35.0, 28.0);
+    w.entities.get_mut(&foe).expect("spawned").is_immobile = true;
+    set_hp(&mut w, shieldless, 10.0);
+    for id in [far, foe, pylon, dome] {
+        hit_shields(&mut w, id, 1.0);
+    }
+    for _ in 0..16 {
+        step(&mut w);
+        assert_eq!(
+            healing_target(&w, dome),
+            None,
+            "nothing to start on by itself"
+        );
+    }
+    for refused in [far, foe, shieldless, full, dome] {
+        cast(&mut w, &[dome], "Recharge", refused);
+        assert_eq!(healing_target(&w, dome), None);
+        assert!(w.entities[&dome].order_queue.is_empty(), "no order is kept");
+    }
+    cast(&mut w, &[dome], "Recharge", pylon);
+    assert_eq!(healing_target(&w, dome), Some(pylon));
+    let before = shields(&w, pylon);
+    step(&mut w);
+    assert!(shields(&w, pylon) > before);
+}
+
+/// The dome chooses the lowest shield fraction, not the lowest life, then the nearest; an order
+/// turns it to another target at once, even a queued one, and a target that leaves is let go.
+#[test]
+fn a_dome_chooses_the_lowest_shields_and_obeys_an_order() {
+    let (mut w, dome, _) = recharge(false);
+    let near = spawn(&mut w, "void_goliath", BLUE, 34.0, 31.0);
+    let low = spawn(&mut w, "void_goliath", BLUE, 31.0, 36.0);
+    hit_shields(&mut w, near, 50.0);
+    set_hp(&mut w, near, 5.0);
+    hit_shields(&mut w, low, 5.0);
+    switch(&mut w, dome, "Recharge", true);
+    assert!(heals_within(&mut w, dome, 9));
+    assert_eq!(healing_target(&w, dome), Some(low));
+
+    let order = UnitOrder::CastAbility {
+        ability_index: ability(&w, dome, "Recharge"),
+        target_pos: None,
+        target_entity: Some(near),
+    };
+    step_with(&mut w, vec![command(BLUE, &[dome], order, true)]);
+    assert_eq!(healing_target(&w, dome), Some(near));
+
+    w.entities.get_mut(&near).expect("spawned").position = at(50.0, 50.0);
+    switch(&mut w, dome, "Recharge", false);
+    let end = w.heal_ends().first().map(|record| record.end);
+    assert_eq!(end, Some(HealEnd::OutOfReach));
+    assert_eq!(healing_target(&w, dome), None);
+}
+
+/// Without power the dome neither goes on, nor starts, nor obeys.
+#[test]
+fn an_unpowered_dome_recharges_nothing() {
+    let (mut w, dome, pylon) = recharge(true);
+    let friend = spawn(&mut w, "void_goliath", BLUE, 35.0, 31.0);
+    hit_shields(&mut w, friend, 1.0);
+    assert!(heals_within(&mut w, dome, 9));
+    set_hp(&mut w, pylon, 0.0);
+    for _ in 0..3 {
+        step(&mut w);
+    }
+    assert!(w.is_unpowered(dome));
+    let left = shields(&w, friend);
+    for _ in 0..16 {
+        step(&mut w);
+        assert_eq!(healing_target(&w, dome), None);
+    }
+    cast(&mut w, &[dome], "Recharge", friend);
+    assert_eq!(healing_target(&w, dome), None);
+    assert_eq!(shields(&w, friend), left);
+}
+
+/// The frame carries the dome's beam to its target while it restores, and no longer.
+#[test]
+fn a_recharging_dome_publishes_its_beam() {
+    let (mut w, dome, _) = recharge(true);
+    let friend = spawn(&mut w, "void_goliath", BLUE, 35.0, 31.0);
+    assert_eq!(w.build_render_snapshot().links, Vec::new());
+    hit_shields(&mut w, friend, 60.0);
+    assert!(heals_within(&mut w, dome, 9));
+    let links = w.build_render_snapshot().links;
+    assert_eq!(links.len(), 1);
+    assert_eq!((links[0].from, links[0].to), (dome, friend));
+    run_to_end(&mut w, dome, 200);
+    assert_eq!(w.build_render_snapshot().links, Vec::new());
 }

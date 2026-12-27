@@ -217,6 +217,7 @@ fn ability_value(units: &UnitCatalog, ability: &AbilitySpec, key: &str) -> Optio
         ("range", AbilityEffectSpec::BlinkTeleport { max_range, .. }) => {
             Some(number(max_range.0.to_num()))
         }
+        ("range", AbilityEffectSpec::Healer(_)) => Some(number(ability.cast_range.0.to_num())),
         ("seconds", AbilityEffectSpec::Salvage(spec)) => {
             Some(number(f32::from(spec.duration_ticks) / TICKS_PER_SECOND))
         }

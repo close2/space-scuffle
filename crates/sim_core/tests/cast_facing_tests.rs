@@ -804,7 +804,8 @@ fn the_shipped_arcs_are_the_5_0_14_arcs() -> TestResult {
         [
             "warp_strider Blink",
             "orbital_relay_dome Scanner Sweep",
-            "citadel_nexus_dome Time Surge"
+            "citadel_nexus_dome Time Surge",
+            "harmonic_recharge_dome Recharge"
         ]
     );
     Ok(())

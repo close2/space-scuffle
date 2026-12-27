@@ -1,9 +1,11 @@
-//! The healer capability: an ability that restores a vital of an admitted unit at a rate while
-//! its caster pays per point restored (plan `2026-12-16-heal-and-repair` D-1 to D-3, D-6; B-382).
+//! The healer capability: an ability that restores a vital, life or shields, of an admitted unit
+//! at a rate while its caster pays per point restored (plan `2026-12-16-heal-and-repair` D-1 to
+//! D-3, D-6; B-382, B-385).
 //!
 //! # Responsibility
-//! `StarCraft` II 5.0.14 builds the Medivac's Heal and the SCV's Repair from one effect class,
-//! `CEffectCreateHealer` (`liberty` EffectData:2851–2878): the effect restores a vital of its
+//! `StarCraft` II 5.0.14 builds the Medivac's Heal, the SCV's Repair and the Shield Battery's
+//! Recharge from one effect class, `CEffectCreateHealer` (`liberty` EffectData:2851–2878,
+//! `voidmulti` EffectData:624–639): the effect restores a vital of its
 //! target at a rate (`RechargeVitalRate`, optionally scaled by the target's build time with
 //! `TimeFactor`), drains a cost per point restored from the caster's energy
 //! (`DrainVitalCostFactor`) or from its owner's resources (`DrainResourceCostFactor`, a fraction
@@ -34,8 +36,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HealerSpec {
-    /// The vital restored (`RechargeVital`). Only [`HealedVital::Life`] is accepted by catalog
-    /// validation until the Shield Battery analogue's plan (B-385).
+    /// The vital restored (`RechargeVital`).
     pub vital: HealedVital,
     /// How fast the vital is restored (D-2).
     pub rate: HealRate,
@@ -57,8 +58,9 @@ pub struct HealerSpec {
 pub enum HealedVital {
     /// Life (`Life`): Heal and Repair.
     Life,
-    /// Shields (`Shields`): reserved for the Shield Battery analogue's Recharge (B-385); refused
-    /// by catalog validation until that plan builds it.
+    /// Shields (`Shields`): the Shield Battery's Recharge (B-385). Catalog validation admits it
+    /// only at a fixed rate paid with the caster's energy: a build time and a price are those of
+    /// a target's life.
     Shields,
 }
 
@@ -113,13 +115,18 @@ pub struct HealerAutocast {
     /// `EntityId` (`TargetSorts`; Heal's `TSLifeFraction`, `TSDistance`).
     #[serde(default)]
     pub sorts: Vec<HealSort>,
+    /// Whether a structure that can hold no weapon is passed over, so that only an order restores
+    /// it (5.0.14 `UnitOrAttackingStructure` of the Shield Battery's Recharge, `voidmulti`
+    /// ValidatorData:686-689); omitted, `false`.
+    #[serde(default)]
+    pub skips_unarmed_structures: bool,
 }
 
 /// One key of a healer autocast's ranking (5.0.14 `TargetSorts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum HealSort {
-    /// The lowest fraction of the healed vital first (`TSLifeFraction`).
-    LifeFraction,
+    /// The lowest fraction of the healed vital first (`TSLifeFraction`, `TSShieldsFraction`).
+    VitalFraction,
     /// The nearest, edge to edge, first (`TSDistance`).
     Distance,
 }
@@ -236,15 +243,16 @@ mod tests {
         let heal: HealerSpec = ron::from_str(
             "(vital: Life, rate: PerTick(0.504), drain: CasterEnergy(per_point: 0.33), \
              range_slop: 1.0, autocast: Some((range: 6.0, min_caster_energy: 5.0, \
-             sorts: [LifeFraction, Distance])))",
+             sorts: [VitalFraction, Distance])))",
         )?;
         assert_eq!(heal.rate, HealRate::PerTick(SimScalar::from_num(0.504)));
         let autocast = heal.autocast.ok_or("an autocast")?;
         assert_eq!(
             autocast.sorts,
-            vec![HealSort::LifeFraction, HealSort::Distance]
+            vec![HealSort::VitalFraction, HealSort::Distance]
         );
         assert_eq!(autocast.min_caster_energy, SimScalar::from_i32(5));
+        assert!(!autocast.skips_unarmed_structures);
         let repair: HealerSpec = ron::from_str(
             "(vital: Life, rate: TargetBuildTime(time_factor: 1.0), \
              drain: OwnerResources(cost_fraction: 0.25), range_slop: 0.2)",

@@ -7,7 +7,8 @@
 //! (`world/healing.rs`) or the healer autocast (`world/heal_autocast.rs`) cannot run:
 //! - a healer on an ability that is not `TargetEntity` (5.0.14's `MedivacHeal` and `Repair` are
 //!   `CAbilEffectTarget`s aimed at a unit);
-//! - a healer of shields, reserved for the Shield Battery analogue's plan (B-385);
+//! - a healer of shields at a build-time rate or paid from the owner's bank (B-385): both are
+//!   measured by the target's life;
 //! - a non-positive per-tick rate or time factor, a non-positive drain, a negative range slop;
 //! - an autocast rule whose range is not positive or whose minimum energy is negative;
 //! - a build-time rate (D-2) that some row its filter admits could not be restored at: a row of
@@ -22,7 +23,7 @@
 //! the complete catalog, derived rows included, beside the other capability checks.
 //!
 //! # Invariants
-//! On a loaded catalog every healer is a `TargetEntity` ability restoring life at a positive
+//! On a loaded catalog every healer is a `TargetEntity` ability restoring at a positive
 //! rate for a positive drain, and every row a build-time healer may admit has a positive build
 //! time.
 
@@ -133,10 +134,14 @@ fn validate_healer(
     if ability.target_kind != AbilityTargetKind::TargetEntity {
         return refuse("target_kind", "a healer is a TargetEntity ability");
     }
-    if spec.vital != HealedVital::Life {
+    let fixed_and_paid_in_energy = matches!(
+        (spec.rate, spec.drain),
+        (HealRate::PerTick(_), HealDrain::CasterEnergy { .. })
+    );
+    if spec.vital == HealedVital::Shields && !fixed_and_paid_in_energy {
         return refuse(
             "effect.vital",
-            "a healer restores life; shields wait for the Shield Battery analogue (B-385)",
+            "a healer of shields restores at a fixed rate and pays with its energy",
         );
     }
     let positive_rate = match spec.rate {
@@ -212,12 +217,21 @@ mod tests {
         let good = "(vital: Life, rate: PerTick(0.504), drain: CasterEnergy(per_point: 0.33), \
                     range_slop: 1.0, autocast: Some((range: 6.0, min_caster_energy: 5.0)))";
         assert_eq!(refused(archetype, &healer("TargetEntity", good)?), None);
+        let shields = "(vital: Shields, rate: PerTick(2.016), \
+                       drain: CasterEnergy(per_point: 0.33), range_slop: 1.0)";
+        assert_eq!(refused(archetype, &healer("TargetEntity", shields)?), None);
         let cases = [
             ("TargetPosition", good, "abilities[0].target_kind"),
             (
                 "TargetEntity",
-                "(vital: Shields, rate: PerTick(1.0), drain: CasterEnergy(per_point: 1.0), \
+                "(vital: Shields, rate: PerTick(1.0), drain: OwnerResources(cost_fraction: 0.25), \
                  range_slop: 0.0)",
+                "abilities[0].effect.vital",
+            ),
+            (
+                "TargetEntity",
+                "(vital: Shields, rate: TargetBuildTime(time_factor: 1.0), \
+                 drain: CasterEnergy(per_point: 1.0), range_slop: 0.0)",
                 "abilities[0].effect.vital",
             ),
             (

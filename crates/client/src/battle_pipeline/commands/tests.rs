@@ -2705,3 +2705,77 @@ fn a_burrow_sent_to_a_mixed_selection_reaches_only_the_unit_that_admits_it() -> 
     assert_eq!(sent, [free]);
     Ok(())
 }
+
+/// A building that restores shields says why it does not: the target has none, they are full, it
+/// is too far away, or the building has no power.
+#[test]
+fn a_refused_recharge_says_why() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let restores_shields = |ability: &AbilitySpec| {
+        ability
+            .effect
+            .healer()
+            .is_some_and(|healer| healer.vital == HealedVital::Shields)
+    };
+    let dome_kind = type_where(&world, |a| a.abilities.iter().any(restores_shields))?;
+    let name = world
+        .catalog
+        .get(dome_kind)?
+        .abilities
+        .iter()
+        .find(|ability| restores_shields(ability))
+        .map(|ability| ability.name.clone())
+        .ok_or("the ability")?;
+    let source = type_where(&world, |a| {
+        a.capabilities.power_sources.len() == 2 && is_dome(a)
+    })?;
+    let shielded = type_where(&world, |a| {
+        !is_dome(a) && !a.is_immobile_by_default() && a.max_shields > SimScalar::ZERO
+    })?;
+    let bare = type_where(&world, |a| {
+        !is_dome(a) && !a.is_immobile_by_default() && a.max_shields == SimScalar::ZERO
+    })?;
+    let dome = world.spawn_structure(dome_kind, ME, 30, 30)?;
+    let near = world.spawn_unit(shielded, ME, SimVec2::from_i32(34, 31))?;
+    let far = world.spawn_unit(shielded, ME, SimVec2::from_i32(50, 31))?;
+    let shieldless = world.spawn_unit(bare, ME, SimVec2::from_i32(31, 35))?;
+    let next = |world: &mut SimWorld| {
+        let tick = Tick(world.current_tick);
+        world.step(&TickBundle { tick, ..bundle() });
+    };
+    let mut refusal = |world: &SimWorld, target| {
+        queue
+            .submit_cast(
+                world,
+                ME,
+                &[dome],
+                CastOrder {
+                    key: CastKey {
+                        holder: dome_kind,
+                        ability_index: 0,
+                    },
+                    target_pos: None,
+                    target_entity: Some(target),
+                    queued: false,
+                },
+            )
+            .err()
+    };
+    next(&mut world);
+    for unit in [near, far] {
+        world.entities.get_mut(&unit).ok_or("spawned")?.shields = SimScalar::ONE;
+    }
+    assert_eq!(refusal(&world, near), Some(SubmissionError::CastUnpowered));
+    world.spawn_structure(source, ME, 27, 30)?;
+    next(&mut world);
+    assert_eq!(refusal(&world, far), Some(SubmissionError::CastTooFar));
+    assert_eq!(
+        refusal(&world, shieldless),
+        Some(SubmissionError::NoShields)
+    );
+    assert_eq!(refusal(&world, near), None, "{name} is taken");
+    let max = world.catalog.get(shielded)?.max_shields;
+    world.entities.get_mut(&near).ok_or("spawned")?.shields = max;
+    assert_eq!(refusal(&world, near), Some(SubmissionError::ShieldsFull));
+    Ok(())
+}

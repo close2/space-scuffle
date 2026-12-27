@@ -123,6 +123,18 @@ pub enum SubmissionError {
     /// A healer was aimed at an own unit that misses nothing.
     #[error("the unit is already at full health")]
     AlreadyWhole,
+    /// A healer of shields was aimed at an own unit whose shields miss nothing.
+    #[error("the unit's shields are already full")]
+    ShieldsFull,
+    /// A healer of shields was aimed at an own unit that has none.
+    #[error("the unit has no shields")]
+    NoShields,
+    /// Every caster is a building that cannot reach the target.
+    #[error("the target is too far away")]
+    CastTooFar,
+    /// Every caster is a building without power.
+    #[error("the building has no power")]
+    CastUnpowered,
     /// Every caster lacks the energy, spent since the cast was armed.
     #[error("not enough energy")]
     CastEnergy,
@@ -988,7 +1000,8 @@ pub fn any_attacker(world: &SimWorld, player: PlayerId, selection: &[EntityId]) 
 
 /// Why no holder of the unit ability `ability` in `selection` takes it at `target`: none has the
 /// energy; the ability's filter admits own, finished or producing units alone and the target is
-/// not one; an own unit a healer would mend if it missed anything is already at full health.
+/// not one; an own unit a healer would mend if it missed anything is already at full health or
+/// shields, or has no shields; the casters are buildings without power or out of reach.
 /// Anything else is refused without a reason.
 fn refused_cast(
     world: &SimWorld,
@@ -1033,9 +1046,77 @@ fn refused_cast(
                 })
     });
     if whole {
-        SubmissionError::AlreadyWhole
+        return SubmissionError::AlreadyWhole;
+    }
+    refused_shields(world, ability, target)
+        .or_else(|| refused_building_caster(world, player, selection, ability, target))
+        .unwrap_or(SubmissionError::CastRefused)
+}
+
+/// Why a healer of shields, `ability`, restores nothing on the own unit `target`: it has no
+/// shields or they are full.
+fn refused_shields(
+    world: &SimWorld,
+    ability: &AbilitySpec,
+    target: Option<EntityId>,
+) -> Option<SubmissionError> {
+    let healer = ability.effect.healer()?;
+    if healer.vital != HealedVital::Shields {
+        return None;
+    }
+    let unit = world.entities.get(&target?)?;
+    let max = world.catalog.get(unit.unit_type_id).ok()?.max_shields;
+    if max <= SimScalar::ZERO {
+        Some(SubmissionError::NoShields)
     } else {
-        SubmissionError::CastRefused
+        (unit.shields >= max).then_some(SubmissionError::ShieldsFull)
+    }
+}
+
+/// Why no holder of `ability` in `selection` casts it at the unit `target` when all of them are
+/// buildings: none has power, or none reaches it (edge to edge, world units).
+fn refused_building_caster(
+    world: &SimWorld,
+    player: PlayerId,
+    selection: &[EntityId],
+    ability: &AbilitySpec,
+    target: Option<EntityId>,
+) -> Option<SubmissionError> {
+    let unit = world.entities.get(&target?)?;
+    let radius = world.catalog.get(unit.unit_type_id).ok()?.collision_radius;
+    let (mut casters, mut powered) = (0_usize, 0_usize);
+    for id in selection {
+        let Some(caster) = world.entities.get(id).filter(|e| e.owner == player) else {
+            continue;
+        };
+        let Ok(archetype) = world.catalog.get(caster.unit_type_id) else {
+            continue;
+        };
+        if !archetype.abilities.iter().any(|a| a.name == ability.name) {
+            continue;
+        }
+        if !archetype.is_immobile_by_default() {
+            return None;
+        }
+        casters += 1;
+        if world.is_unpowered(*id) {
+            continue;
+        }
+        powered += 1;
+        let reach = ability
+            .cast_range
+            .saturating_add(archetype.collision_radius)
+            .saturating_add(radius);
+        if caster.position.distance(unit.position) <= reach {
+            return None;
+        }
+    }
+    if casters == 0 {
+        None
+    } else if powered == 0 {
+        Some(SubmissionError::CastUnpowered)
+    } else {
+        Some(SubmissionError::CastTooFar)
     }
 }
 
