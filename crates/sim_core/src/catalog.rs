@@ -1492,6 +1492,7 @@ impl UnitCatalog {
             for effect in &upgrade.effects {
                 self.validate_upgrade_effect(&upgrade.slug, effect)?;
                 self.validate_transport_delta(&upgrade.slug, effect)?;
+                self.validate_bonus_damage_delta(&upgrade.slug, effect)?;
             }
         }
         self.validate_mode_timings(upgrades)?;
@@ -1555,6 +1556,40 @@ impl UnitCatalog {
                 "ModifyTransport",
                 "the deltas must keep the carrier's counts within u32",
             ))
+        }
+    }
+
+    /// Checks `effect` of `upgrade` if it raises bonus damage: the delta belongs to an
+    /// attribute bonus, so the target needs a weapon and each of its weapons, its modes'
+    /// included, an authored bonus. Any other effect passes. Run after
+    /// [`Self::validate_upgrade_effect`] has resolved the target.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] naming `upgrade` and the field.
+    fn validate_bonus_damage_delta(&self, upgrade: &str, effect: &UpgradeEffect) -> SimResult<()> {
+        let UpgradeEffect::ModifyUnitStat {
+            target_slug,
+            bonus_damage_delta,
+            ..
+        } = effect
+        else {
+            return Ok(());
+        };
+        if *bonus_damage_delta == SimScalar::ZERO {
+            return Ok(());
+        }
+        let carried = self.get_by_slug(target_slug).is_some_and(|target| {
+            let mut weapons = range_upgrades::authored_weapons(target).peekable();
+            weapons.peek().is_some() && weapons.all(|weapon| !weapon.attribute_bonuses.is_empty())
+        });
+        if carried {
+            Ok(())
+        } else {
+            Err(SimCoreError::CatalogInvalidValue {
+                definition: upgrade.to_owned(),
+                field: "ModifyUnitStat.bonus_damage_delta".to_owned(),
+                reason: "raises an attribute bonus, so the target needs weapons that each have one",
+            })
         }
     }
 
@@ -2790,6 +2825,7 @@ struct WeaponSpecDef {
     base_damage: f32,
     /// Bonus damage per strike against attributes: `(attribute, bonus)` pairs, at most one per
     /// attribute; required, `[]` for none, so a catalog written before the field fails to load.
+    /// A pair of 0 is a bonus the weapon has, which only upgrades fill.
     attribute_bonuses: Vec<(Attribute, f32)>,
     attacks_count: u8,
     /// Ticks from the release to the first strike (see

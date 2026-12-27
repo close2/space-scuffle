@@ -89,7 +89,9 @@ pub enum UpgradeEffect {
         /// Attack cooldown / period ticks adjustment (negative means faster attack rate).
         #[serde(default)]
         attack_cooldown_delta: i32,
-        /// Bonus damage applied to each attack strike.
+        /// Damage points added to the attribute bonus of the unit's weapons: once per strike
+        /// against a target with an attribute the weapon has a bonus against, else nothing. The
+        /// catalog refuses it on a unit with a weapon that has no attribute bonus.
         #[serde(default)]
         bonus_damage_delta: SimScalar,
     },
@@ -280,7 +282,8 @@ pub struct UnitStatDeltas {
     pub armor_delta: SimScalar,
     /// Attack cooldown adjustment.
     pub attack_cooldown_delta: i32,
-    /// Bonus damage adjustment.
+    /// Attribute bonus adjustment, damage points: added to a strike only when one of the
+    /// weapon's attribute bonuses applies to the target.
     pub bonus_damage_delta: SimScalar,
 }
 
