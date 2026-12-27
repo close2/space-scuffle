@@ -8,6 +8,9 @@
 //! - A [`Message::Return`] without the proof of this match changes nothing and is not answered.
 //! - The partner drops the old connection only when the record is asked for with the token of its
 //!   offer, so by somebody who has the proof and receives at the address the record goes to.
+//! - Whoever comes back speaks to the address the partner had. A partner that has moved shows with its
+//!   hello that it waits ([`waiting_proof`]) and is answered where it is now. It is written to there
+//!   once its offer or a newer update came from there, both of which need this session's token.
 //! - Another [`Message::Return`] of a new session is always heard, so a second crash on the way
 //!   back is no worse than the first.
 
@@ -84,17 +87,36 @@ impl Returning {
         }
     }
 
-    /// Whether `datagram` is an update of the partner newer than every one before, so that it was
-    /// sent from where the partner is now.
-    pub(super) fn is_newer(&self, datagram: &[u8], token: u64) -> bool {
-        let sequence = match Message::decode(datagram, token) {
-            Ok(Message::Update(update)) => update.sequence,
-            _ => return false,
-        };
-        self.link
-            .as_ref()
-            .is_some_and(|link| sequence > link.newest)
+    /// Whether `datagram` is the partner's first offer or an update newer than every one before, so
+    /// that it was sent from where the partner is now.
+    pub(super) fn is_news(&self, datagram: &[u8], token: u64) -> bool {
+        match (Message::decode(datagram, token), &self.link) {
+            (Ok(Message::Offer { .. }), None) => true,
+            (Ok(Message::Update(update)), Some(link)) => update.sequence > link.newest,
+            _ => false,
+        }
     }
+
+    /// The answer to a hello from an unknown address, if it is the partner's: what this session,
+    /// whose token is `token`, says to the address it knows. It is shorter than the hello.
+    pub(super) fn answer_waiting(&self, datagram: &[u8], token: u64) -> Option<Vec<u8>> {
+        let Ok(Message::Hello {
+            token: theirs,
+            again: Some(proof),
+            ..
+        }) = Message::decode(datagram, OPEN_KEY)
+        else {
+            return None;
+        };
+        (proof == waiting_proof(self.key, theirs)).then(|| self.speak(token))
+    }
+}
+
+/// What a guest in the interrupted match of `key`, whose session has `token`, shows with its hello:
+/// that it waits there. It differs from [`MatchKey::proof`], which it does not give away: whoever
+/// has that one may take a player's place.
+pub(super) fn waiting_proof(key: MatchKey, token: u64) -> u64 {
+    renewed(key.proof(token), 0)
 }
 
 impl Lockstep {

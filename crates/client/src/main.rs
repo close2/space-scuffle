@@ -17,6 +17,7 @@ use client::bubble_look::BubbleLook;
 use client::media_budget::BudgetSelection;
 use client::net_match::trial::NetTrial;
 use client::runtime_battle::{DEFAULT_BATTLE_SCENARIO, SKIRMISH_SCENARIO};
+use client::skirmish::network::ticket::TicketFolder;
 use client::skirmish::settings::{PlayerStart, SettingsFile};
 use client::unit_haze::UnitHaze;
 use client::{run_app_with_media_budget, ClientMode};
@@ -211,6 +212,16 @@ fn settings_file() -> Option<SettingsFile> {
         .ok()
 }
 
+/// The player's folder for tickets back into a match, or `None` with a line on the error output when
+/// there is no place for one.
+fn ticket_folder() -> Option<TicketFolder> {
+    let folder = TicketFolder::of_player();
+    if folder.is_none() {
+        eprintln!("A match over a network cannot be entered again after a crash: this system names no folder for the user's data");
+    }
+    folder
+}
+
 fn main() -> bevy::app::AppExit {
     let args = CliArgs::parse();
     if args.content_identity {
@@ -223,6 +234,7 @@ fn main() -> bevy::app::AppExit {
         look: args.bubble_look,
         haze: args.unit_haze,
         file: args.is_played().then(settings_file).flatten(),
+        tickets: args.is_played().then(ticket_folder).flatten(),
     };
     run_app_with_media_budget(
         mode,

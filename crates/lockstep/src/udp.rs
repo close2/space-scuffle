@@ -15,6 +15,9 @@
 //!   writes to one address only. It changes when a datagram from another one proves to be the
 //!   peer's ([`Lockstep::receive_from_elsewhere`]). No other sender is believed, and none is
 //!   answered but a guest that asks for a match ([`Lockstep::answer_elsewhere`]).
+//! - A session on the way back into a match takes nobody for its partner who has not proved it,
+//!   whether it knows the partner's address or not ([`UdpLink::reopen`]).
+//! - A port is never shared with another program on purpose: no socket here asks to reuse an address.
 //! - While a match with a peer in the same home network is interrupted, a [`Knock`] finds out
 //!   whether anything listens at the peer's port. What it hears changes no session's course.
 //! - Without a session nobody is answered but the peers of the farewells, among them a guest that
@@ -39,6 +42,31 @@ const MAX_READS: usize = 256;
 
 /// Most farewells kept on one socket; the oldest goes first.
 const MAX_FAREWELLS: usize = 8;
+
+/// How long a port of a closed game may still be held by it: while the system writes down a crash,
+/// or a program that hangs is being ended. The port is free as soon as the program is gone.
+const PORT_GRACE: Duration = Duration::from_secs(10);
+
+/// Why [`UdpLink::reopen`] cannot open the port a player had.
+#[derive(Debug, thiserror::Error)]
+pub enum ReopenError {
+    /// The port is in use, perhaps by the closed game that is still ending. Try again next frame.
+    #[error("{0} is still held, perhaps by the game that was closed")]
+    Held(SocketAddr),
+    /// The port has been in use for so long that another program must have it, or a game that hangs.
+    #[error("{0} is taken by another program")]
+    Taken(SocketAddr),
+    /// The system keeps the port from this program: on Windows also when another one has it for
+    /// itself alone.
+    #[error("the system does not allow {0}")]
+    Barred(SocketAddr),
+    /// This computer does not have the address any more.
+    #[error("this computer no longer has the address {0}")]
+    Moved(SocketAddr),
+    /// Anything else.
+    #[error("cannot open the port: {0}")]
+    Failed(io::Error),
+}
 
 /// A UDP socket that carries one session at a time.
 #[derive(Debug)]
@@ -148,6 +176,40 @@ impl UdpLink {
         Self::open(UdpSocket::bind((unspecified_for(peer), 0))?, Some(peer))
     }
 
+    /// Opens `own`, the [`Self::local_address`] this player had in a match, to come back into it
+    /// ([`Lockstep::coming_back`]). `peer` is where the partner was last heard
+    /// ([`Self::peer_address`]). Either side may do so: what the partner still sends to the old port
+    /// arrives, and this side speaks first.
+    ///
+    /// `waited` is the time since the first try. No system tells whose a port in use is, but a
+    /// closed game soon lets go of it, so the time tells [`ReopenError::Held`] from
+    /// [`ReopenError::Taken`]. A guest, or a host in a home network, may come back from any port
+    /// instead ([`Self::join`] the partner).
+    ///
+    /// The socket sets no option on address reuse, because each means something else elsewhere: on
+    /// Windows `SO_REUSEADDR` takes the port from whoever has it, on Linux two programs that set it
+    /// share the port, and macOS shares it by `SO_REUSEPORT`. Without them all three refuse an
+    /// address and port in use. One gap is left on Windows: a program that has the port on a single
+    /// address of this computer does not keep this one from opening it on all, and gets what is
+    /// sent to that address.
+    ///
+    /// # Errors
+    /// Why the port cannot be opened. Nothing is held then.
+    pub fn reopen(
+        own: SocketAddr,
+        peer: SocketAddr,
+        waited: Duration,
+    ) -> Result<Self, ReopenError> {
+        let socket = UdpSocket::bind(own).map_err(|error| match error.kind() {
+            ErrorKind::AddrInUse if waited < PORT_GRACE => ReopenError::Held(own),
+            ErrorKind::AddrInUse => ReopenError::Taken(own),
+            ErrorKind::PermissionDenied => ReopenError::Barred(own),
+            ErrorKind::AddrNotAvailable => ReopenError::Moved(own),
+            _ => ReopenError::Failed(error),
+        })?;
+        Self::open(socket, Some(peer)).map_err(ReopenError::Failed)
+    }
+
     fn open(socket: UdpSocket, peer: Option<SocketAddr>) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         Ok(Self {
@@ -166,6 +228,12 @@ impl UdpLink {
         self.socket.local_addr()
     }
 
+    /// Where the peer was last heard, once there is one.
+    #[must_use]
+    pub const fn peer_address(&self) -> Option<SocketAddr> {
+        self.peer
+    }
+
     /// Passes everything that has arrived to `session`, then lets `elapsed` time pass there. Call
     /// [`Self::send`] after the frame's ticks.
     ///
@@ -177,7 +245,11 @@ impl UdpLink {
         let mut buffer = [0; MAX_DATAGRAM + 1];
         let mut reads = 0;
         while let Some((length, sender)) = self.read(&mut buffer, &mut reads)? {
-            if self.peer.is_some_and(|peer| peer != sender) {
+            let is_elsewhere = self.peer.map_or_else(
+                || matches!(session.phase(), Phase::Returning),
+                |peer| peer != sender,
+            );
+            if is_elsewhere {
                 if session.receive_from_elsewhere(&buffer[..length]) {
                     self.peer = Some(sender);
                 } else if let Some(answer) = session.answer_elsewhere(&buffer[..length]) {

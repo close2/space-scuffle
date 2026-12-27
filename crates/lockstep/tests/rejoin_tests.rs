@@ -379,6 +379,30 @@ fn crashes_at_any_moment_of_the_way_back_are_survived() -> TestResult {
     Ok(())
 }
 
+/// The guest's router gives it a new address while the host's game is closed, and again at any moment
+/// of the host's way back. The host still speaks to the first one.
+#[test]
+fn a_host_that_comes_back_finds_a_guest_that_has_moved() -> TestResult {
+    for seed in 0..16 {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, 5_000)?;
+        let tick = game.toys[0].record.len();
+        game.pair.asleep[0] = true;
+        game.pair.address[1] = 101;
+        game.run(rng.gen_range::<u64, _>(100..5_000))?;
+        game.pair.asleep[0] = false;
+        game.restart(0, 0)?;
+        game.replayed = usize::try_from(rng.gen_range::<u32, _>(1..20))?;
+        game.run(rng.gen_range::<u64, _>(10..6_000))?;
+        game.pair.address[1] = 201;
+        game.run(30_000)?;
+        let common = game.common();
+        assert!(common >= tick + 300, "seed {seed}: {tick} to {common}");
+        assert_eq!(game.pair.peer[0], 201);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_slow_replay_is_waited_for_and_both_sides_see_how_far_it_is() -> TestResult {
     let mut game = ToyMatch::running(3, Weather::ROUGH, 120_000)?;

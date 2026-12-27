@@ -37,6 +37,7 @@ use bevy::prelude::*;
 use ron::Value;
 
 use super::network::entry::{parse_name, parse_port, JoinAddress};
+use super::network::ticket::TicketFolder;
 use super::network::view::Role;
 use super::network::{NetScreens, Pane};
 use super::screen::{match_menu_system, skirmish_setup_screen};
@@ -314,12 +315,17 @@ pub struct PlayerStart {
     pub haze: Option<UnitHaze>,
     /// Where settings are read from and written to.
     pub file: Option<SettingsFile>,
+    /// Where the tickets back into interrupted matches are kept. Without it none is written.
+    pub tickets: Option<TicketFolder>,
 }
 
 impl PlayerStart {
     /// Gives `app`, which has the client's plugins and has not run yet, its defaults, and has it
     /// remember what the player uses if there is a file for that.
     pub fn apply(self, app: &mut App) {
+        if let Some(tickets) = self.tickets {
+            app.insert_resource(tickets);
+        }
         let Some(file) = self.file else {
             app.insert_resource(self.look.unwrap_or_default())
                 .insert_resource(self.haze.unwrap_or_default());

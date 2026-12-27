@@ -33,6 +33,7 @@ use client::runtime_battle::BattleDefinition;
 use client::skirmish::loading_screen::LoadingGeometry;
 use client::skirmish::network::draw::NetGeometry;
 use client::skirmish::network::link::SessionLink;
+use client::skirmish::network::ticket::TicketFolder;
 use client::skirmish::network::view::Stand;
 use client::skirmish::network::view::{
     NetButton, NetView, SAME_VERSION_NOTE, SURRENDER_WAITS_NOTE,
@@ -42,7 +43,7 @@ use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
 use lockstep::{
     EndReason, GuestConfig, HostConfig, Identity, Label, LastGuest, Lockstep, Phase, Refusal,
-    RulesDigest, Seat, Slug, UdpLink,
+    RulesDigest, Seat, Slug, Step, UdpLink,
 };
 use sim_types::{PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, UnitOrder};
 
@@ -361,7 +362,10 @@ fn assert_decided(winner: &mut Harness, loser: &mut Harness) {
 
 /// Two clients on their way through a match that has run a few ticks.
 fn playing() -> (Harness, Harness) {
-    let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
+    playing_from(boot(&assets()), boot(&assets()))
+}
+
+fn playing_from(mut ada: Harness, mut ben: Harness) -> (Harness, Harness) {
     let place = host(&mut ada);
     agree(&mut ada, &mut ben, place);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
@@ -853,18 +857,25 @@ fn a_host_that_stops_waiting_is_gone_and_a_port_in_use_is_named() {
 /// press, and where Ada hosted it.
 fn decided() -> (Harness, Harness, SocketAddr) {
     let (mut ada, mut ben) = playing();
-    let place = address(&ada).unwrap();
+    let place = decide(&mut ada, &mut ben);
+    (ada, ben, place)
+}
+
+/// Lets Ben give up the running match, until both results take a press, and returns where Ada
+/// hosted it.
+fn decide(ada: &mut Harness, ben: &mut Harness) -> SocketAddr {
+    let place = address(ada).unwrap();
     ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some(place);
-    surrender(&mut ben);
-    assert_decided(&mut ada, &mut ben);
-    until(&mut [&mut ada, &mut ben], "ready buttons", |all| {
+    surrender(ben);
+    assert_decided(ada, ben);
+    until(&mut [&mut *ada, &mut *ben], "ready buttons", |all| {
         all.iter().all(|client| hud(client).result_ready)
     });
-    for client in [&ada, &ben] {
+    for client in [&*ada, &*ben] {
         assert_eq!(net(client).result_note(), None);
         assert!(hud(client).play_again.is_some());
     }
-    (ada, ben, place)
+    place
 }
 
 /// The sign of a client that waits on its setup screen.
@@ -976,17 +987,19 @@ fn both_play_again_at_once() {
     assert_plays_again(&mut ada, &mut ben, place);
 }
 
+/// Closes the window of `client`.
+fn close(client: &mut Harness) {
+    client.app.world_mut().send_event(AppExit::Success);
+    client.app.update();
+    client.app.update();
+}
+
 /// The host goes to its setup screen, where it reads that the guest waits, and then either of the
 /// two closes the game. Whoever is left waits for nobody that is gone.
 #[test]
 fn whoever_waits_for_a_player_who_closes_the_game_reads_it() {
     for host_closes in [true, false] {
         let (mut ada, mut ben, _) = decided();
-        let close = |client: &mut Harness| {
-            client.app.world_mut().send_event(AppExit::Success);
-            client.app.update();
-            client.app.update();
-        };
         if host_closes {
             click(&mut ada, |hud| hud.setup);
             click(&mut ben, |hud| hud.play_again);
@@ -1006,5 +1019,117 @@ fn whoever_waits_for_a_player_who_closes_the_game_reads_it() {
             assert_eq!(waiting(&ada).0, "Waiting for a player");
             assert!(net(&ada).is_on(), "anybody else may come");
         }
+    }
+}
+
+/// A client that keeps the tickets back into its matches in `home`.
+fn boot_with_tickets(home: &Path) -> Harness {
+    let mut harness = boot(&assets());
+    harness.app.insert_resource(TicketFolder::within(home));
+    harness
+}
+
+fn tickets(home: &Path) -> usize {
+    std::fs::read_dir(home.join("tickets")).map_or(0, Iterator::count)
+}
+
+/// Two clients on one computer. The guest's crashes. What it left leads a new session back into the
+/// match, which goes on with equal worlds.
+#[test]
+fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut ada, mut ben) = playing_from(
+        boot_with_tickets(home.path()),
+        boot_with_tickets(home.path()),
+    );
+    assert_eq!(tickets(home.path()), 2);
+    let folder = TicketFolder::within(home.path());
+    let own = identity(&assets()).unwrap();
+    assert!(folder.take(&own).is_none(), "both games run");
+    let place = address(&ada).unwrap();
+    let own_end = address(&ben).unwrap();
+    // A crash says no goodbye, which dropping the match would, and lets go of the files.
+    let _silent = ben.app.world_mut().remove_resource::<NetMatch>();
+    drop(ben.app.world_mut().remove_resource::<SessionLink>());
+
+    let held = folder.take(&own).expect("Ben's ticket");
+    let ticket = held.ticket();
+    assert_eq!((ticket.peer, ticket.own), (place, own_end));
+    let mut session = ticket.session(77).unwrap();
+    let mut link = UdpLink::join(ticket.peer).unwrap();
+    let definition = ben.app.world().resource::<BattleDefinition>();
+    let mut world = definition.instantiate().unwrap();
+    let mut played = 0;
+    let begun = Instant::now();
+    while played < 50 {
+        assert!(begun.elapsed() < LIMIT, "{:?}", session.phase());
+        link.receive(&mut session, FRAME).unwrap();
+        if matches!(session.phase(), Phase::Replaying(_)) {
+            while let Some(turn) = session.next_recorded() {
+                world.step(&turn.bundle);
+            }
+            let tick = sim_types::Tick(world.current_tick);
+            assert!(tick.0 >= 20);
+            session.rejoin(tick, world.last_checksum()).unwrap();
+        }
+        while let Step::Run(turn) = session.next_tick() {
+            world.step(&turn.bundle);
+            session.finish_tick(world.last_checksum()).unwrap();
+            played += 1;
+        }
+        link.send(&mut session).unwrap();
+        ada.step(1);
+        assert_eq!(crate::session(&ada).unwrap().end_reason(), None);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(ada.world().current_tick > 20);
+    held.discard();
+    assert_eq!(tickets(home.path()), 1, "Ada's game runs");
+}
+
+#[test]
+fn a_ticket_goes_with_its_match_and_the_next_match_has_its_own() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut ada, mut ben) = (
+        boot_with_tickets(home.path()),
+        boot_with_tickets(home.path()),
+    );
+    let place = host(&mut ada);
+    question(&mut ada, &mut ben, place);
+    assert_eq!(tickets(home.path()), 0, "nothing has begun");
+    answer(&mut ada, NetButton::Accept);
+    play(&mut [&mut ada, &mut ben], 20, usize::MAX);
+    assert_eq!(tickets(home.path()), 2);
+    let place = decide(&mut ada, &mut ben);
+    assert_eq!(tickets(home.path()), 0, "it is decided");
+
+    click(&mut ada, |hud| hud.play_again);
+    click(&mut ben, |hud| hud.play_again);
+    assert_plays_again(&mut ada, &mut ben, place);
+    assert_eq!(tickets(home.path()), 2);
+    close(&mut ben);
+    assert_eq!(tickets(home.path()), 1, "Ben said goodbye");
+    until(&mut [&mut ada], "the news", |all| net(all[0]).is_over());
+    assert_eq!(tickets(home.path()), 0);
+}
+
+#[test]
+fn a_window_closed_while_the_match_is_interrupted_leaves_the_ticket_and_a_leave_does_not() {
+    for leaves in [true, false] {
+        let home = tempfile::tempdir().unwrap();
+        // Ben's computer sleeps, and keeps no ticket.
+        let (mut ada, _ben) = playing_from(boot_with_tickets(home.path()), boot(&assets()));
+        until(&mut [&mut ada], "an interruption", |all| {
+            session(all[0]).unwrap().outage_left().is_some()
+        });
+        assert_eq!(tickets(home.path()), 1);
+        if leaves {
+            let mut screen = ada.app.world_mut().resource_mut::<SkirmishSetup>();
+            screen.request_open();
+            ada.step(2);
+        } else {
+            close(&mut ada);
+        }
+        assert_eq!(tickets(home.path()), usize::from(!leaves));
     }
 }

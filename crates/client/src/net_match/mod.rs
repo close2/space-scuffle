@@ -40,6 +40,7 @@ mod interruption;
 pub mod trial;
 
 use std::io;
+use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
 use bevy::prelude::*;
@@ -339,6 +340,11 @@ impl NetMatch {
             return self.session.peer_whereabouts();
         }
         self.socket()?.peer_whereabouts(key)
+    }
+
+    /// Where the other player was last heard, if the carrier has a socket and there is a peer.
+    pub(crate) fn peer_address(&mut self) -> Option<SocketAddr> {
+        self.socket()?.peer_address()
     }
 
     fn socket(&mut self) -> Option<&mut UdpLink> {
