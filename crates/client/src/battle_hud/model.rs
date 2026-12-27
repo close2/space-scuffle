@@ -29,6 +29,7 @@ use sim_types::{
 };
 
 use super::card_names::CardNames;
+use super::card_words::CardWords;
 use super::catalog::CommandCatalog;
 use super::feed::BattleFeed;
 use super::held_back::write_held_back;
@@ -1035,7 +1036,11 @@ pub fn refresh_hud_model(
     presentation: Res<'_, BattlePresentation>,
     (selection, ownership): (Res<'_, BattleSelection>, Res<'_, InputOwnership>),
     registry: Res<'_, FlipbookRegistry>,
-    (media, names): (Res<'_, ClientMediaStatus>, Option<Res<'_, CardNames>>),
+    (media, names, words): (
+        Res<'_, ClientMediaStatus>,
+        Option<Res<'_, CardNames>>,
+        Option<Res<'_, CardWords>>,
+    ),
     mut model: ResMut<'_, HudModel>,
     mut feed: ResMut<'_, BattleFeed>,
 ) {
@@ -1065,6 +1070,11 @@ pub fn refresh_hud_model(
             model
                 .catalog
                 .shorten(&names, &world.catalog, &world.upgrade_catalog);
+        }
+        if let Some(words) = words {
+            model
+                .catalog
+                .describe(&words, &world.catalog, &world.upgrade_catalog);
         }
         feed.clear();
     }

@@ -85,7 +85,7 @@
 //! opposite to the whole selection. A locked entry issues nothing by either button and shows no
 //! autocast. A toggle
 //! (an autocast whose catalog entry names two captions, 5.0.14 `CAbilBehavior` `Flags Toggle`:
-//! Enable Building Attack; Amendment 1, D-A7) gets one entry captioned with the action it takes,
+//! Attack Buildings; Amendment 1, D-A7) gets one entry captioned with the action it takes,
 //! switched by its left click alone, without the stroke or "(auto)".
 //!
 //! A selection holding structures with a rally shows one entry per rally slot of their abilities,
@@ -338,7 +338,7 @@ pub enum CardLabel {
     Autocast(AutocastKey),
     /// A toggle autocast, captioned by the catalog with the action it takes: its `enable`
     /// caption when `on` is false, its `disable` caption when it is true (plan
-    /// `2026-12-07-autocast-toggle` Amendment 1, D-A7: Enable Building Attack).
+    /// `2026-12-07-autocast-toggle` Amendment 1, D-A7: Attack Buildings).
     Toggle {
         /// The autocast's key.
         key: AutocastKey,
@@ -346,7 +346,7 @@ pub enum CardLabel {
         on: bool,
     },
     /// The creep generation switch (5.0.14 `GenerateCreep`; plan `2026-12-02-creep` WP6):
-    /// "Generate Creep" when `on` is false, "Stop Generating Creep" when it is true.
+    /// "Generate Creep" when `on` is false, "Stop Creep" when it is true.
     CreepGeneration {
         /// Whether every selected unit with a switch has it on, so the entry turns it off.
         on: bool,
@@ -2066,7 +2066,8 @@ pub(super) fn key_caption(key: KeyCode) -> &'static str {
     }
 }
 
-fn label_text(label: CardLabel, model: &HudModel) -> &str {
+/// What the button `label` is called.
+pub(super) fn label_text(label: CardLabel, model: &HudModel) -> &str {
     match label {
         CardLabel::Attack => "Attack",
         CardLabel::ScanMove => "Scan Move",
@@ -2122,9 +2123,54 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
         CardLabel::HangarAutoBuild { on: true } => "Auto-build: On",
         CardLabel::HangarAutoBuild { on: false } => "Auto-build: Off",
         CardLabel::CreepGeneration { on: false } => "Generate Creep",
-        CardLabel::CreepGeneration { on: true } => "Stop Generating Creep",
+        CardLabel::CreepGeneration { on: true } => "Stop Creep",
         CardLabel::More => "More",
         CardLabel::Back => "Back",
+    }
+}
+
+/// What the button `label` does, in one sentence of `card_words.ron`. Empty for a plain order and
+/// for a product, which the product's own summary explains.
+pub(super) fn sentence(label: CardLabel, model: &HudModel) -> &str {
+    let catalog = &model.catalog;
+    let words = catalog.command_words();
+    match label {
+        CardLabel::Cast(cast) => catalog.cast(cast).map_or("", |cast| cast.says.as_str()),
+        CardLabel::Mode { mode, direction } => {
+            catalog.mode(mode).map_or("", |labels| match direction {
+                ModeDirection::Enter => labels.enter_says.as_str(),
+                ModeDirection::Leave => labels.leave_says.as_str(),
+            })
+        }
+        CardLabel::Upgrade(upgrade) => catalog
+            .upgrade(upgrade)
+            .map_or("", |upgrade| upgrade.says.as_str()),
+        CardLabel::Autocast(key) | CardLabel::Toggle { key, .. } => catalog.autocast_says(key),
+        CardLabel::ScanMove => &words.scan_move,
+        CardLabel::Overclock => &words.overclock,
+        CardLabel::Merge => &words.merge,
+        CardLabel::LoadAll | CardLabel::LoadUnit => &words.load,
+        CardLabel::Unload => &words.unload,
+        CardLabel::HangarAutoBuild { .. } => &words.auto_build,
+        CardLabel::CreepGeneration { on: false } => &words.start_creep,
+        CardLabel::CreepGeneration { on: true } => &words.stop_creep,
+        CardLabel::Attack
+        | CardLabel::Build
+        | CardLabel::ReturnCargo
+        | CardLabel::CancelBuild
+        | CardLabel::CancelMorph
+        | CardLabel::CancelChannel
+        | CardLabel::Stop
+        | CardLabel::Hold
+        | CardLabel::Unit(_)
+        | CardLabel::Morph(_)
+        | CardLabel::WarpIn(_)
+        | CardLabel::Hatch { .. }
+        | CardLabel::Rally { .. }
+        | CardLabel::HangarBuild(_)
+        | CardLabel::HangarCancel { .. }
+        | CardLabel::More
+        | CardLabel::Back => "",
     }
 }
 
@@ -4895,7 +4941,7 @@ mod tests {
 
     /// Creep plan WP6: a unit with a creep generation switch shows "Generate Creep", locked
     /// with "Requires" and the first required structure until the player has one; with it the
-    /// entry turns the switch on, and once on it reads "Stop Generating Creep" and turns it off.
+    /// entry turns the switch on, and once on it reads "Stop Creep" and turns it off.
     #[test]
     fn a_creep_generator_shows_its_switch_locked_until_a_required_structure() -> TestResult {
         let mut world = flat_world()?;
@@ -4954,7 +5000,7 @@ mod tests {
             *label == CardLabel::CreepGeneration { on: true }
         })
         .ok_or("position")?;
-        assert!(card.text[index].caption.ends_with("Stop Generating Creep"));
+        assert!(card.text[index].caption.ends_with("Stop Creep"));
         Ok(())
     }
 

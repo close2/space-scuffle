@@ -11,7 +11,8 @@
 //! [`PlayerView::options`](sim_types::PlayerView::options).
 //!
 //! # Invariants
-//! - Every string comes from a catalog's `display_name`. No identity is named in code.
+//! - Every name comes from a catalog row, or from the faction's own names in `card_words.ron`; every
+//!   sentence on what a button does from the same file. No identity is named in code.
 //! - Capabilities are read from optional archetype components, never from a type's identity.
 //! - Mode entries come from `ToggleMode` abilities whose `SwitchMode` effect names one of their
 //!   archetype's modes ([`mode_of_ability`]). A mode name is interned as a [`ModeId`] and compared
@@ -37,6 +38,7 @@ use sim_types::{
 };
 
 use super::card_names::CardNames;
+use super::card_words::{CardWords, CommandWords};
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::{
     cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget, ZoneKey,
@@ -235,7 +237,7 @@ impl AbilitySpend {
 
 /// A targeted cast of the catalog, interned in catalog order (by archetype, then by ability).
 ///
-/// Archetypes that declare an ability of the same name and target kind share one ID, and so
+/// Archetypes that declare an ability of the same shown name and target kind share one ID, and so
 /// one card entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CastId(pub u16);
@@ -256,8 +258,11 @@ pub struct CastCommand {
 /// The name of one cast and what arms it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CastLabels {
-    /// The ability's catalog `name`, the entry's label.
+    /// The entry's label: the ability's catalog `name`, or its faction's own name for it
+    /// ([`CardWords::shown_name`]).
     pub name: String,
+    /// What it does, in one sentence.
+    pub says: String,
     /// The ability on the first archetype that declares it, which a cast mode carries.
     pub key: CastKey,
     /// Whether it aims at a point or a unit.
@@ -273,6 +278,10 @@ pub struct ModeLabels {
     pub enter: String,
     /// The command that leaves it: the ability's `leave_name`.
     pub leave: String,
+    /// What entering it does, in one sentence.
+    pub enter_says: String,
+    /// What leaving it does, in one sentence.
+    pub leave_says: String,
 }
 
 /// What one upgrade is called.
@@ -282,6 +291,8 @@ pub struct UpgradeCommand {
     pub label: String,
     /// The name for a card button too narrow for `label`. Empty where the label is short enough.
     pub short: String,
+    /// What it gives and to whom, in one sentence.
+    pub says: String,
 }
 
 /// Labels and capabilities of every identity a card can show, from catalog data alone.
@@ -296,6 +307,8 @@ pub struct CommandCatalog {
     /// Every autocast's card name and toggle captions, by key; from the first archetype that
     /// declares it.
     autocasts: BTreeMap<AutocastKey, AutocastLabels>,
+    /// What the commands that are no authored ability do.
+    commands: CommandWords,
 }
 
 /// The card's words for one autocast (plan `2026-12-07-autocast-toggle` D-8, Amendment 1 D-A3).
@@ -303,6 +316,8 @@ pub struct CommandCatalog {
 pub struct AutocastLabels {
     /// The ability's card name.
     pub name: String,
+    /// What it does, in one sentence.
+    pub says: String,
     /// For a toggle, its two captions: the action that switches it on and the one that switches
     /// it off. `None` for a right-click `AutoCast` switch.
     pub toggle: Option<ToggleNames>,
@@ -320,7 +335,7 @@ impl CommandCatalog {
         unpresentable: impl Fn(UnitTypeId) -> Option<String>,
     ) -> Self {
         let modes = intern_modes(units);
-        let casts = intern_casts(units);
+        let casts = intern_casts(units, &CardWords::default());
         Self {
             archetypes: units
                 .archetypes()
@@ -334,7 +349,8 @@ impl CommandCatalog {
                         .map_or_else(Vec::new, |larva| hatching_of(larva, units));
                     commands.larva = larva_words(archetype, units);
                     commands.modes = mode_commands(archetype, upgrades, &modes);
-                    commands.casts = cast_commands(archetype, upgrades, &casts);
+                    commands.casts =
+                        cast_commands(archetype, units, upgrades, (&casts, &CardWords::default()));
                     (id, commands)
                 })
                 .collect(),
@@ -342,13 +358,18 @@ impl CommandCatalog {
                 .upgrades()
                 .map(|upgrade| {
                     let label = upgrade.display_name.clone();
-                    let short = String::new();
-                    (upgrade.upgrade_id, UpgradeCommand { label, short })
+                    let command = UpgradeCommand {
+                        label,
+                        short: String::new(),
+                        says: String::new(),
+                    };
+                    (upgrade.upgrade_id, command)
                 })
                 .collect(),
             modes,
             casts,
             autocasts: intern_autocasts(units),
+            commands: CommandWords::default(),
         }
     }
 
@@ -447,6 +468,49 @@ impl CommandCatalog {
             .values()
             .find(|spawner| spawner.larva_products.contains(&product))
             .and_then(|spawner| spawner.larva.as_ref())
+    }
+
+    /// Gives each ability, mode, command and upgrade its sentence from `words`, and each cast the
+    /// name its faction shows. Casts are interned anew: two factions that name one ability
+    /// differently have an entry each.
+    pub fn describe(&mut self, words: &CardWords, units: &UnitCatalog, upgrades: &UpgradeCatalog) {
+        self.casts = intern_casts(units, words);
+        for unit in units.archetypes() {
+            if let Some(commands) = self.archetypes.get_mut(&unit.unit_type_id) {
+                commands.casts = cast_commands(unit, units, upgrades, (&self.casts, words));
+            }
+        }
+        for mode in &mut self.modes {
+            if let Some(says) = words.modes.get(&mode.mode_name) {
+                mode.enter_says.clone_from(&says.enter);
+                mode.leave_says.clone_from(&says.leave);
+            }
+        }
+        for labels in self.autocasts.values_mut() {
+            if let Some(says) = words.abilities.get(&labels.name) {
+                labels.says.clone_from(says);
+            }
+        }
+        for upgrade in upgrades.upgrades() {
+            if let Some(command) = self.upgrades.get_mut(&upgrade.upgrade_id) {
+                command.says = words.of_upgrade(units, upgrade);
+            }
+        }
+        self.commands.clone_from(&words.commands);
+    }
+
+    /// What the commands that are no authored ability do, in one sentence each.
+    #[must_use]
+    pub const fn command_words(&self) -> &CommandWords {
+        &self.commands
+    }
+
+    /// What the autocast `key` does, or an empty string for one the catalog lacks.
+    #[must_use]
+    pub fn autocast_says(&self, key: AutocastKey) -> &str {
+        self.autocasts
+            .get(&key)
+            .map_or("", |labels| labels.says.as_str())
     }
 
     /// The placeholder line of `unit_type`, if its media is an interim placeholder.
@@ -688,6 +752,7 @@ fn intern_autocasts(units: &UnitCatalog) -> BTreeMap<AutocastKey, AutocastLabels
             if let Some(key) = units.autocast_key(archetype, spec) {
                 names.entry(key).or_insert_with(|| AutocastLabels {
                     name: spec.name.clone(),
+                    says: String::new(),
                     toggle: spec.toggle.clone(),
                 });
             }
@@ -777,6 +842,8 @@ fn intern_modes(units: &UnitCatalog) -> Vec<ModeLabels> {
                     mode_name: mode_name.to_owned(),
                     enter: ability.name.clone(),
                     leave: ability.leave_name.clone().unwrap_or_default(),
+                    enter_says: String::new(),
+                    leave_says: String::new(),
                 });
             }
         }
@@ -838,48 +905,59 @@ fn mode_commands(
     commands
 }
 
-/// Every targeted cast of the catalog, by name and target kind, in catalog order, labelled and
-/// keyed by the first archetype that declares it.
-fn intern_casts(units: &UnitCatalog) -> Vec<CastLabels> {
-    let mut casts: Vec<CastLabels> = Vec::new();
+/// Every targeted cast of the catalog, by shown name and target kind, in catalog order, labelled and
+/// keyed by the first archetype that declares it. A faction's own name for an ability stands beside
+/// the ability's other names: the order gives the card its keys, and a name must not move a key.
+fn intern_casts(units: &UnitCatalog, words: &CardWords) -> Vec<CastLabels> {
+    let mut casts: Vec<(&str, CastLabels)> = Vec::new();
     for archetype in units.archetypes() {
         for (ability, ability_index) in archetype.abilities.iter().zip(0_u8..) {
             let Some(target) = cast_of_ability(ability) else {
                 continue;
             };
+            let name = words.shown_name(units, archetype.faction, &ability.name);
             if casts
                 .iter()
-                .all(|cast| cast.name != ability.name || cast.target != target)
+                .any(|(_, cast)| cast.name == name && cast.target == target)
             {
-                casts.push(CastLabels {
-                    name: ability.name.clone(),
-                    key: CastKey {
-                        holder: archetype.unit_type_id,
-                        ability_index,
-                    },
-                    target,
-                });
+                continue;
             }
+            let place = casts
+                .iter()
+                .rposition(|(authored, cast)| *authored == ability.name && cast.target == target)
+                .map_or(casts.len(), |index| index + 1);
+            let labels = CastLabels {
+                name: name.to_owned(),
+                says: words.of_ability(units, ability),
+                key: CastKey {
+                    holder: archetype.unit_type_id,
+                    ability_index,
+                },
+                target,
+            };
+            casts.insert(place, (&ability.name, labels));
         }
     }
-    casts
+    casts.into_iter().map(|(_, cast)| cast).collect()
 }
 
 /// `archetype`'s cast commands, one per cast (its first ability for that cast), in `CastId`
-/// order.
+/// order. `casts` are those interned with `words`.
 fn cast_commands(
     archetype: &UnitArchetype,
+    units: &UnitCatalog,
     upgrades: &UpgradeCatalog,
-    casts: &[CastLabels],
+    (casts, words): (&[CastLabels], &CardWords),
 ) -> Vec<CastCommand> {
     let mut commands: Vec<CastCommand> = Vec::new();
     for (ability, ability_index) in archetype.abilities.iter().zip(0_u8..) {
         let Some(target) = cast_of_ability(ability) else {
             continue;
         };
+        let name = words.shown_name(units, archetype.faction, &ability.name);
         let Some(id) = casts
             .iter()
-            .position(|cast| cast.name == ability.name && cast.target == target)
+            .position(|cast| cast.name == name && cast.target == target)
             .and_then(|index| u16::try_from(index).ok())
         else {
             continue;

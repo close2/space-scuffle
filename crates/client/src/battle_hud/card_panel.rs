@@ -34,7 +34,7 @@ use sim_types::snapshot::PlayerStatusView;
 
 use super::actions::HudIntent;
 use super::card::{
-    key_caption, product_of, CardAction, CardSlot, SlotText, FIXED_SLOTS, RALLY_ENTRY,
+    key_caption, product_of, sentence, CardAction, CardSlot, SlotText, FIXED_SLOTS, RALLY_ENTRY,
 };
 use super::look::{self, HudArt};
 use super::model::HudModel;
@@ -217,7 +217,7 @@ pub(super) fn draw_slot(
 
     let made = product.and_then(|unit| model.catalog.archetype(unit));
     let summary = made.map_or("", |made| made.summary.as_str());
-    let lines = [text.tooltip.as_str(), summary];
+    let lines = [text.tooltip.as_str(), sentence(slot.label, model), summary];
     look::tooltip(response.clone(), panel_top(ui), art, &text.caption, lines);
     let action = slot_click(&response, slot);
     (response, action)
@@ -536,10 +536,12 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    use crate::battle_hud::card::{label_text, CardLabel};
     use crate::battle_hud::card_names::CardNames;
+    use crate::battle_hud::card_words::CardWords;
     use crate::battle_hud::catalog::CommandCatalog;
     use crate::battle_hud::look::{HudFontFiles, HudFonts};
-    use crate::battle_hud::panels::PanelRooms;
+    use crate::battle_hud::panels::{PanelRooms, COMMAND_PANEL_HEIGHT};
     use crate::input_bindings::COMMAND_CARD_KEYS;
     use sim_types::{AutocastKey, UnitOrder};
 
@@ -580,7 +582,7 @@ mod tests {
             action: CardAction::Order(UnitOrder::HangarBuild),
             enabled,
             key: COMMAND_CARD_KEYS[0],
-            label: super::super::card::CardLabel::Build,
+            label: CardLabel::Build,
             lock: None,
             price: None,
             spend: None,
@@ -658,6 +660,8 @@ mod tests {
         let names = CardNames::read(&assets).expect("invariant: the short names ship");
         let mut catalog = CommandCatalog::build(&catalogs.units, &catalogs.upgrades, |_| None);
         catalog.shorten(&names, &catalogs.units, &catalogs.upgrades);
+        let words = CardWords::read(&assets).expect("invariant: the words ship");
+        catalog.describe(&words, &catalogs.units, &catalogs.upgrades);
         let mut letters = HudFonts::default();
         for _ in 0..2 {
             let _ = context.run(egui::RawInput::default(), |context| {
@@ -705,7 +709,22 @@ mod tests {
         let modes = modes
             .flat_map(|mode| [mode.enter.clone(), mode.leave.clone()])
             .map(|name| (name, String::new(), false));
-        let shown: Vec<_> = units.chain(upgrades).chain(casts).chain(modes).collect();
+        let toggles = catalog
+            .autocast_keys()
+            .filter_map(|key| catalog.autocast_toggle(key))
+            .flat_map(|toggle| [toggle.enable.clone(), toggle.disable.clone()]);
+        let model = HudModel::default();
+        let creep = [false, true]
+            .map(|on| label_text(CardLabel::CreepGeneration { on }, &model).to_owned());
+        let commands = toggles
+            .chain(creep)
+            .map(|name| (name, String::new(), false));
+        let shown: Vec<_> = units
+            .chain(upgrades)
+            .chain(casts)
+            .chain(modes)
+            .chain(commands)
+            .collect();
         let _ = context.run(egui::RawInput::default(), |context| {
             let area = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(838.0, 172.0));
             let card = PanelRooms::of(area).card;
@@ -730,6 +749,89 @@ mod tests {
         let slugs = |slug: &String| catalogs.units.get_by_slug(slug).is_some();
         let stray: Vec<_> = names.units.keys().filter(|slug| !slugs(slug)).collect();
         assert!(stray.is_empty(), "no such identity: {stray:?}");
+    }
+
+    /// The tooltip of every cast and research lies whole in the window and above the panel, also over
+    /// the card's last button, at the smallest and the usual window.
+    #[test]
+    fn every_sentence_fits_above_the_panel_of_a_small_and_a_large_window() {
+        let catalogs = sim_fixtures::shipped_catalogs();
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let words = CardWords::read(&assets).expect("invariant: the words ship");
+        let mut model = HudModel::default();
+        model.catalog = CommandCatalog::build(&catalogs.units, &catalogs.upgrades, |_| None);
+        model
+            .catalog
+            .describe(&words, &catalogs.units, &catalogs.upgrades);
+        let casts = model.catalog.cast_ids().map(CardLabel::Cast);
+        let upgrades = catalogs.upgrades.upgrades();
+        let labels: Vec<_> = casts
+            .chain(upgrades.map(|upgrade| CardLabel::Upgrade(upgrade.upgrade_id)))
+            .collect();
+        assert!(labels.len() > 100, "{}", labels.len());
+        let mut files = HudFontFiles::read(&assets).expect("invariant: the letters ship");
+        for size in [egui::vec2(1280.0, 720.0), egui::vec2(1920.0, 1080.0)] {
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+            let above = screen.bottom() - COMMAND_PANEL_HEIGHT;
+            for &label in &labels {
+                let context = egui::Context::default();
+                context.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+                let mut letters = HudFonts::default();
+                let rect = Rect::from_min_size(
+                    egui::pos2(screen.right() - 80.0, above + 60.0),
+                    egui::vec2(76.0, 40.0),
+                );
+                let text = SlotText {
+                    caption: "T  A long name of an ability".into(),
+                    tooltip: "Requires Cathedral of Night\n100 energy, 14 s cooldown".into(),
+                    ..SlotText::default()
+                };
+                let slot = CardSlot {
+                    label,
+                    ..slot(true)
+                };
+                let mut shapes = Vec::new();
+                for pass in 0..6 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(f64::from(pass)),
+                        events: if pass < 2 {
+                            vec![egui::Event::PointerMoved(rect.center())]
+                        } else {
+                            Vec::new()
+                        },
+                        ..egui::RawInput::default()
+                    };
+                    let output = context.run(input, |context| {
+                        letters.load(context, &mut files);
+                        egui::CentralPanel::default().show(context, |ui| {
+                            let art = HudArt {
+                                fonts: &letters,
+                                pictures: None,
+                            };
+                            let shown = (&slot, &text);
+                            draw_slot(ui, rect, shown, CommandMode::Normal, &model, &art);
+                        });
+                    });
+                    shapes = output.shapes;
+                }
+                let says = sentence(label, &model);
+                let drawn = shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == says => {
+                        let whole = Rect::from_min_size(text.pos, text.galley.size());
+                        Some((whole, shape.clip_rect))
+                    }
+                    _ => None,
+                });
+                assert!(drawn.is_some(), "not shown: {says}");
+                let Some((whole, clip)) = drawn else {
+                    continue;
+                };
+                assert!(screen.contains_rect(whole), "{whole:?} of {size:?}: {says}");
+                assert!(clip.expand(1.0).contains_rect(whole), "cut: {says}");
+                assert!(whole.bottom() <= above, "over the panel: {says}");
+            }
+        }
     }
 
     /// C-5 (plan `2026-12-07-autocast-toggle`): a right click on an entry asks its secondary

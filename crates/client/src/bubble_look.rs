@@ -48,7 +48,7 @@ use serde::Deserialize;
 use sim_core::UnitArchetype;
 use sim_types::{
     AnimState, AttackSwing, BubbleRenderInstance, Concealment, EntityId, PlayerView, ResourceKind,
-    Tick, WeaponVisualKind,
+    ShapeKind, Tick, WeaponVisualKind,
 };
 
 use crate::bubble_optics::{GlassShadowOptics, OpticsError};
@@ -765,6 +765,27 @@ const PROGRESS_PULSE_TICKS: u32 = 8;
 /// Height above its ground, in world units, from which a unit counts as flying.
 const FLYING_HEIGHT: f32 = 0.5;
 
+/// Whether `record` counts as flying, so a still look draws it as a ball in a clear shell.
+fn flies(record: &BubbleRenderInstance) -> bool {
+    record.world_pos[2] - record.ground_z > FLYING_HEIGHT
+}
+
+/// How far `at` lies outside what `record`'s look draws solid, negative inside: a ball, of a flyer
+/// in a still look the ball inside its clear shell, and of a building there its tile. `at` and the
+/// result are in radii of the bubble, `at` from its middle along the screen's axes; `stills` is none
+/// in the video look. It is the outline `still_fragment` and `still_tile` draw.
+#[must_use]
+pub fn picture_edge(stills: Option<&BubbleStills>, record: &BubbleRenderInstance, at: Vec2) -> f32 {
+    let Some(BubbleStills { cues, .. }) = stills else {
+        return at.length() - 1.0;
+    };
+    match record.shape {
+        ShapeKind::BuildingDome { .. } => cues.buildings.tile_edge(at),
+        ShapeKind::UnitSphere if flies(record) => at.length() - cues.flyer_ball,
+        ShapeKind::UnitSphere => at.length() - 1.0,
+    }
+}
+
 /// What the viewer's view tells of a unit's casting beyond the snapshot. Of another player's unit it
 /// tells that it casts, and not for how much longer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -859,10 +880,7 @@ pub fn still_signs(
             cast.channels && record.stance.transition.is_none(),
         ),
         (still_sign::WORKING, working),
-        (
-            still_sign::FLYING,
-            record.world_pos[2] - record.ground_z > FLYING_HEIGHT,
-        ),
+        (still_sign::FLYING, flies(record)),
         (still_sign::HIDDEN, record.concealment.is_concealed()),
     ]
     .into_iter()
@@ -1259,7 +1277,7 @@ mod tests {
     pub(super) fn record() -> BubbleRenderInstance {
         BubbleRenderInstance {
             entity_id: EntityId(1),
-            shape: sim_types::ShapeKind::UnitSphere,
+            shape: ShapeKind::UnitSphere,
             silhouette: sim_types::SilhouetteClass::HeavyHex,
             unit_type: sim_types::UnitTypeId::default(),
             owner: sim_types::PlayerId(0),
