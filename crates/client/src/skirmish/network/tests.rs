@@ -767,7 +767,10 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
     let mut net = offered()?;
     let sign = net.lobby_sign(&content()).ok_or("an offer")?;
     assert_eq!(sign.title, "Your match with Ben is still going on");
-    assert_eq!(sign.buttons, [NetButton::GoBack, NetButton::GiveUp]);
+    assert_eq!(
+        sign.buttons,
+        [NetButton::GoBack, NetButton::Setup, NetButton::GiveUp]
+    );
     net.go_back(&content());
     assert_eq!(net.take_request(), Some(NetRequest::Return));
     let agreed = setup("pit")?;
@@ -797,6 +800,37 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
     assert_eq!(net.take_request(), Some(NetRequest::Leave));
     net.resume_hosting();
     assert!(matches!(net.take_request(), Some(NetRequest::Host(it)) if it.port == 7250));
+    Ok(())
+}
+
+#[test]
+fn another_network_match_begins_only_after_the_offered_one_is_given_up() -> TestResult {
+    let mut net = offered()?;
+    net.entry.name = "Ada".into();
+    net.entry.address = "10.0.0.9:7250".into();
+    net.put_offer_aside();
+    assert_eq!(net.lobby_sign(&content()), None, "the choices are there");
+    assert!(net.aside_note().is_some_and(|note| note.contains("Ben")));
+    let choices = Choices {
+        own: Some("reds".into()),
+        ..Choices::default()
+    };
+    net.join(&choices)?;
+    let sign = net.lobby_sign(&content()).ok_or("a question")?;
+    assert_eq!(sign.title, "Give up the match with Ben?");
+    assert!(net.offers_way_back());
+    net.keep_match();
+    assert!(!net.offers_way_back(), "the choices are there again");
+    // What was to come after the first question does not come after another one.
+    net.show_offer();
+    net.ask_about(Parting::GiveUp);
+    net.keep_match();
+    assert_eq!(net.take_request(), None);
+    net.join(&choices)?;
+    net.give_up();
+    assert_eq!(net.take_request(), Some(NetRequest::GiveUp));
+    assert!(matches!(net.take_request(), Some(NetRequest::Join(_))));
+    assert_eq!(net.aside_note(), None);
     Ok(())
 }
 

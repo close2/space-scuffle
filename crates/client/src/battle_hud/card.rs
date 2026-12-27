@@ -267,7 +267,7 @@ pub enum CardLabel {
     /// Call units into a carrier with Load All (plan `2026-12-07-transport-unload-cadence`
     /// Amendment 1, D-A11).
     LoadAll,
-    /// A garrison carrier's targeted Load of a chosen unit (plan `2026-12-09-bunker-garrison`
+    /// A carrier's targeted Load of a chosen unit (plan `2026-12-09-bunker-garrison`
     /// D-12).
     LoadUnit,
     /// Cancel a foundation.
@@ -1493,7 +1493,7 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(P
     }
     research_and_morph_entries(model, facts, &mut emit);
     rally_entries(model, facts, &mut emit);
-    structure_carrier_entries(model, facts, emit);
+    carrier_entries(model, facts, emit);
 }
 
 /// The selection's Merge entry (plan `2026-12-15-hellbat-archon-battlecruiser` D-5, §10), after
@@ -1548,16 +1548,12 @@ fn unloads_targeted(model: &HudModel, fact: &SelectedFact, targeted: bool) -> bo
 /// Calls `emit` with the entries of a carrier whose card shows Load All and an untargeted
 /// Unload All (5.0.14's `CommandCenterTransport`, `LoadAll` and `UnloadAll` with `ToSelection`;
 /// plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A11): Load All for every selection
-/// holding such a carrier, a garrison's own entries, Load for a smart-loading structure carrier
-/// (a garrison or a shared hold's exit), and Unload All, a direct order, while one holds
+/// holding such a carrier, a garrison's own entries, Load for every smart-loading carrier, a unit too
+/// ([`smart_loads`]), and Unload All, a direct order, while one holds
 /// passengers. They come
 /// last, after the places of the rally entries, so the train and morph entries keep their positions
 /// (stop rule S-A8); 5.0.14's row 2 has no counterpart in a card filled in order.
-fn structure_carrier_entries(
-    model: &HudModel,
-    facts: &[SelectedFact],
-    mut emit: impl FnMut(Place),
-) {
+fn carrier_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(Place)) {
     if producing(model, facts).any(|archetype| archetype.load_all) {
         emit(PlaceId::LoadAll.with(CardEntry::free(
             CardAction::Order(UnitOrder::LoadAll),
@@ -1567,7 +1563,7 @@ fn structure_carrier_entries(
         emit(PlaceId::LoadAll.empty());
     }
     garrison_entries(model, facts, &mut emit);
-    if structure_smart_loads(model, facts) {
+    if smart_loads(model, facts) {
         emit(PlaceId::LoadUnit.with(CardEntry::free(
             CardAction::Mode(CommandMode::LoadUnit),
             CardLabel::LoadUnit,
@@ -1589,8 +1585,8 @@ fn structure_carrier_entries(
 /// card: Attack, Stop, Stim, Load, Unload All; plan `2026-12-09-bunker-garrison` D-12): Attack
 /// (the A mode, whose click on a unit the carrier passes to its passengers), Stop, Stim while a
 /// passenger has an unlocked overclock ([`sim_types::CarrierView::cargo_stim`]); its Load (the
-/// targeted [`CommandMode::LoadUnit`]) follows, as every smart-loading structure carrier's
-/// ([`structure_smart_loads`]). Each comes from a completed selected garrison carrier
+/// targeted [`CommandMode::LoadUnit`]) follows, as every smart-loading carrier's
+/// ([`smart_loads`]). Each comes from a completed selected garrison carrier
 /// with the matching redirect, and is left out when another selected unit
 /// already shows that command (the A slot, the fixed Stop, the overclock entry), so no command
 /// appears twice.
@@ -1639,17 +1635,16 @@ fn garrison_entries(model: &HudModel, facts: &[SelectedFact], emit: &mut impl Fn
     }
 }
 
-/// Whether a completed selected structure carrier picks a chosen unit up by a targeted Load
-/// (`TransportSpec::smart_load`): a garrison's Load (plan `2026-12-09-bunker-garrison` D-12)
-/// and a shared hold's exit's (5.0.14's `NydusCanalTransport` Load, plan
-/// `2026-12-09-nydus-network` C-1). A unit carrier boards by the passengers' right click and
-/// shows no Load (5.0.14's unit transports).
-fn structure_smart_loads(model: &HudModel, facts: &[SelectedFact]) -> bool {
+/// Whether a completed selected carrier picks a chosen unit up by a targeted Load
+/// (`TransportSpec::smart_load`), in the air or on the ground: a garrison (plan
+/// `2026-12-09-bunker-garrison` D-12), a shared hold's exit (plan `2026-12-09-nydus-network` C-1)
+/// and a unit that carries others.
+fn smart_loads(model: &HudModel, facts: &[SelectedFact]) -> bool {
     facts
         .iter()
         .filter(|fact| !fact.foundation)
         .filter_map(|fact| model.catalog.archetype(fact.unit_type))
-        .any(|archetype| archetype.structure && archetype.carrier && archetype.smart_load)
+        .any(|archetype| archetype.carrier && archetype.smart_load)
 }
 
 /// Whether the viewer's carrier `id` passes a Stim to a passenger that can take it.
@@ -3205,13 +3200,13 @@ mod tests {
     }
 
     #[test]
-    fn a_carrier_offers_unload_only_with_passengers() -> TestResult {
+    fn a_unit_carrier_offers_load_always_and_unload_only_with_passengers() -> TestResult {
         let mut world = flat_world()?;
         let carrier = unit_where(&mut world, |a| a.capabilities.transport.is_some())?;
-        assert_eq!(
-            slot_with(&card_for(&world, &[carrier]), CardLabel::Unload),
-            None
-        );
+        let empty = card_for(&world, &[carrier]);
+        assert_eq!(slot_with(&empty, CardLabel::Unload), None);
+        let load = slot_with(&empty, CardLabel::LoadUnit).ok_or("no Load")?;
+        assert_eq!(load.action, CardAction::Mode(CommandMode::LoadUnit));
 
         let mut model = model_of(&world, &[]);
         model.view.carriers[0].slots_used = 2;

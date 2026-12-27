@@ -108,6 +108,13 @@ impl OtherVersion {
         is_recent(self.seen, SystemTime::now())
     }
 
+    /// Whether the file is as it was found, so that no other game has gone back into the match.
+    #[must_use]
+    pub fn is_untouched(&self) -> bool {
+        let seen = std::fs::metadata(&self.path).and_then(|metadata| metadata.modified());
+        seen.is_ok_and(|seen| seen == self.seen)
+    }
+
     /// Removes the file, because the player gives the match up. Returns whether it was there and no
     /// running game had it.
     #[must_use]

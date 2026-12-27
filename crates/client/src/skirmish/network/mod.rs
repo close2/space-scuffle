@@ -167,6 +167,9 @@ pub struct NetScreens {
     /// The way out of an interrupted match the player is asked about, if it is still open
     /// ([`Self::parting`]).
     parting: Option<Parting>,
+    /// What the player wants to host or join in place of the offered match, while they are asked
+    /// about giving that up.
+    next: Option<NetRequest>,
     /// Whether the local player's surrender waits for its tick.
     surrender_waits: bool,
     requests: VecDeque<NetRequest>,
@@ -215,14 +218,23 @@ impl NetScreens {
         self.requests.pop_front()
     }
 
-    /// Asks to host the match of `choices`.
+    /// Asks to host the match of `choices`. A player with an offered match is asked about that first.
     ///
     /// # Errors
     /// Says what the player has to change. Nothing was asked then.
     pub fn host(&mut self, choices: &Choices, content: &SkirmishContent) -> Result<(), EntryError> {
         let request = self.entry.host(choices, content)?;
-        self.wait_for_guest(request, None);
+        self.arrange_or_ask(NetRequest::Host(request));
         Ok(())
+    }
+
+    /// Begins to host or join as `request` says.
+    fn arrange(&mut self, request: NetRequest) {
+        match request {
+            NetRequest::Host(request) => self.wait_for_guest(request, None),
+            NetRequest::Join(request) => self.ask_host(request),
+            _ => {}
+        }
     }
 
     /// Hosts the match of `request`. `last_match` says why there is no guest from the one before.
@@ -271,14 +283,14 @@ impl NetScreens {
             )
     }
 
-    /// Asks the typed address for a match.
+    /// Asks the typed address for a match, as [`Self::host`] does.
     ///
     /// # Errors
     /// As [`Self::host`].
     pub fn join(&mut self, choices: &Choices) -> Result<(), EntryError> {
         let mut request = self.entry.join(choices)?;
         request.last_match = self.key_for(&NetRequest::Join(request.clone()));
-        self.ask_host(request);
+        self.arrange_or_ask(NetRequest::Join(request));
         Ok(())
     }
 

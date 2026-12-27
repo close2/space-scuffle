@@ -122,7 +122,7 @@ pub enum CommandMode {
     /// giving the ground under it, unloads at that point (`UnitOrder::UnloadAt`). Shift queues the
     /// order and keeps the mode; the minimap takes the ground point.
     UnloadAt,
-    /// Load, armed by a garrison carrier's card entry (5.0.14's Bunker `Load`, the transport's
+    /// Load, armed by a carrier's card entry (5.0.14's Bunker `Load`, the transport's
     /// load on a unit target; plan `2026-12-09-bunker-garrison` D-7, D-12): the next left click
     /// on a unit orders the selected carriers to take it aboard (`UnitOrder::LoadUnit`), and the
     /// unit walks in. Whether it may board and fits is the simulation's typed answer. A click on

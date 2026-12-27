@@ -313,7 +313,7 @@ pub enum NetButton {
     Leave,
     /// Wait for a player again after a match whose guest has gone.
     WaitAgain,
-    /// Go to the choices of the setup screen, after a match or past one that cannot go on here.
+    /// Go to the choices of the setup screen, after a match or past an offered one.
     Setup,
     /// Leave the game.
     Exit,

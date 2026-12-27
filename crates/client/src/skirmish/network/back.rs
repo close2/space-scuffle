@@ -15,6 +15,10 @@
 //! Phase::Playing         as in any match over a network
 //! nobody answers         the ticket stays, and the match is offered again with the reason
 //! any other end          the ticket goes
+//! Match setup            the ticket stays, and the setup screen shows its choices and the way to the offer. A
+//!                        match against the computer leaves it alone. Host and Join ask first and then
+//!                        give it up: a player is in one match over a network at a time
+//! the time runs out      the ticket goes, and the setup screen says so
 //! another version        the ticket stays as it is; the sign says which version can go on with it
 //! Leave, Give it up      asked about first ([`super::parting`]); then the ticket goes, and the other player is told in the background, while this
 //!                        one is on the setup screen (`net_match::farewells`)
@@ -35,6 +39,7 @@ use lockstep::{EndReason, ReturnStage, Slug};
 
 use super::entry::{HostRequest, JoinAddress, JoinRequest};
 use super::names::Players;
+use super::parting::Parting;
 use super::ticket::{HeldTicket, OtherVersion, ReturnTicket, TicketFolder};
 use super::view::{find_map, NetButton, NetView, Role, Sign};
 use super::{NetRequest, NetScreens};
@@ -102,6 +107,8 @@ pub(super) struct Offer {
     place: Place,
     /// Who plays, unless the ticket cannot be read here.
     pub(super) players: Option<Players>,
+    /// Whether the player looks at the choices of the setup screen instead.
+    is_aside: bool,
 }
 
 /// Where an offered match can go on.
@@ -122,7 +129,7 @@ enum Place {
 pub(in crate::skirmish) fn look_for_ticket(
     mut back: ResMut<'_, WayBack>,
     mut screens: ResMut<'_, NetScreens>,
-    setup: Res<'_, SkirmishSetup>,
+    mut setup: ResMut<'_, SkirmishSetup>,
     folder: Option<Res<'_, TicketFolder>>,
     root: Res<'_, ResolvedAssetsRoot>,
     mut was_open: Local<'_, bool>,
@@ -145,11 +152,15 @@ pub(in crate::skirmish) fn look_for_ticket(
             back.held = held;
             screens.offer = None;
         }
+        // Every opening of the screen finds it again, also after the player has put it aside.
+        Some(Err(other)) if screens.offers_other(&other) => {}
         Some(Err(other)) => screens.offer = Some(Box::new(Offer::of_other_version(other))),
         None => {}
     }
+    let mut has_run_out = false;
     if let Some(late) = back.held.take_if(|held| !held.is_useful()) {
         late.discard();
+        has_run_out = true;
     }
     let is_over = match (&back.held, screens.offer.as_deref()) {
         (Some(held), None) => {
@@ -162,13 +173,16 @@ pub(in crate::skirmish) fn look_for_ticket(
                 let is_late = !other.is_useful();
                 // The next look removes it.
                 back.is_due |= is_late;
+                has_run_out |= is_late && other.is_untouched();
                 is_late
             }
         },
         (None, None) => false,
     };
     if is_over {
-        screens.offer = None;
+        if let Some(offer) = screens.offer.take().filter(|_| has_run_out) {
+            setup.failure = Some(offer.run_out_words());
+        }
         screens.keep_match();
     }
 }
@@ -178,6 +192,7 @@ impl Offer {
         Self {
             players: Some(Players::of(&ticket.setup, ticket.role)),
             place: Place::Here(Box::new(ticket.clone())),
+            is_aside: false,
         }
     }
 
@@ -187,7 +202,22 @@ impl Offer {
         Self {
             players: ticket.map(|ticket| Players::of(&ticket.setup, ticket.role)),
             place: Place::OtherVersion(other),
+            is_aside: false,
         }
+    }
+
+    /// What the player reads when the other one's game has stopped waiting.
+    fn run_out_words(&self) -> String {
+        let peer = self.peer();
+        format!(
+            "The time to go back into your match with {peer} has run out. The match is over and has no \
+             winner."
+        )
+    }
+
+    /// What is offered, in a few words.
+    fn title(&self) -> String {
+        format!("Your match with {} is still going on", self.peer())
     }
 
     /// The other player's name.
@@ -235,10 +265,17 @@ impl ReturnTicket {
 
 impl NetScreens {
     /// Whether the setup screen shows a match of this player that still goes on, in place of the
-    /// choices.
+    /// choices, or asks whether to give it up.
     #[must_use]
-    pub const fn offers_way_back(&self) -> bool {
-        self.role.is_none() && self.offer.is_some()
+    pub fn offers_way_back(&self) -> bool {
+        let offer = self.offer.as_ref().filter(|_| !self.is_on());
+        offer.is_some_and(|offer| !offer.is_aside || self.parting.is_some())
+    }
+
+    /// Whether the offer is the one of the ticket `other`.
+    fn offers_other(&self, other: &OtherVersion) -> bool {
+        let offer = self.offer.as_ref();
+        offer.is_some_and(|offer| matches!(&offer.place, Place::OtherVersion(it) if it == other))
     }
 
     /// Whether this side is on the way back into its match.
@@ -256,6 +293,7 @@ impl NetScreens {
         let Some(Offer {
             place: Place::Here(ticket),
             players,
+            ..
         }) = self.offer.take_if(is_here).map(|offer| *offer)
         else {
             return;
@@ -275,7 +313,8 @@ impl NetScreens {
         self.coming_back = true;
     }
 
-    /// Gives the offered match up, which nobody then wins.
+    /// Gives the offered match up, which nobody then wins, and goes on to the one that was asked for
+    /// in its place.
     pub fn give_up(&mut self) {
         if self.is_on() {
             return;
@@ -287,13 +326,41 @@ impl NetScreens {
                 Place::OtherVersion(other) => NetRequest::GiveUpOther(Box::new(other)),
             });
         }
+        if let Some(next) = self.next.take() {
+            self.arrange(next);
+        }
     }
 
-    /// Shows the choices in place of a match that cannot go on in this version of the game. Its
-    /// ticket stays.
+    /// Begins to host or join as `request` says, or asks first if the player gives up the offered
+    /// match for it.
+    pub(super) fn arrange_or_ask(&mut self, request: NetRequest) {
+        if self.offer.is_some() {
+            self.ask_about(Parting::GiveUp);
+            self.next = Some(request);
+        } else {
+            self.arrange(request);
+        }
+    }
+
+    /// Shows the choices in place of the offered match, whose ticket stays.
     pub fn put_offer_aside(&mut self) {
-        let is_other = |offer: &mut Box<Offer>| matches!(offer.place, Place::OtherVersion(_));
-        self.offer.take_if(is_other);
+        if let Some(offer) = &mut self.offer {
+            offer.is_aside = true;
+        }
+    }
+
+    /// Shows the offered match again in place of the choices.
+    pub fn show_offer(&mut self) {
+        if let Some(offer) = &mut self.offer {
+            offer.is_aside = false;
+        }
+    }
+
+    /// What the setup screen says beside its choices of the match that was put aside.
+    #[must_use]
+    pub fn aside_note(&self) -> Option<String> {
+        let offer = self.offer.as_ref().filter(|_| !self.is_on())?;
+        offer.is_aside.then(|| offer.title())
     }
 
     /// The name of the other player of the offered match.
@@ -322,8 +389,10 @@ impl NetScreens {
     /// What the setup screen shows in place of the choices while it offers a match to go back into.
     pub(super) fn offer_sign(&self, content: &SkirmishContent) -> Option<Sign> {
         let offer = self.offer.as_ref().filter(|_| !self.is_on())?;
-        let peer = offer.peer();
-        let title = format!("Your match with {peer} is still going on");
+        if offer.is_aside {
+            return None;
+        }
+        let (peer, title) = (offer.peer(), offer.title());
         let ticket = match &offer.place {
             Place::Here(ticket) => ticket,
             Place::OtherVersion(other) => return Some(other_version_sign(title, other, peer)),
@@ -335,11 +404,15 @@ impl NetScreens {
              longer than ten minutes."
         )];
         lines.extend(map);
-        lines.push("If you give it up, the match has no winner.".into());
+        lines.push(
+            "Meanwhile you can play against the computer: \"Match setup\" leaves this match as it is. If \
+             you give it up, it has no winner."
+                .into(),
+        );
         Some(Sign {
             title,
             lines,
-            buttons: &[NetButton::GoBack, NetButton::GiveUp],
+            buttons: &[NetButton::GoBack, NetButton::Setup, NetButton::GiveUp],
             ..Sign::default()
         })
     }
