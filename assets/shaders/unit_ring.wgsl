@@ -4,7 +4,7 @@
 // - The line is the owner's colour; broken, the unit is cloaked or burrowed; a light line inside it,
 //   it is selected.
 // - A nose ahead: it moves. Four feet: it is anchored. A blue gem or a green drop: its load. A ring
-//   that fills around it: a cast or a change of mode; a turning arc: a channel.
+//   that fills around it: a cast or a change of mode; two arcs that chase each other on its track: a channel.
 // These are the still looks' signs (bubble_still.wgsl), laid on the ground.
 // Coordinates are radii of the unit's bubble: x ahead, y to its right hand.
 
@@ -21,6 +21,8 @@
     SIGN_MOVING, SIGN_CRYSTAL, SIGN_GAS, SIGN_ANCHORED, SIGN_CHANNEL, SIGN_HIDDEN, SIGN_SELECTED,
 }
 
+#import "shaders/bubble_still.wgsl"::{StillLook, StillColor, still_channel}
+
 // client::unit_models::material::RingLookGpu.
 struct RingLook {
     line: vec4<f32>,             // radius, width, least width in pixels, length of the nose
@@ -29,6 +31,10 @@ struct RingLook {
 
 @group(2) @binding(0) var<uniform> look: RingLook;
 @group(2) @binding(1) var<storage, read> instances: array<ModelInstance>;
+// client::bubble_look::STILL_LOOKS_BUFFER; the cues are alike in all three.
+@group(2) @binding(2) var<storage, read> still_looks: array<StillLook, 3>;
+// client::flipbook_clock: the presented time in 1/1024 simulation tick comes first.
+@group(2) @binding(3) var<storage, read> flipbook_clock: vec4<u32>;
 
 // How far the quad reaches, in radii (client::unit_models::present::RING_REACH).
 const REACH: f32 = 1.8;
@@ -117,13 +123,17 @@ fn fragment(in: RingVaryings) -> @location(0) vec4<f32> {
     }
 
     let light = vec3<f32>(0.9, 1.9, 2.0);
-    let outer = abs(r - radius - 0.24) - max(0.08, 1.1 * pixel);
+    let track = max(0.08, 1.1 * pixel);
+    let outer = abs(r - radius - 0.24) - track;
     if (instance.state.w >= 0.0) {
         out = over(vec3<f32>(0.01, 0.012, 0.02), 0.75 * inside(outer - pixel, pixel), out);
         out = over(light, inside(outer, pixel) * step(turn, instance.state.w), out);
     } else if ((signs & SIGN_CHANNEL) != 0u) {
-        let arc = fract(2.0 * (turn - globals.time * 0.6));
-        out = over(light, inside(outer, pixel) * arc * arc, out);
+        let cues = still_looks[2];
+        let period = max(u32(cues.work.z * 25600.0), 1u);
+        let phase = f32(flipbook_clock.x % period) / f32(period);
+        let arcs = still_channel(r - radius - 0.24, track, turn, phase, pixel, cues);
+        out = vec4<f32>(arcs.color + out.rgb * (1.0 - arcs.alpha), arcs.alpha + out.a * (1.0 - arcs.alpha));
     }
     if ((signs & (SIGN_CRYSTAL | SIGN_GAS)) != 0u) {
         let across = vec2<f32>(-in.camera_side.y, in.camera_side.x);

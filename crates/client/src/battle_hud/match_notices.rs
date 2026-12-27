@@ -68,6 +68,8 @@ pub const INTERRUPTION_TOLD: Duration = Duration::from_secs(20);
 enum Notice {
     /// The connection to the other player was interrupted for this many seconds.
     Interrupted(u64),
+    /// The other player's game was closed and is back, after this many seconds.
+    OpponentBack(u64),
     /// The match is a draw in this many seconds unless somebody makes progress.
     StalemateIn(u64),
     /// The match was a draw because nobody made progress.
@@ -88,6 +90,10 @@ impl Notice {
         match self {
             Self::Interrupted(seconds) => {
                 line.push_str("The connection was interrupted for ");
+                line.push_str(&length_words(seconds));
+            }
+            Self::OpponentBack(seconds) => {
+                line.push_str("Your opponent is back. The match stood still for ");
                 line.push_str(&length_words(seconds));
             }
             Self::StalemateIn(seconds) => {
@@ -127,7 +133,12 @@ fn length_words(seconds: u64) -> String {
 fn interruption(net: &NetMatch) -> Option<Notice> {
     let latest = net.interruption()?;
     let seconds = (latest.length + Duration::from_millis(500)).as_secs();
-    (latest.ago < INTERRUPTION_TOLD).then_some(Notice::Interrupted(seconds))
+    let notice = if latest.returned {
+        Notice::OpponentBack(seconds)
+    } else {
+        Notice::Interrupted(seconds)
+    };
+    (latest.ago < INTERRUPTION_TOLD).then_some(notice)
 }
 
 /// `ticks` of match time in seconds, rounded up, so a countdown never shows zero.

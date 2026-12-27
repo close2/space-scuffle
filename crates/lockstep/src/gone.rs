@@ -4,8 +4,8 @@
 //! [`GoneHint`], and [`Suspicion`], which keeps the hint of one interruption and says when a guest
 //! asks the host's address whether anybody waits there.
 //!
-//! A game that crashed cannot come back into its match, but its silence sounds like that of a
-//! failed line. Three things sound different: a guest that asks for a new match, a host's address
+//! A game that crashed comes back into its match only if its player starts it again, but its silence
+//! sounds like that of a failed line. Three things sound different: a guest that asks for a new match, a host's address
 //! that answers a hello as if there were no match, and a computer that says that nobody listens.
 //!
 //! # Invariants

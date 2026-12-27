@@ -920,13 +920,15 @@ struct LookRules<'a> {
 }
 
 impl LookRules<'_> {
-    /// What the viewer knows of what its own `unit` does beyond the snapshot; nothing in the
-    /// video look.
+    /// What the viewer knows of what `unit` does beyond the snapshot, as far as the look shows it.
     fn cast(&self, unit: &BubbleRenderInstance) -> OwnCast {
-        let Some(hud) = self.hud.filter(|_| self.look != BubbleLook::Video) else {
+        let Some(hud) = self.hud else {
             return OwnCast::default();
         };
         let id = unit.entity_id;
+        if self.look == BubbleLook::Video {
+            return OwnCast::of(&hud.view, id).in_a_video();
+        }
         let building = matches!(unit.shape, ShapeKind::BuildingDome { .. })
             && unit.anim_state != AnimState::Constructing
             && hud.viewer == Some(unit.owner);

@@ -444,15 +444,17 @@ fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> T
         for part in [
             "Ben is interrupted",
             "goes on by itself",
-            "If their game still runs",
-            "If their game was closed",
-            "9:55",
-            "no winner",
+            "If their game was closed, they can start it again and come back",
+            "waits for 9:55 more",
+            "ends for good and has no winner",
         ] {
             assert!(text.contains(part), "{part} in {text}");
         }
         for (hint, part) in [
-            (GoneHint::PortClosed, "Ben's computer answers"),
+            (
+                GoneHint::PortClosed,
+                "their game seems to be closed.\nThey can start it again and come back",
+            ),
             (GoneHint::AsksAgain, "Ben asks for a new match"),
             (GoneHint::Forgotten, "does not know this match any more"),
         ] {
@@ -466,15 +468,67 @@ fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> T
             let text = sign.lines.join("\n");
             for part in [
                 part,
-                "cannot come back",
-                "Should their game",
+                "come back into this",
                 "8:20",
-                "no winner",
+                "ends for good and has no winner",
             ] {
                 assert!(text.contains(part), "{part} in {text}");
             }
         }
     }
+    Ok(())
+}
+
+/// While the other player comes back no time runs out, so none is told. One who falls silent on the
+/// way is waited for as before.
+#[test]
+fn a_player_who_comes_back_is_followed_until_the_match_goes_on() -> TestResult {
+    let agreed = setup("pit")?;
+    let replays = ReturnStage::Replays {
+        done: Tick(429),
+        of: Tick(1_000),
+    };
+    let late = Some(Wait::Peer(Duration::from_millis(20)));
+    let paused = Some(Wait::Paused {
+        by_us: true,
+        by_peer: false,
+    });
+    let mut net = playing(late)?;
+    let mut signs = |stage, wait, left| {
+        net.observe(&SessionReport {
+            outage_left: Some(Duration::from_secs(left)),
+            coming_back: Some(stage),
+            ..report(Phase::Playing(&agreed), wait)
+        });
+        assert_eq!(net.leaving(), Some(Leaving::NoWinner), "{stage:?}");
+        let sign = net.match_sign().ok_or("a sign")?;
+        assert!(sign.buttons.contains(&NetButton::Leave));
+        Ok::<_, &str>((sign.title, sign.lines.join("\n")))
+    };
+    for (stage, left, part) in [
+        (ReturnStage::Asks, 500, "is looking for this match."),
+        (ReturnStage::Receives, 600, "is loading this match."),
+        (replays, 596, "is catching up: 42 %"),
+    ] {
+        // The turns that are left may still run.
+        for wait in [late, None, Some(Wait::NotDue)] {
+            let (title, text) = signs(stage, wait, left)?;
+            assert_eq!(title, "Ben is coming back");
+            assert!(text.contains(part), "{text}");
+            assert!(text.contains("goes on by itself when they are ready"));
+            assert!(text.contains("ends for good"), "{text}");
+            assert!(!text.contains("waits for"), "{text}");
+        }
+        let (title, text) = signs(stage, paused, left)?;
+        assert_eq!(title, "Paused");
+        assert!(text.contains(part), "{text}");
+    }
+    let late = Some(Wait::Peer(Duration::from_secs(40)));
+    let (title, text) = signs(replays, late, 590)?;
+    assert_eq!(title, "Waiting for Ben");
+    assert!(text.contains("waits for 9:50 more"), "{text}");
+    net.observe(&report(Phase::Playing(&agreed), None));
+    assert_eq!(net.match_sign(), None);
     Ok(())
 }
 
@@ -564,7 +618,7 @@ fn every_end() -> Result<Vec<End>, Box<dyn std::error::Error>> {
         (
             EndReason::PeerGaveUp,
             "Ben left the match",
-            "connection was interrupted",
+            "match was interrupted when they did",
         ),
         (
             EndReason::Unanswered,
@@ -763,7 +817,7 @@ fn a_session_that_ends_in_its_match_says_so_over_it() -> TestResult {
             assert!(text.contains(part), "{text}");
         }
         if reason == EndReason::TimedOut {
-            assert!(text.contains("connection to Ben was lost."), "{text}");
+            assert!(text.contains("waited 10 minutes for Ben"), "{text}");
         }
         if matches!(
             reason,

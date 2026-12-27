@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use client::battle_hud::feed::BattleFeed;
+use client::battle_hud::match_notices::MatchNotices;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::{ResultScreen, ViewerResult};
 use client::battle_hud::HudGeometry;
@@ -804,7 +805,7 @@ fn a_host_that_leaves_an_interrupted_match_hosts_again_on_its_port_at_once() {
     assert!(!waits(&ada) && !waits(&ben), "everybody knows");
 }
 
-/// A killed game says no goodbye and cannot come back. Its player starts it again and asks, which
+/// A killed game says no goodbye. Its player starts it again and asks, which
 /// the host reads over the match that waits for the old one.
 #[test]
 fn a_guest_that_was_killed_and_asks_again_is_named_and_played_with_after_a_leave() {
@@ -1053,6 +1054,14 @@ fn tickets(home: &Path) -> usize {
 
 /// Two clients on one computer. The guest's crashes. What it left leads a new session back into the
 /// match, which goes on with equal worlds.
+/// What the sign over a standing match says, or nothing while there is none.
+fn standing_words(harness: &Harness) -> String {
+    let sign = net(harness).match_sign();
+    sign.map_or_else(String::new, |sign| {
+        format!("{}\n{}", sign.title, sign.lines.join("\n"))
+    })
+}
+
 #[test]
 fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     let home = tempfile::tempdir().unwrap();
@@ -1070,6 +1079,11 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     let _silent = ben.app.world_mut().remove_resource::<NetMatch>();
     drop(ben.app.world_mut().remove_resource::<SessionLink>());
 
+    until(&mut [&mut ada], "an interruption", |all| {
+        session(all[0]).unwrap().outage_left().is_some()
+    });
+    let mut read = vec![standing_words(&ada)];
+
     let held = folder.take(&own).unwrap().expect("Ben's ticket");
     let ticket = held.ticket();
     assert_eq!((ticket.peer, ticket.own), (place, own_end));
@@ -1083,12 +1097,14 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
         assert!(begun.elapsed() < LIMIT, "{:?}", session.phase());
         link.receive(&mut session, FRAME).unwrap();
         if matches!(session.phase(), Phase::Replaying(_)) {
-            while let Some(turn) = session.next_recorded() {
+            // One tick a frame, so that Ada sees it.
+            if let Some(turn) = session.next_recorded() {
                 world.step(&turn.bundle);
+            } else {
+                let tick = sim_types::Tick(world.current_tick);
+                assert!(tick.0 >= 20);
+                session.rejoin(tick, world.last_checksum()).unwrap();
             }
-            let tick = sim_types::Tick(world.current_tick);
-            assert!(tick.0 >= 20);
-            session.rejoin(tick, world.last_checksum()).unwrap();
         }
         while let Step::Run(turn) = session.next_tick() {
             world.step(&turn.bundle);
@@ -1098,9 +1114,25 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
         link.send(&mut session).unwrap();
         ada.step(1);
         assert_eq!(crate::session(&ada).unwrap().end_reason(), None);
+        let words = standing_words(&ada);
+        if read.last() != Some(&words) {
+            read.push(words);
+        }
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(ada.world().current_tick > 20);
+    assert!(read[0].starts_with("Waiting for Ben"), "{read:?}");
+    let last = read.pop().unwrap();
+    assert_eq!(last, "", "the match runs");
+    let catching_up = read.iter().filter(|words| words.contains("catching up"));
+    assert!(catching_up.count() > 5, "{read:?}");
+    let back = |words: &String| words.starts_with("Ben is coming back");
+    let first = read.iter().position(back).unwrap();
+    assert!(read[first..].iter().all(back), "{read:?}");
+    let notices = ada.app.world().resource::<MatchNotices>();
+    let told: Vec<&str> = notices.lines().collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("Your opponent is back"), "{told:?}");
     held.discard();
     assert_eq!(tickets(home.path()), 1, "Ada's game runs");
 }

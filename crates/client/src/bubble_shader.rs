@@ -97,7 +97,7 @@ pub const FLAG_LOOK_SHIFT: u32 = 12;
 pub const FLAG_LOOK_MASK: u32 = 0b11 << FLAG_LOOK_SHIFT;
 
 /// Feature bitflag: the bubble's unit wears a 3D model ([`crate::unit_models`]), so of the bubble
-/// only the flame or blade of its shots is drawn.
+/// only the flame or blade of its shots and its struck shield are drawn.
 pub const FLAG_MODEL: u32 = 1 << 14;
 
 /// Default active optical features.
@@ -144,7 +144,8 @@ mod gpu_layout {
         pub heading_angle_rad: f32,
         /// Independent weapon turret aim angle in radians.
         pub aim_angle_rad: f32,
-        /// Active firing / windup state flag (1 = firing, 0 = idle).
+        /// Active firing / windup state flag (1 = firing, 0 = idle); beside it in
+        /// a video, [`still_sign::CHANNEL`](crate::bubble_look::still_sign::CHANNEL).
         pub is_attacking: u32,
         /// High-level animation action state index.
         pub anim_state: u32,
@@ -535,8 +536,9 @@ pub struct BubbleDomeMaterial {
     /// lookup-table sampler, which filters as [`atlas_sampler`](crate::media::atlas_sampler) does.
     #[texture(1, dimension = "2d_array")]
     pub video_texture: Option<Handle<Image>>,
-    /// The shared flipbook clock buffer, always [`FLIPBOOK_CLOCK_BUFFER`].
-    #[storage(3, read_only, visibility(fragment))]
+    /// The shared flipbook clock buffer, always [`FLIPBOOK_CLOCK_BUFFER`]. The vertex stage reads it and
+    /// `still_looks` for how long a struck shield shows around a 3D model.
+    #[storage(3, read_only, visibility(vertex, fragment))]
     pub flipbook_clock: Handle<ShaderStorageBuffer>,
     /// The effects' modulation of the bubble (sink, tint, rim, veil, soil); neutral unless the
     /// effect system holds a look on the unit ([`crate::effects::stance`]).
@@ -548,7 +550,7 @@ pub struct BubbleDomeMaterial {
     pub fog_of_war: Handle<ShaderStorageBuffer>,
     /// The parameters of the looks with a still picture, always [`STILL_LOOKS_BUFFER`]; read only
     /// by a bubble whose feature flags name such a look ([`crate::bubble_look`]).
-    #[storage(6, read_only, visibility(fragment))]
+    #[storage(6, read_only, visibility(vertex, fragment))]
     pub still_looks: Handle<ShaderStorageBuffer>,
     /// Transparency blend mode.
     pub alpha_mode: AlphaMode,

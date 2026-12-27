@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use lockstep::{
     EndReason, GoneHint, Label, LastGuest, MatchSetup, Phase, Question, Refusal, ReturnStage, Seat,
-    Wait, LOADING_LIMIT, PROTOCOL_VERSION,
+    Wait, LOADING_LIMIT, OUTAGE_LIMIT, PROTOCOL_VERSION, QUESTION_SILENCE,
 };
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 use sim_types::UnitTypeId;
@@ -32,7 +32,7 @@ use crate::skirmish::content::{FactionChoice, MapChoice, SkirmishContent};
 pub const SURRENDER_WAITS_NOTE: &str = "Your surrender counts when the match goes on.";
 
 /// The line of an interrupted match about leaving it.
-pub const LEAVE_NOTE: &str = "If you leave now, the match has no winner.";
+pub const LEAVE_NOTE: &str = "If you leave now, the match ends for good and has no winner.";
 
 /// What two players whose games do not simulate alike can do about it.
 pub const SAME_VERSION_NOTE: &str =
@@ -90,6 +90,24 @@ pub struct Outage {
     pub left: u64,
     /// What speaks for the other side's game having been closed.
     pub hint: Option<GoneHint>,
+    /// How far the other player is on the way back, while they are heard.
+    pub coming: Option<ReturnStage>,
+}
+
+impl Outage {
+    /// How the match of `report` stands, if it is interrupted.
+    fn of(report: &SessionReport<'_>) -> Option<Self> {
+        let left = report.outage_left?;
+        let is_heard = OUTAGE_LIMIT.saturating_sub(left) < QUESTION_SILENCE;
+        Some(Self {
+            left: whole_seconds(left),
+            hint: report.gone_hint,
+            // The session itself forgets one who only asked and fell silent.
+            coming: report
+                .coming_back
+                .filter(|stage| *stage == ReturnStage::Asks || is_heard),
+        })
+    }
 }
 
 /// What becomes of a match that has begun if this player leaves it now.
@@ -107,7 +125,7 @@ impl Leaving {
     pub const fn question(self) -> &'static str {
         match self {
             Self::Loses => "Leave this match? You will lose it.",
-            Self::NoWinner => "Leave this match? It will have no winner.",
+            Self::NoWinner => "Leave this match? It ends for good and has no winner.",
         }
     }
 }
@@ -141,11 +159,13 @@ pub enum Stand {
 impl Stand {
     /// What `report` means for a match that has begun here.
     pub(super) fn of(report: &SessionReport<'_>) -> Self {
-        let outage = report.outage_left.map(|left| Outage {
-            left: whole_seconds(left),
-            hint: report.gone_hint,
-        });
+        let outage = Outage::of(report);
+        let is_coming = outage.is_some_and(|outage| outage.coming.is_some());
         match report.wait {
+            // The last turns of the closed game may still run, and the wait begins anew.
+            None | Some(Wait::NotDue | Wait::Unfinished | Wait::Peer(_)) if is_coming => {
+                Self::Late { outage }
+            }
             None | Some(Wait::NotDue | Wait::Unfinished | Wait::NoMatch) => Self::Running,
             Some(Wait::Loading) => Self::PeerLoads,
             Some(Wait::Peer(late)) if late < LATE_NOTICE => Self::Running,
@@ -623,51 +643,60 @@ pub(super) fn busy_sign(host: Option<&str>) -> Sign {
 
 /// What a player reads in a match against `peer` that is interrupted.
 ///
-/// Nobody here can know whether the other game still runs, so the lines say what follows if it does
-/// and if it does not, and a hint only changes which is likelier.
-fn outage_lines(Outage { left, hint }: Outage, peer: &str) -> Vec<String> {
-    let mut patience = match hint {
-        None => String::from(
-            "If their game still runs, the match goes on by itself when the line is back. \
-             It waits for ",
-        ),
-        Some(_) => String::from("Should their game still run after all, the match waits for "),
-    };
-    write_clock(&mut patience, left);
-    patience.push_str(" more.");
+/// Nobody here can know whether a silent game still runs, so the lines say what follows if it does
+/// and if it does not, and a hint only changes which is likelier. While `peer` comes back, no time
+/// is told, because none runs out.
+fn outage_lines(Outage { left, hint, coming }: Outage, peer: &str) -> Vec<String> {
+    if let Some(stage) = coming {
+        return vec![
+            coming_words(stage),
+            "The match goes on by itself when they are ready.".into(),
+            LEAVE_NOTE.into(),
+        ];
+    }
     let mut lines = match hint {
         None => vec![
             format!("The connection to {peer} is interrupted."),
-            patience,
-            "If their game was closed, it cannot come back into this match. Then leave, and play \
-             a new one."
+            "If their game was closed, they can start it again and come back.".into(),
+        ],
+        Some(GoneHint::PortClosed) => vec![
+            format!("{peer}'s computer answers, but their game seems to be closed."),
+            "They can start it again and come back into this match.".into(),
+        ],
+        Some(GoneHint::AsksAgain) => vec![
+            format!("{peer} asks for a new match, so their game was probably started again."),
+            "They may still be able to come back into this one. For a new match, leave, then host \
+             again."
                 .into(),
         ],
-        Some(hint) => {
-            let (seen, advice) = match hint {
-                GoneHint::PortClosed => (
-                    format!("{peer}'s computer answers, but their game seems to be closed."),
-                    "A closed game cannot come back into this match. Leave, and play a new one.",
-                ),
-                GoneHint::AsksAgain => (
-                    format!(
-                        "{peer} asks for a new match, so their game was probably started again."
-                    ),
-                    "It cannot come back into this match. Leave, then host again to play with them.",
-                ),
-                GoneHint::Forgotten => (
-                    format!(
-                        "{peer}'s game does not know this match any more. It was probably started \
-                         again."
-                    ),
-                    "It cannot come back into this match. Leave, then join them again.",
-                ),
-            };
-            vec![seen, advice.into(), patience]
-        }
+        Some(GoneHint::Forgotten) => vec![
+            format!(
+                "{peer}'s game does not know this match any more. It was probably started again."
+            ),
+            "They may still be able to come back into this one. For a new match, leave, then join \
+             them again."
+                .into(),
+        ],
     };
+    let mut patience =
+        String::from("The match goes on by itself when they are back. It waits for ");
+    write_clock(&mut patience, left);
+    patience.push_str(" more.");
+    lines.push(patience);
     lines.push(LEAVE_NOTE.into());
     lines
+}
+
+/// What a player reads of the other one, who is at `stage` of the way back.
+fn coming_words(stage: ReturnStage) -> String {
+    match stage {
+        ReturnStage::Asks => "Their game is open again and is looking for this match.".into(),
+        ReturnStage::Receives => "Their game is open again and is loading this match.".into(),
+        ReturnStage::Replays { done, of } => {
+            let percent = u64::from(done.0) * 100 / u64::from(of.0.max(1));
+            format!("Their game is open again and is catching up: {percent} %")
+        }
+    }
 }
 
 /// The sign of a match that stands still, or `None` while it runs.
@@ -682,7 +711,12 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
         Stand::Running => return None,
         Stand::PeerLoads => waiting(vec!["Their game is still loading.".into()]),
         Stand::Late { outage } => {
-            waiting(outage.map_or_else(Vec::new, |outage| outage_lines(outage, peer)))
+            let mut sign =
+                waiting(outage.map_or_else(Vec::new, |outage| outage_lines(outage, peer)));
+            if outage.is_some_and(|outage| outage.coming.is_some()) {
+                sign.title = format!("{peer} is coming back");
+            }
+            sign
         }
         Stand::Paused {
             by_us,
@@ -713,6 +747,12 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
             }
         }
     })
+}
+
+/// Why a match against `peer` that was interrupted for too long is over.
+fn waited_words(peer: &str) -> String {
+    let minutes = OUTAGE_LIMIT.as_secs() / 60;
+    format!("The match waited {minutes} minutes for {peer}, but they did not come back.")
 }
 
 /// The words for the end of a session: a short title and what follows from it. `own` is this
@@ -748,7 +788,7 @@ pub(super) fn end_words(
             return (format!("{peer} does not play this match"), vec![why.into()]);
         }
         EndReason::PeerGaveUp => {
-            let mut lines = vec!["The connection was interrupted when they did.".to_owned()];
+            let mut lines = vec!["The match was interrupted when they did.".to_owned()];
             lines.extend(no_winner());
             lines.extend(detail.map(str::to_owned));
             return (format!("{peer} left the match"), lines);
@@ -767,11 +807,10 @@ pub(super) fn end_words(
             return ("The match did not start".into(), vec![why]);
         }
         EndReason::TimedOut => {
-            let what = format!("The connection to {peer} was lost");
             if own.is_none() {
-                return (what, Vec::new());
+                return (format!("The connection to {peer} was lost"), Vec::new());
             }
-            let mut lines = vec![format!("{what}.")];
+            let mut lines = vec![waited_words(peer)];
             lines.extend(no_winner());
             ("Connection lost", lines)
         }

@@ -30,7 +30,8 @@
 // - Behind the terrain (Q0287): with BEHIND_TERRAIN the bubble is drawn where higher ground
 //   covers it (client::behind_terrain), faint, its owner's line stronger than its body.
 // - Still looks (client::bubble_look): a bubble whose feature flags name one is drawn by
-//   still_fragment and bubble_still.wgsl instead; the video look's path is untouched.
+//   still_fragment and bubble_still.wgsl instead. The video look takes from them only the arcs
+//   around a unit that channels, STILL_CHANNEL in is_attacking beside its own bit 0.
 
 #import bevy_pbr::mesh_view_bindings::{view, globals}
 #import bevy_pbr::forward_io::{Vertex, VertexOutput}
@@ -44,7 +45,7 @@
 #import bevy_pbr::mesh_view_bindings::dt_lut_sampler
 #endif
 #import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_of_war_shade}
-#import "shaders/bubble_still.wgsl"::{StillLook, StillPoint, StillColor, still_decay, still_shade, still_behind, still_front, still_join, still_shell, still_tile}
+#import "shaders/bubble_still.wgsl"::{StillLook, StillPoint, StillColor, still_decay, still_shade, still_behind, still_front, still_join, still_shell, still_tile, still_channel_ball, still_struck_shell}
 
 struct BubbleUniform {
     team_color: vec4<f32>,
@@ -110,8 +111,8 @@ struct ShellUniform {
 // 2026-12-02-fog-of-war-presentation D-5).
 @group(2) @binding(5) var<storage, read> fog_look: FogOfWarLook;
 
-// The looks with a still picture (client::bubble_look::STILL_LOOKS_BUFFER), read only by a bubble
-// whose feature flags name one: clear, tinted, solid.
+// The looks with a still picture (client::bubble_look::STILL_LOOKS_BUFFER): clear, tinted, solid. Read by a
+// bubble whose feature flags name one, and by a video whose unit channels.
 @group(2) @binding(6) var<storage, read> still_looks: array<StillLook, 3>;
 
 // The mesh vertex of bevy_pbr (mesh.wgsl) without skinning or morph targets, which bubbles never
@@ -129,14 +130,14 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.world_position = vec4<f32>(middle + (out.world_position.xyz - middle) * still_reach(), out.world_position.w);
     out.world_position.y -= shell.shape.x;
     out.position = position_world_to_clip(out.world_position.xyz);
-    if (still_look() != 0u) {
+    if (still_look() != 0u || still_reach() > 1.0) {
         let depth_point = still_depth_point(middle - vec3<f32>(0.0, shell.shape.x, 0.0), out.world_position.xyz);
         let own = position_world_to_clip(depth_point);
         out.position.z = own.z / own.w * out.position.w;
     }
-    if ((bubble.feature_flags & FLAG_MODEL) != 0u && bubble.anim_period == 0u) {
-        // Its unit wears a 3D model (client::unit_models): only its shots are drawn here. Without a
-        // fight no triangle has an area.
+    if ((bubble.feature_flags & FLAG_MODEL) != 0u && bubble.anim_period == 0u && still_shield_hit() <= 0.0) {
+        // Its unit wears a 3D model (client::unit_models): only its shots and its struck shield are drawn
+        // here. Without a fight no triangle has an area.
         out.position = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
 #endif
@@ -176,7 +177,7 @@ const FLAG_FRAME_BLEND: u32 = 1024u;   // 1 << 10: Blend consecutive flipbook la
 const FLAG_MEDIA_ALPHA: u32 = 2048u;   // 1 << 11: The atlas carries straight alpha (D-8)
 const FLAG_LOOK_SHIFT: u32 = 12u;      // bits 12-13: 0 the videos, else 1 + the index in still_looks
 const FLAG_LOOK_MASK: u32 = 3u;
-const FLAG_MODEL: u32 = 16384u;        // 1 << 14: the unit wears a 3D model; only its shots are drawn here
+const FLAG_MODEL: u32 = 16384u;        // 1 << 14: the unit wears a 3D model; only its shots and struck shield are drawn here
 
 // The lanes of a bubble in a still look (client::bubble_look::BubbleStills::restyle), which plays no
 // flipbook: frame_base is the still's layer, anim_period and anim_origin the loop of its shots and
@@ -231,12 +232,23 @@ fn still_depth_point(middle: vec3<f32>, drawn: vec3<f32>) -> vec3<f32> {
     return middle + bubble.radius * (aside + toward * max(hull, clear_of_ground));
 }
 
-// Size of the drawn sphere in radii: a still bubble grows while it draws beyond its outline.
+// The blink of a hit the shield took, 1 to 0.
+fn still_shield_hit() -> f32 {
+    if ((bubble.anim_mode & STILL_SHIELD_BIT) == 0u) {
+        return 0.0;
+    }
+    return still_decay(flipbook_clock.now - bubble.frame_count, still_looks[2].times.y);
+}
+
+// Size of the drawn sphere in radii: a still bubble grows while it draws beyond its outline, and a video
+// while its unit channels.
 fn still_reach() -> f32 {
     let reaching = (bubble.is_attacking & STILL_REACHING) != 0u || bubble.anim_period != 0u
-        || bubble.hull_hit_angle_rad > 0.0 || bubble.shield_hit_flash > 0.0;
+        || bubble.hull_hit_angle_rad > 0.0 || bubble.shield_hit_flash > 0.0
+        || (bubble.feature_flags & FLAG_MODEL) != 0u;
     let resting = select(1.0, STILL_TILE_REACH, bubble.shape_kind == 1u);
-    return select(1.0, select(resting, STILL_REACH, reaching), still_look() != 0u);
+    let channels = bubble.shape_kind == 0u && (bubble.is_attacking & STILL_CHANNEL) != 0u;
+    return select(select(1.0, STILL_REACH, channels), select(resting, STILL_REACH, reaching), still_look() != 0u);
 }
 
 // How far in front of the bubble's middle the shots of a unit with a 3D model are drawn, in radii: before
@@ -457,19 +469,24 @@ fn sample_still(uv: vec2<f32>, bias: f32) -> vec4<f32> {
     return select(vec4<f32>(0.0), vec4<f32>(sampled.rgb, select(1.0, sampled.a, media_alpha)), inside);
 }
 
-// The flame of a shot, or the blade of a blow, in front of a unit that wears a 3D model.
+// The flame of a shot or the blade of a blow, and the shell that takes a hit, in front of a unit that wears a
+// 3D model.
 fn model_shot(shot: StillPoint, drawn: vec2<f32>, look: StillLook) -> vec4<f32> {
     var point = shot;
     point.disk = drawn;
     point.r = length(drawn);
     point.progress = -1.0;
     point.channel = -1.0;
-    let all = still_join(still_front(point, look), still_behind(point, drawn, look));
-#ifdef BEHIND_TERRAIN
-    let seen = false;
-#else
-    let seen = point.shot > 0.0 && all.alpha > 0.0;
+    var all = StillColor(vec3<f32>(0.0), 0.0);
+#ifndef BEHIND_TERRAIN
+    if (point.shot > 0.0) {
+        all = still_join(still_front(point, look), still_behind(point, drawn, look));
+    }
+    if (point.shielded && point.hit > 0.0) {
+        all = still_join(all, still_struck_shell(drawn, point.hit, point.pixel));
+    }
 #endif
+    let seen = all.alpha > 0.0;
     if (!seen) {
         discard;
     }
@@ -696,10 +713,25 @@ fn still_fragment(
     return output;
 }
 
+// The fragment of a bubble's own surface that lies behind `drawn`, a fragment of its grown mesh: what the mesh
+// would hand on had it not grown. Beside the ball, the point of the outline next to it.
+fn own_surface(drawn: VertexOutput, center: vec3<f32>) -> VertexOutput {
+    var out = drawn;
+    let ray = normalize(drawn.world_position.xyz - view.world_position);
+    let from_eye = center - view.world_position;
+    let along = dot(from_eye, ray);
+    let aside = dot(from_eye, from_eye) - along * along;
+    let inward = sqrt(max(bubble.radius * bubble.radius - aside, 0.0));
+    let normal = normalize(view.world_position + ray * (along - inward) - center);
+    out.world_position = vec4<f32>(center + normal * bubble.radius, drawn.world_position.w);
+    out.world_normal = normal;
+    // As bevy's Sphere::uv lays them.
+    out.uv = vec2<f32>(fract(atan2(normal.y, normal.x) / 6.2831853), acos(clamp(normal.z, -1.0, 1.0)) / 3.14159265);
+    return out;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let view_dir = normalize(view.world_position - in.world_position.xyz);
-    let normal = normalize(in.world_normal);
 
     // 1. Camera View-Plane Basis (Constant across viewport from view.world_from_view matrix)
     let screen_right = normalize(view.world_from_view[0].xyz);
@@ -708,7 +740,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Exact sphere center in world space
     let reach = still_reach();
-    let sphere_center = in.world_position.xyz - normal * bubble.radius * reach;
+    let sphere_center = in.world_position.xyz - normalize(in.world_normal) * bubble.radius * reach;
+    // The video look draws beyond its outline only while its unit channels.
+    let channels = still_look() == 0u && reach > 1.0;
+    var at = in;
+    if (channels) {
+        at = own_surface(in, sphere_center);
+    }
+    let view_dir = normalize(view.world_position - at.world_position.xyz);
+    let normal = normalize(at.world_normal);
     let p_rel = in.world_position.xyz - view.world_position;
     let c_rel = sphere_center - view.world_position;
 
@@ -889,7 +929,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // 5. Target-Lock Weapon Aperture on Glass Surface
     var aim_glow = vec3<f32>(0.0);
-    if (bubble.is_attacking == 1u && (bubble.feature_flags & FLAG_ATTACK_APERTURE) != 0u) {
+    if ((bubble.is_attacking & 1u) != 0u && (bubble.feature_flags & FLAG_ATTACK_APERTURE) != 0u) {
         let aim_dir = vec3<f32>(cos(bubble.aim_angle_rad), 0.0, sin(bubble.aim_angle_rad));
         let aim_dot = dot(normal, aim_dir);
         let ring_aperture = (1.0 - smoothstep(0.008, 0.035, abs(aim_dot - 0.72)));
@@ -900,7 +940,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // 6. Progressive Damage Cracks & Electrical Arcing
     var crack_glow = vec3<f32>(0.0);
     if ((bubble.feature_flags & FLAG_CRACKS) != 0u && bubble.hp_ratio < 0.75) {
-        let crack_mask = voronoi_cracks(in.uv * 3.0);
+        let crack_mask = voronoi_cracks(at.uv * 3.0);
         if (bubble.hp_ratio < 0.35) {
             let flicker = sin(globals.time * 60.0) * 0.5 + 0.5;
             crack_glow = vec3<f32>(1.0, 0.25, 0.05) * crack_mask * (0.35 + flicker * 0.45);
@@ -959,9 +999,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         video_color = mix(video_color, tinted, shell.tint.a);
     }
     if (shell.shape.z > 0.0) {
-        let cracks = voronoi_cracks(in.uv * 5.0);
-        let above = in.world_position.y - shell.shape.w;
-        let ragged = above + (voronoi_cracks(in.uv * 2.0) - 0.5) * 0.3 * shell.shape.z;
+        let cracks = voronoi_cracks(at.uv * 5.0);
+        let above = at.world_position.y - shell.shape.w;
+        let ragged = above + (voronoi_cracks(at.uv * 2.0) - 0.5) * 0.3 * shell.shape.z;
         soil_stain = 1.0 - smoothstep(0.0, shell.shape.z, ragged);
         soil_rgb = shell.tint.rgb * (1.0 - 0.45 * cracks);
     }
@@ -1019,7 +1059,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         OWNER_MARK_MAX_PIXELS * radii_per_pixel);
     var mark = smoothstep(1.0 - mark_width - radii_per_pixel, 1.0 - mark_width, r);
     if (bubble.shape_kind == 1u) {
-        let height = (in.world_position.y - sphere_center.y) / max(bubble.radius, 0.001);
+        let height = (at.world_position.y - sphere_center.y) / max(bubble.radius, 0.001);
         mark = max(mark, 1.0 - smoothstep(mark_width, mark_width + radii_per_pixel, height));
     }
     mark *= OWNER_MARK_ALPHA * (1.0 - 0.5 * shell.shape.y);
@@ -1029,7 +1069,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_cloaked = ((bubble.feature_flags & FLAG_CLOAKED) != 0u) || (bubble.cloaked == 1u);
     if (is_cloaked && shell.driven.x < 0.5) {
         final_alpha = 0.15 + F * 0.25;
-        final_rgb += vec3<f32>(0.1, 0.3, 0.5) * sin(globals.time * 10.0 + in.world_position.y * 5.0) * 0.5;
+        final_rgb += vec3<f32>(0.1, 0.3, 0.5) * sin(globals.time * 10.0 + at.world_position.y * 5.0) * 0.5;
+    }
+
+    if (channels) {
+        // The still looks' arcs around the video.
+        let look = still_looks[2];
+        let alpha = min(final_alpha, 1.0) * step(r, 1.0);
+        // A large flyer fills its video, where a still look draws it smaller: its arcs are held to a width in pixels.
+        let thin = min(0.085, 3.5 * radii_per_pixel);
+        let arcs = still_channel_ball(disk, r, still_phase(look.work.z, 0.0), thin, radii_per_pixel, look);
+        let all = still_join(arcs, StillColor(max(final_rgb, vec3<f32>(0.0)) * alpha, alpha));
+        if (all.alpha <= 0.0) {
+            discard;
+        }
+        final_rgb = all.color / all.alpha;
+        final_alpha = all.alpha;
     }
 
     var output = vec4<f32>(max(final_rgb, vec3<f32>(0.0)), final_alpha);
@@ -1046,7 +1101,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (fog_darkening > 0.0) {
         let look = fog_look;
         output = vec4<f32>(
-            fog_of_war_shade(output.rgb, 1.0 - fog_darkening, in.world_position.xz, globals.time, look),
+            fog_of_war_shade(output.rgb, 1.0 - fog_darkening, at.world_position.xz, globals.time, look),
             output.a,
         );
     }
@@ -1055,7 +1110,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // (a dome's lower half, the sunk part of a burrowed unit) is in the ground, not behind it.
     let resting = sphere_center.y + shell.shape.x;
     let foot = select(resting - bubble.radius, resting, bubble.shape_kind == 1u);
-    if (in.world_position.y < foot) {
+    if (at.world_position.y < foot) {
         discard;
     }
     output.a *= mix(BEHIND_TERRAIN_BODY, BEHIND_TERRAIN_MARK, mark);
