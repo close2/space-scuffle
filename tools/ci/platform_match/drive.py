@@ -81,6 +81,7 @@ def desktop(n):
         if back.OS == 'mac': sp.run(['screencapture', '-x', str(OUT / f'{n}.png')])
         elif back.OS == 'win': back.ImageGrab.grab(all_screens=True).save(OUT / f'{n}.png')
     except Exception as x: say('desktop', repr(x))
+if back.OS == 'mac': back.widen()
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count())
 for s in 'hj':
     client(s); wins[s] = back.Win(procs[s].pid)
@@ -88,7 +89,9 @@ for s in 'hj':
     W(3); say('window', s, 'size', wins[s].size(), 'at', wins[s].org())
 W(2); sw, sh = back.screen(); say('place', wins['h'].place(0, 0), wins['j'].place(80, 60))
 W(1); [say(s, wins[s].find(), wins[s].size(), wins[s].org(), 'focus', back.focus(wins[s])) for s in 'hj']
-desktop('d-start'); shot('0-setup')
+desktop('d-start')
+if wins['h'].size()[0] < 1280: say('the window does not fit this screen'); finish(2)
+shot('0-setup')
 press('h', *GO); W(1.5); shot('1-hosting', 'h'); press('j', *GO); W(2.5); shot('2-asks'); press('h', *ACC); t = time.time()
 if not until('both play', lambda: all('Orders take' in log(s) for s in 'hj'), 240): desktop('d-stuck'); shot('x-stuck'); finish(2)
 say('both loaded after', round(time.time() - t, 1))

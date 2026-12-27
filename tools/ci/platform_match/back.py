@@ -48,14 +48,23 @@ elif OS == 'mac':
               **{'1': 18, '2': 19, '3': 20, '4': 21, '5': 23, '6': 22, '7': 26, '8': 28, '9': 25, '0': 29})
     MODS = dict(ctrl=Q.kCGEventFlagMaskControl, shift=Q.kCGEventFlagMaskShift, alt=Q.kCGEventFlagMaskAlternate)
     def screen(): b = Q.CGDisplayBounds(Q.CGMainDisplayID()); return int(b.size.width), int(b.size.height)
+    def widen():
+        "a display mode that holds the game's window, for as long as this program runs"
+        d = Q.CGMainDisplayID(); ms = [(Q.CGDisplayModeGetWidth(m), Q.CGDisplayModeGetHeight(m), Q.CGDisplayModeGetPixelWidth(m), m) for m in Q.CGDisplayCopyAllDisplayModes(d, None) or []]
+        print('modes', sorted({m[:3] for m in ms}), flush=True)
+        fit = sorted((m for m in ms if m[0] >= 1400 and m[1] >= 860), key=lambda m: (m[2] != m[0], abs(m[0] - 1920), abs(m[1] - 1080)))
+        if fit: print('mode', fit[0][:3], 'error', Q.CGDisplaySetDisplayMode(d, fit[0][3], None), flush=True); time.sleep(3)
     def osa(t): r = sp.run(['osascript', '-e', t], capture_output=True, text=True, timeout=30); return (r.stdout + r.stderr).strip()
     class Win:
         held = 0; at = (0, 0); down = None
         def __init__(s, pid): s.pid = pid; s.h = None; s.b = None
         def info(s):
+            best = None
             for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionAll, 0) or []:
                 b = w.get('kCGWindowBounds', {})
-                if w.get('kCGWindowOwnerPID') == s.pid and b.get('Width', 0) > 300 and b.get('Height', 0) > 200 and w.get('kCGWindowLayer') == 0: return w
+                if w.get('kCGWindowOwnerPID') == s.pid and b.get('Width', 0) > 300 and b.get('Height', 0) > 200 and w.get('kCGWindowLayer') == 0:
+                    if best is None or b['Width'] * b['Height'] > best['kCGWindowBounds']['Width'] * best['kCGWindowBounds']['Height']: best = w
+            return best
         def find(s): w = s.info(); s.h = w and w['kCGWindowNumber']; s.b = w and w['kCGWindowBounds']; return s.h
         def place(s, x, y): return osa(f'tell application "System Events" to set position of window 1 of (first process whose unix id is {s.pid}) to {{{x}, {y}}}')
         def size(s): return int(s.b['Width']), int(s.b['Height'])
