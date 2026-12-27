@@ -4,7 +4,9 @@ import numpy as np
 from PIL import Image
 import back, ocr
 K = float(os.environ.get('SLOW', '1')); SIDE = os.environ.get('SIDE', 'h'); OUT = os.environ.get('OUT', '.')
-w = back.Win(int(os.environ['PID'])); w.find()
+w = back.Win(int(os.environ['PID']))
+if os.environ.get('WID') and back.OS != 'mac': w.h = int(os.environ['WID']) if back.OS == 'win' else os.environ['WID']
+else: w.find()
 def W(s): time.sleep(s * K)
 def note(*a): open(f'{OUT}/events-{SIDE}.log', 'a').write('%.2f %s\n' % (time.time(), ' '.join(map(str, a))))
 def grab(): return w.shot()

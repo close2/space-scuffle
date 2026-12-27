@@ -9,6 +9,7 @@ from PIL import Image
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 p = argparse.ArgumentParser(); p.add_argument('package', type=Path); p.add_argument('out', type=Path)
 p.add_argument('--minutes', type=float, default=6); p.add_argument('--wall', type=float, default=1500); p.add_argument('--slow', type=float, default=1); p.add_argument('--turn', type=float, default=4)
+p.add_argument('--rest', type=float, default=0, help='seconds in which both windows are minimised between turns; only the side at play is drawn')
 p.add_argument('--probe', action='store_true'); p.add_argument('client', nargs='*'); a = p.parse_args()
 OUT = a.out.resolve(); OUT.mkdir(parents=True, exist_ok=True); T0 = time.time(); HERE = Path(__file__).parent
 NAMES = dict(h='Ada', j='Ben'); GO = (1068, 601); ACC = (728, 453); procs, wins, bots, logs = {}, {}, {}, {}
@@ -35,12 +36,15 @@ def until(what, f, to):
         if r: return r
         time.sleep(.2)
     say('NEVER:', what); return None
+def away(s):
+    if a.rest: wins[s].minimise(); time.sleep(.5)
 def shot(name, sides='hj'):
     ims = []
     for s in sides:
         try:
             ok = back.focus(wins[s]); W(.6); im = wins[s].shot(); im.save(OUT / f'{name}-{s}.png'); ims.append(im)
             say('shot', name, s, im.size, 'front' if ok else 'NOT-FRONT')
+            if len(sides) > 1 and name[0] in '345': away(s)
         except Exception as x: say('shot failed', name, s, repr(x))
     return ims
 def click(s, x, y):
@@ -86,15 +90,17 @@ for s in 'hj':
     if not z: shot('x-bar'); say('raw', clock(s))
 shot('3-start')
 for s in 'hj':
-    e = dict(os.environ, PID=str(procs[s].pid), SIDE=s, SLOW=str(a.slow), OUT=str(OUT), PYTHONIOENCODING='utf-8')
+    e = dict(os.environ, PID=str(procs[s].pid), WID=str(wins[s].h), SIDE=s, SLOW=str(a.slow), OUT=str(OUT), PYTHONIOENCODING='utf-8')
     bots[s] = sp.Popen([sys.executable, '-u', str(HERE / 'bot.py')], env=e, cwd=HERE, stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(OUT / f'bot-{s}.log', 'w'), text=True, encoding='utf-8')
 start, last, lt, nshot, sent = time.time(), 0, None, 1, False
+if a.rest: away('h'); away('j')
 while time.time() - start < a.wall and last < a.minutes * 60:
+    if a.rest: say('both minimised', a.rest, 's'); time.sleep(a.rest)
     for s in 'hj':
-        r = ask(s, f'turn {a.turn}'); m = re.match(r'done (\S+) (\d+) (-?\d+) (.*)', r)
+        t = time.time(); r = ask(s, f'turn {a.turn}'); away(s); m = re.match(r'done (\S+) (\d+) (-?\d+) (.*)', r)
         if procs[s].poll() is not None: say('CLIENT GONE', s, procs[s].poll()); finish(3)
         if m and int(m[3]) >= 0: last = max(last, int(m[3]))
-        if not lt or time.time() - lt > 20: lt = time.time(); say(s, r, '| game per wall second %.2f' % (last / max(1, time.time() - start)))
+        if not lt or time.time() - lt > 20 or a.rest: lt = time.time(); say(s, r, '| game per wall second %.2f' % (last / max(1, time.time() - start)))
     if last >= nshot * 60: shot(f'4-minute{nshot}'); nshot = last // 60 + 1
     if last > a.minutes * 60 - 100 and not sent:
         sent = True; say('both armies attack', ask('h', "do amove(48,48); key('F1')"), ask('j', "do amove(48,48); key('F1')"))
@@ -103,7 +109,7 @@ say('last clock', last, 'after', round(time.time() - start), 's'); shot('5-befor
 click('j', 1245, 12); W(1); shot('6-menu', 'j')
 click('j', *eval(os.environ.get('SURRENDER', '(640,161)'))); W(1); shot('7-sure', 'j')
 click('j', *eval(os.environ.get('SURE', '(640,199)')))
-W(4); shot('8-result'); desktop('d-result')
+W(2 if a.rest else 4); time.sleep(8 if a.rest else 0); shot('8-result'); desktop('d-result')
 for s in 'jh': click(s, 640, 360)
 until('records', lambda: all('recorded in' in log(s) for s in 'hj'), 60)
 say('records', {s: [f.name for f in (OUT / f'rec-{s}').glob('*')] for s in 'hj'})

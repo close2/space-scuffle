@@ -9,8 +9,8 @@ if OS == 'win':
     u = ctypes.windll.user32
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
     u.SystemParametersInfoW(0x2001, 0, None, 0)      # no lock on who may take the foreground
-    for f in ('SetWindowPos', 'SetForegroundWindow', 'ClientToScreen', 'GetClientRect', 'IsWindowVisible', 'GetWindowThreadProcessId', 'BringWindowToTop'):
-        getattr(u, f).argtypes = {'SetWindowPos': [wt.HWND, wt.HWND] + [ctypes.c_int] * 4 + [wt.UINT], 'ClientToScreen': [wt.HWND, ctypes.c_void_p],
+    for f in ('SetWindowPos', 'SetForegroundWindow', 'ClientToScreen', 'GetClientRect', 'IsWindowVisible', 'GetWindowThreadProcessId', 'BringWindowToTop', 'IsIconic', 'ShowWindow'):
+        getattr(u, f).argtypes = {'SetWindowPos': [wt.HWND, wt.HWND] + [ctypes.c_int] * 4 + [wt.UINT], 'ShowWindow': [wt.HWND, ctypes.c_int], 'ClientToScreen': [wt.HWND, ctypes.c_void_p],
             'GetClientRect': [wt.HWND, ctypes.c_void_p], 'GetWindowThreadProcessId': [wt.HWND, ctypes.c_void_p]}.get(f, [wt.HWND])
     u.GetForegroundWindow.restype = wt.HWND
     VK = dict(ctrl=0x11, shift=0x10, alt=0x12, Escape=0x1B, BackSpace=8, Return=13, **{f'F{i}': 0x6F + i for i in range(1, 13)})
@@ -29,7 +29,12 @@ if OS == 'win':
         def size(s): r = wt.RECT(); u.GetClientRect(s.h, ctypes.byref(r)); return r.right, r.bottom
         def org(s): p = wt.POINT(0, 0); u.ClientToScreen(s.h, ctypes.byref(p)); return p.x, p.y
         def active(s): return u.GetForegroundWindow() == s.h
-        def raise_(s): u.BringWindowToTop(s.h); u.SetForegroundWindow(s.h)
+        def iconic(s): return bool(u.IsIconic(s.h))
+        def minimise(s): u.ShowWindow(s.h, 6)
+        def resize(s, w, h): u.SetWindowPos(s.h, None, 0, 0, w + 16, h + 39, 0x6)
+        def raise_(s):
+            if s.iconic(): u.ShowWindow(s.h, 9)
+            u.BringWindowToTop(s.h); u.SetForegroundWindow(s.h)
         def shot(s): x, y = s.org(); w, h = s.size(); return ImageGrab.grab((x, y, x + w, y + h), all_screens=True)
         def move(s, x, y): a, b = s.org(); u.SetCursorPos(a + int(x), b + int(y))
         def button(s, b, down): u.mouse_event({(1, 1): 2, (1, 0): 4, (3, 1): 8, (3, 0): 16}[b, int(down)], 0, 0, 0, 0)
@@ -58,6 +63,7 @@ elif OS == 'mac':
         def active(s):
             for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly, 0) or []:
                 if w.get('kCGWindowLayer') == 0: return w.get('kCGWindowOwnerPID') == s.pid
+        def iconic(s): return False
         def raise_(s):
             r = osa(f'tell application "System Events" to set frontmost of (first process whose unix id is {s.pid}) to true')
             if r: print('raise:', r, flush=True)
@@ -92,6 +98,9 @@ else:
             t = sp.run(['xwininfo', '-id', s.h], capture_output=True, text=True).stdout
             return tuple(int(l.split()[-1]) for l in t.splitlines() if 'Absolute upper-left' in l)
         def active(s): return xd('getactivewindow') == [s.h]
+        def iconic(s): return 'Iconic' in sp.run(['xprop', '-id', s.h, 'WM_STATE'], capture_output=True, text=True).stdout
+        def minimise(s): xd('windowminimize', s.h)
+        def resize(s, w, h): xd('windowsize', s.h, w, h)
         def raise_(s): xd('windowactivate', s.h)
         def shot(s):
             r = sp.run(['xwd', '-root', '-silent'], capture_output=True).stdout; h = np.frombuffer(r[:100], '>u4'); n = h[0] + 12 * h[19]; w, ht, b = h[4], h[5], h[12]
@@ -102,7 +111,9 @@ else:
         def key(s, k, down): xd('keydown' if down else 'keyup', k)
 def focus(w, tries=6):
     "the window to the front, by the system's means, else by a click on a piece of its title bar"
+    back = w.iconic()
     for i in range(tries):
-        if w.active(): return True
+        if w.active() and not w.iconic(): break
         w.raise_(); time.sleep(.25 * (i + 1))
+    if back: time.sleep(float(os.environ.get('SETTLE', '3')))
     return w.active()
