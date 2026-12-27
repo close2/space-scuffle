@@ -1,7 +1,9 @@
 //! Real runtime pipeline evidence shared across Bevy's main and render worlds.
 //!
-//! A failed GPU pipeline terminates the game verification run with failure, rather
-//! than allowing a successful frame-limit exit to conceal a missing shader effect.
+//! A failed GPU pipeline ends the client with an error, so a successful frame-limit exit cannot
+//! conceal a missing shader effect. A pipeline that is still pending never does: it is warned
+//! about once, and only a frame-limited run has a deadline for it
+//! ([`crate::frame_limit_verdict`]).
 //!
 //! It also says when a terrain is on screen with all of its picture ([`BattleRenderStatus::shows`]),
 //! which a match waits for before it is uncovered ([`super::loading`]).
@@ -13,6 +15,7 @@ use bevy::render::render_resource::{CachedPipelineState, PipelineCache, Pipeline
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::layered_upload::LayeredUploadQueue;
 use crate::terrain::{TerrainMaterial, TerrainMaterialHandle};
@@ -89,7 +92,7 @@ impl Plugin for BattleRenderVerificationPlugin {
             ..BattleRenderStatus::default()
         };
         app.insert_resource(status.clone());
-        app.add_systems(Update, fail_on_pipeline_error);
+        app.add_systems(Update, watch_pipelines);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .insert_resource(status)
@@ -176,29 +179,117 @@ fn count_complete_frames(
     });
 }
 
+/// Real time pipelines may stay pending before the log says so.
+const PIPELINE_PATIENCE: Duration = Duration::from_secs(30);
+
+/// What a frame does about the state of the GPU pipelines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PipelineVerdict {
+    /// Nothing to do.
+    GoOn,
+    /// Say that the pipelines take long, and go on.
+    Warn,
+    /// A pipeline failed to compile: exit with an error.
+    Fail,
+}
+
+/// The verdict for pipelines that `failed` or not, have been pending for `pending` of real time
+/// and were `warned` about before.
+///
+/// Pending pipelines never end the client: how long they take to compile depends on the computer,
+/// and a player's match must survive a slow one. A run with a frame limit has its deadline from
+/// [`crate::frame_limit_verdict`], which fails it when they are still pending then.
+fn pipeline_verdict(failed: bool, pending: Duration, warned: bool) -> PipelineVerdict {
+    if failed {
+        PipelineVerdict::Fail
+    } else if pending >= PIPELINE_PATIENCE && !warned {
+        PipelineVerdict::Warn
+    } else {
+        PipelineVerdict::GoOn
+    }
+}
+
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
-fn fail_on_pipeline_error(
+fn watch_pipelines(
     status: Res<'_, BattleRenderStatus>,
-    time: Res<'_, Time>,
-    mut pending_seconds: Local<'_, f32>,
+    time: Res<'_, Time<Real>>,
+    mut pending: Local<'_, Duration>,
+    mut warned: Local<'_, bool>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
-    // Asset imports are asynchronous, but a missing shader must not stall forever.
-    // The frame-limit verifier can impose a stricter capture-specific deadline.
-    const READINESS_TIMEOUT_SECONDS: f32 = 30.0;
     // Uploads are left out: during play they are paced, and on a slow machine take longer.
-    if status.pipelines_settled() {
-        *pending_seconds = 0.0;
+    *pending = if status.pipelines_settled() {
+        Duration::ZERO
     } else {
-        *pending_seconds += time.delta_secs();
+        pending.saturating_add(time.delta())
+    };
+    match pipeline_verdict(status.failed(), *pending, *warned) {
+        PipelineVerdict::GoOn => {}
+        PipelineVerdict::Warn => {
+            *warned = true;
+            warn!(
+                "GPU pipelines are still compiling after {} s; going on",
+                PIPELINE_PATIENCE.as_secs()
+            );
+        }
+        PipelineVerdict::Fail => {
+            exit.send(AppExit::error());
+        }
     }
-    if status.failed() {
-        exit.send(AppExit::error());
-    } else if *pending_seconds >= READINESS_TIMEOUT_SECONDS {
-        error!("Runtime GPU pipelines did not settle within {READINESS_TIMEOUT_SECONDS} seconds");
-        exit.send(AppExit::error());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::time::TimeUpdateStrategy;
+
+    #[test]
+    fn only_a_failed_pipeline_ends_the_client() {
+        let long = PIPELINE_PATIENCE * 100;
+        for pending in [Duration::ZERO, PIPELINE_PATIENCE, long] {
+            for warned in [false, true] {
+                assert_eq!(
+                    pipeline_verdict(true, pending, warned),
+                    PipelineVerdict::Fail
+                );
+                assert_ne!(
+                    pipeline_verdict(false, pending, warned),
+                    PipelineVerdict::Fail
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn long_pending_pipelines_are_reported_once() {
+        let short = PIPELINE_PATIENCE.saturating_sub(Duration::from_millis(1));
+        assert_eq!(pipeline_verdict(false, short, false), PipelineVerdict::GoOn);
+        assert_eq!(
+            pipeline_verdict(false, PIPELINE_PATIENCE, false),
+            PipelineVerdict::Warn
+        );
+        assert_eq!(
+            pipeline_verdict(false, PIPELINE_PATIENCE * 2, true),
+            PipelineVerdict::GoOn
+        );
+    }
+
+    #[test]
+    fn a_client_whose_pipelines_never_settle_goes_on() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, BattleRenderVerificationPlugin))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(PIPELINE_PATIENCE));
+        for _ in 0..200 {
+            app.update();
+        }
+        assert!(app.world().resource::<Events<AppExit>>().is_empty());
+
+        let status = app.world().resource::<BattleRenderStatus>();
+        status.failed.store(true, Ordering::Release);
+        app.update();
+        assert!(!app.world().resource::<Events<AppExit>>().is_empty());
     }
 }
