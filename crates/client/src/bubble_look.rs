@@ -808,6 +808,16 @@ impl OwnCast {
             building: OwnBuilding::default(),
         }
     }
+
+    /// What the video look shows of it: only that the unit casts, so an ability it prepares counts as
+    /// a channel.
+    #[must_use]
+    pub fn in_a_video(self) -> Self {
+        Self {
+            channels: self.channels || self.prepares.is_some(),
+            ..Self::default()
+        }
+    }
 }
 
 /// The [`still_sign`] bits of `record`, but for its motion: `kind` is its archetype and `cast` what
@@ -1039,7 +1049,8 @@ impl BubbleStills {
 
     /// `uniform`, the bubble of `record` in the video look, in the still look `look`: the still
     /// of the atlas `meta`, the flashes of its swing and the blink in `track`. A foundation shows
-    /// the still of what will stand there. The video look gets the uniform back as it is.
+    /// the still of what will stand there. The video look gets the uniform back with one sign more:
+    /// that the unit channels.
     #[must_use]
     pub fn restyle(
         &self,
@@ -1051,7 +1062,10 @@ impl BubbleStills {
         at: StillInstant,
     ) -> BubbleUniformGpu {
         if look == BubbleLook::Video {
-            return uniform;
+            return BubbleUniformGpu {
+                is_attacking: uniform.is_attacking | at.signs & still_sign::CHANNEL,
+                ..uniform
+            };
         }
         let still = meta
             .and_then(|meta| self.stills.get(&meta.name))
@@ -1360,6 +1374,8 @@ mod tests {
             OwnCast::of(&view, EntityId(3)).prepares,
             Some((Tick(50), 54))
         );
+        let in_a_video = OwnCast::of(&view, EntityId(3)).in_a_video();
+        assert!(in_a_video.channels && in_a_video.prepares.is_none());
         assert!(OwnCast::of(&view, EntityId(7)).channels);
         assert_eq!(OwnCast::of(&view, EntityId(8)), OwnCast::default());
         let seen = OwnCast::of(&view, EntityId(9));
@@ -1423,7 +1439,7 @@ mod tests {
     }
 
     #[test]
-    fn the_videos_keep_their_uniform_and_a_foundation_shows_what_will_stand_there() {
+    fn the_videos_take_only_the_channel_and_a_foundation_shows_what_will_stand_there() {
         let stills = shipped();
         let at = StillInstant {
             turreted: false,
@@ -1439,6 +1455,22 @@ mod tests {
         };
         let video = stills.restyle(BubbleLook::Video, uniform, None, None, track, at);
         assert_eq!(video, uniform);
+        let busy = StillInstant {
+            signs: still_sign::CHANNEL | still_sign::GAS | still_sign::HIDDEN,
+            ..at
+        };
+        let attacking = BubbleUniformGpu {
+            is_attacking: 1,
+            ..uniform
+        };
+        assert_eq!(
+            stills.restyle(BubbleLook::Video, attacking, None, None, track, busy),
+            BubbleUniformGpu {
+                is_attacking: 1 | still_sign::CHANNEL,
+                ..uniform
+            },
+            "of the signs only the channel"
+        );
         for look in BubbleLook::STILL {
             let still = stills.restyle(look, uniform, None, None, track, at);
             assert_eq!(BubbleLook::of_flags(still.feature_flags), look);

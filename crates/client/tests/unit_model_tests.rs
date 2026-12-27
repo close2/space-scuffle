@@ -5,7 +5,8 @@
 #![allow(
     clippy::expect_used,
     clippy::cast_precision_loss,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
 )]
 
 #[allow(
@@ -17,14 +18,16 @@ mod battle_harness;
 
 use battle_harness::{Harness, LOCAL_PLAYER};
 use bevy::prelude::*;
-use client::bubble_look::BubbleLook;
+use client::bubble_look::{still_sign, BubbleLook};
 use client::bubble_shader::{BubbleDomeMaterial, BubbleInstance, FLAG_MODEL};
 use client::unit_models::drawable::ModelsDrawable;
+use client::unit_models::material::ModelInstanceGpu;
 use client::unit_models::pose::{Act, ModelClips};
-use client::unit_models::present::WornModel;
+use client::unit_models::present::{ModelInstances, WornModel};
 use client::unit_models::UnitModels;
 use sim_types::{
-    EntityId, PlayerCommand, PlayerId, SimScalar, Tick, TickBundle, UnitOrder, UnitTypeId,
+    EntityId, MoverType, PlayerCommand, PlayerId, ShapeKind, SimScalar, Tick, TickBundle,
+    UnitOrder, UnitTypeId,
 };
 
 /// The rendered unit `id`: its record and its model, if it ever wore one.
@@ -167,4 +170,109 @@ fn a_model_shows_turns_and_changes_its_clip_with_what_its_unit_does() {
     *harness.app.world_mut().resource_mut::<BubbleLook>() = BubbleLook::Solid;
     harness.step(2);
     assert!(!model_of(&mut harness, unit).0, "another look hides it");
+}
+
+/// The row of the model of `id`, which its transform names, and the lane of its bubble's signs.
+fn row_and_lane(harness: &mut Harness, id: EntityId) -> (ModelInstanceGpu, u32) {
+    let world = harness.app.world_mut();
+    let mut bubbles = world.query::<(
+        &BubbleInstance,
+        &MeshMaterial3d<BubbleDomeMaterial>,
+        &WornModel,
+    )>();
+    let (_, material, worn) = bubbles
+        .iter(world)
+        .find(|(bubble, ..)| bubble.0.entity_id == id)
+        .expect("the unit is rendered");
+    let materials = world.resource::<Assets<BubbleDomeMaterial>>();
+    let signs = materials.get(&material.0).expect("a material");
+    let placed = world.entity(worn.model).get::<Transform>();
+    let scale = placed.expect("a placed model").scale;
+    let slot = (scale.y / scale.x).round() as usize - 1;
+    let rows = world.resource::<ModelInstances>().rows();
+    (
+        rows.get(slot).copied().unwrap_or_default(),
+        signs.uniform.is_attacking,
+    )
+}
+
+#[test]
+fn hits_and_channels_of_both_sides_reach_the_shaders_of_models_and_videos() {
+    let mut harness = Harness::boot(client::ClientMode::Skirmish);
+    harness.start_south();
+    harness.finish_loading();
+    harness.wear_models();
+    let home = harness.simulated_position(harness.local_structure());
+    let at = harness.open_ground(home, 6.0);
+    let (kind, _) = shooter(&harness);
+    {
+        // No unit with a model channels in the shipped catalog: this one borrows the ability.
+        let catalog = &mut harness.world_mut().catalog;
+        let lender = catalog.archetypes().find(|kind| {
+            let first = kind.abilities.first();
+            first.is_some_and(|ability| ability.channel.is_some())
+        });
+        let abilities = lender.expect("a unit channels").abilities.clone();
+        let borrower = catalog.get_mut(kind).expect("the shooter");
+        borrower.abilities = abilities;
+        (borrower.weapon, borrower.ground_weapon, borrower.air_weapon) = (None, None, None);
+    }
+    let own = spawn(&mut harness, kind, LOCAL_PLAYER, at);
+    let enemy = spawn(&mut harness, kind, PlayerId(1), at + Vec2::new(2.0, 0.0));
+    harness.resume();
+    harness.step(4);
+    for id in [own, enemy] {
+        let row = row_and_lane(&mut harness, id).0;
+        assert_eq!(row.state.truncate().truncate(), Vec2::ZERO, "no hit");
+        assert_eq!(row.signs & still_sign::CHANNEL, 0, "no channel");
+    }
+
+    // The hull of the one and the shield of the other.
+    let world = harness.world_mut();
+    let unit = world.entities.get_mut(&own).expect("own");
+    unit.hull_hit_flash_ticks = 8;
+    let unit = world.entities.get_mut(&enemy).expect("enemy");
+    unit.shield_hit_flash_ticks = 8;
+    // The blinks last a few ticks and begin when the presented clock reaches the hit.
+    let (mut hull, mut shield) = (Vec4::ZERO, Vec4::ZERO);
+    for _ in 0..12 {
+        harness.step(1);
+        let state = |harness: &mut Harness, id| row_and_lane(harness, id).0.state;
+        hull = hull.max(state(&mut harness, own));
+        shield = shield.max(state(&mut harness, enemy));
+    }
+    assert!(hull.x > 0.0 && hull.y == 0.0, "{hull}");
+    assert!(shield.y > 0.0 && shield.x == 0.0, "{shield}");
+
+    // Each channels at a light unit of the other side.
+    let bystander = {
+        let assets = battle_harness::assets();
+        let kinds = harness.world().catalog.archetypes();
+        let plain = kinds.filter(|kind| {
+            !matches!(kind.shape, ShapeKind::BuildingDome { .. })
+                && kind.selectable
+                && kind.default_locomotion.mover_type == MoverType::Ground
+                && battle_harness::presentable(&assets, &kind.slug)
+        });
+        let light = plain.min_by_key(|kind| (kind.drawn_radius(), kind.unit_type_id));
+        light.expect("a light unit").unit_type_id
+    };
+    for (caster, foe, aside) in [(own, PlayerId(1), 0.0), (enemy, LOCAL_PLAYER, 2.0)] {
+        let spot = at + Vec2::new(aside, 2.0);
+        let target = spawn(&mut harness, bystander, foe, spot);
+        let world = harness.world_mut();
+        world.entities.get_mut(&caster).expect("alive").energy = SimScalar::from_i32(200);
+        assert!(world.execute_ability(caster, 0, None, Some(target)));
+        for look in [BubbleLook::Models, BubbleLook::Video] {
+            *harness.app.world_mut().resource_mut::<BubbleLook>() = look;
+            harness.step(3);
+            let (row, lane) = row_and_lane(&mut harness, caster);
+            let signs = if look == BubbleLook::Models {
+                row.signs
+            } else {
+                lane
+            };
+            assert_ne!(signs & still_sign::CHANNEL, 0, "{look:?}: {caster:?}");
+        }
+    }
 }

@@ -17,6 +17,7 @@
 #ifdef PREPASS_PIPELINE
 #import bevy_pbr::prepass_io::VertexOutput
 #else
+#import "shaders/bubble_still.wgsl"::{StillLook, still_tear, still_in}
 #import bevy_pbr::{
     pbr_types,
     pbr_functions::{apply_pbr_lighting, calculate_view, main_pass_post_lighting_processing},
@@ -36,6 +37,10 @@ struct ModelLook {
 @group(2) @binding(2) var<storage, read> joints: array<vec4<f32>>;
 @group(2) @binding(3) var atlas: texture_2d<f32>;
 @group(2) @binding(4) var atlas_sampler: sampler;
+#ifndef PREPASS_PIPELINE
+// client::bubble_look::STILL_LOOKS_BUFFER; the cues are alike in all three.
+@group(2) @binding(5) var<storage, read> still_looks: array<StillLook, 3>;
+#endif
 
 struct ModelVertex {
     @builtin(instance_index) instance_index: u32,
@@ -159,6 +164,7 @@ struct ModelVaryings {
     @location(3) paint: vec4<f32>,
     @location(4) finish: vec2<f32>,
     @location(5) @interpolate(flat) slot: u32,
+    @location(6) @interpolate(flat) ball: vec4<f32>, // the bubble's middle and radius, world space
 };
 
 @vertex
@@ -178,12 +184,26 @@ fn vertex(in: ModelVertex) -> ModelVaryings {
     out.paint = in.paint;
     out.finish = in.finish.xy;
     out.slot = slot;
+    let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
+    let radius = length(world_from_local[0].xyz) / look.rim.z;
+    out.ball = vec4<f32>(world_from_local[3].xyz + vec3<f32>(0.0, radius, 0.0), radius);
     return out;
 }
 
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 const HULL_INK: vec3<f32> = vec3<f32>(1.0, 0.03, 0.01);
-const SHIELD_INK: vec3<f32> = vec3<f32>(0.02, 0.30, 1.0);
+const TEAR_LIGHT: vec3<f32> = vec3<f32>(1.0, 0.9, 0.75);
+
+// The tear a hit opens in the hull (still_tear), on the body itself: x its coverage, y that of its dark edge.
+fn hull_tear(world: vec3<f32>, ball: vec4<f32>, seed: f32) -> vec2<f32> {
+    let offset = (world - ball.xyz) / ball.w;
+    let at = vec2<f32>(dot(offset, view.world_from_view[0].xyz), -dot(offset, view.world_from_view[1].xyz));
+    let depth = -(view.view_from_world * vec4<f32>(ball.xyz, 1.0)).z;
+    let pixel = 2.0 * depth / (view.clip_from_view[1][1] * view.viewport.w * ball.w);
+    let half = clamp(still_looks[2].struck.w, 1.3 * pixel, 3.0 * pixel);
+    let tear = still_tear(at, seed, half);
+    return vec2<f32>(still_in(tear, pixel), still_in(tear - 1.2 * pixel, pixel));
+}
 
 // A threshold in (0, 1) that differs between neighbouring pixels: a 4 by 4 ordered pattern.
 fn dither(at: vec2<f32>) -> f32 {
@@ -211,10 +231,15 @@ fn fragment(in: ModelVaryings, @builtin(front_facing) front: bool) -> @location(
     base = mix(base, base * 0.3, 0.75 * danger);
     glow *= 1.0 - 0.8 * danger;
     base = mix(base, instance.tint.rgb * (0.35 + 0.65 * min(2.0 * dot(base, LUMA), 1.0)), instance.tint.a);
-    // A hit inks the body, and lights it.
-    let hit = max(instance.state.x, instance.state.y);
-    let ink = select(HULL_INK, SHIELD_INK, instance.state.y > instance.state.x);
-    base = mix(base, ink * (0.25 + 0.75 * dot(base, LUMA)), 0.7 * hit);
+    // A hit on the hull inks the body, lights it and tears it open. One the shield takes leaves the body as it is:
+    // it shows on the shell around it (still_struck_shell).
+    let hit = instance.state.x;
+    base = mix(base, HULL_INK * (0.25 + 0.75 * dot(base, LUMA)), 0.7 * hit);
+    var torn = vec2<f32>(0.0);
+    if (hit > 0.0) {
+        torn = hull_tear(in.world_position.xyz, in.ball, 0.0) * min(1.0, 2.5 * hit);
+        base = mix(base, vec3<f32>(0.02, 0.003, 0.0), 0.9 * torn.y);
+    }
 
     var pbr = pbr_types::pbr_input_new();
     pbr.material.base_color = vec4<f32>(base, 1.0);
@@ -230,7 +255,7 @@ fn fragment(in: ModelVaryings, @builtin(front_facing) front: bool) -> @location(
     pbr.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
     let rim = pow(1.0 - clamp(dot(facing, pbr.V), 0.0, 1.0), look.rim.y) * look.rim.x;
     // The fourth channel keeps the camera's exposure off light that is given in display units.
-    pbr.material.emissive = vec4<f32>(base * (look.grade.z + glow) + ink * 0.35 * hit + instance.owner.rgb * rim, 0.0);
+    pbr.material.emissive = vec4<f32>(base * (look.grade.z + glow) + HULL_INK * 0.35 * hit * (1.0 - torn.y) + TEAR_LIGHT * torn.x + instance.owner.rgb * rim, 0.0);
     let lit = apply_pbr_lighting(pbr);
     return vec4<f32>(main_pass_post_lighting_processing(pbr, lit).rgb, 1.0);
 #endif

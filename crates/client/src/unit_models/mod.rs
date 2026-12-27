@@ -11,7 +11,7 @@
 //!
 //! # How it fits
 //! A unit with a model keeps its bubble entity, which carries its record, its indicators and its
-//! visibility in the fog. Of the bubble only its shots are drawn ([`FLAG_MODEL`]); its model and the ring at
+//! visibility in the fog. Of the bubble only its shots and its struck shield are drawn ([`FLAG_MODEL`]); its model and the ring at
 //! its feet are its children. A unit or structure without a model wears the solid still look, whose
 //! signals ([`crate::bubble_look`]) a model's lanes are read from too.
 //!
@@ -45,7 +45,8 @@ use bevy::render::storage::ShaderStorageBuffer;
 use sim_core::UnitCatalog;
 use sim_types::UnitTypeId;
 
-use crate::bubble_look::BubbleLook;
+use crate::bubble_look::{BubbleLook, STILL_LOOKS_BUFFER};
+use crate::flipbook_clock::FLIPBOOK_CLOCK_BUFFER;
 use crate::{CatalogResource, ResolvedAssetsRoot};
 use data::{ModelRow, ModelStyle, UnitModelsData};
 use file::{ModelFile, ModelFileError};
@@ -233,6 +234,8 @@ impl ModelStores<'_> {
             ring: self.rings.add(UnitRingMaterial {
                 instances: material::MODEL_INSTANCES_BUFFER,
                 look: read.style.ring.gpu(),
+                cues: STILL_LOOKS_BUFFER,
+                clock: FLIPBOOK_CLOCK_BUFFER,
             }),
             style: read.style,
         })
@@ -246,6 +249,7 @@ impl ModelStores<'_> {
             poses: self.buffers.add(model.poses),
             atlas: self.images.add(model.atlas),
             covered: false,
+            cues: STILL_LOOKS_BUFFER,
         };
         let covered = UnitModelMaterial {
             covered: true,

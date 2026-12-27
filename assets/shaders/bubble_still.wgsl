@@ -101,6 +101,12 @@ const STILL_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // A struck hull's and a struck shield's blink.
 const HULL_BLINK: vec3<f32> = vec3<f32>(1.0, 0.78, 0.62);
 const SHIELD_BLINK: vec3<f32> = vec3<f32>(0.35, 0.75, 1.0);
+// The line of the shell a struck shield shows around a 3D model: a stronger blue than a cast's ring.
+const SHELL_LIGHT: vec3<f32> = vec3<f32>(0.12, 0.62, 1.9);
+// Radius of the shell a struck shield shows around a 3D model, in radii of the unit's bubble.
+const SHELL_RADIUS: f32 = 1.3;
+// How far below the bubble's middle its own lies, on the screen in the same radii: a model stands higher.
+const SHELL_LIFT: f32 = -0.2;
 // The tear a hit opens in the hull.
 const TEAR: vec3<f32> = vec3<f32>(2.2, 1.9, 1.5);
 // The white-hot middle of a shot's flame.
@@ -293,6 +299,24 @@ fn still_behind(point: StillPoint, drawn: vec2<f32>, look: StillLook) -> StillCo
     return out;
 }
 
+// A channel, in every look: two arcs that chase each other on a track of `half` a width, `aside` the track's
+// middle line. Nothing stands between them, so it is no progress; the dark track parts them from pale ground.
+// `angle` counts clockwise and `phase` once round, both in turns; lengths are in radii of what it runs around.
+fn still_channel(aside: f32, half: f32, angle: f32, phase: f32, pixel: f32, look: StillLook) -> StillColor {
+    let turn = fract((angle - phase) * 2.0);
+    let arc = still_in((abs(turn - 0.5) - 0.24) * 3.14, pixel);
+    let track = 0.75 * still_ring(aside, 0.0, half + pixel, pixel);
+    let below = still_over(vec3<f32>(0.01, 0.012, 0.02), track, StillColor(vec3<f32>(0.0), 0.0));
+    return still_over(look.progress.rgb * 2.0, still_ring(aside, 0.0, half, pixel) * arc * look.progress.a, below);
+}
+
+// The channel's arcs around a ball, just outside its outline, at least `thin` wide to either side of their
+// middle. `r` and `disk` as in StillPoint.
+fn still_channel_ball(disk: vec2<f32>, r: f32, phase: f32, thin: f32, pixel: f32, look: StillLook) -> StillColor {
+    let half = max(thin, 1.2 * pixel);
+    return still_channel(r - 1.0 - half, half, atan2(disk.x, -disk.y) / 6.2831853, phase, pixel, look);
+}
+
 // What the unit does, in front of its ball: its load, the progress of a cast.
 fn still_front(point: StillPoint, look: StillLook) -> StillColor {
     var out = StillColor(vec3<f32>(0.0), 0.0);
@@ -324,12 +348,7 @@ fn still_front(point: StillPoint, look: StillLook) -> StillColor {
         out = still_over(look.progress.rgb * 2.0, ring * (1.0 - point.done), out);
     }
     if (point.channel >= 0.0) {
-        // Two arcs with nothing between them, so it is no progress; the dark track parts them from pale ground.
-        let turn = fract((atan2(point.disk.x, -point.disk.y) / 6.2831853 - point.channel) * 2.0);
-        let half = max(0.085, 1.2 * point.pixel);
-        let arc = still_in((abs(turn - 0.5) - 0.24) * 3.14, point.pixel);
-        out = still_over(vec3<f32>(0.01, 0.012, 0.02), 0.75 * still_ring(r, 1.0 + half, half + point.pixel, point.pixel), out);
-        out = still_over(look.progress.rgb * 2.0, still_ring(r, 1.0 + half, half, point.pixel) * arc * look.progress.a, out);
+        out = still_join(still_channel_ball(point.disk, r, point.channel, 0.085, point.pixel, look), out);
     }
     if (point.load != 0u) {
         let size = look.crystal.a;
@@ -347,6 +366,18 @@ fn still_front(point: StillPoint, look: StillLook) -> StillColor {
         out = still_over(mix(tone, vec3<f32>(1.0), 0.75 * shine), still_in(gem, point.pixel), out);
     }
     return out;
+}
+
+// The shell that takes a hit in front of a unit with a 3D model: a bright line around the whole unit, and a
+// little of its light inside. `drawn` is in radii of the unit's bubble, `hit` 1 to 0.
+fn still_struck_shell(drawn: vec2<f32>, hit: f32, pixel: f32) -> StillColor {
+    // A model stands on its ring and reaches higher than its bubble.
+    let r = length(drawn - vec2<f32>(0.0, SHELL_LIFT));
+    let seen = min(1.0, 2.5 * hit);
+    let half = max(0.045, 0.9 * pixel);
+    let out = still_over(SHIELD_BLINK, 0.25 * hit * pow(min(r / SHELL_RADIUS, 1.0), 4.0) * still_in(r - SHELL_RADIUS, pixel), StillColor(vec3<f32>(0.0), 0.0));
+    let dark = still_over(vec3<f32>(0.0, 0.01, 0.05), 0.6 * seen * still_ring(r, SHELL_RADIUS, half + pixel, pixel), out);
+    return still_over(SHELL_LIGHT, seen * still_ring(r, SHELL_RADIUS, half, pixel), dark);
 }
 
 fn still_shade(point: StillPoint, look: StillLook) -> StillColor {

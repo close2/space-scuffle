@@ -46,7 +46,7 @@ use std::time::{Duration, SystemTime};
 use bevy::prelude::*;
 use lockstep::{
     CallError, EndReason, GoneHint, LastGuest, Lockstep, MatchKey, MatchSetup, Phase, Question,
-    Seat, Step, SubmitError, Turn, UdpLink, Wait, Whereabouts, TICK_PERIOD,
+    ReturnStage, Seat, Step, SubmitError, Turn, UdpLink, Wait, Whereabouts, TICK_PERIOD,
 };
 use sim_types::{PlayerCommand, PlayerSlot, TickBundle};
 
@@ -57,6 +57,7 @@ pub use carrier::Carrier;
 use farewells::Farewells;
 pub use interruption::Interruption;
 use interruption::Interruptions;
+use interruption::LineState;
 
 /// Goodbyes sent at once by [`NetMatch::hang_up`], so that one lost datagram does not leave the
 /// other player waiting.
@@ -224,10 +225,17 @@ impl NetMatch {
     }
 
     /// What speaks for the other player's game having been closed, in which case an interrupted
-    /// match cannot go on. See [`Lockstep::gone_hint`].
+    /// match goes on only if they come back into it. See [`Lockstep::gone_hint`].
     #[must_use]
     pub fn gone_hint(&self) -> Option<GoneHint> {
         self.session.gone_hint()
+    }
+
+    /// How far a player whose game was closed is on the way back, if one is. See
+    /// [`Lockstep::coming_back_stage`].
+    #[must_use]
+    pub fn coming_back_stage(&self) -> Option<ReturnStage> {
+        self.session.coming_back_stage()
     }
 
     /// The latest interruption that is over, as long as the match runs.
@@ -397,9 +405,17 @@ impl NetMatch {
             self.check_carrier(result);
         }
         self.note_agreement();
+        let state = if self.session.outage_left().is_none() {
+            LineState::Up
+        } else {
+            match self.session.coming_back_stage() {
+                Some(ReturnStage::Receives | ReturnStage::Replays { .. }) => LineState::Returning,
+                Some(ReturnStage::Asks) | None => LineState::Interrupted,
+            }
+        };
         self.interruptions.follow(
             self.session.newest_heard(),
-            self.session.outage_left().is_some(),
+            state,
             SystemTime::now(),
             elapsed,
         );
