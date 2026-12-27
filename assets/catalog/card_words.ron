@@ -135,7 +135,7 @@
         (slugs: ["combat_shield"], says: "Gives the {units} {health} more health."),
         (slugs: ["overclock_stim"], says: "Lets the {units} walk and attack faster for a short time, for some of their own health."),
         (slugs: ["concussive_shells"], says: "Hits of the {units} slow the target for {lasts:concussive_shells_slow} s, unless it is massive."),
-        (slugs: ["infernal_preigniter"], says: "Raises the attack damage of the {units}."),
+        (slugs: ["infernal_preigniter"], says: "Raises the damage of the {units} against light units."),
         (slugs: ["smart_servos"], says: "The {units} change from one mode to the other faster."),
         (
             slugs: ["personal_cloaking", "cloaking_field"],

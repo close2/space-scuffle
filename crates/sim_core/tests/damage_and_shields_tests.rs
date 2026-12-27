@@ -147,9 +147,16 @@ fn dummy_weapon_spec(
         locks_turret_while_firing: false,
         turret_tracks_any_enemy: false,
         base_damage: base,
-        attribute_bonuses: AttributeBonuses::NONE
-            .with(Attribute::Armored, bonus_armored)
-            .with(Attribute::Light, bonus_light),
+        // A bonus of 0 passed here is none: an authored 0 is a bonus the weapon has.
+        attribute_bonuses: [
+            (Attribute::Armored, bonus_armored),
+            (Attribute::Light, bonus_light),
+        ]
+        .into_iter()
+        .filter(|&(_, bonus)| bonus != SimScalar::ZERO)
+        .fold(AttributeBonuses::NONE, |all, (attribute, bonus)| {
+            all.with(attribute, bonus)
+        }),
         attacks_count: 1,
         first_strike_delay_ticks: 0,
         strike_interval_ticks: 0,
@@ -1017,8 +1024,12 @@ fn s13_splash_falloff_scales_stat_bonus_damage() {
     use sim_core::calculate_splash_damage_upgraded;
     use sim_types::{PlayerUpgradeState, UnitStatDeltas};
 
-    let weapon = dummy_weapon_spec(SimScalar::from_num(20), SimScalar::ZERO, SimScalar::ZERO);
-    let target = dummy_target_archetype(AttributeFlags::empty(), SimScalar::ZERO, SimScalar::ZERO);
+    let weapon = dummy_weapon_spec(
+        SimScalar::from_num(20),
+        SimScalar::ZERO,
+        SimScalar::from_num(4),
+    );
+    let target = dummy_target_archetype(AttributeFlags::LIGHT, SimScalar::ZERO, SimScalar::ZERO);
     let splash = SplashSpec {
         requires_weapon_range: false,
         zones: vec![
@@ -1063,7 +1074,52 @@ fn s13_splash_falloff_scales_stat_bonus_damage() {
         SimScalar::from_num(100),
     )
     .expect("inside the outer radius");
-    assert_eq!(res.life_damage, SimScalar::from_num(7), "(20 + 8) at 25%");
+    assert_eq!(
+        res.life_damage,
+        SimScalar::from_num(8),
+        "(20 + 4 + 8) at 25%"
+    );
+}
+
+/// The researched bonus damage belongs to the weapon's attribute bonus: once, whether one
+/// bonus or two apply to the target, and not at all when none does.
+#[test]
+fn stat_bonus_damage_is_added_once_and_only_with_an_attribute_bonus() {
+    use sim_core::calculate_hit_damage_upgraded;
+    use sim_types::{PlayerUpgradeState, UnitStatDeltas};
+
+    let weapon = dummy_weapon_spec(
+        SimScalar::from_num(10),
+        SimScalar::from_num(3),
+        SimScalar::from_num(5),
+    );
+    let mut attacker = PlayerUpgradeState::default();
+    attacker.unit_stat_modifiers.insert(
+        "shooter".to_owned(),
+        UnitStatDeltas {
+            bonus_damage_delta: SimScalar::from_num(8),
+            ..UnitStatDeltas::default()
+        },
+    );
+    let damage = |attributes| {
+        let target = dummy_target_archetype(attributes, SimScalar::ZERO, SimScalar::ZERO);
+        calculate_hit_damage_upgraded(
+            &weapon,
+            Some("shooter"),
+            &attacker,
+            &target,
+            &PlayerUpgradeState::default(),
+            SimScalar::ZERO,
+            SimScalar::from_num(100),
+        )
+        .life_damage
+    };
+    assert_eq!(damage(AttributeFlags::BIOLOGICAL), SimScalar::from_num(10));
+    assert_eq!(damage(AttributeFlags::LIGHT), SimScalar::from_num(23));
+    assert_eq!(
+        damage(AttributeFlags::LIGHT | AttributeFlags::ARMORED),
+        SimScalar::from_num(26)
+    );
 }
 
 /// S-14: per-level attribute bonus follows the attribute the weapon actually has a bonus for.

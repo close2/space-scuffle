@@ -365,6 +365,86 @@ fn one_shot(slug: &str, research: Option<&str>) -> [SimScalar; 4] {
     lost
 }
 
+/// What the first hit of a unit of `slug` takes from a red unit of `foe` one unit ahead of its
+/// edge, `research` completed first.
+fn first_hit(slug: &str, foe: &str, research: &[&str]) -> SimScalar {
+    let mut world = world(7);
+    for upgrade in research {
+        world
+            .research_upgrade(BLUE, upgrade)
+            .expect("the research completes");
+    }
+    let (attacker, foe) = (kind(&world, slug), kind(&world, foe));
+    let radius = |unit| world.catalog.get(unit).expect("a row").collision_radius;
+    let gap = (radius(attacker) + radius(foe)).to_f32() + 1.0;
+    let unit = world
+        .spawn_unit_facing(attacker, BLUE, at(20.0, 20.0), SimAngle::ZERO)
+        .expect("spawned");
+    hold(&mut world, unit);
+    let foe = world
+        .spawn_unit(foe, RED, at(20.0 + gap, 20.0))
+        .expect("spawned");
+    hold(&mut world, foe);
+    let before = world.entities[&foe].hp;
+    for _ in 0..60 {
+        step_with(&mut world, Vec::new());
+        if world.entities[&foe].hp < before {
+            break;
+        }
+    }
+    before - world.entities[&foe].hp
+}
+
+/// Infernal Pre-Igniter raises both units' damage against a Light target and nothing against
+/// any other (a Shock Golem, armour 1). The Brawler's authored bonus against Light is 0, and it
+/// still grows with the weapon level.
+#[test]
+fn preigniter_helps_against_light_only() {
+    const GOLEM: &str = "shock_golem";
+    const IGNITER: &str = "infernal_preigniter";
+    const LEVEL_1: &str = "vehicle_weapons_1";
+    let cases: [(&str, &str, &[&str], i32); 10] = [
+        (HELLION, ZERGLING, &[], 14),
+        (HELLION, ZERGLING, &[IGNITER], 19),
+        (HELLION, GOLEM, &[], 7),
+        (HELLION, GOLEM, &[IGNITER], 7),
+        (BRAWLER, ZERGLING, &[], 18),
+        (BRAWLER, ZERGLING, &[IGNITER], 30),
+        (BRAWLER, GOLEM, &[], 17),
+        (BRAWLER, GOLEM, &[IGNITER], 17),
+        (BRAWLER, ZERGLING, &[LEVEL_1], 21),
+        (BRAWLER, GOLEM, &[LEVEL_1, IGNITER], 19),
+    ];
+    for (slug, foe, research, lost) in cases {
+        assert_eq!(
+            first_hit(slug, foe, research),
+            SimScalar::from_num(lost),
+            "{slug} on {foe} with {research:?}"
+        );
+    }
+}
+
+/// The loader refuses bonus damage on a unit whose weapon has no attribute bonus, and on a unit
+/// with no weapon.
+#[test]
+fn bonus_damage_without_an_attribute_bonus_is_refused_by_the_loader() {
+    let row = "target_slug: \"napalm_brawler\",\n                    bonus_damage_delta: 12.0,";
+    assert!(
+        sim_fixtures::UPGRADES_RON.contains(row),
+        "the shipped text has the row"
+    );
+    for unit in [MARINE, "repair_shuttle"] {
+        let edited =
+            sim_fixtures::UPGRADES_RON.replacen(row, &row.replace("napalm_brawler", unit), 1);
+        let result = load_with_upgrades(&edited);
+        assert_eq!(
+            refused_field(&result),
+            Some("ModifyUnitStat.bonus_damage_delta"),
+            "{unit}: {result:?}"
+        );
+    }
+}
+
 /// P-4: the Brawler's cone strikes the ground enemy ahead for 18, not the one 50° off its axis,
 /// not the one behind and not the air unit; Infernal Pre-Igniter raises it to 30, and the
 /// Hellion analogue keeps its +5.
