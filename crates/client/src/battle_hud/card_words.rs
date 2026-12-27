@@ -25,7 +25,11 @@ use serde::Deserialize;
 use sim_core::catalog::{EffectNode, SpellCatalog};
 use sim_core::upgrades::UpgradeDef;
 use sim_core::{UnitArchetype, UnitCatalog};
-use sim_types::{AbilityEffectSpec, AbilitySpec, FactionId, SimScalar, UpgradeEffect};
+use sim_types::enums::ShapeKind;
+use sim_types::{
+    AbilityEffectSpec, AbilitySpec, Attribute, FactionId, HealedVital, SimScalar, StructureRule,
+    UpgradeEffect,
+};
 
 use crate::ResolvedAssetsRoot;
 
@@ -118,12 +122,22 @@ impl CardWords {
             .map_or(name, String::as_str)
     }
 
-    /// The filled sentence of `ability`, or an empty one.
+    /// The filled sentence of `ability` of `holder`, or an empty one.
     #[must_use]
-    pub fn of_ability(&self, units: &UnitCatalog, ability: &AbilitySpec) -> String {
+    pub fn of_ability(
+        &self,
+        units: &UnitCatalog,
+        holder: &UnitArchetype,
+        ability: &AbilitySpec,
+    ) -> String {
         self.abilities
             .get(&ability.name)
-            .and_then(|says| fill(says, |key| ability_value(units, ability, key)))
+            .and_then(|says| {
+                fill(says, |key| match key {
+                    "targets" => healed_units(units, holder, ability),
+                    _ => ability_value(units, ability, key),
+                })
+            })
             .unwrap_or_default()
     }
 
@@ -145,15 +159,7 @@ impl CardWords {
         key: &str,
     ) -> Option<String> {
         match key {
-            "units" => {
-                let mut names: Vec<&str> = Vec::new();
-                for unit in units.archetypes().filter(|unit| helps(upgrade, unit)) {
-                    if !names.contains(&unit.display_name.as_str()) {
-                        names.push(&unit.display_name);
-                    }
-                }
-                listed(&names)
-            }
+            "units" => shown_names(units.archetypes().filter(|unit| helps(upgrade, unit))),
             "ability" => upgrade.effects.iter().find_map(|effect| match effect {
                 UpgradeEffect::UnlockAbility { ability_slug, .. } => Some(
                     self.shown_name(units, upgrade.faction, ability_slug)
@@ -183,8 +189,40 @@ fn fill(text: &str, value: impl Fn(&str) -> Option<String>) -> Option<String> {
     Some(filled)
 }
 
+/// The shown names of `units`, each once, as [`listed`] writes them.
+fn shown_names<'a>(units: impl Iterator<Item = &'a UnitArchetype>) -> Option<String> {
+    let mut names: Vec<&str> = Vec::new();
+    for unit in units {
+        if !names.contains(&unit.display_name.as_str()) {
+            names.push(&unit.display_name);
+        }
+    }
+    listed(&names)
+}
+
+/// The units of `holder`'s own faction whose attributes the filter of its healer `ability`
+/// admits, by name. `None` when `ability` heals no life, takes buildings too or takes no unit.
+pub(super) fn healed_units(
+    units: &UnitCatalog,
+    holder: &UnitArchetype,
+    ability: &AbilitySpec,
+) -> Option<String> {
+    let healer = ability.effect.healer()?;
+    let filter = ability.target_filter.as_ref()?;
+    if healer.vital != HealedVital::Life || filter.structures != StructureRule::Exclude {
+        return None;
+    }
+    shown_names(units.archetypes().filter(|unit| {
+        let has = |attribute: &Attribute| unit.attributes.contains(attribute.flag());
+        unit.faction == holder.faction
+            && matches!(unit.shape, ShapeKind::UnitSphere)
+            && filter.with_attributes.iter().all(has)
+            && !filter.without_attributes.iter().any(has)
+    }))
+}
+
 /// "A", "A and B" or "A, B and C"; `None` for no name.
-fn listed(names: &[&str]) -> Option<String> {
+pub(super) fn listed(names: &[&str]) -> Option<String> {
     let (last, others) = names.split_last()?;
     Some(if others.is_empty() {
         (*last).to_owned()
@@ -253,7 +291,8 @@ fn spell_value(spells: &SpellCatalog, fact: &str, name: &str) -> Option<String> 
     }
 }
 
-/// Whether an effect of `upgrade` changes `unit`.
+/// Whether an effect of `upgrade` changes `unit`. A weapon of the raised class that gains nothing
+/// per level is not changed.
 fn helps(upgrade: &UpgradeDef, unit: &UnitArchetype) -> bool {
     upgrade.effects.iter().any(|effect| match effect {
         UpgradeEffect::WeaponDamageLevel { weapon_class, .. } => {
@@ -266,7 +305,11 @@ fn helps(upgrade: &UpgradeDef, unit: &UnitArchetype) -> bool {
                 .into_iter()
                 .flatten()
                 .chain(stances)
-                .any(|weapon| weapon.weapon_class == Some(*weapon_class))
+                .any(|weapon| {
+                    weapon.weapon_class == Some(*weapon_class)
+                        && (weapon.upgrade_bonus_per_level > SimScalar::ZERO
+                            || weapon.bonus_upgrade_per_level > SimScalar::ZERO)
+                })
         }
         UpgradeEffect::ArmorLevel { armor_class, .. } => unit.armor_class == Some(*armor_class),
         UpgradeEffect::ShieldLevel { .. } => false,
@@ -404,7 +447,7 @@ mod tests {
                 used.insert(&ability.name);
                 assert_eq!(
                     labels.says,
-                    words.of_ability(units, ability),
+                    words.of_ability(units, unit, ability),
                     "{}",
                     unit.slug
                 );
@@ -494,6 +537,48 @@ mod tests {
             assert_eq!(order(&named), order(&plain), "{}", unit.slug);
         }
         Ok(())
+    }
+
+    /// The sentence of a weapon research names a unit exactly when a level raises its damage: a
+    /// weapon may carry the class and gain nothing from it.
+    #[test]
+    fn a_weapon_research_names_only_what_gains_from_it() {
+        let catalogs = sim_fixtures::shipped_catalogs();
+        let mut without_gain = 0;
+        for upgrade in catalogs.upgrades.upgrades() {
+            let Some(class) = upgrade.effects.iter().find_map(|effect| match effect {
+                UpgradeEffect::WeaponDamageLevel { weapon_class, .. } => Some(*weapon_class),
+                _ => None,
+            }) else {
+                continue;
+            };
+            for unit in catalogs.units.archetypes().filter(|u| u.modes.is_empty()) {
+                let mut weapons = [&unit.ground_weapon, &unit.air_weapon]
+                    .into_iter()
+                    .flatten()
+                    .filter(|weapon| weapon.weapon_class == Some(class))
+                    .peekable();
+                if weapons.peek().is_none() {
+                    continue;
+                }
+                let gains = weapons.any(|weapon| {
+                    weapon.upgrade_bonus_per_level + weapon.bonus_upgrade_per_level
+                        > SimScalar::ZERO
+                });
+                without_gain += usize::from(!gains);
+                assert_eq!(
+                    helps(upgrade, unit),
+                    gains,
+                    "{}: {}",
+                    upgrade.slug,
+                    unit.slug
+                );
+            }
+        }
+        assert!(
+            without_gain > 0,
+            "premise: a weapon with a class and no gain"
+        );
     }
 
     #[test]

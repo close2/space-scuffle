@@ -108,7 +108,9 @@ pub fn can_ever_be_armed(archetype: &UnitArchetype) -> bool {
 /// there can raise it. See the module table for each rule.
 #[must_use]
 pub fn publishable_actions(catalog: &UnitCatalog, archetype: &UnitArchetype) -> ActionSet {
+    // A structure that is offered to nobody for now keeps its media.
     let raised = archetype.placed_by_ability
+        || archetype.not_offered
         || catalog
             .archetypes()
             .any(|builder| builder.can_raise(archetype));

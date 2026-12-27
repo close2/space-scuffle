@@ -191,7 +191,7 @@
             name: "planetary_bulwark_dome",
             faction: "automaton_directorate",
             display_name: "Planetary Bulwark Dome",
-            lore_description: "Heavily fortified command hub crowned with twin long-range kinetic cannons.",
+            lore_description: "Heavily fortified command hub crowned with twin kinetic cannons.",
             sc2_inspiration: Some("Planetary Fortress"),
             footprint: (5, 5),
             // 5.0.14 Shape: Footprint5x5Contour (liberty:10663), Footprint:2016 Offsets.
@@ -624,7 +624,7 @@
             name: "radar_beacon_dome",
             faction: "automaton_directorate",
             display_name: "Radar Beacon Dome",
-            lore_description: "Radar dish that watches over a wide circle around it.",
+            lore_description: "Radar dish that spots an attack long before it arrives.",
             sc2_inspiration: Some("Sensor Tower"),
             // 5.0.14 footprint 1x1 cells (B-138): Footprint1x1, liberty:9454.
             footprint: (1, 1),
@@ -648,7 +648,10 @@
             start_energy: 0.0,
             life_armor: 0.0,
             shield_armor: 0.0,
-            sight_radius: 12.0, // 5.0.14 calibrated
+            // Not the Sensor Tower's Sight 12: its radar, which shows its owner movement 22 cells away as mere
+            // blips, is not modelled, and at 12 the building is worth no gas. Real sight tells more than
+            // a blip, so it reaches less far than that radar; hidden units still need a detector.
+            sight_radius: 18.0,
             attack_target_priority: 11,
             supply_provided: 0,
             is_resource_dropoff: false,
@@ -870,7 +873,7 @@
             name: "aerospace_hangar_dome",
             faction: "automaton_directorate",
             display_name: "Aerospace Hangar Dome",
-            lore_description: "Advanced flight bay constructing gunships, transports, and electronic warfare craft.",
+            lore_description: "Advanced flight bay constructing gunships, transports, and a drone that finds hidden units.",
             sc2_inspiration: Some("Starport"),
             footprint: (3, 3),
             // 5.0.14 Shape: Footprint3x3Contour (liberty:6373), Footprint:1936 Offsets.
@@ -1017,7 +1020,7 @@
             name: "tech_module_pod",
             faction: "automaton_directorate",
             display_name: "Tech Module Pod",
-            lore_description: "Modular annex pod attached to production bays to unlock advanced schematics.",
+            lore_description: "Free-standing pod with the tools for advanced research. One serves the whole base.",
             sc2_inspiration: Some("Tech Lab"),
             footprint: (2, 2),
             // 5.0.14 Shape: Footprint2x2Contour (liberty:6644), Footprint:1951 Offsets.
@@ -1063,7 +1066,7 @@
             name: "duplicator_module_pod",
             faction: "automaton_directorate",
             display_name: "Duplicator Module Pod",
-            lore_description: "Parallel assembly annex enabling host factory to train two units simultaneously.",
+            lore_description: "Squat annex pod with twin assembly drums that stand idle.",
             sc2_inspiration: Some("Reactor"),
             footprint: (2, 2),
             // 5.0.14 Shape: Footprint2x2Contour (liberty:6581), Footprint:1951 Offsets.
@@ -1092,6 +1095,8 @@
             is_resource_dropoff: false,
             is_gas_extractor: false,
             hides_harvesters: false,
+            // The Reactor's second production line is not modelled, so the pod would do nothing (Q0295).
+            not_offered: true,
             requires_structures: [],
             trains_units: [],
             researches_upgrades: [],
@@ -1524,7 +1529,7 @@
             name: "tesla_sentinel_dome",
             faction: "cosmic_enclave",
             display_name: "Tesla Sentinel Dome",
-            lore_description: "Automated perimeter defense spire discharging lethal branching violet lightning arcs.",
+            lore_description: "Automated perimeter defense spire striking one intruder at a time with violet lightning.",
             sc2_inspiration: Some("Photon Cannon"),
             footprint: (2, 2),
             // 5.0.14 Shape: Footprint2x2Contour (liberty:11054), Footprint:1951 Offsets.

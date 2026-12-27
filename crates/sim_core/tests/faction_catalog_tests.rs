@@ -18,11 +18,11 @@
 
 use sim_core::catalog::{CatalogLoadError, RuntimeCatalogs};
 use sim_core::economy::GameCommandReceipt;
-use sim_core::{SimCoreError, SimWorld};
+use sim_core::{SimCoreError, SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
-    UnitTypeId,
+    AbilityEffectSpec, PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, Tick, TickBundle,
+    UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -474,5 +474,89 @@ fn the_shipped_catalog_resolves_every_reference_and_keeps_the_identities() -> Te
             upgrade.slug
         );
     }
+    Ok(())
+}
+
+/// A building a player can pay for is worth something: it makes, unlocks, carries, sees, shoots or
+/// casts. Salvage does not count, as it only undoes the purchase, and plain sight counts only
+/// beyond everything else of the faction.
+#[test]
+fn every_building_a_worker_can_raise_does_something() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let units = &catalogs.units;
+    let offered = |structure: &UnitArchetype| {
+        !structure.morph_only && units.archetypes().any(|worker| worker.can_raise(structure))
+    };
+    let does_something = |structure: &UnitArchetype| {
+        let slug = &structure.slug;
+        let capabilities = &structure.capabilities;
+        let unlocks = units
+            .archetypes()
+            .any(|other| other.requires_structures.contains(slug))
+            || catalogs.upgrades.upgrades().any(|upgrade| {
+                upgrade.researched_at == *slug || upgrade.requires_structures.contains(slug)
+            });
+        let sees_farthest = units
+            .archetypes()
+            .filter(|other| other.faction == structure.faction && other.slug != *slug)
+            .all(|other| other.sight_radius < structure.sight_radius);
+        let casts = structure
+            .abilities
+            .iter()
+            .any(|ability| !matches!(ability.effect, AbilityEffectSpec::Salvage(_)));
+        let armed = structure.ground_weapon.is_some() || structure.air_weapon.is_some();
+        unlocks
+            || sees_farthest
+            || casts
+            || armed
+            || !structure.trains_units.is_empty()
+            || !structure.supply_provided.is_zero()
+            || structure.detection_radius.is_some()
+            || !capabilities.morphs.is_empty()
+            || !capabilities.power_sources.is_empty()
+            || capabilities.transport.is_some()
+            || capabilities.larva.is_some()
+            || capabilities.is_resource_dropoff
+            || capabilities.is_gas_extractor
+    };
+    let idle: Vec<&str> = units
+        .archetypes()
+        .filter(|structure| offered(structure) && !does_something(structure))
+        .map(|structure| structure.slug.as_str())
+        .collect();
+    assert!(idle.is_empty(), "paid for, and does nothing: {idle:?}");
+    // The check is not blind: the shipped building that is offered to nobody does nothing.
+    let kept_back: Vec<_> = units.archetypes().filter(|a| a.not_offered).collect();
+    for structure in kept_back {
+        assert!(!offered(structure), "{}", structure.slug);
+        assert!(
+            !does_something(structure),
+            "{} has a use: offer it",
+            structure.slug
+        );
+    }
+}
+
+/// What requires a building that is offered to nobody could never be made, so it does not load.
+#[test]
+fn nothing_may_require_a_building_that_is_offered_to_nobody() -> TestResult {
+    let bundle = Bundle::new("not_offered")?;
+    let source = bundle.read("structures.ron")?;
+    let units = &sim_fixtures::shipped_catalogs().units;
+    let required = units
+        .archetypes()
+        .find_map(|a| a.requires_structures.first())
+        .ok_or("a requirement")?;
+    let row = definition(&source, required)?;
+    let kept_back = row.replacen(
+        "requires_structures:",
+        "not_offered: true,\n            requires_structures:",
+        1,
+    );
+    bundle.write("structures.ron", &source.replacen(row, &kept_back, 1))?;
+    let outcome = bundle.load();
+    bundle.finish()?;
+    let error = format!("{:?}", outcome.err().ok_or("the bundle loads")?);
+    assert!(error.contains("not_offered"), "{error}");
     Ok(())
 }

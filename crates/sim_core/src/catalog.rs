@@ -343,6 +343,12 @@ pub struct UnitArchetype {
     /// tick, with no builder. `false` for every other archetype. Catalog data, not hashed.
     #[serde(default)]
     pub placed_by_ability: bool,
+    /// Whether no player and no computer opponent is offered this structure, because what it is
+    /// for does not exist yet: no worker raises it ([`Self::can_raise`]), though its row, its
+    /// media and a scenario that places it stay valid. Loading checks that no archetype requires
+    /// it. `false` for every other archetype. Catalog data, not hashed.
+    #[serde(default)]
+    pub not_offered: bool,
     /// What the structure's foundation does while it is built (plan `2026-12-09-nydus-network`
     /// D-8): the fraction of its vitals it starts with (plan `2026-12-10-faction-construction`
     /// D-8 reads it for life and shields, B-350), whether it may be cancelled, its armour bonus
@@ -436,6 +442,7 @@ impl UnitArchetype {
             && self.faction == structure.faction
             && matches!(structure.shape, ShapeKind::BuildingDome { .. })
             && !structure.placed_by_ability
+            && !structure.not_offered
     }
 
     /// The radius this archetype's bubble is drawn at, in world units (plan
@@ -1344,7 +1351,29 @@ impl UnitCatalog {
         self.validate_warp_trains()?;
         self.validate_larva()?;
         self.validate_builders()?;
-        self.validate_placed_structures()
+        self.validate_placed_structures()?;
+        self.validate_offers()
+    }
+
+    /// Checks that nothing requires a structure that is offered to nobody
+    /// ([`UnitArchetype::not_offered`]): what requires it could never be made.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] at `requires_structures` of the archetype.
+    fn validate_offers(&self) -> SimResult<()> {
+        let barred = self.archetypes().find(|archetype| {
+            archetype.requires_structures.iter().any(|slug| {
+                self.get_by_slug(slug)
+                    .is_some_and(|required| required.not_offered)
+            })
+        });
+        barred.map_or(Ok(()), |archetype| {
+            Err(SimCoreError::CatalogInvalidValue {
+                definition: archetype.slug.clone(),
+                field: "requires_structures".to_owned(),
+                reason: "must not name a structure that is offered to nobody (not_offered)",
+            })
+        })
     }
 
     /// Checks every `PlaceStructure` ability against the complete catalog (plan
@@ -3788,6 +3817,7 @@ impl UnitArchetypeDef {
             placement_requires: PlacementFlags::empty(),
             creep_speed_multiplier: self.creep_speed_multiplier,
             placed_by_ability: false,
+            not_offered: false,
             foundation: FoundationSpec::default(),
             default_stance_orders: self.default_stance_orders,
             collision_class,
@@ -4022,6 +4052,10 @@ struct StructureArchetypeDef {
     /// [`UnitArchetype::placed_by_ability`]); `false` when omitted.
     #[serde(default)]
     pub placed_by_ability: bool,
+    /// Whether nobody is offered this structure (see [`UnitArchetype::not_offered`]); `false`
+    /// when omitted.
+    #[serde(default)]
+    pub not_offered: bool,
     /// The fraction of its maximum life and shields a foundation starts with (5.0.14
     /// `VitalStartFactor` Life and Shields, equal in every definition; plan
     /// `2026-12-09-nydus-network` D-8); omitted, 0.1. A whole number of thousandths in (0, 1].
@@ -4399,6 +4433,7 @@ impl StructureArchetypeDef {
             placement_requires: PlacementFlags::of(&self.placement_requires),
             creep_speed_multiplier: SimScalar::ONE,
             placed_by_ability: self.placed_by_ability,
+            not_offered: self.not_offered,
             foundation,
             // Derived unless the row authors it (plan `2026-11-24-attack-orders` D-1; plan
             // `2026-12-09-nydus-network` Amendment 3, B-349).
