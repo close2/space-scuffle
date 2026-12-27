@@ -31,6 +31,10 @@
 //!   reads as fog rather than a ruled line (note N-2 of plan `2026-12-02-small-fixes-round`,
 //!   B-132). The cut also holds for the effects the area lays, which follow its current clip
 //!   every frame.
+//! - The `impact` of an area that runs out is cut as the area is ([`lay_run_out`]): judged by
+//!   the area's own disc on that frame, not by the impact look's reach, so what was drawn
+//!   whole ends whole and an area wholly in fog leaves nothing. A splash drawn over ground the
+//!   viewer does not see tells nothing the area did not: it follows from its centre and radius.
 //! - An enemy area the viewer stops seeing is cut to nothing on that frame ([`CLIP_NOTHING`]),
 //!   with what it laid, and released: it erodes out unseen.
 //! - A tether is drawn only while both its bubbles are drawn as they are
@@ -525,7 +529,9 @@ fn lay(
 }
 
 /// Lays the `impact` of `slot`'s look if its area ran out: its last `view` had at most
-/// [`RUN_OUT_TICKS`] left. The fog (`sight`) cuts it over its whole reach.
+/// [`RUN_OUT_TICKS`] left. The fog cuts it as it cuts the area on this frame (`sight` of the
+/// area's own disc): whole, along the same line, or not at all. Asked over the look's whole
+/// reach instead, an unseen cell far outside the area would lay a half plane through the splash.
 fn lay_run_out(slot: &AreaSlot, sight: &impl Fn(&AreaView) -> AreaSight, keep: &mut Keep<'_>) {
     let look = keep.catalog.effect(slot.effect);
     let Some(impact) = look.and_then(|look| look.impact) else {
@@ -534,17 +540,18 @@ fn lay_run_out(slot: &AreaSlot, sight: &impl Fn(&AreaView) -> AreaSight, keep: &
     if slot.view.remaining_ticks > RUN_OUT_TICKS {
         return;
     }
-    let reach = keep
-        .catalog
-        .effect(impact)
-        .map_or(0.0, |effect| effect.reach)
-        .max(slot.view.radius);
-    let clip = match sight(&AreaView {
-        radius: reach,
-        ..slot.view
-    }) {
+    let clip = match sight(&slot.view) {
         AreaSight::Whole => NO_CLIP,
-        AreaSight::Part(clip) => clip,
+        AreaSight::Part([x, z, cut, far]) => {
+            // The cut's far end only bounds the area's disc: it is moved out past the splash.
+            let reach = keep
+                .catalog
+                .effect(impact)
+                .map_or(0.0, |effect| effect.reach)
+                .max(slot.view.radius);
+            let along = slot.view.center[0] * x + slot.view.center[1] * z;
+            [x, z, cut, far.max(along + 4.0 * reach + 1.0)]
+        }
         AreaSight::Hidden => return,
     };
     let request = SpawnRequest {
@@ -1329,6 +1336,117 @@ mod tests {
             );
             assert!(anchors.iter().all(|at| *at == Vec3::new(7.25, 0.3, 4.5)));
         }
+    }
+
+    /// The fog cuts of an area of radius 0.5 centred at (7.25, 4.5) and of the splash it runs
+    /// out with, under a fog of 1-unit cells: (the area's, the splash's if one is laid, the
+    /// splash look's reach).
+    fn run_out_cuts(seen_cell: impl Fn(i32, i32) -> bool) -> (LineClip, Option<LineClip>, f32) {
+        let (catalog, tables) = shipped();
+        let (source, impact) = ability_with_impact(&catalog, &tables, EventKind::Area);
+        let reach = catalog.effect(impact).map_or(0.0, |effect| effect.reach);
+        let sees = cells(seen_cell);
+        let mut runtime = EffectRuntime::new(&catalog);
+        let mut looks = AreaLooks::default();
+        let mut area_cut = CLIP_NOTHING;
+        for (areas, now) in [(Some(warning(source, 53)), 1.0), (None, 1.04)] {
+            let mut keep = Keep {
+                catalog: &catalog,
+                tables: &tables,
+                runtime: &mut runtime,
+                now,
+                delta: 0.04,
+                fraction: 0.0,
+            };
+            let sight = |area: &AreaView| area_sight(Vec2::new(7.25, 4.5), area.radius, &sees);
+            keep_views_seen(
+                &mut looks,
+                (areas.as_slice(), &[]),
+                &[],
+                sight,
+                |_| true,
+                &mut keep,
+            );
+            if areas.is_some() {
+                area_cut = runtime
+                    .pool()
+                    .iter()
+                    .next()
+                    .map_or(CLIP_NOTHING, |(_, instance)| instance.fog_clip);
+            }
+        }
+        let splash = runtime
+            .pool()
+            .iter()
+            .find(|(_, instance)| instance.effect == impact)
+            .map(|(_, instance)| instance.fog_clip);
+        (area_cut, splash, reach)
+    }
+
+    /// The splash of an area drawn whole is whole, though unseen cells lie within the splash
+    /// look's reach: a half plane beyond them would run through the splash.
+    #[test]
+    fn the_splash_of_an_area_seen_whole_is_whole() {
+        // Unseen from column 10 on: past the radius of 0.5, inside the splash's reach.
+        let (area, splash, reach) = run_out_cuts(|column, _| column < 10);
+        assert!(
+            reach > 10.0 - 7.25,
+            "the fog lies within the reach: {reach}"
+        );
+        assert_eq!(area, NO_CLIP);
+        assert_eq!(splash, Some(NO_CLIP));
+    }
+
+    /// The splash of an area cut by fog is cut along the area's own cut, and nowhere on the
+    /// seen side.
+    #[test]
+    fn the_splash_of_an_area_cut_by_fog_is_cut_as_the_area_is() {
+        // Unseen from column 7 on: the area straddles the edge, seen to the west.
+        let (area, splash, reach) = run_out_cuts(|column, _| column < 7);
+        assert!(
+            area[0] < -0.99,
+            "the area is cut on its east side: {area:?}"
+        );
+        let splash = splash.expect("a splash is laid");
+        assert_eq!(splash[..3], area[..3], "the same cut");
+        assert!(
+            splash[3] > Vec2::new(7.25, 4.5).dot(Vec2::new(area[0], area[1])) + reach,
+            "open on the seen side: {splash:?}"
+        );
+    }
+
+    /// An area wholly in fog leaves no splash, though the viewer sees ground within its reach.
+    #[test]
+    fn the_splash_of_an_area_wholly_in_fog_stays_hidden() {
+        let (area, splash, _) = run_out_cuts(|column, _| column < 6);
+        assert_eq!(area, CLIP_NOTHING, "nothing of the area was held");
+        assert_eq!(splash, None);
+        // Held while seen, then wholly in fog on the frame it runs out.
+        let (catalog, tables) = shipped();
+        let (source, impact) = ability_with_impact(&catalog, &tables, EventKind::Area);
+        let mut runtime = EffectRuntime::new(&catalog);
+        let mut looks = AreaLooks::default();
+        for (areas, first_unseen, now) in [(Some(warning(source, 53)), 24, 1.0), (None, 6, 1.04)] {
+            let mut keep = Keep {
+                catalog: &catalog,
+                tables: &tables,
+                runtime: &mut runtime,
+                now,
+                delta: 0.04,
+                fraction: 0.0,
+            };
+            let sees = cells(move |column, _| column < first_unseen);
+            let sight = |area: &AreaView| area_sight(Vec2::new(7.25, 4.5), area.radius, &sees);
+            keep_views_seen(
+                &mut looks,
+                (areas.as_slice(), &[]),
+                &[],
+                sight,
+                |_| true,
+                &mut keep,
+            );
+        }
+        assert_eq!(runtime.spawned_of(impact), 0);
     }
 
     /// The frames of one viewer's screen: a runtime and its held looks.
