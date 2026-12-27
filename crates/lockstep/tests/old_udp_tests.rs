@@ -165,6 +165,70 @@ fn a_program_that_is_gone_is_told_from_one_that_stands_still() -> TestResult {
     Ok(())
 }
 
+/// A killed program says no goodbye, but its computer says that its port is closed. One that only
+/// stands still keeps its port.
+#[test]
+fn probe_delay() -> TestResult {
+    for (gone, settle, pause) in [(0, 0, 0), (1, 0, 0), (0, 0, 1), (1, 0, 1), (0, 100, 0), (1, 100, 0)] {
+        let host_link = UdpLink::host("127.0.0.1:0")?;
+        let address = host_link.local_address()?;
+        let mut links = [Some(host_link), Some(UdpLink::join(address)?)];
+        let mut sides = [
+            Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+            Lockstep::join(guest_config("b")?, 2_222),
+        ];
+        let run = |links: &mut [Option<UdpLink>; 2], sides: &mut [Lockstep; 2]| -> TestResult {
+            for _ in 0..500 {
+                for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+                    let Some(link) = link else {
+                        continue;
+                    };
+                    link.receive(session, FRAME)?;
+                    welcome(session);
+                    if offered(session).is_some() {
+                        session.begin(0)?;
+                    }
+                    play_due(session, |_, turn| Ok(u64::from(turn.bundle.tick.0)))?;
+                    link.send(session)?;
+                }
+            }
+            Ok(())
+        };
+        run(&mut links, &mut sides)?;
+        let left = 1 - gone;
+        let still = links[gone].take();
+        run(&mut links, &mut sides)?;
+        assert!(sides[left].outage_left().is_some());
+        assert_eq!(sides[left].gone_hint(), None, "its port is open");
+        std::thread::sleep(Duration::from_millis(settle));
+        // A second knocker, new at the moment of the closing, tells the socket from the port.
+        let place = still.as_ref().ok_or("gone")?.local_address()?;
+        let other = UdpSocket::bind("0.0.0.0:0")?;
+        other.set_nonblocking(true)?;
+        other.connect(("127.0.0.1", place.port()))?;
+        let start = std::time::Instant::now();
+        drop(still);
+        let dropped = start.elapsed();
+        let (mut frames, mut second) = (0, None);
+        while sides[left].gone_hint().is_none() && start.elapsed() < Duration::from_secs(5) {
+            frames += 1;
+            for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+                let Some(link) = link else { continue };
+                link.receive(session, FRAME)?;
+                link.send(session)?;
+            }
+            let heard = other.recv(&mut [0; 1]);
+            if second.is_none() && heard.is_err_and(|e| e.kind() != std::io::ErrorKind::WouldBlock) {
+                second = Some((frames, start.elapsed()));
+            }
+            other.send(&[0]).ok();
+            if pause > 0 { std::thread::sleep(Duration::from_millis(pause)); }
+        }
+        println!("PROBE delay gone {gone} settle {settle} pause {pause}: drop took {dropped:?}, hint {:?} after {frames} frames {:?}, second knocker {second:?}", sides[left].gone_hint(), start.elapsed());
+    }
+    Ok(())
+}
+
 /// A router between the two that gives the guest a new port, while a stranger sends copies of
 /// what it passes on.
 #[test]
