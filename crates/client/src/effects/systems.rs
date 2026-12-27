@@ -766,6 +766,7 @@ fn dispatch_combat_event(
             runtime,
             now,
             delta,
+            fraction: 0.0,
         };
         super::areas::lay_spell_impact(&event, fog, &mut keep);
     }

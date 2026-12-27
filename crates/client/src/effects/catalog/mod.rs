@@ -466,6 +466,18 @@ pub struct Effect {
     pub shot_reach: ShotReach,
 }
 
+impl Effect {
+    /// Whether the effect counts an area down: one of its layers that is not held lasts the
+    /// area's whole time ([`schema::LayerDef::lasts`] `AreaTotal`), so its layers mean something
+    /// only at the age the area really has.
+    #[must_use]
+    pub fn counts_down(&self) -> bool {
+        self.layers
+            .iter()
+            .any(|layer| !layer.held && layer.lasts == Some(schema::Binding::AreaTotal))
+    }
+}
+
 /// How a sustained shot is kept (see [`schema::SustainDef`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sustain {

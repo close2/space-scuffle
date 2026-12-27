@@ -526,6 +526,7 @@ fn stream_mix(
         runtime: &mut runtime,
         now: time.elapsed_secs_f64(),
         delta: time.delta_secs_f64(),
+        fraction: 0.0,
     };
     mix.step(
         session.frames.presented().bubbles.as_slice(),

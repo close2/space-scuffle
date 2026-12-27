@@ -1891,6 +1891,7 @@ fn hold_area_and_link(
         runtime: &mut runtime,
         now: time.elapsed_secs_f64(),
         delta: time.delta_secs_f64(),
+        fraction: 0.0,
     };
     client::effects::areas::keep_views(
         &mut looks,
