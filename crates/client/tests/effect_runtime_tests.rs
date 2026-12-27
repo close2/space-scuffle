@@ -1540,6 +1540,7 @@ fn an_area_the_viewer_stops_seeing_is_cut_to_nothing_at_once_with_what_it_laid()
             runtime,
             now: f64::from(index) * 0.04,
             delta: 0.04,
+            fraction: 0.0,
         };
         keep_views_seen(looks, (&[area], &[]), &[], |_| seen, |_| true, &mut keep);
     };
@@ -1642,6 +1643,7 @@ fn a_tether_whose_end_leaves_sight_is_removed_at_once() {
             runtime: &mut runtime,
             now: f64::from(index) * 0.04,
             delta: 0.04,
+            fraction: 0.0,
         };
         keep_views_seen(
             &mut looks,
@@ -1732,6 +1734,7 @@ fn a_shipped_tether_between_touching_bubbles_draws_no_line() {
                 runtime: &mut runtime,
                 now,
                 delta: 0.02,
+                fraction: 0.0,
             };
             keep_views_seen(
                 &mut looks,

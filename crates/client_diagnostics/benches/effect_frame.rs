@@ -346,6 +346,7 @@ fn spawn_frame(
             runtime: &mut world.runtime,
             now,
             delta: FRAME_STEP,
+            fraction: 0.0,
         };
         world
             .mix
