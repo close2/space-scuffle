@@ -731,8 +731,7 @@ fn own_surface(drawn: VertexOutput, center: vec3<f32>) -> VertexOutput {
 }
 
 @fragment
-fn fragment(drawn: VertexOutput) -> @location(0) vec4<f32> {
-    var in = drawn;
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // 1. Camera View-Plane Basis (Constant across viewport from view.world_from_view matrix)
     let screen_right = normalize(view.world_from_view[0].xyz);
@@ -744,12 +743,13 @@ fn fragment(drawn: VertexOutput) -> @location(0) vec4<f32> {
     let sphere_center = in.world_position.xyz - normalize(in.world_normal) * bubble.radius * reach;
     // The video look draws beyond its outline only while its unit channels.
     let channels = still_look() == 0u && reach > 1.0;
+    var at = in;
     if (channels) {
-        in = own_surface(drawn, sphere_center);
+        at = own_surface(in, sphere_center);
     }
-    let view_dir = normalize(view.world_position - in.world_position.xyz);
-    let normal = normalize(in.world_normal);
-    let p_rel = drawn.world_position.xyz - view.world_position;
+    let view_dir = normalize(view.world_position - at.world_position.xyz);
+    let normal = normalize(at.world_normal);
+    let p_rel = in.world_position.xyz - view.world_position;
     let c_rel = sphere_center - view.world_position;
 
     // Optical depth along camera optical axis
@@ -940,7 +940,7 @@ fn fragment(drawn: VertexOutput) -> @location(0) vec4<f32> {
     // 6. Progressive Damage Cracks & Electrical Arcing
     var crack_glow = vec3<f32>(0.0);
     if ((bubble.feature_flags & FLAG_CRACKS) != 0u && bubble.hp_ratio < 0.75) {
-        let crack_mask = voronoi_cracks(in.uv * 3.0);
+        let crack_mask = voronoi_cracks(at.uv * 3.0);
         if (bubble.hp_ratio < 0.35) {
             let flicker = sin(globals.time * 60.0) * 0.5 + 0.5;
             crack_glow = vec3<f32>(1.0, 0.25, 0.05) * crack_mask * (0.35 + flicker * 0.45);
@@ -999,9 +999,9 @@ fn fragment(drawn: VertexOutput) -> @location(0) vec4<f32> {
         video_color = mix(video_color, tinted, shell.tint.a);
     }
     if (shell.shape.z > 0.0) {
-        let cracks = voronoi_cracks(in.uv * 5.0);
-        let above = in.world_position.y - shell.shape.w;
-        let ragged = above + (voronoi_cracks(in.uv * 2.0) - 0.5) * 0.3 * shell.shape.z;
+        let cracks = voronoi_cracks(at.uv * 5.0);
+        let above = at.world_position.y - shell.shape.w;
+        let ragged = above + (voronoi_cracks(at.uv * 2.0) - 0.5) * 0.3 * shell.shape.z;
         soil_stain = 1.0 - smoothstep(0.0, shell.shape.z, ragged);
         soil_rgb = shell.tint.rgb * (1.0 - 0.45 * cracks);
     }
@@ -1059,7 +1059,7 @@ fn fragment(drawn: VertexOutput) -> @location(0) vec4<f32> {
         OWNER_MARK_MAX_PIXELS * radii_per_pixel);
     var mark = smoothstep(1.0 - mark_width - radii_per_pixel, 1.0 - mark_width, r);
     if (bubble.shape_kind == 1u) {
-        let height = (in.world_position.y - sphere_center.y) / max(bubble.radius, 0.001);
+        let height = (at.world_position.y - sphere_center.y) / max(bubble.radius, 0.001);
         mark = max(mark, 1.0 - smoothstep(mark_width, mark_width + radii_per_pixel, height));
     }
     mark *= OWNER_MARK_ALPHA * (1.0 - 0.5 * shell.shape.y);
@@ -1069,7 +1069,7 @@ fn fragment(drawn: VertexOutput) -> @location(0) vec4<f32> {
     let is_cloaked = ((bubble.feature_flags & FLAG_CLOAKED) != 0u) || (bubble.cloaked == 1u);
     if (is_cloaked && shell.driven.x < 0.5) {
         final_alpha = 0.15 + F * 0.25;
-        final_rgb += vec3<f32>(0.1, 0.3, 0.5) * sin(globals.time * 10.0 + in.world_position.y * 5.0) * 0.5;
+        final_rgb += vec3<f32>(0.1, 0.3, 0.5) * sin(globals.time * 10.0 + at.world_position.y * 5.0) * 0.5;
     }
 
     if (channels) {
@@ -1101,7 +1101,7 @@ fn fragment(drawn: VertexOutput) -> @location(0) vec4<f32> {
     if (fog_darkening > 0.0) {
         let look = fog_look;
         output = vec4<f32>(
-            fog_of_war_shade(output.rgb, 1.0 - fog_darkening, in.world_position.xz, globals.time, look),
+            fog_of_war_shade(output.rgb, 1.0 - fog_darkening, at.world_position.xz, globals.time, look),
             output.a,
         );
     }
@@ -1110,7 +1110,7 @@ fn fragment(drawn: VertexOutput) -> @location(0) vec4<f32> {
     // (a dome's lower half, the sunk part of a burrowed unit) is in the ground, not behind it.
     let resting = sphere_center.y + shell.shape.x;
     let foot = select(resting - bubble.radius, resting, bubble.shape_kind == 1u);
-    if (in.world_position.y < foot) {
+    if (at.world_position.y < foot) {
         discard;
     }
     output.a *= mix(BEHIND_TERRAIN_BODY, BEHIND_TERRAIN_MARK, mark);
