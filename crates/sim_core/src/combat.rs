@@ -128,9 +128,10 @@ fn structure_strike_against<'a>(
 
 /// Raw damage of one strike before falloff and armor, in hit points.
 ///
-/// Sums the base damage, weapon-level scaling, unit-specific stat bonus and attribute bonus.
-/// The per-level attribute growth is granted once, and only when `spec` carries an authored
-/// bonus against an attribute the target actually has. A structure struck by a weapon with a
+/// Sums the base damage, weapon-level scaling and attribute bonuses. Each bonus `spec` authors
+/// against an attribute the target has applies with its per-level growth. The attacker's
+/// researched bonus damage belongs to those bonuses: it is added once when at least one of them
+/// applies, else not at all. A structure struck by a weapon with a
 /// structure strike takes that strike and its own per-level growth instead (B-82).
 pub(crate) fn raw_strike_damage(
     spec: &WeaponSpec,
@@ -151,9 +152,14 @@ pub(crate) fn raw_strike_damage(
         .map_or(SimScalar::ZERO, |m| m.bonus_damage_delta);
 
     // Every attribute bonus the target matches applies, each with its upgrade (B-14).
-    let mut raw_damage = spec.base_damage + spec.upgrade_bonus_per_level * level + stat_bonus_dmg;
+    let mut raw_damage = spec.base_damage + spec.upgrade_bonus_per_level * level;
+    let mut bonus_applies = false;
     for bonus in spec.attribute_bonuses.against(target_archetype.attributes) {
         raw_damage += bonus + spec.bonus_upgrade_per_level * level;
+        bonus_applies = true;
+    }
+    if bonus_applies {
+        raw_damage += stat_bonus_dmg;
     }
     raw_damage
 }

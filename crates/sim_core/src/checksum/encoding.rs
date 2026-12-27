@@ -391,7 +391,8 @@ impl Canonical for StrikeIntervals {
 impl Canonical for AttributeBonuses {
     fn encode(&self, encoder: &mut Encoder) {
         // Every attribute's bonus in `Attribute::ALL` order, zeros included, so the encoding
-        // has a fixed length and an attribute's place never depends on the others.
+        // has a fixed length and an attribute's place never depends on the others. A bonus of
+        // 0 and none encode alike: which of the two a weapon has is fixed catalog data.
         for (_, bonus) in self.entries() {
             bonus.encode(encoder);
         }
