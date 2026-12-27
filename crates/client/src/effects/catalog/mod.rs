@@ -449,7 +449,8 @@ pub struct Effect {
     pub emit: Option<Emit>,
     /// What a `Status` effect spawns on a published hit on its status.
     pub hit: Option<Hit>,
-    /// What a `Missile` effect lays where the missile ends (an `Area` effect).
+    /// What a `Missile` effect lays where the missile ends, and an `Area` effect where its area runs
+    /// out (an `Area` effect).
     pub impact: Option<EffectId>,
     /// For a `Shot` effect held while its attacker keeps striking (a held beam, plan
     /// `2026-11-17-effect-snapshot-identity` D-4): the grace, seconds, beyond the attacker's

@@ -280,6 +280,11 @@ pub struct SearchDef {
     /// Greatest number of units the child runs on, nearest first; all when omitted.
     #[serde(default)]
     pub max_count: Option<u16>,
+    /// Whether it also ends every barrier ([`BarrierDef`]) whose disc its own disc touches, whoever
+    /// raised it (5.0.14 `RavagerCorrosiveBileForceFieldKill`). Omitted, `false`. Catalog data,
+    /// not hashed.
+    #[serde(default)]
+    pub breaks_barriers: bool,
     /// The node run for each unit found.
     pub child: Box<EffectNodeDef>,
     /// Unit validator checked before the node runs.

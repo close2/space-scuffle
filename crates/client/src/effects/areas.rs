@@ -8,7 +8,8 @@
 //! - an area (a storm, a cloud) holds the effect its caster's presentation block names for the
 //!   ability that opened it ([`UnitEffectTables::ability`]), anchored at the area's centre and
 //!   bound to `AreaRadius`, `AreaRemaining` and `AreaTotal`; an area effect that `emit`s lays
-//!   that effect again at its beat while the area holds (a storm's churning flares);
+//!   that effect again at its beat while the area holds (a storm's churning flares), and one that
+//!   names an `impact` lays that where it runs out (a shell that was on its way);
 //! - a tether holds its ability's `Link` effect along a line from the caster's bubble to the
 //!   target's, each end on its bubble's surface, moved with both bubbles every frame and bound
 //!   to `LinkLength`;
@@ -83,6 +84,10 @@ const CUT_DIRECTIONS: usize = 32;
 /// its own against the rasteriser's anti-aliasing and the cells' sampling, and grows the disc
 /// whose cells are taken, so an unseen cell only the look's soft lip could reach is cut too.
 const CUT_MARGIN: f32 = 0.05;
+
+/// An area last seen with at most this many ticks left has run out when it is gone, so its
+/// `impact` is laid; with more left it was ended early. A slow frame skips a few ticks.
+const RUN_OUT_TICKS: u16 = 5;
 
 /// A clip window no point lies inside: a look whose area the viewer stopped seeing draws
 /// nothing while it erodes out (WP10 review 1, E1-2).
@@ -238,6 +243,8 @@ pub fn tether_ends(from: Vec3, from_radius: f32, to: Vec3, to_radius: f32) -> (V
 struct AreaSlot {
     /// The published area's id: the slots are kept sorted by it.
     id: u32,
+    /// The area as it was last published.
+    view: AreaView,
     /// The effect held.
     effect: EffectId,
     /// Its live instance.
@@ -436,6 +443,7 @@ fn keep_area(looks: &mut AreaLooks, area: &AreaView, sight: AreaSight, keep: &mu
                 index,
                 AreaSlot {
                     id: area.id,
+                    view: *area,
                     effect,
                     handle,
                     children: [None; CHILD_SLOTS],
@@ -448,6 +456,7 @@ fn keep_area(looks: &mut AreaLooks, area: &AreaView, sight: AreaSight, keep: &mu
     };
     let slot = &mut looks.areas[index];
     slot.kept = true;
+    slot.view = *area;
     lay(slot, area, (anchor, bound), keep);
     clip_area(slot, clip, keep.catalog.fog_cut_feather, keep.runtime);
 }
@@ -485,6 +494,42 @@ fn lay(
     if let Some(laid) = keep.runtime.spawn(keep.catalog, &request, keep.now) {
         slot.children[slot.next_child] = Some(laid);
         slot.next_child = (slot.next_child + 1) % CHILD_SLOTS;
+    }
+}
+
+/// Lays the `impact` of `slot`'s look if its area ran out: its last `view` had at most
+/// [`RUN_OUT_TICKS`] left. The fog (`sight`) cuts it over its whole reach.
+fn lay_run_out(slot: &AreaSlot, sight: &impl Fn(&AreaView) -> AreaSight, keep: &mut Keep<'_>) {
+    let look = keep.catalog.effect(slot.effect);
+    let Some(impact) = look.and_then(|look| look.impact) else {
+        return;
+    };
+    if slot.view.remaining_ticks > RUN_OUT_TICKS {
+        return;
+    }
+    let reach = keep
+        .catalog
+        .effect(impact)
+        .map_or(0.0, |effect| effect.reach)
+        .max(slot.view.radius);
+    let clip = match sight(&AreaView {
+        radius: reach,
+        ..slot.view
+    }) {
+        AreaSight::Whole => NO_CLIP,
+        AreaSight::Part(clip) => clip,
+        AreaSight::Hidden => return,
+    };
+    let request = SpawnRequest {
+        effect: impact,
+        anchor: world(slot.view.center),
+        bound: area_bound(&slot.view),
+        line: None,
+        delay: 0.0,
+    };
+    if let Some(laid) = keep.runtime.spawn(keep.catalog, &request, keep.now) {
+        keep.runtime
+            .set_fog_cut(laid, clip, keep.catalog.fog_cut_feather);
     }
 }
 
@@ -666,6 +711,9 @@ pub fn keep_views_seen(
     looks.areas.retain(|slot| {
         if !slot.kept {
             keep.runtime.release(slot.handle, now);
+            if !areas.iter().any(|area| area.id == slot.id) {
+                lay_run_out(slot, &sight, keep);
+            }
         }
         slot.kept
     });
@@ -1094,11 +1142,12 @@ mod tests {
         (catalog, tables)
     }
 
-    /// The first shipped ability whose caster's block names a `Missile` look with an impact:
+    /// The first shipped ability whose caster's block names a look of `kind` with an impact:
     /// the ability and that impact. Found by what the data names, never by name (C5).
-    fn missile_ability(
+    fn ability_with_impact(
         catalog: &EffectCatalog,
         tables: &UnitEffectTables,
+        kind: EventKind,
     ) -> (AbilitySource, EffectId) {
         sim_fixtures::shipped_catalogs()
             .units
@@ -1109,11 +1158,11 @@ mod tests {
                         unit_type: archetype.unit_type_id,
                         ability: u8::try_from(index).ok()?,
                     };
-                    let look = ability_effect(catalog, tables, Some(source), EventKind::Missile)?;
+                    let look = ability_effect(catalog, tables, Some(source), kind)?;
                     Some((source, catalog.effect(look)?.impact?))
                 })
             })
-            .expect("a shipped caster names a missile look with an impact")
+            .expect("a shipped caster names such a look with an impact")
     }
 
     /// A `SpellImpact` of `source` at map `(x, y)`, altitude `z`.
@@ -1139,7 +1188,7 @@ mod tests {
     #[test]
     fn an_impact_is_laid_where_the_event_says() {
         let (catalog, tables) = shipped();
-        let (source, impact) = missile_ability(&catalog, &tables);
+        let (source, impact) = ability_with_impact(&catalog, &tables, EventKind::Missile);
         let extent = tables.missile_extent(source);
         let mut runtime = EffectRuntime::new(&catalog);
         let mut keep = Keep {
@@ -1195,6 +1244,60 @@ mod tests {
         assert_eq!(runtime.spawned_of(impact), 1);
     }
 
+    /// An area whose look names an impact lays it once where it runs out, and not when it is ended
+    /// early, leaves the viewer's sight or runs out unseen.
+    #[test]
+    fn an_area_that_runs_out_lays_its_impact() {
+        let (catalog, tables) = shipped();
+        let (source, impact) = ability_with_impact(&catalog, &tables, EventKind::Area);
+        for (last_ticks, seen_last, seen_after, laid) in [
+            (1, true, true, 1),
+            (40, true, true, 0),
+            (1, false, false, 0),
+            (1, true, false, 0),
+        ] {
+            let mut runtime = EffectRuntime::new(&catalog);
+            let mut looks = AreaLooks::default();
+            let mut frame = |areas: &[AreaView], seen: bool, now: f64| {
+                let sight = |_: &AreaView| {
+                    if seen {
+                        AreaSight::Whole
+                    } else {
+                        AreaSight::Hidden
+                    }
+                };
+                let mut keep = Keep {
+                    catalog: &catalog,
+                    tables: &tables,
+                    runtime: &mut runtime,
+                    now,
+                    delta: 0.04,
+                };
+                keep_views_seen(&mut looks, (areas, &[]), &[], sight, |_| true, &mut keep);
+            };
+            let area = |remaining_ticks| AreaView {
+                id: 5,
+                owner: PlayerId(1),
+                center: [7.25, 4.5, 0.3],
+                radius: 0.5,
+                remaining_ticks,
+                total_ticks: 54,
+                source: Some(source),
+            };
+            frame(&[area(54)], true, 1.0);
+            frame(&[area(last_ticks)], seen_last, 3.1);
+            frame(&[], seen_after, 3.15);
+            frame(&[], seen_after, 3.18);
+            let anchors = anchors_of(&runtime, impact);
+            assert_eq!(
+                anchors.len(),
+                laid,
+                "{last_ticks} left, {seen_last}, {seen_after}"
+            );
+            assert!(anchors.iter().all(|at| *at == Vec3::new(7.25, 0.3, 4.5)));
+        }
+    }
+
     /// Review condition 2 (plan `2026-11-17-effect-snapshot-identity` Amendment 3): through a
     /// real [`BattleFog`], an impact the viewer sees none of lays nothing; one whose edge the
     /// viewer sees, and the viewer's own, are laid.
@@ -1206,7 +1309,7 @@ mod tests {
         const SEEN_COLUMNS: u16 = 8;
         let (side, seen_columns) = (u32::from(SIDE), u32::from(SEEN_COLUMNS));
         let (catalog, tables) = shipped();
-        let (source, impact) = missile_ability(&catalog, &tables);
+        let (source, impact) = ability_with_impact(&catalog, &tables, EventKind::Missile);
         // The viewer, player 0, sees the columns left of x = 8 and nothing else.
         let view = PlayerView {
             viewer: PlayerId(0),
@@ -1263,7 +1366,7 @@ mod tests {
     #[test]
     fn a_vanished_missile_without_an_impact_lays_nothing() {
         let (catalog, tables) = shipped();
-        let (source, impact) = missile_ability(&catalog, &tables);
+        let (source, impact) = ability_with_impact(&catalog, &tables, EventKind::Missile);
         let mut runtime = EffectRuntime::new(&catalog);
         let mut looks = AreaLooks::default();
         let flying = [SpellMissileView {
@@ -1305,7 +1408,7 @@ mod tests {
         use crate::battle_pipeline::commands::SessionGeneration;
         use crate::battle_pipeline::timeline::BattleFrameState;
         let (catalog, tables) = shipped();
-        let (source, impact) = missile_ability(&catalog, &tables);
+        let (source, impact) = ability_with_impact(&catalog, &tables, EventKind::Missile);
         let mut frames = BattleFrameState::default();
         frames.initialize(SessionGeneration::FIRST).expect("fresh");
         frames.finish_initialization().expect("initialized");

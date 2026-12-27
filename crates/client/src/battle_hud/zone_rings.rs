@@ -1,11 +1,13 @@
-//! The zone rings: the circle a zoned mode holds, and the circle a zone switch would place under
-//! the cursor (plan `2026-12-08-liberator-defender-viking-landing` §10, C-2, C-4).
+//! The zone rings: the circle a zoned mode holds, and the circles that help to aim: of a zone switch
+//! or a cast under the cursor, and of the caster's range (plan `2026-12-08-liberator-defender-viking-landing` §10, C-2, C-4).
 //!
 //! # Responsibility
 //! Owns [`ZoneRingPool`] and [`update_zone_rings`]. Every shown unit whose bubble carries a
 //! `mode_zone` (5.0.14's Defender Mode circle, drawn for every player in play) gets one ring of
 //! its zone's radius on the ground at that point, and while [`CommandMode::ZoneAtPoint`] is
-//! armed one more ring of the armed mode's radius follows the cursor. A ring is a UI decal on the
+//! armed one more ring of the armed mode's radius follows the cursor. While
+//! [`CommandMode::CastAtPoint`] is armed, [`aim_rings`] adds the area the cast strikes under the
+//! cursor and the range of the unit that would cast it. A ring is a UI decal on the
 //! ground, as the power-field rings are, and is drawn with their mesh ([`mesh_ring`]).
 //!
 //! # How it fits
@@ -24,21 +26,81 @@ use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::mesh::PrimitiveTopology;
 use bevy::render::render_asset::RenderAssetUsages;
-use sim_core::UnitCatalog;
+use sim_core::{SimWorld, UnitCatalog};
 use sim_map::SimMap;
 use sim_types::{BubbleRenderInstance, EntityId, SimScalar, SimVec2};
 
 use super::power_rings::{mesh_ring, ShownRing};
 use crate::battle_input::command_mode::CommandMode;
 use crate::battle_input::BattleView;
+use crate::battle_pipeline::commands::cast_ability_index;
 use crate::battle_pipeline::fog::{presence_of, BattleFog};
 use crate::battle_pipeline::session::BattleSession;
+use crate::battle_selection::BattleSelection;
 
 /// Linear RGBA of a held zone's ring.
 const ZONE_COLOR: Color = Color::srgba(1.0, 0.55, 0.2, 0.6);
 
 /// The source a cursor ring is filed under, above every entity id a world hands out.
 const CURSOR_SOURCE: EntityId = EntityId(u32::MAX);
+
+/// The source the ring of a cast's range is filed under.
+const RANGE_SOURCE: EntityId = EntityId(u32::MAX - 1);
+
+/// Adds the rings that show what a click at `aim` (world units) would do while a cast at a point is
+/// armed: the area it strikes there, and how far the selected unit that would take the click casts
+/// without walking. That unit is the nearest of `selection` that would accept the order, as the
+/// simulation picks it. A range that takes in the whole map draws nothing.
+pub fn aim_rings(
+    world: &SimWorld,
+    mode: CommandMode,
+    selection: &[EntityId],
+    aim: SimVec2,
+    out: &mut Vec<ShownRing>,
+) {
+    let CommandMode::CastAtPoint(key) = mode else {
+        return;
+    };
+    let Some((ability, target)) = key.ability(world) else {
+        return;
+    };
+    if let Some(radius) = mode.targeting_radius(world) {
+        out.push(ShownRing {
+            source: CURSOR_SOURCE,
+            level: 1,
+            centre: [aim.x.to_f32(), aim.y.to_f32()],
+            radius: radius.to_f32(),
+        });
+    }
+    let nearest = selection
+        .iter()
+        .filter_map(|id| {
+            let caster = world.entities.get(id)?;
+            let archetype = world.catalog.get(caster.unit_type_id).ok()?;
+            let index = cast_ability_index(archetype, &ability.name, target)?;
+            let ready = world.would_accept_cast_order(*id, index, Some(aim), None);
+            let body = archetype.collision_radius;
+            let edge = caster.position.distance(aim).saturating_sub(body);
+            ready.then_some((edge, *id, caster, body))
+        })
+        .min_by_key(|(edge, id, ..)| (*edge, *id));
+    let Some((_, _, caster, body)) = nearest else {
+        return;
+    };
+    let reach = world
+        .effective_cast_range(caster, ability)
+        .saturating_add(body);
+    let radius = reach.to_f32();
+    let side = world.map.width().max(world.map.height());
+    if reach < SimScalar::from_num(side) {
+        out.push(ShownRing {
+            source: RANGE_SOURCE,
+            level: 1,
+            centre: [caster.position.x.to_f32(), caster.position.y.to_f32()],
+            radius,
+        });
+    }
+}
 
 /// The zone radius of `bubble`'s stance, world units: the zone of the mode it is in or, while it
 /// switches, of the mode it is switching to; `None` without one.
@@ -122,8 +184,8 @@ impl ZoneRingPool {
     }
 }
 
-/// Shows the held zones of the presented snapshot and the cursor's zone while a zone switch is
-/// armed, as rings on the ground.
+/// Shows the held zones of the presented snapshot, the cursor's zone while a zone switch is armed and
+/// a cast's area and range while one is ([`aim_rings`]), as rings on the ground.
 #[expect(
     clippy::needless_pass_by_value,
     clippy::too_many_arguments,
@@ -132,6 +194,7 @@ impl ZoneRingPool {
 pub fn update_zone_rings(
     view: BattleView<'_, '_>,
     mode: Res<'_, CommandMode>,
+    selection: Res<'_, BattleSelection>,
     session: Res<'_, BattleSession>,
     fog: Option<Res<'_, BattleFog>>,
     mut pool: ResMut<'_, ZoneRingPool>,
@@ -146,11 +209,18 @@ pub fn update_zone_rings(
         Some(world) => {
             let bubbles = &session.frames.presented().bubbles;
             held_zone_rings(bubbles, &world.catalog, fog.as_deref(), &mut pool.wanted);
-            let cursor = mode.zone_key().and_then(|key| key.mode(world)).zip(
-                view.cursor_in_viewport()
-                    .and_then(|cursor| view.ray(cursor))
-                    .and_then(|ray| view.ground_point(ray)),
-            );
+            let ground = view
+                .cursor_in_viewport()
+                .and_then(|cursor| view.ray(cursor))
+                .and_then(|ray| view.ground_point(ray));
+            if let Some(ground) = ground {
+                let aim = SimVec2::new(
+                    SimScalar::from_f32_lossy(ground.x),
+                    SimScalar::from_f32_lossy(ground.z),
+                );
+                aim_rings(world, *mode, selection.ids(), aim, &mut pool.wanted);
+            }
+            let cursor = mode.zone_key().and_then(|key| key.mode(world)).zip(ground);
             if let Some(((_, zone), ground)) = cursor {
                 pool.wanted.push(ShownRing {
                     source: CURSOR_SOURCE,
@@ -275,6 +345,67 @@ mod tests {
             cliff_jump: None,
             carried: None,
         }
+    }
+
+    /// While a cast at a point is armed the rings show its area under the cursor and the range of the
+    /// unit that would take the click: the nearest one that is ready.
+    #[test]
+    fn an_armed_cast_shows_its_area_and_the_range_of_who_would_cast_it(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::battle_pipeline::commands::CastKey;
+        use sim_map::{CliffLevel, GameMap, MapCell};
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = sim_fixtures::world(map, 1);
+        // The first shipped unit that strikes a point for nothing but a cooldown.
+        let (holder, ability_index) = world
+            .catalog
+            .archetypes()
+            .find_map(|archetype| {
+                let index = archetype.abilities.iter().position(|ability| {
+                    ability.target_kind == sim_types::AbilityTargetKind::TargetPosition
+                        && ability.is_targeted_cast()
+                        && ability.energy_cost == SimScalar::ZERO
+                        && ability.cooldown_ticks > 0
+                        && !archetype.is_immobile_by_default()
+                })?;
+                Some((archetype.unit_type_id, u8::try_from(index).ok()?))
+            })
+            .ok_or("such a unit")?;
+        let point = |x: i32, y: i32| SimVec2::from_i32(x, y);
+        let far = world.spawn_unit(holder, sim_types::PlayerId(0), point(8, 20))?;
+        let near = world.spawn_unit(holder, sim_types::PlayerId(0), point(12, 20))?;
+        let mode = CommandMode::CastAtPoint(CastKey {
+            holder,
+            ability_index,
+        });
+        let rings = |world: &SimWorld, mode| {
+            let mut out = Vec::new();
+            aim_rings(world, mode, &[far, near], point(18, 20), &mut out);
+            out
+        };
+        let shown = rings(&world, mode);
+        let archetype = world.catalog.get(holder)?;
+        let ability = &archetype.abilities[usize::from(ability_index)];
+        let area = mode.targeting_radius(&world).ok_or("an area")?;
+        assert_eq!(shown.len(), 2);
+        assert_eq!(
+            (shown[0].centre, shown[0].radius),
+            ([18.0, 20.0], area.to_f32())
+        );
+        let reach = ability.cast_range + archetype.collision_radius;
+        assert_eq!(
+            (shown[1].centre, shown[1].radius),
+            ([12.0, 20.0], reach.to_f32())
+        );
+        let caster = world.entities.get_mut(&near).ok_or("alive")?;
+        caster.ability_cooldowns[usize::from(ability_index)] = 5;
+        assert_eq!(
+            rings(&world, mode)[1].centre,
+            [8.0, 20.0],
+            "the near one waits"
+        );
+        assert_eq!(rings(&world, CommandMode::Normal), []);
+        Ok(())
     }
 
     /// C-4: a ring is drawn at `mode_zone` for every shown unit that has one, of its stance's
