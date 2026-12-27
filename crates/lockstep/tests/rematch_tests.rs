@@ -4,10 +4,12 @@
 //! What each side hears of the other between the two matches, whom a host takes without asking its
 //! player, and that nobody else learns or gets anything. Real sockets of this machine carry the
 //! datagrams, since the goodbyes of one match and the questions for the next meet in [`UdpLink`];
-//! the time is simulated.
+//! the time is simulated, and what must arrive is waited for in real time.
 
 #[path = "support/network.rs"]
 mod network;
+#[path = "support/sockets.rs"]
+mod sockets;
 
 use lockstep::{EndReason, Lockstep, MatchKey, Phase, UdpLink, Whereabouts, MAX_DATAGRAM};
 use network::{guest_config, host_config, offered, play_due, welcome, AnyError, TestResult};
@@ -83,28 +85,47 @@ fn decided() -> Result<([Side; 2], MatchKey, SocketAddr), AnyError> {
         session: Some(Lockstep::join(guest_config("b")?, 2_222)),
     };
     let mut sides = [host, guest];
-    run(&mut sides, A_MOMENT, true)?;
+    run_until(&mut sides, A_MOMENT, true, |sides| {
+        sides.iter().all(Side::is_playing)
+    })?;
     let mut keys = Vec::new();
     for side in &mut sides {
-        assert!(side.is_playing());
+        let phase = side.session.as_ref().map(Lockstep::phase);
+        assert!(side.is_playing(), "not playing: {phase:?}");
         let session = side.session.as_mut().ok_or("a session")?;
         session.set_whereabouts(Whereabouts::Result);
         keys.extend(session.match_key());
     }
     assert_eq!(keys[0], keys[1]);
-    run(&mut sides, A_MOMENT, false)?;
+    run_until(&mut sides, A_MOMENT, false, |sides| {
+        sides
+            .iter()
+            .all(|side| side.peer(keys[0]) == Some(Whereabouts::Result))
+    })?;
     let places = sides.each_ref().map(|side| side.peer(keys[0]));
     assert_eq!(places, [Some(Whereabouts::Result); 2]);
     Ok((sides, keys[0], address))
 }
 
+/// Lets `frames` frames of session time pass.
 fn run(sides: &mut [Side], frames: usize, welcoming: bool) -> TestResult {
-    for _ in 0..frames {
+    run_until(sides, frames, welcoming, |_| true)
+}
+
+/// Lets at least `frames` frames of session time pass, and more until `is_there`, which only what
+/// the other side sends can bring about.
+fn run_until(
+    sides: &mut [Side],
+    frames: usize,
+    welcoming: bool,
+    is_there: impl Fn(&[Side]) -> bool,
+) -> TestResult {
+    sockets::run_until(frames, FRAME, || {
         for side in &mut *sides {
             side.frame(welcoming)?;
         }
-    }
-    Ok(())
+        Ok(is_there(sides))
+    })
 }
 
 fn next_guest(address: SocketAddr, token: u64, key: MatchKey) -> Result<Side, AnyError> {
@@ -124,30 +145,40 @@ fn a_guest_waits_for_its_last_host_and_is_taken_without_a_question() -> TestResu
     old.part(key, Whereabouts::Again);
     let new = next_guest(address, 4_444, key)?;
     let mut sides = [host, old, new];
-    run(&mut sides, LONG, false)?;
+    let phase = |side: &Side| side.session.as_ref().map(|it| format!("{:?}", it.phase()));
+    let waits = |side: &Side| phase(side).as_deref() == Some("Busy");
+    run_until(&mut sides, LONG, false, |sides| {
+        sides[0].peer(key) == Some(Whereabouts::Again)
+            && sides[1].peer(key) == Some(Whereabouts::Result)
+            && waits(&sides[2])
+    })?;
     assert_eq!(sides[0].peer(key), Some(Whereabouts::Again));
     assert_eq!(sides[1].peer(key), Some(Whereabouts::Result));
-    let phase = |side: &Side| side.session.as_ref().map(|it| format!("{:?}", it.phase()));
     assert_eq!(phase(&sides[2]).as_deref(), Some("Busy"));
 
     // On the host's setup screen there is no session, and the guest still hears that it waits.
     sides[0].part(key, Whereabouts::Setup);
-    run(&mut sides, LONG, false)?;
+    run_until(&mut sides, LONG, false, |sides| {
+        sides[1].peer(key) == Some(Whereabouts::Setup) && waits(&sides[2])
+    })?;
     assert_eq!(sides[1].peer(key), Some(Whereabouts::Setup));
     assert_eq!(phase(&sides[2]).as_deref(), Some("Busy"));
 
     sides[0].session = Some(next_host(key)?);
     sides[0].link.tell_whereabouts(key, Whereabouts::Again);
-    run(&mut sides, A_MOMENT, false)?;
-    assert!(sides[0].is_playing() && sides[2].is_playing());
+    let both_play = |sides: &[Side]| sides[0].is_playing() && sides[2].is_playing();
+    run_until(&mut sides, A_MOMENT, false, both_play)?;
+    assert!(both_play(&sides));
 
     // In the next match both have parted from the last one, and its sockets fall silent.
     for side in &mut sides {
         side.link.tell_whereabouts(key, Whereabouts::Elsewhere);
     }
-    run(&mut sides, A_MOMENT, false)?;
+    run_until(&mut sides, A_MOMENT, false, |sides| {
+        !sides[0].link.has_farewells() && !sides[1].link.has_farewells()
+    })?;
     assert!(!sides[0].link.has_farewells() && !sides[1].link.has_farewells());
-    assert!(sides[0].is_playing() && sides[2].is_playing());
+    assert!(both_play(&sides));
     Ok(())
 }
 
@@ -162,12 +193,14 @@ fn a_player_who_closes_the_game_is_told_from_one_who_is_silent() -> TestResult {
             run(std::slice::from_mut(&mut guest), 5, false)?;
         }
         drop(guest);
-        run(std::slice::from_mut(&mut host), A_MOMENT, false)?;
         let last_word = if closes {
             Whereabouts::Closed
         } else {
             Whereabouts::Result
         };
+        run_until(std::slice::from_mut(&mut host), A_MOMENT, false, |sides| {
+            sides[0].peer(key) == Some(last_word)
+        })?;
         assert_eq!(host.peer(key), Some(last_word));
         run(std::slice::from_mut(&mut host), LONG, false)?;
         assert_eq!(host.peer(key), None);
@@ -194,29 +227,33 @@ fn a_stranger_learns_nothing_and_has_to_ask() -> TestResult {
         hellos.extend(session.outgoing());
     }
     assert_eq!(hellos.len(), 2);
-    for _ in 0..A_MOMENT {
+    sockets::run_until(A_MOMENT, FRAME, || {
         for hello in &hellos {
             stranger.send_to(hello, address)?;
         }
         host.frame(false)?;
         guest.frame(false)?;
-    }
+        Ok(true)
+    })?;
     assert!(stranger.recv_from(&mut [0; MAX_DATAGRAM]).is_err());
     assert_eq!(host.peer(key), Some(Whereabouts::Result), "not Again");
 
     host.session = Some(next_host(key)?);
     let mut sides = [host, next_guest(address, 7, forged)?];
-    run(&mut sides, A_MOMENT, false)?;
     let asks = |side: &Side| {
         side.session
             .as_ref()
             .is_some_and(|it| it.question().is_some())
     };
+    run_until(&mut sides, A_MOMENT, false, |sides| asks(&sides[0]))?;
     assert!(asks(&sides[0]), "like anybody else");
     // The one who is waited for need not queue behind them.
     let [host, stranger] = sides;
     let mut sides = [host, stranger, next_guest(address, 8, key)?];
-    run(&mut sides, A_MOMENT, false)?;
+    let is_busy = |side: &Side| side.session.as_ref().map(Lockstep::phase) == Some(Phase::Busy);
+    run_until(&mut sides, A_MOMENT, false, |sides| {
+        sides[0].is_playing() && sides[2].is_playing() && is_busy(&sides[1])
+    })?;
     assert!(sides[0].is_playing() && sides[2].is_playing());
     let phase = sides[1].session.as_ref().map(Lockstep::phase);
     assert_eq!(phase, Some(Phase::Busy));
@@ -239,14 +276,19 @@ fn a_match_that_is_left_ends_in_silence() -> TestResult {
             session: Some(Lockstep::join(guest_config("b")?, 22)),
         },
     ];
-    run(&mut sides, A_MOMENT, true)?;
+    run_until(&mut sides, A_MOMENT, true, |sides| {
+        sides.iter().all(Side::is_playing)
+    })?;
     if let Some(mut session) = sides[1].session.take() {
         session.leave();
         sides[1].link.part(session.take_farewell());
     }
-    run(&mut sides, A_MOMENT, true)?;
+    let left = Some(Phase::Ended(&EndReason::PeerLeft));
+    run_until(&mut sides, A_MOMENT, true, |sides| {
+        sides[0].session.as_ref().map(Lockstep::phase) == left && !sides[1].link.has_farewells()
+    })?;
     let end = sides[0].session.as_ref().map(Lockstep::phase);
-    assert_eq!(end, Some(Phase::Ended(&EndReason::PeerLeft)));
+    assert_eq!(end, left);
     assert!(!sides[1].link.has_farewells());
     Ok(())
 }
