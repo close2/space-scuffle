@@ -348,7 +348,8 @@ fn crashes_at_any_moment_of_the_way_back_are_survived() -> TestResult {
     let mut ran_on = 0;
     for seed in 0..24 {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
-        let mut game = ToyMatch::running(seed, Weather::ROUGH, rng.gen_range(500..30_000))?;
+        let start = rng.gen_range::<u64, _>(500..30_000);
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, start)?;
         let lost = usize::from(seed % 2 == 0);
         for round in 0..2 {
             let lost = if round == 0 { lost } else { other(lost) };
@@ -360,7 +361,7 @@ fn crashes_at_any_moment_of_the_way_back_are_survived() -> TestResult {
             for crash in 0..rng.gen_range::<u32, _>(1..4) {
                 let moved = rng.gen_range::<u32, _>(0..2) * 100 * (crash + 1);
                 game.restart(lost, old + moved)?;
-                game.replayed = rng.gen_range::<usize, _>(1..20);
+                game.replayed = usize::try_from(rng.gen_range::<u32, _>(1..20))?;
                 game.run(rng.gen_range::<u64, _>(10..3_000))?;
             }
             game.replayed = 20;
