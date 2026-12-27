@@ -29,6 +29,8 @@
 //! - Orders go only to the local player's units; a foreign unit can be looked at, never ordered.
 //! - Once the match is over no gesture orders anything or reports a refusal, and left click still
 //!   selects, so the player can look around.
+//! - A click takes the unit whose picture is under the pointer ([`picking`]), so a building shows
+//!   and takes clicks through the clear shell of a flyer above it.
 //! - Picking costs O(N) per click and box selection O(N) per release. Nothing here scans bubbles
 //!   or resource nodes on a frame without a click or release, and such frames allocate nothing.
 
@@ -40,6 +42,7 @@ pub mod minimap_orders;
 pub mod order_marker;
 pub mod order_path_bundles;
 pub mod order_path_marker;
+mod picking;
 pub mod rally_marker;
 pub mod right_presses;
 pub mod warp_in;
@@ -62,6 +65,7 @@ use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattlePresentation;
 use crate::battle_selection::BattleSelection;
+use crate::bubble_look::{BubbleLook, BubbleStills};
 use crate::bubble_shader::BubbleInstance;
 use crate::camera::RtsCamera;
 use crate::input_bindings::{
@@ -81,10 +85,8 @@ use command_mode::{orders_open, CommandMode, ShiftKept};
 use context_order::{is_passed_over, rally_target, resolve_target, smart_plan, PointerTarget};
 use gesture::{GestureOutcome, SelectionGesture};
 use order_marker::{OrderMarkerKind, OrderMarkers};
+use picking::Sight;
 use right_presses::RightPresses;
-
-/// Extra pick radius in world units, so small units stay clickable from a zoomed-out camera.
-const PICK_RADIUS_PADDING: f32 = 0.15;
 
 /// Pick radius of a resource billboard in world units, about its authored half diagonal.
 const NODE_PICK_RADIUS: f32 = 1.0;
@@ -171,6 +173,9 @@ pub struct BattleView<'w, 's> {
     fog: Option<Res<'w, BattleFog>>,
     /// Raised-body looks for pillar-capsule picking and foot box-selection.
     raised_looks: Option<Res<'w, RaisedLooks>>,
+    /// Which look the bubbles wear and how large its pictures are, for picking what is drawn.
+    bubble_look: Option<Res<'w, BubbleLook>>,
+    stills: Option<Res<'w, BubbleStills>>,
     /// The HUD's viewer-scoped model, whose `PlayerView` names each standing larva's spawner for
     /// conjoined selection (plan `2026-12-15-swarm-playable` D-10); absent without a HUD.
     hud: Option<Res<'w, HudModel>>,
@@ -304,117 +309,17 @@ impl BattleView<'_, '_> {
         Some(hit.point.distance(ray.origin))
     }
 
-    /// Analytic intersection of a 3D ray with a vertical capsule spanning `base.y..=top_y`
-    /// centred at `(base.x, base.z)` with `radius`.
-    fn ray_vertical_capsule_intersect(
-        origin: Vec3,
-        dir: Vec3,
-        base: Vec3,
-        top_y: f32,
-        radius: f32,
-    ) -> Option<f32> {
-        let top_y = top_y.max(base.y);
-        let mut best: Option<f32> = None;
-        for cap_center in [base, Vec3::new(base.x, top_y, base.z)] {
-            if let Some(t) = ray_sphere_intersect(origin, dir, cap_center, radius) {
-                best = Some(best.map_or(t, |cur| cur.min(t)));
-            }
-        }
-        let ox = origin.x - base.x;
-        let oz = origin.z - base.z;
-        let a = dir.x * dir.x + dir.z * dir.z;
-        if a > 1e-12 {
-            let b = 2.0 * (ox * dir.x + oz * dir.z);
-            let c = ox * ox + oz * oz - radius * radius;
-            let disc = b * b - 4.0 * a * c;
-            if disc >= 0.0 {
-                let sqrt_d = disc.sqrt();
-                for t in [(-b - sqrt_d) / (2.0 * a), (-b + sqrt_d) / (2.0 * a)] {
-                    if t > 0.0 {
-                        let y = origin.y + t * dir.y;
-                        if y >= base.y && y <= top_y {
-                            best = Some(best.map_or(t, |cur| cur.min(t)));
-                        }
-                    }
-                }
-            }
-        }
-        best
-    }
-
-    // PERFORMANCE RATIONALE:
-    // Why: A click must find the nearest unit in a battle of up to 400.
-    // What: One analytic ray-sphere test per bubble, with a lower-priority vertical capsule test
-    //       for raised units only when no bubble sphere is hit, and the world lookup only after a
-    //       hit.
-    // Trade-off: O(N) per click rather than a spatial index, because this runs on a click, not
-    // on a frame, and N stays in the hundreds.
-    /// Returns the nearest pickable bubble under `ray` (spheres take strict priority over raised
-    /// pillar capsules), along with its ray distance.
-    fn pick_bubble_candidates<'a>(
-        ray: Ray3d,
-        looks: Option<&RaisedLooks>,
-        candidates: impl IntoIterator<Item = (Vec3, &'a BubbleRenderInstance)>,
-        mut can_pick: impl FnMut(&BubbleRenderInstance) -> bool,
-    ) -> Option<(PickedUnit, f32)> {
-        let mut nearest_sphere: Option<(PickedUnit, f32)> = None;
-        let mut nearest_pillar: Option<(PickedUnit, f32)> = None;
-        for (center, bubble) in candidates {
-            let radius = bubble.radius + PICK_RADIUS_PADDING;
-            if let Some(distance) = ray_sphere_intersect(ray.origin, *ray.direction, center, radius)
-            {
-                if !nearest_sphere.is_some_and(|(_, closest)| distance >= closest)
-                    && can_pick(bubble)
-                {
-                    let unit = PickedUnit {
-                        id: bubble.entity_id,
-                        owner: bubble.owner,
-                        ground: Vec3::new(center.x, bubble.ground_z, center.z),
-                        untargetable: bubble.status.untargetable,
-                    };
-                    nearest_sphere = Some((unit, distance));
-                }
-                continue;
-            }
-            if nearest_sphere.is_some() {
-                continue;
-            }
-            let Some(look) = looks.and_then(|looks| looks.get(bubble.unit_type)) else {
-                continue;
-            };
-            let base = Vec3::new(center.x, bubble.ground_z, center.z);
-            let top_y = (center.y - bubble.radius).max(bubble.ground_z);
-            let Some(distance) = Self::ray_vertical_capsule_intersect(
-                ray.origin,
-                *ray.direction,
-                base,
-                top_y,
-                look.pillar.foot_radius,
-            ) else {
-                continue;
-            };
-            if !nearest_pillar.is_some_and(|(_, closest)| distance >= closest) && can_pick(bubble) {
-                let unit = PickedUnit {
-                    id: bubble.entity_id,
-                    owner: bubble.owner,
-                    ground: base,
-                    untargetable: bubble.status.untargetable,
-                };
-                nearest_pillar = Some((unit, distance));
-            }
-        }
-        nearest_sphere.or(nearest_pillar)
-    }
-
-    /// Returns the nearest unit under `ray` that `viewer` may see. Terrain in front does not
-    /// count: a unit behind the edge of higher ground is drawn through it
-    /// ([`crate::behind_terrain`]), and what is drawn can be clicked.
+    /// Returns the unit whose picture is under `ray` ([`picking::pick_bubble`]), of those `viewer`
+    /// may see. Terrain in front does not count: a unit behind the edge of higher ground is drawn
+    /// through it ([`crate::behind_terrain`]), and what is drawn can be clicked.
     fn pick_unit(&self, world: &SimWorld, viewer: PlayerId, ray: Ray3d) -> Option<PickedUnit> {
+        let (_, camera) = self.cameras.get_single().ok()?;
         let fog = self.fog.as_deref();
-        let looks = self.raised_looks.as_deref();
-        Self::pick_bubble_candidates(
-            ray,
-            looks,
+        let look = self.bubble_look.as_deref().copied().unwrap_or_default();
+        picking::pick_bubble(
+            &Sight::new(ray, camera),
+            self.stills.as_deref().filter(|_| look != BubbleLook::Video),
+            self.raised_looks.as_deref(),
             self.bubbles
                 .iter()
                 .filter(|(_, bubble, visibility)| {
@@ -423,7 +328,6 @@ impl BattleView<'_, '_> {
                 .map(|(transform, bubble, _)| (transform.translation(), &bubble.0)),
             |bubble| Self::can_pick(world, viewer, bubble.entity_id, bubble.owner),
         )
-        .map(|(unit, _)| unit)
     }
 
     // PERFORMANCE RATIONALE:
@@ -1384,10 +1288,10 @@ mod raised_pick_tests {
     use sim_types::enums::{AnimState, SilhouetteClass, WeaponVisualKind};
     use sim_types::{SimScalar, UnitTypeId};
 
-    const RAISED_TYPE: UnitTypeId = UnitTypeId(28);
-    const SMALL_TYPE: UnitTypeId = UnitTypeId(1);
+    pub(super) const RAISED_TYPE: UnitTypeId = UnitTypeId(28);
+    pub(super) const SMALL_TYPE: UnitTypeId = UnitTypeId(1);
 
-    fn test_looks() -> RaisedLooks {
+    pub(super) fn test_looks() -> RaisedLooks {
         let body = RaisedBody {
             hover_height: SimScalar::from_num(3.0),
             glide_radius: SimScalar::from_num(1.6),
@@ -1410,7 +1314,7 @@ mod raised_pick_tests {
         RaisedLooks::from_entries([(RAISED_TYPE, RaisedLook::from_body(body, 1.0))])
     }
 
-    fn bubble(
+    pub(super) fn bubble(
         entity_id: u32,
         unit_type: UnitTypeId,
         x: f32,
@@ -1457,58 +1361,6 @@ mod raised_pick_tests {
         };
         let center = Vec3::new(x, altitude + radius, y);
         (center, instance)
-    }
-
-    #[test]
-    fn u9_picking_bubble_pillar_and_small_unit_inside_pillar() {
-        let looks = test_looks();
-        // Raised unit: ground_z = 0, hover = 3.0, radius = 1.0 -> altitude = 2.0, centre y = 3.0.
-        let raised = bubble(10, RAISED_TYPE, 10.0, 10.0, 2.0, 0.0, 1.0);
-        // Small unit standing inside the pillar footprint: ground_z = 0, radius = 0.35 -> centre y = 0.35.
-        let small = bubble(11, SMALL_TYPE, 10.0, 10.2, 0.0, 0.0, 0.35);
-
-        // 1. Horizontal ray through the raised bubble centre (y = 3.0) picks the raised unit.
-        let bubble_ray = Ray3d::new(Vec3::new(10.0, 3.0, 0.0), Dir3::Z);
-        let hit = BattleView::pick_bubble_candidates(
-            bubble_ray,
-            Some(&looks),
-            [(raised.0, &raised.1), (small.0, &small.1)],
-            |_| true,
-        )
-        .expect("bubble ray hits");
-        assert_eq!(hit.0.id, EntityId(10));
-
-        // 2. Ray through only the pillar (y = 1.2, below bubble bottom 2.0 and above small unit) picks raised unit.
-        let pillar_ray = Ray3d::new(Vec3::new(10.0, 1.2, 0.0), Dir3::Z);
-        let hit = BattleView::pick_bubble_candidates(
-            pillar_ray,
-            Some(&looks),
-            [(raised.0, &raised.1), (small.0, &small.1)],
-            |_| true,
-        )
-        .expect("pillar ray hits");
-        assert_eq!(hit.0.id, EntityId(10));
-
-        // 3. Ray through the small unit standing inside the pillar picks the small unit, regardless of order.
-        let small_ray = Ray3d::new(Vec3::new(10.0, 0.35, 0.0), Dir3::Z);
-        for order in [
-            [(raised.0, &raised.1), (small.0, &small.1)],
-            [(small.0, &small.1), (raised.0, &raised.1)],
-        ] {
-            let hit = BattleView::pick_bubble_candidates(small_ray, Some(&looks), order, |_| true)
-                .expect("small unit ray hits");
-            assert_eq!(hit.0.id, EntityId(11));
-        }
-
-        // 4. Ray outside foot_radius (x = 10.9 > 0.85) misses the pillar.
-        let miss_ray = Ray3d::new(Vec3::new(10.95, 1.2, 0.0), Dir3::Z);
-        assert!(BattleView::pick_bubble_candidates(
-            miss_ray,
-            Some(&looks),
-            [(raised.0, &raised.1)],
-            |_| true,
-        )
-        .is_none());
     }
 
     #[test]

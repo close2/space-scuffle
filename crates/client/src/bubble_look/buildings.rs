@@ -13,6 +13,7 @@
 //! - The gauge's level is the record's published progress, which the uniform carries in every look,
 //!   so a producing building writes its material no more often than in the video look.
 
+use bevy::math::Vec2;
 use serde::Deserialize;
 use sim_types::player_view::{CommandSubject, QueuedItem};
 use sim_types::{
@@ -48,6 +49,14 @@ pub struct BuildingCues {
 }
 
 impl BuildingCues {
+    /// How far `at` lies outside the tile, negative inside (`still_tile`); both in radii, `at` from
+    /// the bubble's middle along the screen's axes.
+    pub(super) fn tile_edge(&self, at: Vec2) -> f32 {
+        let past = at.abs() - Vec2::from(self.tile);
+        past.max_element()
+            .max((past.x + past.y + self.corner) * std::f32::consts::FRAC_1_SQRT_2)
+    }
+
     /// Checks every value's range.
     pub(super) fn validate(&self) -> Result<(), BubbleStillsError> {
         for (name, value, min, max) in [
