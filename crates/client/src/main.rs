@@ -107,7 +107,8 @@ pub struct CliArgs {
 #[derive(clap::Args, Debug)]
 #[command(next_help_heading = "Trying a network match out")]
 pub struct NetArgs {
-    /// Host on this address and port only (e.g. `127.0.0.1:7250`), whatever port is typed.
+    /// Host on this address and port only (e.g. `127.0.0.1:7250` or `[::1]:7250`), whatever port is
+    /// typed. `[::]:7250` is every address of this computer, IPv4 and IPv6.
     #[arg(long)]
     pub net_host_address: Option<SocketAddr>,
 

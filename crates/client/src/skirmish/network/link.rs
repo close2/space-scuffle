@@ -25,7 +25,7 @@
 //! - Nothing is opened before the player asked for it.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::Mutex;
@@ -166,7 +166,8 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
                 seed: fresh_seed(),
             };
             let session = after(Lockstep::host(config, fresh_seed())?, request.last_match);
-            let everywhere = SocketAddr::from((Ipv4Addr::UNSPECIFIED, request.port));
+            // In IPv4 too, as `UdpLink::host` says.
+            let everywhere = SocketAddr::from((Ipv6Addr::UNSPECIFIED, request.port));
             let address = trial.host_address.unwrap_or(everywhere);
             Ok(Opened {
                 session,

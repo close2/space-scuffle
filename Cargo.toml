@@ -73,6 +73,9 @@ xxhash-rust = { version = "0.8.15", features = ["xxh64", "xxh3"] }
 rand = { version = "0.8.5", default-features = false }
 rand_chacha = { version = "0.3.1", default-features = false }
 
+# An IPv6 socket that leaves IPv4 alone (`lockstep`, src/sockets.rs)
+socket2 = "0.6.1"
+
 # Property-based testing (dev-dependency of the simulation crates)
 proptest = { version = "1.5.0", default-features = false, features = ["std"] }
 
