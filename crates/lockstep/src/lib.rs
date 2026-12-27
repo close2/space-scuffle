@@ -68,5 +68,5 @@ pub use session::{
     CallError, EndReason, GuestConfig, HostConfig, Lockstep, Phase, ASKING_SILENCE, JOIN_LIMIT,
     LOADING_LIMIT, LOADING_SILENCE, OUTAGE_LIMIT, OUTAGE_NOTICE,
 };
-pub use udp::UdpLink;
+pub use udp::{ReopenError, UdpLink};
 pub use wire::WireError;

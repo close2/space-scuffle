@@ -51,7 +51,7 @@ use std::time::Duration;
 
 mod returning;
 
-use returning::Returning;
+use returning::{waiting_proof, Returning};
 
 /// How long a guest asks before it gives up.
 pub const JOIN_LIMIT: Duration = Duration::from_secs(15);
@@ -731,10 +731,12 @@ impl Lockstep {
                 }
                 link.write_updates(None, &mut self.outbox);
                 // A host that was started again answers a hello. Without a pass it is not yet a
-                // question to that host's player, and the host of this match knows its token.
+                // question to that host's player, and the host of this match knows its token. One
+                // that comes back finds this side by it, wherever it is now.
                 if let Role::Guest(guest, _) = &self.role {
                     if link.play.tick() > 0 && link.suspicion.asks(self.silence) {
-                        self.outbox.push_back(hello(self.token, 0, None, guest));
+                        let waits = Some(waiting_proof(link.key, self.token));
+                        self.outbox.push_back(hello(self.token, 0, waits, guest));
                     }
                 }
             }
@@ -755,8 +757,8 @@ impl Lockstep {
         }
         let is_peer = match &mut self.stage {
             Stage::Returning(back) => {
-                let is_newer = back.is_newer(datagram, self.token);
-                is_newer && self.receive_record(datagram)
+                let is_news = back.is_news(datagram, self.token);
+                is_news && self.receive_record(datagram)
             }
             Stage::Linked(link) => {
                 let message = Message::decode(datagram, self.token);
@@ -783,11 +785,17 @@ impl Lockstep {
     /// who asks for a match while this host has one, running or over, hears that it is
     /// [`Phase::Busy`]. The answer is shorter than any question. If the guest has the name of the
     /// one in the match, that is a [`GoneHint`]; nothing else changes here. A player of this match
-    /// who shows that they want back into it ([`Self::coming_back`]) is answered on either side.
+    /// who shows that they want back into it ([`Self::coming_back`]) is answered on either side, and
+    /// so is a guest who waits for this host to come back.
     #[must_use]
     pub fn answer_elsewhere(&mut self, datagram: &[u8]) -> Option<Vec<u8>> {
         if let Some(answer) = self.answer_return(datagram) {
             return Some(answer);
+        }
+        if let Stage::Returning(back) = &self.stage {
+            if let Some(answer) = back.answer_waiting(datagram, self.token) {
+                return Some(answer);
+            }
         }
         if !matches!(self.role, Role::Host(..)) || matches!(self.stage, Stage::Open) {
             return None;
@@ -1029,7 +1037,7 @@ impl Lockstep {
 }
 
 /// The hello of `guest`, whose session has `token` and was given `pass`, or 0. `again` shows that
-/// it comes from the last match.
+/// it comes from the last match, or waits in this one.
 fn hello(token: u64, pass: u64, again: Option<u64>, guest: &GuestConfig) -> Vec<u8> {
     let hello = Message::Hello {
         token,
