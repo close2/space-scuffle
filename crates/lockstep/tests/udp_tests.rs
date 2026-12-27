@@ -176,6 +176,7 @@ fn a_program_that_is_gone_is_told_from_one_that_stands_still() -> TestResult {
             frame(&mut links, &mut sides)?;
             sleep(FRAME);
         }
+        println!("PROBE session gone {gone}: hint {:?} after {:?}", sides[left].gone_hint(), start.elapsed());
         assert!(sides[left].outage_left().is_some(), "it ends nothing");
         assert_eq!(sides[left].gone_hint(), Some(GoneHint::PortClosed));
     }
