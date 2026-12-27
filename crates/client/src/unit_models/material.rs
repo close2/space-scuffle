@@ -127,6 +127,9 @@ pub struct UnitModelMaterial {
     pub atlas: Handle<Image>,
     /// Whether it draws the part the terrain covers, faintly, instead of the part in view.
     pub covered: bool,
+    /// The still looks' cues, always [`STILL_LOOKS_BUFFER`](crate::bubble_look::STILL_LOOKS_BUFFER): how a hit tears the hull.
+    #[storage(5, read_only)]
+    pub cues: Handle<ShaderStorageBuffer>,
 }
 
 /// What the pipeline of a [`UnitModelMaterial`] depends on.
@@ -217,6 +220,12 @@ pub struct UnitRingMaterial {
     /// The rows of the units.
     #[storage(1, read_only)]
     pub instances: Handle<ShaderStorageBuffer>,
+    /// The still looks' cues, always [`STILL_LOOKS_BUFFER`](crate::bubble_look::STILL_LOOKS_BUFFER): how a channel is drawn.
+    #[storage(2, read_only)]
+    pub cues: Handle<ShaderStorageBuffer>,
+    /// The shared clock, always [`FLIPBOOK_CLOCK_BUFFER`](crate::flipbook_clock::FLIPBOOK_CLOCK_BUFFER), which the channel's arcs turn by.
+    #[storage(3, read_only)]
+    pub clock: Handle<ShaderStorageBuffer>,
 }
 
 impl Material for UnitRingMaterial {
