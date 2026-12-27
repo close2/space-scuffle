@@ -32,6 +32,7 @@ pub mod draw;
 pub mod entry;
 pub mod link;
 pub mod names;
+pub mod ticket;
 pub mod view;
 
 use std::collections::VecDeque;

@@ -16,21 +16,42 @@
 //! # Invariants
 //! - The key is made of both tokens of the match, so only somebody who read its handshake could
 //!   prove it. It is no stronger than the tag of a datagram (`message`).
-//! - The key itself is never sent, and a proof fits one session of whoever shows it only.
+//! - The key itself is never sent nor shown, and a proof fits one session of whoever shows it only.
 //! - It stays the match's when a player comes back into it (`rejoin`), who shows it for that too.
 
 use rand_chacha::rand_core::{RngCore, SeedableRng};
 use rand_chacha::ChaCha8Rng;
+use std::fmt;
 
 /// Tells one match from every other, and is known to its two sides only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct MatchKey(u64);
+
+/// Hides the number, so that no log or failed test tells it.
+impl fmt::Debug for MatchKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("MatchKey(hidden)")
+    }
+}
 
 impl MatchKey {
     /// The key of the match whose host and guest drew these tokens.
     #[must_use]
     pub fn of(host_token: u64, guest_token: u64) -> Self {
         Self(mix(host_token, guest_token))
+    }
+
+    /// The key as bytes, for the player's own disk only: whoever has them can take the player's place
+    /// in the match.
+    #[must_use]
+    pub const fn to_bytes(self) -> [u8; 8] {
+        self.0.to_le_bytes()
+    }
+
+    /// The key that [`Self::to_bytes`] gave.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 8]) -> Self {
+        Self(u64::from_le_bytes(bytes))
     }
 
     /// What a player whose new session has `token` shows to the other one of the match of this key.
@@ -87,5 +108,12 @@ mod tests {
         assert_ne!(key, MatchKey::of(2, 1));
         assert_ne!(key.proof(3), key.proof(4));
         assert_ne!(key.proof(3), MatchKey::of(1, 3).proof(3));
+    }
+
+    #[test]
+    fn a_key_survives_as_bytes_and_shows_no_number() {
+        let key = MatchKey::of(1, 2);
+        assert_eq!(MatchKey::from_bytes(key.to_bytes()), key);
+        assert_eq!(format!("{key:?}"), "MatchKey(hidden)");
     }
 }
