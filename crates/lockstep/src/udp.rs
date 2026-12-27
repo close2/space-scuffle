@@ -166,6 +166,12 @@ impl UdpLink {
         self.socket.local_addr()
     }
 
+    /// Where the peer was last heard, once there is one.
+    #[must_use]
+    pub const fn peer_address(&self) -> Option<SocketAddr> {
+        self.peer
+    }
+
     /// Passes everything that has arrived to `session`, then lets `elapsed` time pass there. Call
     /// [`Self::send`] after the frame's ticks.
     ///
