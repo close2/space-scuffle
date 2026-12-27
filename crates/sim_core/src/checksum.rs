@@ -500,14 +500,7 @@ pub fn compute_simulation_checksum(world: &SimWorld) -> u64 {
     world.pathfinder.nav_version().encode(&mut encoder);
     world.map.width().encode(&mut encoder);
     world.map.height().encode(&mut encoder);
-    for y in 0..world.map.height() {
-        for x in 0..world.map.width() {
-            world.pathfinder.clearance_at(x, y).encode(&mut encoder);
-            world
-                .pathfinder
-                .static_clearance_at(x, y)
-                .encode(&mut encoder);
-        }
-    }
+    let (clearance, static_clearance) = world.pathfinder.clearance_grids();
+    encoder.paired_grids(clearance, static_clearance);
     encoder.finish()
 }

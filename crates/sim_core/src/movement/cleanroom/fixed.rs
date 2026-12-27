@@ -228,7 +228,7 @@ pub fn scale_ratio(
 pub fn length(v: SimVec2) -> SimScalar {
     let x = u128::from(v.x.raw().unsigned_abs());
     let y = u128::from(v.y.raw().unsigned_abs());
-    let root = crate::movement::integer_sqrt(x * x + y * y);
+    let root = sim_types::integer_sqrt(x * x + y * y);
     SimScalar::from_raw(i64::try_from(root).unwrap_or(i64::MAX))
 }
 

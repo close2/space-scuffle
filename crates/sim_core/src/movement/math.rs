@@ -203,7 +203,7 @@ fn wide_square(n: u128) -> (u128, u128) {
 fn raw_norm(a: SimVec2, b: SimVec2) -> u128 {
     let square = squared_distance(a, b);
     if square.0 == 0 {
-        return super::integer_sqrt(square.1);
+        return sim_types::integer_sqrt(square.1);
     }
     // PERFORMANCE RATIONALE:
     // Why: Ordinary map coordinates fit a 128-bit squared sum; an unconditional
@@ -330,7 +330,7 @@ mod tests {
             let tolerance = 64_u128;
             let length = |v: SimVec2| {
                 let (x, y) = (v.x.raw().unsigned_abs(), v.y.raw().unsigned_abs());
-                super::super::integer_sqrt(
+                sim_types::integer_sqrt(
                     u128::from(x) * u128::from(x) + u128::from(y) * u128::from(y),
                 )
             };
