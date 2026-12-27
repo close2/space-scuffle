@@ -164,7 +164,7 @@ fn check_status_links(path: &Path, effects: &[Effect]) -> Result<(), EffectCatal
                 site: site(&effect.name, None),
                 field: "impact",
                 value: 0.0,
-                rule: "a missile lays an `Area` effect where it ends",
+                rule: "a missile and an area lay an `Area` effect where they end",
             });
         }
         let links = [
@@ -716,18 +716,16 @@ impl Resolver<'_> {
         let sustain = self.sustain(name, effect, held_exit)?;
         let (emit, hit) = self.status_links(name, effect)?;
         let impact = match &effect.impact {
-            Some(impact) if effect.event == EventKind::Missile => Some(EffectId(self.id(
-                NameKind::Effect,
-                impact,
-                &site(name, None),
-            )?)),
+            Some(impact) if matches!(effect.event, EventKind::Missile | EventKind::Area) => Some(
+                EffectId(self.id(NameKind::Effect, impact, &site(name, None))?),
+            ),
             Some(_) => {
                 return Err(EffectCatalogError::InvalidValue {
                     path: self.path.to_path_buf(),
                     site: site(name, None),
                     field: "impact",
                     value: 0.0,
-                    rule: "only a `Missile` effect lays an impact where it ends",
+                    rule: "only a `Missile` or an `Area` effect lays an impact where it ends",
                 });
             }
             None => None,

@@ -4657,6 +4657,17 @@
                     ),
                     leave_name: Some("Unburrow"),
                 ),
+                (
+                    // RavagerCorrosiveBile, a CAbilEffectTarget without requirement or energy (void
+                    // AbilData:326-336, its only layer): a shell at a point. Not on RavagerBurrowed.
+                    // Neither AllowMovement nor a cast time in any field, so the unit stands to cast.
+                    name: "Bile Mortar",
+                    target_kind: TargetPosition,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 179,                // Cooldown TimeUse 10 Normal s (178.57 ticks), void :331
+                    cast_range: 9.0,                    // Range 9 from the caster's edge, void :333; core AbilData:48
+                    effect: Effect("bile_mortar"),      // Effect RavagerCorrosiveBileLaunchSet, void :329
+                ),
             ],
             capabilities: (
                 autocasts: [(
@@ -4673,6 +4684,7 @@
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [(weapon: Primary, travel: Some("acid_spit"), impact: Some("acid_hit"))],
+                abilities: {"Bile Mortar": "bile_mortar"},
             ),
             veo_prompts: {
                 Idle: "Bile-Artillery Beetle: one large stag beetle of dark brown chitin on long legs, two curved horns at its front, a short thick bark-ringed tube on its back glowing orange at its mouth, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",

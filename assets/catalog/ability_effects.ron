@@ -397,6 +397,45 @@
             )),
         ),
 
+        // ---- Bile Mortar: void EffectData:601-671 ----
+        (
+            // RavagerCorrosiveBileLaunchSet, :601-606: a persistent at the target point (:607-613)
+            // whose missile climbs out of the caster and does nothing, and that after ExpireDelay 2
+            // Normal s (:610) drops a missile from 30 above the point (:620-627). That one falls at
+            // MaxSpeed 30 (Acceleration 3200, void MoverData:193-205): 1 Normal s more. Here one
+            // pulse after the 3 Normal s, tied to nobody: it lands if the caster has moved or died.
+            // The set's second child (:636-644) only tells the other players' units, and the
+            // client shows this persistent as an area for as long as it stands.
+            name: "bile_mortar",
+            node: Persistent((
+                anchor: TargetPoint,
+                periodic: Some(Use("bile_mortar_search")),
+                period_ticks: 53.571429,
+                count: 1,
+            )),
+        ),
+        (
+            // RavagerCorrosiveBileSearch, :628-635: every unit and structure of any player there,
+            // ground and air, cloaked and burrowed alike (SearchFilters "-;Missile,Stasis,Dead,
+            // Hidden", :630), by its edge (Q0063: an area reaches whatever body it touches).
+            name: "bile_mortar_search",
+            node: Search((
+                radius: 0.5,                                    // AreaArray Radius, :631
+                extend_by_unit_radius: true,
+                filter: (alliance: Any, planes: [Ground, Air], structures: Include),
+                breaks_barriers: true,                          // RavagerCorrosiveBileForceFieldKill, :663-670
+                child: Use("bile_mortar_damage"),
+            )),
+        ),
+        (
+            // RavagerCorrosiveBileDamage, :655-662.
+            name: "bile_mortar_damage",
+            node: Damage((
+                amount: 60.0,                                   // :661
+                responses: (acquire: true, flee: true),         // ResponseFlags Acquire, Flee, :658-659
+            )),
+        ),
+
         // ---- Scanner Sweep: liberty EffectData:1861-1867 ----
         (
             // ScannerSweep, a CEffectCreatePersistent at the target point (core EffectData:35, the

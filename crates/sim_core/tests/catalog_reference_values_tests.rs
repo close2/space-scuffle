@@ -4304,6 +4304,7 @@ fn psionic_storm_values_follow_starcraft() -> TestResult {
         extend_by_unit_radius: false,
         filter,
         max_count: None,
+        breaks_barriers: false,
         child,
     } = node(initial)?
     else {
@@ -4982,6 +4983,7 @@ fn microbial_shroud_values_follow_starcraft() -> TestResult {
         extend_by_unit_radius: false,
         filter,
         max_count: None,
+        breaks_barriers: false,
         child,
     } = node(initial)?
     else {
@@ -5022,6 +5024,76 @@ fn microbial_shroud_values_follow_starcraft() -> TestResult {
         },
         "the factor is the buff's only modification"
     );
+    Ok(())
+}
+
+/// Bile Mortar as authored: the Ravager analogue's shell at a point (the Coven's twin
+/// inherits it), each value cited from `SC2GameData` 5.0.14 in the RON files.
+#[test]
+fn bile_mortar_values_follow_starcraft() -> TestResult {
+    use sim_core::catalog::EffectNode;
+    use sim_types::{
+        AbilityEffectSpec, AbilityTargetKind, EffectAnchor, FilterAlliance, StructureRule,
+    };
+
+    let catalogs = sim_fixtures::authored_catalogs();
+    let caster = catalogs
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == "Ravager")
+        .ok_or("the Ravager analogue")?;
+    let spells = catalogs.units.spells();
+    let mut abilities = caster.abilities.iter();
+    let ability = abilities
+        .find(|ability| ability.name == "Bile Mortar")
+        .ok_or("Bile Mortar")?;
+    assert_eq!(ability.target_kind, AbilityTargetKind::TargetPosition);
+    assert!(ability.single_caster, "one shell a click");
+    assert_close(ability.energy_cost, 0.0, "no Vital cost, void AbilData:330");
+    assert_eq!(ability.cooldown_ticks, 179, "10 s, void AbilData:331");
+    assert_close(ability.cast_range, 9.0, "void AbilData:333");
+    let AbilityEffectSpec::Effect(root) = &ability.effect else {
+        return Err("Bile Mortar runs an effect tree".into());
+    };
+    let root = spells.effect_id(root).ok_or("the root")?;
+    let Some(EffectNode::Persistent {
+        anchor: EffectAnchor::TargetPoint,
+        initial: None,
+        periodic: Some(search),
+        period_ticks,
+        count: 1,
+        ..
+    }) = spells.node(root).map(|node| node.kind)
+    else {
+        return Err("one delayed search at the point, void EffectData:601-627".into());
+    };
+    assert_close(
+        period_ticks,
+        53.571_43,
+        "2 s and a fall of 30 at 30 a second, void EffectData:610, MoverData:197",
+    );
+    let Some(EffectNode::Search {
+        radius,
+        extend_by_unit_radius: true,
+        filter,
+        max_count: None,
+        breaks_barriers: true,
+        child,
+    }) = spells.node(search).map(|node| node.kind)
+    else {
+        return Err("RavagerCorrosiveBileSearch, void EffectData:628-635".into());
+    };
+    assert_close(radius, 0.5, "void EffectData:631");
+    assert!(filter.ground && filter.air && filter.structures == StructureRule::Include);
+    assert_eq!(filter.alliance, FilterAlliance::Any);
+    let Some(EffectNode::Damage {
+        amount, responses, ..
+    }) = spells.node(child).map(|node| node.kind)
+    else {
+        return Err("RavagerCorrosiveBileDamage, void EffectData:655-662".into());
+    };
+    assert_close(amount, 60.0, "void EffectData:661");
+    assert!(responses.acquire && responses.flee);
     Ok(())
 }
 
@@ -5082,6 +5154,7 @@ fn guardian_shield_values_follow_starcraft() -> TestResult {
         extend_by_unit_radius: true,
         filter,
         max_count: None,
+        breaks_barriers: false,
         child,
     } = node(periodic)?
     else {
@@ -5227,6 +5300,7 @@ fn fungal_growth_values_follow_starcraft() -> TestResult {
         extend_by_unit_radius: false,
         filter,
         max_count: None,
+        breaks_barriers: false,
         child,
     } = node(impact)?
     else {
@@ -5410,6 +5484,7 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
         extend_by_unit_radius: false,
         filter,
         max_count: None,
+        breaks_barriers: false,
         child,
     } = node(initial)?
     else {
@@ -6972,11 +7047,12 @@ fn shipped_spell_visibility_follows_starcraft() -> TestResult {
         assert_eq!(visibility, expected, "{label}");
     }
     assert_eq!(
-        nodes, 10,
+        nodes, 11,
         "the storm's two damages, Abduct's tongue, Fungal's missile and two damages, \
          Graviton Beam's dummy pulse, Neural Parasite's tentacle (no Visibility, liberty \
          EffectData:1002-1017), the Singularity Cannon's missile and damage (no Visibility, \
-         liberty EffectData:1845-1860)"
+         liberty EffectData:1845-1860), Bile Mortar's damage (no Visibility, void \
+         EffectData:655-662)"
     );
     Ok(())
 }
@@ -7597,7 +7673,7 @@ fn stopping_options_follow_starcraft() {
 /// ability, `stops_without_deceleration`, `casts_while_moving`, source. The last writer of each
 /// flag along the layer chain `core → liberty → libertymulti → swarm → swarmmulti → void →
 /// voidmulti → balancemulti`.
-const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 14] = [
+const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 15] = [
     (
         "Battlecruiser",
         "Singularity Cannon",
@@ -7646,6 +7722,13 @@ const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 14] = [
         false,
         false,
         "ForceField: neither flag, liberty AbilData:3314-3329, its only layer",
+    ),
+    (
+        "Ravager",
+        "Bile Mortar",
+        false,
+        false,
+        "RavagerCorrosiveBile: neither flag, void AbilData:326-336, its only layer",
     ),
     (
         "Infestor",

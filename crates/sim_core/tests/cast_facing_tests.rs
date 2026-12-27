@@ -732,12 +732,13 @@ fn the_automatic_re_cast_faces_its_target() -> TestResult {
 /// Every gated ability of the shipped catalog with its 5.0.14 `Arc` (plan D-3 and §2.1): the
 /// engine default 0 (Q0220 U-58) but for Blink's 360 (`liberty` AbilData:3050–3063); Defender
 /// Mode's 0 is authored (`voidmulti` AbilData:630–633).
-const SHIPPED_ARCS: [(&str, &str, i32); 13] = [
+const SHIPPED_ARCS: [(&str, &str, i32); 14] = [
     ("flying_saucer", "Graviton Beam", 0),
     ("warp_strider", "Blink", 360),
     ("cerebral_elder", "Psionic Storm", 0),
     ("shadow_visitor", "Shadow Stride", 0),
     ("hive_matron", "Inject Larva", 0),
+    ("mortar_stag", "Bile Mortar", 0),
     ("mycelium_shaman", "Fungal Growth", 0),
     ("mycelium_shaman", "Neural Parasite", 0),
     ("mycelium_shaman", "Microbial Shroud", 0),

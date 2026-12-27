@@ -647,6 +647,7 @@ impl Builder {
                 extend_by_unit_radius: search.extend_by_unit_radius,
                 filter,
                 max_count: search.max_count,
+                breaks_barriers: search.breaks_barriers,
                 child,
             },
             require,
