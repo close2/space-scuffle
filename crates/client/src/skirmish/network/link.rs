@@ -3,7 +3,8 @@
 //! # Responsibility
 //! [`SessionLink`] opens the socket a [`NetRequest`] asks for, puts the [`NetMatch`] in place and
 //! takes it away again, starts it with the battle that was loaded for it, reports it to
-//! [`NetScreens`], and keeps the [`CommandLog`] that is written when the two games part.
+//! [`NetScreens`], and keeps the [`CommandLog`] that is written when the two games part and the
+//! ticket back into the match ([`super::ticket`]).
 //!
 //! # How it fits
 //! ```text
@@ -31,7 +32,8 @@ use lockstep::{
     Seat, Slug, UdpLink,
 };
 
-use super::view::SessionReport;
+use super::ticket::{Course, ReturnTicket, TicketFolder, TicketKeeper};
+use super::view::{Role, SessionReport};
 use super::{NetRequest, NetScreens};
 use crate::battle_pipeline::session::BattleSession;
 use crate::command_log::{log_directory, CommandLog, MatchHeader};
@@ -43,6 +45,7 @@ use crate::runtime_battle::loading::MatchLoad;
 use crate::skirmish::match_up::fresh_seed;
 use crate::skirmish::{SetupPhase, SkirmishSetup};
 use crate::ResolvedAssetsRoot;
+use sim_types::MatchResult;
 
 /// Where a session's datagrams go.
 enum Place {
@@ -99,6 +102,9 @@ pub struct SessionLink {
     /// was compared.
     compared: Option<(Slug, RulesDigest, bool)>,
     log: Option<CommandLog>,
+    ticket: TicketKeeper,
+    /// Whether the match has run a tick.
+    has_run: bool,
     /// Ticks between an order and its effect, as last logged.
     delay: Option<u32>,
     /// The local end of the socket.
@@ -170,6 +176,7 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
 impl SessionLink {
     /// Begins to open what `request` asks for, in place of whatever was there.
     fn begin(&mut self, root: PathBuf, trial: NetTrial, request: NetRequest) {
+        self.ticket.discard();
         *self = Self::default();
         let (sender, receiver) = sync_channel(1);
         self.opening = Some(Mutex::new(receiver));
@@ -191,7 +198,43 @@ impl SessionLink {
     /// Ends whatever is there, and writes the match down if every match is recorded.
     fn close(&mut self, trial: &NetTrial) {
         self.write_down(None, trial);
+        self.ticket.discard();
         *self = Self::default();
+    }
+
+    /// Keeps the ticket back into the match of `net` up to date with a frame that took `elapsed`.
+    fn follow_ticket(
+        &mut self,
+        net: &mut NetMatch,
+        battle: &BattleSession,
+        folder: Option<&TicketFolder>,
+        elapsed: Duration,
+    ) {
+        let is_decided = || battle.frames.presented().match_result != MatchResult::InProgress;
+        let course = if net.carrier_error().is_some() {
+            Course::Lost
+        } else if net.end_reason().is_some() || (net.is_started() && is_decided()) {
+            Course::Over
+        } else if self.has_run {
+            Course::Runs {
+                interrupted: net.outage_left().is_some(),
+            }
+        } else {
+            Course::Ahead
+        };
+        let (identity, address) = (self.identity.as_ref(), self.address);
+        self.ticket.follow(folder, course, elapsed, || {
+            let setup = net.setup()?.clone();
+            let is_host = net.local_slot()? == setup.host.slot;
+            Some(ReturnTicket {
+                identity: identity?.clone(),
+                role: if is_host { Role::Host } else { Role::Guest },
+                own: address?,
+                peer: net.peer_address()?,
+                setup,
+                key: net.match_key()?,
+            })
+        });
     }
 
     /// Writes the record of a match that is over, if it is wanted, and says where it is.
@@ -296,6 +339,7 @@ impl SessionLink {
 
     /// Adds the frame's ticks to the record, and writes it down once the match is over.
     fn record(&mut self, net: &NetMatch, trial: &NetTrial) {
+        self.has_run |= !net.ran().is_empty();
         if let Some(log) = &mut self.log {
             for tick in net.ran() {
                 log.record(&tick.bundle.commands, tick.checksum);
@@ -378,12 +422,13 @@ pub(in crate::skirmish) fn serve_requests(
 pub(in crate::skirmish) fn report_session(
     mut screens: ResMut<'_, NetScreens>,
     mut link: ResMut<'_, SessionLink>,
-    net: Option<Res<'_, NetMatch>>,
+    net: Option<ResMut<'_, NetMatch>>,
     battle: Res<'_, BattleSession>,
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
+    folder: Option<Res<'_, TicketFolder>>,
     time: Res<'_, Time<Real>>,
 ) {
-    let Some(net) = net else {
+    let Some(mut net) = net else {
         if link.opening.is_none() && link.detail.is_some() {
             screens.observe(&SessionReport {
                 phase: Phase::Ended(&EndReason::Left),
@@ -402,6 +447,7 @@ pub(in crate::skirmish) fn report_session(
         return;
     };
     link.record(&net, &trial);
+    link.follow_ticket(&mut net, &battle, folder.as_deref(), time.delta());
     if matches!(net.phase(), Phase::Waiting) {
         link.waited += time.delta();
     }
@@ -436,7 +482,8 @@ pub(in crate::skirmish) fn report_session(
     });
 }
 
-/// Writes down a match that the program's end cuts short, if every match is recorded.
+/// Writes down a match that the program's end cuts short, if every match is recorded, and leaves
+/// its ticket if the other player could not hear the goodbye.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -447,6 +494,7 @@ pub(in crate::skirmish) fn close_at_exit(
     trial: Res<'_, NetTrial>,
 ) {
     if !exits.is_empty() {
+        link.ticket.close();
         link.close(&trial);
     }
 }
