@@ -359,39 +359,29 @@ struct ReachabilityRecord {
     fits: Vec<bool>,
 }
 
-/// T-W2's classes on `map` for radius `r`, and every funnel route found on the way. Funnel routes
-/// from a sample to an earlier class's representative decide its class: for one radius,
-/// reachability between points where the disc fits is an equivalence, so the classes determine
-/// whether a route exists between every pair of samples.
+/// T-W2's classes on `map` for radius `r`. A way ([`Pathfinder::reaches`]) from a sample to an
+/// earlier class's representative decides its class: for one radius, reachability between points
+/// where the disc fits is an equivalence, so the classes determine whether a way exists between
+/// every pair of samples.
 fn reachability(
     name: &str,
     map: &GameMap,
     pathfinder: &mut Pathfinder,
     r: SimScalar,
-) -> (ReachabilityRecord, Vec<Vec<SimVec2>>) {
+) -> ReachabilityRecord {
     let cells = sample_cells(map);
     let mut representatives: Vec<SimVec2> = Vec::new();
     let mut classes = Vec::with_capacity(cells.len());
     let mut fits = Vec::with_capacity(cells.len());
-    let mut routes = Vec::new();
     for &(x, y) in &cells {
         let p = sample_point(map, x, y, r);
         fits.push(disc_fits(map, pathfinder, p, r));
         let mut class = None;
         for (k, &rep) in representatives.iter().enumerate() {
             let req = request(p, rep, r);
-            let fallbacks = pathfinder.mesh_funnel_fallbacks();
-            // A portal-midpoint fallback (B-141: kept by design for wedged starts and exact
-            // diagonal pinches) makes no claim about its legs, so only a funnel route joins a
-            // class: a fallback through a pinch narrower than the disc is no route a body can
-            // walk, and joining by it would make the classes depend on the order of the
-            // representatives (evidence of plan `2026-12-02-diagonal-cliff-walkability`, WP2).
-            if let Ok(route) = pathfinder.find_path_with_vision(map, &req) {
-                if pathfinder.mesh_funnel_fallbacks() == fallbacks {
-                    routes.push(route.waypoints);
-                    class = Some(k);
-                    break;
-                }
+            if pathfinder.reaches(map, &req) == Ok(true) {
+                class = Some(k);
+                break;
             }
         }
         let class = class.unwrap_or_else(|| {
@@ -400,16 +390,13 @@ fn reachability(
         });
         classes.push(u32::try_from(class).expect("invariant: few classes"));
     }
-    (
-        ReachabilityRecord {
-            map: name.to_owned(),
-            radius_raw: r.raw(),
-            cells,
-            classes,
-            fits,
-        },
-        routes,
-    )
+    ReachabilityRecord {
+        map: name.to_owned(),
+        radius_raw: r.raw(),
+        cells,
+        classes,
+        fits,
+    }
 }
 
 /// Whether the open disc of radius `r` round `p` meets some cut's open outer triangle `T(X)`,
@@ -458,7 +445,7 @@ fn assert_no_route_lost(name: &str, map: &GameMap) {
     let mut pathfinder = Pathfinder::new(map);
     let records: Vec<ReachabilityRecord> = radii()
         .into_iter()
-        .map(|r| reachability(name, map, &mut pathfinder, r).0)
+        .map(|r| reachability(name, map, &mut pathfinder, r))
         .collect();
     let file = format!("diagonal_reachability_{name}.ron");
     if std::env::var_os(RECORD_ENV).is_some() {
@@ -553,47 +540,17 @@ fn no_route_lost_across_diagonals_showcase_canyon() {
     assert_no_route_lost("showcase_canyon", &showcase_canyon());
 }
 
-/// T-W3: every funnel route T-W2 finds passes `segment_is_passable` leg by leg (but for legs from a
-/// point where the disc does not fit, which a unit may always leave), and the nearest
-/// reachable point to a goal inside `T(X)`, from the cell behind the cut on its level, is no
-/// point of the cut cell closer than the radius to the foot.
+/// T-W3: the nearest reachable point to a goal inside `T(X)`, from the cell behind the cut on its
+/// level, is no point of the cut cell closer than the radius to the foot. (Its other half, the
+/// legs of the routes T-W2 found, went with the mesh route search.)
 #[test]
-fn routes_and_contact_agree_on_the_clip() {
+fn the_nearest_reachable_point_respects_the_clip() {
     let mut failures = Vec::new();
     for (name, map) in [
         ("diagonal_fixture", diagonal_fixture()),
         ("showcase_canyon", showcase_canyon()),
     ] {
         let mut pathfinder = Pathfinder::new(&map);
-        let mut legs = 0_usize;
-        for r in radii() {
-            let (_, routes) = reachability(name, &map, &mut pathfinder, r);
-            for route in routes {
-                // A unit standing where its body does not fit may always leave (pathfinding plan
-                // D-3), so a leg from such a point (the start, or a corner on the way out of a
-                // pinch the start lies in) is exempt.
-                for leg in route.windows(2) {
-                    let fits = {
-                        let req = request(leg[0], leg[0], r);
-                        pathfinder.wall_contact(&map, &req, leg[0]).is_none()
-                            && pathfinder.segment_is_passable(&map, &req, leg[0], leg[0])
-                    };
-                    if !fits {
-                        continue;
-                    }
-                    legs += 1;
-                    let req = request(leg[0], leg[1], r);
-                    if !pathfinder.segment_is_passable(&map, &req, leg[0], leg[1]) {
-                        failures.push(format!(
-                            "{name} r {}: leg {:?} -> {:?} is not passable",
-                            r.to_f32(),
-                            to_f64(leg[0]),
-                            to_f64(leg[1])
-                        ));
-                    }
-                }
-            }
-        }
         let mut goals = 0_usize;
         for cut in independent_cuts(&map) {
             let Some(start) = behind_cell(&map, &cut) else {
@@ -632,7 +589,7 @@ fn routes_and_contact_agree_on_the_clip() {
                 }
             }
         }
-        println!("{name}: {legs} legs, {goals} goals in outer triangles");
+        println!("{name}: {goals} goals in outer triangles");
     }
     assert!(
         failures.is_empty(),

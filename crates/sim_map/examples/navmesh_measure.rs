@@ -3,10 +3,10 @@
 //! # Responsibility
 //! Prints, as Markdown tables, what `docs/evidence/2026-11-09-sc2-pathfinding.md` records for
 //! Part B: mesh size and build and rebuild times on both shipped maps and on a 256x256 map; and,
-//! on 1,000 seeded queries per map and radius, the mesh route: found or not, legality under the
-//! mesh predicate, funnel fallbacks, and microseconds per search. WP10 removed the grid corridor
-//! search, so the grid-against-mesh columns of WP8's tables are no longer produced; the evidence
-//! keeps their last measurement. A third table (plan `2026-11-18-contour-footprints` WP3, D-14)
+//! on 1,000 seeded queries per map and radius, the mesh's reachability (`Pathfinder::reaches`):
+//! a way or none, invalid ends, and microseconds per query. The mesh route search and its
+//! columns (illegal legs, funnel fallbacks, expansions) are removed; the evidence keeps their
+//! last measurement. A third table (plan `2026-11-18-contour-footprints` WP3, D-14)
 //! compares the showcase map with 24 seeded structures cut as full squares and as their 5.0.14
 //! contours: mesh size and rebuild time. A row of the first table (plan
 //! `2026-11-20-resource-footprints` WP4) builds the showcase with its 20 resource nodes placed,
@@ -167,15 +167,13 @@ fn tiled(map: &GameMap) -> Result<GameMap, Box<dyn Error>> {
     )?)
 }
 
-/// Route statistics of the mesh on one map and radius.
+/// Reachability statistics of the mesh on one map and radius.
 #[derive(Default)]
-struct RouteStats {
-    found: u32,
-    not_found: u32,
-    illegal_mesh_legs: u32,
-    fallbacks: u32,
-    mesh_micros: Vec<u128>,
-    max_expansions: u32,
+struct ReachStats {
+    reached: u32,
+    not_reached: u32,
+    invalid_ends: u32,
+    micros: Vec<u128>,
 }
 
 fn standable(map: &GameMap, rng: &mut ChaCha8Rng) -> SimVec2 {
@@ -196,8 +194,8 @@ fn standable(map: &GameMap, rng: &mut ChaCha8Rng) -> SimVec2 {
     }
 }
 
-fn route_stats(map: &GameMap, radius: SimScalar, seed: u64) -> RouteStats {
-    let mut out = RouteStats::default();
+fn reach_stats(map: &GameMap, radius: SimScalar, seed: u64) -> ReachStats {
+    let mut out = ReachStats::default();
     let mut pathfinder = Pathfinder::new(map);
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     for _ in 0..QUERIES {
@@ -209,34 +207,24 @@ fn route_stats(map: &GameMap, radius: SimScalar, seed: u64) -> RouteStats {
         }
         .into();
         let started = Instant::now();
-        let mesh = pathfinder.find_route_mesh(map, &request);
-        out.mesh_micros.push(started.elapsed().as_micros());
-        match &mesh {
-            Ok(mesh) => {
-                out.found += 1;
-                out.fallbacks += u32::from(mesh.fallback);
-                out.max_expansions = out.max_expansions.max(mesh.expansions);
-                let legal = mesh
-                    .waypoints
-                    .windows(2)
-                    .all(|pair| pathfinder.segment_is_passable(map, &request, pair[0], pair[1]));
-                out.illegal_mesh_legs += u32::from(!legal);
-            }
-            Err(_) => out.not_found += 1,
+        let reached = pathfinder.reaches(map, &request);
+        out.micros.push(started.elapsed().as_micros());
+        match reached {
+            Ok(true) => out.reached += 1,
+            Ok(false) => out.not_reached += 1,
+            Err(_) => out.invalid_ends += 1,
         }
     }
     out
 }
 
-fn report(name: &str, radius: SimScalar, d: &RouteStats) {
+fn report(name: &str, radius: SimScalar, d: &ReachStats) {
     println!(
-        "| {name} | {radius} | {} | {} | {} | {} | {} | {} |",
-        d.found,
-        d.not_found,
-        d.illegal_mesh_legs,
-        d.fallbacks,
-        median_micros(d.mesh_micros.clone()),
-        d.max_expansions,
+        "| {name} | {radius} | {} | {} | {} | {} |",
+        d.reached,
+        d.not_reached,
+        d.invalid_ends,
+        median_micros(d.micros.clone()),
     );
 }
 
@@ -314,11 +302,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!();
     contour_rows(&canyon)?;
     println!();
-    println!("| Map | Radius | Found | Not found | Illegal mesh | Fallbacks | Mesh µs (median) | Max expansions |");
-    println!("|---|---:|---:|---:|---:|---:|---:|---:|");
+    println!("| Map | Radius | Way | No way | Invalid end | `reaches` µs (median) |");
+    println!("|---|---:|---:|---:|---:|---:|");
     for (name, map) in [("default_arena", &arena), ("showcase_canyon", &canyon)] {
         for radius in [SimScalar::from_num(3) / 8, SimScalar::HALF] {
-            let d = route_stats(
+            let d = reach_stats(
                 map,
                 radius,
                 0x9a7f_0000 + u64::from(radius == SimScalar::HALF),

@@ -4,7 +4,10 @@
 
 #[path = "support/radii.rs"]
 mod radii;
+#[path = "support/way.rs"]
+mod way;
 use radii::{required_clearance, LARGE_RADIUS, MEDIUM_RADIUS, SMALL_RADIUS};
+use way::way_exists;
 
 use sim_map::{
     CellFlags, CliffLevel, GameMap, MapCell, MapFile, PathRequest, PathRequestWithVision,
@@ -209,50 +212,31 @@ fn clearance_and_smoothing_keep_ramp_side_walls_closed() -> TestResult {
             goal: center(7, 9),
             radius,
         };
-        let path = pathfinder.find_path(&map, &request)?;
-        for pair in path.waypoints.windows(2) {
-            assert!(segment(&map, pair[0], pair[1]), "illegal segment {pair:?}");
-        }
+        assert!(way_exists(&mut pathfinder, &map, request), "{radius:?}");
     }
-    // The direct line enters the ramp's west side; a route via its lower landing exists.
+    // The direct line enters the ramp's west side; a way via its lower landing exists.
     let request = PathRequest {
         start: center(4, 6),
         goal: center(7, 9),
         radius: SMALL_RADIUS,
     };
     assert!(!segment(&map, request.start, request.goal));
-    let path = pathfinder.find_path(&map, &request)?;
-    assert!(path.waypoints.len() > 2);
-    for pair in path.waypoints.windows(2) {
-        assert!(segment(&map, pair[0], pair[1]));
-        // Independent west ramp-face intersection: x=6, y in [5,8) is forbidden.
-        let wall = SimScalar::from_num(6);
-        let dx = pair[1].x - pair[0].x;
-        if dx != SimScalar::ZERO
-            && ((pair[0].x < wall && pair[1].x >= wall) || (pair[1].x < wall && pair[0].x >= wall))
-        {
-            let crossing_y = pair[0].y + (pair[1].y - pair[0].y) * (wall - pair[0].x) / dx;
-            assert!(crossing_y < SimScalar::from_num(5) || crossing_y >= SimScalar::from_num(8));
-        }
-    }
+    assert!(way_exists(&mut pathfinder, &map, request));
     let flat = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(1)))?;
     let request = PathRequest {
         start: center(2, 2),
         goal: center(12, 9),
         radius: SMALL_RADIUS,
     };
-    assert_eq!(
-        Pathfinder::new(&flat).find_path(&flat, &request)?.waypoints,
-        [request.start, request.goal]
-    );
+    assert!(segment(&flat, request.start, request.goal));
     Ok(())
 }
 
 #[test]
 fn real_structures_obey_knowledge_and_same_cell_footprint_policy() -> TestResult {
     let mut map = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(1)))?;
-    // A wall closes every physical route. For an observer who has not discovered it the
-    // straight segment is still open ground; a route is searched with every structure known.
+    // A wall closes every physical way. For an observer who has not discovered it the
+    // straight segment is still open ground.
     for y in 0..16 {
         map.place_structure(
             EntityId(y + 1),
@@ -282,12 +266,8 @@ fn real_structures_obey_knowledge_and_same_cell_footprint_policy() -> TestResult
         ..request
     };
     assert!(pathfinder.segment_is_passable(&map, &unaware, request.start, request.goal));
-    assert!(matches!(
-        pathfinder.find_path_with_vision(&map, &unaware),
-        Err(sim_map::MapError::RouteWithPlayerKnowledge)
-    ));
     assert!(!segment(&map, request.start, request.goal));
-    assert!(pathfinder.find_path_with_vision(&map, &request).is_err());
+    assert!(!way_exists(&mut pathfinder, &map, request));
     // The cell itself is clear, but no point in it fits a Large disc between the walls.
     let same_cell = PathRequestWithVision {
         start: center(7, 7),
@@ -295,7 +275,10 @@ fn real_structures_obey_knowledge_and_same_cell_footprint_policy() -> TestResult
         radius: LARGE_RADIUS,
         ..request
     };
-    assert!(pathfinder.find_path_with_vision(&map, &same_cell).is_err());
+    assert!(matches!(
+        pathfinder.reaches(&map, &same_cell),
+        Err(sim_map::MapError::InvalidGoal(_))
+    ));
     let unaware_same_cell = PathRequestWithVision {
         known_structures: Some(&unknown),
         ..same_cell
@@ -308,7 +291,7 @@ fn real_structures_obey_knowledge_and_same_cell_footprint_policy() -> TestResult
     ));
     map.remove_structure(EntityId(8))?;
     pathfinder.recompute_clearance(&map);
-    assert!(pathfinder.find_path_with_vision(&map, &request).is_ok());
+    assert!(way_exists(&mut pathfinder, &map, request));
     Ok(())
 }
 
@@ -349,12 +332,10 @@ fn real_versioned_maps_have_bidirectional_ramp_routes() -> TestResult {
                         goal,
                         radius: SMALL_RADIUS,
                     };
-                    let first = pathfinder.find_path(&map, &request)?;
-                    assert_eq!(first, pathfinder.find_path(&map, &request)?);
-                    assert!(first
-                        .waypoints
-                        .windows(2)
-                        .all(|pair| segment(&map, pair[0], pair[1])));
+                    assert!(
+                        way_exists(&mut pathfinder, &map, request),
+                        "{filename}: run ({x}, {y})"
+                    );
                 }
                 runs += 1;
             }
@@ -377,5 +358,43 @@ fn real_versioned_maps_have_bidirectional_ramp_routes() -> TestResult {
             }
         }
     }
+    Ok(())
+}
+
+/// Long ways across the shipped maps, over their ramps, at every unit size (the cases of the
+/// removed `ramp_smoothing_tests.rs`, whose route legs have no subject any more): a way exists
+/// one way exactly when it exists the other way, and nearly every pair is connected.
+#[test]
+fn real_maps_are_crossed_both_ways_at_every_size() -> TestResult {
+    let mut connected = 0;
+    for filename in ["default_arena.scmap.ron", "showcase_canyon.scmap.ron"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/maps")
+            .join(filename);
+        let map = MapFile::load(&path)?.decode()?.to_game_map()?;
+        let mut pathfinder = Pathfinder::new(&map);
+        let endpoints = [(4, 4), (58, 4), (4, 58), (58, 58), (32, 10), (32, 50)];
+        for &a in &endpoints {
+            for &b in &endpoints {
+                for radius in [SMALL_RADIUS, MEDIUM_RADIUS, LARGE_RADIUS] {
+                    let request = |from: (u32, u32), to: (u32, u32)| {
+                        PathRequest {
+                            start: center(from.0, from.1),
+                            goal: center(to.0, to.1),
+                            radius,
+                        }
+                        .into()
+                    };
+                    let there = pathfinder.reaches(&map, &request(a, b)).ok();
+                    let back = pathfinder.reaches(&map, &request(b, a)).ok();
+                    if there.is_some() && back.is_some() {
+                        assert_eq!(there, back, "{filename}: {a:?} and {b:?} at {radius:?}");
+                    }
+                    connected += u32::from(there == Some(true));
+                }
+            }
+        }
+    }
+    assert!(connected > 100, "only {connected} pairs are connected");
     Ok(())
 }
