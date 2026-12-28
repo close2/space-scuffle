@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
-use bevy::input::mouse::MouseButtonInput;
+use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::settings::{RenderCreation, WgpuSettings};
@@ -78,6 +78,18 @@ pub enum PointerInput {
     RightDown,
     /// The right button goes up.
     RightUp,
+    /// The middle button goes down.
+    MiddleDown,
+    /// The middle button goes up.
+    MiddleUp,
+    /// The wheel turns by this many lines.
+    Wheel(f32),
+    /// A key goes down.
+    KeyDown(KeyCode),
+    /// A key goes up.
+    KeyUp(KeyCode),
+    /// A key goes down and up.
+    Tap(KeyCode),
 }
 
 /// A production client with no window or renderer, driven by real input events.
@@ -585,6 +597,19 @@ impl Harness {
                     PointerInput::RightUp => {
                         self.queue_mouse(MouseButton::Right, ButtonState::Released);
                     }
+                    PointerInput::MiddleDown => {
+                        self.queue_mouse(MouseButton::Middle, ButtonState::Pressed);
+                    }
+                    PointerInput::MiddleUp => {
+                        self.queue_mouse(MouseButton::Middle, ButtonState::Released);
+                    }
+                    PointerInput::Wheel(lines) => self.queue_wheel(lines),
+                    PointerInput::KeyDown(key) => self.queue_key(key, ButtonState::Pressed),
+                    PointerInput::KeyUp(key) => self.queue_key(key, ButtonState::Released),
+                    PointerInput::Tap(key) => {
+                        self.queue_key(key, ButtonState::Pressed);
+                        self.queue_key(key, ButtonState::Released);
+                    }
                 }
             }
             self.step(1);
@@ -740,15 +765,44 @@ impl Harness {
         self.send_mouse(MouseButton::Left, ButtonState::Released);
     }
 
-    pub fn send_key(&mut self, key_code: KeyCode, state: ButtonState) {
-        let window = self.window();
-        self.app.world_mut().send_event(KeyboardInput {
+    /// Queues a key change for the next frame as winit delivers it: the event and its
+    /// `WindowEvent` copy.
+    pub fn queue_key(&mut self, key_code: KeyCode, state: ButtonState) {
+        self.queue_typed(key_code, Key::Unidentified(NativeKey::Unidentified), state);
+    }
+
+    /// [`Self::queue_key`] for a key that means `logical_key` in a text field.
+    pub fn queue_typed(&mut self, key_code: KeyCode, logical_key: Key, state: ButtonState) {
+        let input = KeyboardInput {
             key_code,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            logical_key,
             state,
             repeat: false,
-            window,
-        });
+            window: self.window(),
+        };
+        self.app.world_mut().send_event(input.clone());
+        self.app
+            .world_mut()
+            .send_event(WindowEvent::KeyboardInput(input));
+    }
+
+    /// Queues a turn of the wheel by `lines` as winit delivers it: the event and its
+    /// `WindowEvent` copy.
+    pub fn queue_wheel(&mut self, lines: f32) {
+        let wheel = MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: lines,
+            window: self.window(),
+        };
+        self.app.world_mut().send_event(wheel);
+        self.app
+            .world_mut()
+            .send_event(WindowEvent::MouseWheel(wheel));
+    }
+
+    pub fn send_key(&mut self, key_code: KeyCode, state: ButtonState) {
+        self.queue_key(key_code, state);
         self.step(1);
     }
 

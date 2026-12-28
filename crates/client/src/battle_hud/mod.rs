@@ -11,8 +11,8 @@
 //! ```text
 //! CollectIntent        battle_hud_system, battle_result_system, draw_match_notices, then
 //!                      lab_ui_system computes the world rectangle
-//!                      apply_hud_intent, before collect_pointer_intent
-//!                      collect_card_keys, after collect_key_intent
+//!                      apply_hud_intent, before take_turns
+//! InputTurn            select_idle_worker and collect_card_keys, after collect_key_intent
 //! PreparePresentation  sync_live_battle_system, refresh_hud_model, refresh_battle_fog,
 //!                      apply_battle_fog, refresh_hud_focus, collect_battle_feed,
 //!                      refresh_command_card, refresh_queue_panel, refresh_result_screen,
@@ -70,7 +70,8 @@ pub mod zone_rings;
 use bevy::prelude::*;
 use bevy_egui::egui;
 
-use crate::battle_input::{collect_key_intent, collect_pointer_intent};
+use crate::battle_input::collect_key_intent;
+use crate::battle_input::turns::{take_turns, InputTurn};
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
@@ -279,6 +280,13 @@ impl Plugin for BattleHudPlugin {
             .init_resource::<match_notices::MatchNotices>()
             .init_resource::<held_back::PowerLosses>()
             .add_systems(
+                InputTurn,
+                (idle_workers::select_idle_worker, actions::collect_card_keys)
+                    .chain()
+                    .after(collect_key_intent)
+                    .run_if(resource_equals(BattleProfile::Player)),
+            )
+            .add_systems(
                 Update,
                 (
                     panels::battle_hud_system
@@ -286,15 +294,7 @@ impl Plugin for BattleHudPlugin {
                         .in_set(BattleSet::CollectIntent),
                     actions::apply_hud_intent
                         .after(panels::battle_hud_system)
-                        .before(collect_pointer_intent)
-                        .in_set(BattleSet::CollectIntent),
-                    idle_workers::select_idle_worker
-                        .after(actions::apply_hud_intent)
-                        .after(collect_key_intent)
-                        .before(actions::collect_card_keys)
-                        .in_set(BattleSet::CollectIntent),
-                    actions::collect_card_keys
-                        .after(collect_key_intent)
+                        .before(take_turns)
                         .in_set(BattleSet::CollectIntent),
                     (
                         model::refresh_hud_model,

@@ -42,6 +42,7 @@ use super::model::HudModel;
 use crate::battle_pipeline::driver::AdmissionOutcome;
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::status;
+use crate::skirmish::network::NetScreens;
 
 /// Most lines shown at once.
 pub const FEED_LINES: usize = 5;
@@ -265,8 +266,9 @@ impl BattleFeed {
         self.lines.supersede();
     }
 
-    /// Reads whatever `session` has newly reported to `viewer`.
-    fn ingest(&mut self, session: &BattleSession, viewer: PlayerId, now: f32) {
+    /// Reads whatever `session` has newly reported to `viewer`. `peer` is the name of the other
+    /// player of a match over a network.
+    fn ingest(&mut self, session: &BattleSession, viewer: PlayerId, peer: Option<&str>, now: f32) {
         if let Some((serial, refusal)) = session.commands.latest_refusal() {
             if serial != self.seen_refusal {
                 self.seen_refusal = serial;
@@ -326,8 +328,9 @@ impl BattleFeed {
             }
         }
         for _ in session.surrenders.iter().filter(|&&who| who != viewer) {
-            self.begin_line(FeedTone::Milestone, now)
-                .push_str("The opponent gives up");
+            let line = self.begin_line(FeedTone::Milestone, now);
+            line.push_str(peer.unwrap_or("The opponent"));
+            line.push_str(" gives up");
         }
     }
 }
@@ -434,6 +437,7 @@ pub fn collect_battle_feed(
     time: Res<'_, Time>,
     session: Res<'_, BattleSession>,
     model: Res<'_, HudModel>,
+    screens: Option<Res<'_, NetScreens>>,
     mut feed: ResMut<'_, BattleFeed>,
 ) {
     if model.settled {
@@ -442,7 +446,9 @@ pub fn collect_battle_feed(
     let now = time.elapsed_secs();
     feed.expire(now);
     if let Some(viewer) = model.viewer {
-        feed.ingest(&session, viewer, now);
+        let players = screens.as_deref().and_then(NetScreens::players);
+        let peer = players.map(|players| players.peer.shown());
+        feed.ingest(&session, viewer, peer, now);
     }
 }
 
@@ -618,7 +624,7 @@ mod tests {
             seen_tick: Some(9),
             ..BattleFeed::default()
         };
-        feed.ingest(&session, owner, 1.0);
+        feed.ingest(&session, owner, None, 1.0);
         assert_eq!(texts(&feed), [expected.as_str()]);
         Ok(())
     }
@@ -639,9 +645,17 @@ mod tests {
             seen_tick: Some(9),
             ..BattleFeed::default()
         };
-        feed.ingest(&session, viewer, 1.0);
-        feed.ingest(&session, viewer, 1.1);
+        feed.ingest(&session, viewer, None, 1.0);
+        feed.ingest(&session, viewer, None, 1.1);
         assert_eq!(texts(&feed), ["The opponent gives up"]);
+
+        // Over a network the other player has a name.
+        let mut feed = BattleFeed {
+            seen_tick: Some(9),
+            ..BattleFeed::default()
+        };
+        feed.ingest(&session, viewer, Some("Ben"), 1.0);
+        assert_eq!(texts(&feed), ["Ben gives up"]);
         Ok(())
     }
 

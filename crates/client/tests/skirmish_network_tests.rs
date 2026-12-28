@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::keyboard::Key;
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -114,16 +114,13 @@ fn focus(harness: &mut Harness, field: Option<egui::Rect>) {
 /// Types `text` at the end of `field`.
 fn type_into(harness: &mut Harness, field: Option<egui::Rect>, text: &str) {
     focus(harness, field);
-    let window = harness.window();
     for letter in text.chars() {
         for state in [ButtonState::Pressed, ButtonState::Released] {
-            harness.app.world_mut().send_event(KeyboardInput {
-                key_code: KeyCode::F24,
-                logical_key: Key::Character(letter.to_string().into()),
+            harness.queue_typed(
+                KeyCode::F24,
+                Key::Character(letter.to_string().into()),
                 state,
-                repeat: false,
-                window,
-            });
+            );
             harness.step(1);
         }
     }
@@ -260,14 +257,7 @@ fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
     assert!(setup(&harness).failure.is_some(), "no such port");
     assert_eq!(take(&mut harness), None);
     focus(&mut harness, field);
-    let window = harness.window();
-    harness.app.world_mut().send_event(KeyboardInput {
-        key_code: KeyCode::Backspace,
-        logical_key: Key::Backspace,
-        state: ButtonState::Pressed,
-        repeat: false,
-        window,
-    });
+    harness.queue_typed(KeyCode::Backspace, Key::Backspace, ButtonState::Pressed);
     harness.step(1);
 
     let row = controls(&harness).own[1];

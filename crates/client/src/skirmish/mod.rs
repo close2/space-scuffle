@@ -320,7 +320,7 @@ impl Plugin for SkirmishPlugin {
                         .before(crate::lab_ui_system)
                         .in_set(BattleSet::CollectIntent),
                     screen::close_match_menu
-                        .after(crate::battle_hud::actions::collect_card_keys)
+                        .after(crate::battle_input::turns::take_turns)
                         .in_set(BattleSet::CollectIntent),
                     (
                         loading_screen::match_loading_screen,
