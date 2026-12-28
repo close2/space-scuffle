@@ -14,6 +14,7 @@ use super::addresses::{HostAddress, Reach};
 use super::back::Offer;
 use super::entry::JoinAddress;
 use super::parting::Parting;
+use super::shown_addresses::ShownAddresses;
 use super::ticket::ReturnTicket;
 use super::view::{
     end_words, hosting_sign, shown_name, Leaving, NetButton, NetView, Role, Search, SessionReport,
@@ -95,10 +96,10 @@ fn hosting() -> Result<NetScreens, Box<dyn std::error::Error>> {
     net.host(&choices(), &content())?;
     // The machine that runs the tests may have no network.
     if let NetView::Hosting { addresses, .. } = &mut net.view {
-        *addresses = vec![HostAddress {
+        *addresses = ShownAddresses::new(vec![HostAddress {
             address: ([192, 168, 1, 20], 7250).into(),
             reach: Reach::Home,
-        }];
+        }]);
     }
     Ok(net)
 }
@@ -188,7 +189,7 @@ fn a_host_reads_the_home_addresses_first_and_a_vpn_marked_as_such() -> TestResul
             ],
         ),
     ] {
-        let sign = hosting_sign(8000, &addresses, None, false, false);
+        let sign = hosting_sign(8000, &ShownAddresses::new(addresses.clone()), None, false);
         let (first, internet) = sign.lines.split_at_checked(expected.len()).ok_or("lines")?;
         assert_eq!(first, expected);
         assert_eq!(sign.aloud.len(), addresses.len(), "drawn largest");
@@ -196,7 +197,7 @@ fn a_host_reads_the_home_addresses_first_and_a_vpn_marked_as_such() -> TestResul
         assert_eq!(internet.len(), 2, "{internet:?}");
         assert!(internet.iter().all(|line| line.contains("8000")));
     }
-    let alone = hosting_sign(8000, &[], None, true, false).lines;
+    let alone = hosting_sign(8000, &ShownAddresses::default(), None, true).lines;
     assert_eq!(alone.len(), 1, "{alone:?}");
     assert!(alone[0].starts_with("This computer has no address in a network"));
     Ok(())
@@ -208,11 +209,20 @@ fn a_host_copies_the_ipv6_address_for_a_friend_elsewhere() -> TestResult {
     let mut net = hosting()?;
     assert_eq!(net.copy_address(), None, "a home address is short");
     let public = "[2001:db8:1:2:3:4:5:6]:7250";
+    let known = |public: &str| -> Result<_, std::net::AddrParseError> {
+        let address = |text: &str, reach| {
+            Ok(HostAddress {
+                address: text.parse()?,
+                reach,
+            })
+        };
+        Ok(vec![
+            address("192.168.1.20:7250", Reach::Home)?,
+            address(public, Reach::Everywhere)?,
+        ])
+    };
     if let NetView::Hosting { addresses, .. } = &mut net.view {
-        addresses.push(HostAddress {
-            address: public.parse()?,
-            reach: Reach::Everywhere,
-        });
+        *addresses = ShownAddresses::new(known(public)?);
     }
     let sign = net.lobby_sign(&content()).ok_or("a sign")?;
     assert_eq!(sign.buttons, [NetButton::Cancel, NetButton::Copy]);
@@ -223,6 +233,20 @@ fn a_host_copies_the_ipv6_address_for_a_friend_elsewhere() -> TestResult {
     assert_eq!(net.copy_address().as_deref(), Some(public));
     let sign = net.lobby_sign(&content()).ok_or("a sign")?;
     assert_eq!(sign.buttons, [NetButton::Cancel, NetButton::Copied]);
+
+    // The computer gets another one while the host waits.
+    let later = "[2001:db8:1:2:9:9:9:9]:7250";
+    if let NetView::Hosting { addresses, .. } = &mut net.view {
+        for _ in 0..9 {
+            addresses.take(&known(later)?);
+        }
+    }
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert!(sign.lines[0].starts_with("Your IPv6 address has changed"));
+    assert!(sign.lines[2].contains(later));
+    assert!(!sign.lines.concat().contains(public));
+    assert_eq!(sign.buttons, [NetButton::Cancel, NetButton::Copy]);
+    assert_eq!(net.copy_address().as_deref(), Some(later));
     assert!(net.is_on(), "the host still waits");
     Ok(())
 }
@@ -260,6 +284,13 @@ fn a_host_nobody_reaches_and_its_guest_read_the_same_causes() -> TestResult {
         .collect();
         assert!(places.iter().all(Option::is_some), "{line}");
         assert!(places.is_sorted(), "{line}");
+        assert!(!line.contains("home address instead"), "{line}");
+    }
+    // A guest in the host's home may have been given the address for one elsewhere.
+    for elsewhere in ["198.51.100.10", "ada.example.org", "[2001:db8::20]"] {
+        let address = JoinAddress::parse(elsewhere)?;
+        let (_, guest) = end_words(&EndReason::NoAnswer, None, "", &address, None);
+        assert!(guest[0].ends_with("join the home address instead."));
     }
     // Whoever was turned away got through, so nothing is in the way.
     net.observe(&SessionReport {

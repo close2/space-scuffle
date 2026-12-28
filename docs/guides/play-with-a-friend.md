@@ -11,6 +11,8 @@ friend outside your home needs one setting in the host's router (step 4). Matche
    - "For a friend outside your home who has IPv6 too, … They join [2001:db8::20]:7250": the long one, for step 4. It is
      there only if this computer has a public IPv6 address. *Copy the IPv6 address* puts it into the clipboard, so that
      you can send it in a message.
+
+   The screen follows when an address changes while you wait, and says so: whoever has the old one needs the new one.
 3. **Guest in the same home:** choose *Join a match*, pick a faction, type your name and that address without
    `http://`, and press *Join*. The guest then reads the map and what both play, and waits for the host.
    The **host** reads "Ben wants to play" and presses *Accept*, which loads the match on both sides, or *Decline*.
@@ -27,6 +29,9 @@ friend outside your home needs one setting in the host's router (step 4). Matche
      internet address with `:7250` after it. The router's page shows that address, or a web search for "what is my IP"
      on the host's computer, with the VPN off. If the router's page shows another IPv4 address than the web search, or
      speaks of "DS-Lite" or "CGNAT", this way does not work in that home.
+
+   Somebody in the host's own home joins the home address of step 2 instead: many routers do not lead their internet
+   address back inside.
 5. **To play again,** each of you presses *Play again* below the result. Whoever is first waits and reads where the
    other one is; the other one reads "… wants to play again". The next match has the same map and factions.
 6. **If it does not connect,** the guest reads "Nobody answers at this address" after about 15 seconds, and the host

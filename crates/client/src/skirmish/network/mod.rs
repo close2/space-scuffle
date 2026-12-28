@@ -37,6 +37,7 @@ pub(super) mod kept_view;
 pub mod link;
 pub mod names;
 pub mod parting;
+pub mod shown_addresses;
 pub mod ticket;
 pub mod view;
 
@@ -49,12 +50,13 @@ use lockstep::{EndReason, MatchKey, Phase, Question, ReturnStage, Seat};
 use super::content::SkirmishContent;
 use super::{Choices, Notice, SetupPhase, SkirmishSetup};
 use crate::runtime_battle::loading::MatchLoad;
-use addresses::{host_addresses, Reach};
+use addresses::host_addresses;
 use again::LastMatch;
 use back::Offer;
 use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
 use names::{Named, Players};
 use parting::Parting;
+use shown_addresses::ShownAddresses;
 use ticket::OtherVersion;
 use view::{AgreedMatch, Guest, Leaving, NetView, Role, Search, SessionReport, Sign, Stand};
 
@@ -256,12 +258,11 @@ impl NetScreens {
     fn wait_for_guest(&mut self, request: HostRequest, last_match: Option<String>) {
         let view = NetView::Hosting {
             port: request.port,
-            addresses: host_addresses(request.port),
+            addresses: ShownAddresses::new(host_addresses(request.port)),
             guest: None,
             last_guest: None,
             quiet: false,
             reached: last_match.is_some() || request.last_match.is_some(),
-            copied: false,
             last_match,
         };
         self.hosted = Some(request.clone());
@@ -348,15 +349,10 @@ impl NetScreens {
 
     /// The address a waiting host copies for a friend elsewhere, which the screen then says it has.
     pub fn copy_address(&mut self) -> Option<String> {
-        let NetView::Hosting {
-            addresses, copied, ..
-        } = &mut self.view
-        else {
-            return None;
-        };
-        let address = view::joined(addresses, Reach::Everywhere)?;
-        *copied = true;
-        Some(address)
+        match &mut self.view {
+            NetView::Hosting { addresses, .. } => addresses.copy(),
+            _ => None,
+        }
     }
 
     /// The question on screen that the player has not answered.
@@ -584,11 +580,10 @@ impl NetScreens {
                 last_guest,
                 last_match,
                 quiet,
-                copied,
                 ..
             } => {
                 let last_guest = last_guest.as_ref();
-                let mut sign = view::hosting_sign(*port, addresses, last_guest, *quiet, *copied);
+                let mut sign = view::hosting_sign(*port, addresses, last_guest, *quiet);
                 sign.lines.splice(0..0, last_match.clone());
                 self.name_expected_guest(&mut sign);
                 Some(sign)
