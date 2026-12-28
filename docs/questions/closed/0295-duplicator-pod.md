@@ -24,3 +24,11 @@ Recommendation: (c) for this milestone; (a) if the Directorate feels slow to reb
 
 (a) Bring back the Duplicator Module Pod so an adjacent Assembly Bay, Machining Plant, or Aerospace Hangar trains two units at once (2026-12-28).
 
+## Resolution
+
+(a) is built. A finished pod that touches a finished Assembly Bay, Machining Plant or Aerospace Hangar over at least one
+cell of edge lets that building train the first two units of its queue at the same time. One pod serves one building and
+one building has one pod; a pod can only be placed where it would serve one. When the pod is lost, the second unit waits
+again with its progress and its payment. The price and build time stay. The computer opponents do not build it yet.
+
+Closed 2026-12-28.

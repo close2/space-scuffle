@@ -234,6 +234,12 @@ pub struct PlayerView {
     /// Skipped when empty, so a record without a salvage keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub salvages: Vec<SalvageView>,
+    /// The viewer's finished modules that add production lines, by entity ID, each with the
+    /// structure it serves: the panels of both say so. Never holds another player's.
+    /// Presentation output, not hashed; skipped when empty, so a record without a module keeps
+    /// its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub module_links: Vec<ModuleLinkView>,
     /// The viewer's living, uncarried, standing larva (a larva body that is not morphing), each
     /// with the spawner it belongs to, by entity ID (plan `2026-12-15-swarm-playable` D-10,
     /// B-281): selecting one larva selects its spawner's standing larva, and a train press from
@@ -452,6 +458,7 @@ impl PlayerView {
         self.status_times.clear();
         self.structure_alerts.clear();
         self.salvages.clear();
+        self.module_links.clear();
         self.larva.clear();
     }
 
@@ -485,6 +492,23 @@ impl PlayerView {
             .binary_search_by_key(&entity, |view| view.entity)
             .ok()
             .and_then(|index| self.salvages.get(index))
+    }
+
+    /// The link of the viewer's module `entity`, if the view lists it.
+    #[must_use]
+    pub fn module_link(&self, entity: EntityId) -> Option<&ModuleLinkView> {
+        self.module_links
+            .binary_search_by_key(&entity, |view| view.module)
+            .ok()
+            .and_then(|index| self.module_links.get(index))
+    }
+
+    /// The link of the module that serves the viewer's `structure`, if one does.
+    #[must_use]
+    pub fn module_serving(&self, structure: EntityId) -> Option<&ModuleLinkView> {
+        self.module_links
+            .iter()
+            .find(|link| link.serves == Some(structure))
     }
 
     /// The merge the viewer's unit `entity` is forming from, if the view lists one (plan
@@ -648,12 +672,25 @@ pub struct StructureQueueView {
     pub first_job: u32,
     /// Number of jobs in the range; never zero.
     pub job_count: u32,
-    /// Whether a finished job at the front is waiting for a free exit.
+    /// Whether a finished job is waiting for a free exit.
     pub exit_blocked: bool,
-    /// Whether the front job is waiting for supply, its countdown not started (plan
-    /// `2026-11-23-production-queue` D-2).
+    /// Whether the first job that is not running could start now but for its supply, which does
+    /// not fit (plan `2026-11-23-production-queue` D-2).
     #[serde(default)]
     pub supply_blocked: bool,
+}
+
+/// One of the viewer's finished modules that add production lines
+/// ([`crate::ExtraLinesSpec`]), and the structure it serves.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleLinkView {
+    /// The module.
+    pub module: EntityId,
+    /// The structure it serves, finished or a foundation; `None` when it touches none that is
+    /// free, so that it does nothing.
+    pub serves: Option<EntityId>,
+    /// Units that structure trains at the same time beyond the first.
+    pub extra_lines: u8,
 }
 
 /// Where one of the viewer's production structures sends its units (plan
@@ -714,6 +751,11 @@ pub struct QueuedJobView {
     pub remaining_ticks: u32,
     /// Ticks the job took at admission, at 25 Hz.
     pub total_ticks: u32,
+    /// Whether the job is being worked on, or done and waiting for an exit. Every running job
+    /// comes before every waiting one, and more than one runs only beside a module
+    /// ([`ModuleLinkView`]).
+    #[serde(default)]
+    pub running: bool,
 }
 
 /// What a queued job delivers.
@@ -1098,6 +1140,9 @@ pub enum SiteRefusal {
     /// centre at its place level (5.0.14 `PlacementMinPowerLevel`; plan
     /// `2026-12-02-morphs-larva-warpin-power` D-12).
     Unpowered,
+    /// The structure is a module that adds production lines ([`crate::ExtraLinesSpec`]), and the
+    /// footprint touches no structure of the viewer that it could serve and that has no module.
+    NothingToServe,
 }
 
 #[cfg(test)]
@@ -1146,16 +1191,19 @@ mod tests {
                     item: QueuedItem::Unit(UnitTypeId(4)),
                     remaining_ticks: 0,
                     total_ticks: 100,
+                    running: true,
                 },
                 QueuedJobView {
                     item: QueuedItem::Research(2),
                     remaining_ticks: 80,
                     total_ticks: 200,
+                    running: true,
                 },
                 QueuedJobView {
                     item: QueuedItem::Unit(UnitTypeId(4)),
                     remaining_ticks: 100,
                     total_ticks: 100,
+                    running: false,
                 },
             ],
             carriers: vec![CarrierView {
@@ -1328,6 +1376,11 @@ mod tests {
             structure_alerts: vec![StructureAlertView {
                 unit_type: UnitTypeId(166),
                 position: [41.5, 41.5],
+            }],
+            module_links: vec![ModuleLinkView {
+                module: EntityId(14),
+                serves: Some(EntityId(5)),
+                extra_lines: 1,
             }],
             salvages: vec![SalvageView {
                 entity: EntityId(12),
@@ -1613,6 +1666,21 @@ mod tests {
             !text.contains("channel_states") && !text.contains("casting_others"),
             "an empty list is skipped: {text}"
         );
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// A view without a module keeps its bytes, and both ends of a link find it.
+    #[test]
+    fn a_view_without_modules_keeps_its_bytes() {
+        let mut view = populated();
+        let link = view.module_link(EntityId(14)).copied();
+        assert_eq!(link.and_then(|link| link.serves), Some(EntityId(5)));
+        assert_eq!(view.module_serving(EntityId(5)).copied(), link);
+        assert_eq!(view.module_serving(EntityId(3)), None);
+        view.module_links.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(!text.contains("module_links"), "an empty list is skipped");
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
         assert_eq!(back, view);
     }

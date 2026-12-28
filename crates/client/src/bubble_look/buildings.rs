@@ -254,6 +254,7 @@ mod tests {
                 item,
                 remaining_ticks,
                 total_ticks: 300,
+                running: true,
             }],
             ..view
         }

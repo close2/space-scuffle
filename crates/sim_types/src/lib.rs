@@ -26,6 +26,7 @@ pub mod creep;
 pub mod effects;
 pub mod enums;
 pub mod errors;
+pub mod extra_lines;
 pub mod footprint;
 pub mod force_view;
 pub mod healer;
@@ -77,6 +78,7 @@ pub use enums::{
     VisibilityState, WeaponVisualKind,
 };
 pub use errors::MathError;
+pub use extra_lines::ExtraLinesSpec;
 pub use footprint::{
     FootprintShape, QuarterOutline, FOOTPRINT_QUARTERS_PER_CELL, QUARTER_OUTLINE_CAPACITY,
 };
@@ -98,10 +100,10 @@ pub use player_view::{
     AbilityLockView, AbilityPrepView, AttackSnapshotView, AutocastView, BuildSite, CarrierView,
     CastStateView, ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView,
     EnergyView, FormingView, HangarView, HealingView, LarvaSpawnerView, LarvaView, MergedView,
-    ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlannedSiteView, PlayerView,
-    PowerFieldView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SalvageView,
-    SiteRefusal, StatusTimeView, StructureAlertView, StructureQueueView, UnitMorphView,
-    VisibleNodeView, WarpGateView,
+    ModeStateView, ModuleLinkView, OptionLock, OrderPathKind, OrderPathView, PlannedSiteView,
+    PlayerView, PowerFieldView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView,
+    SalvageView, SiteRefusal, StatusTimeView, StructureAlertView, StructureQueueView,
+    UnitMorphView, VisibleNodeView, WarpGateView,
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{

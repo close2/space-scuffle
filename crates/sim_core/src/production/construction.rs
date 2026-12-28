@@ -303,6 +303,10 @@ pub enum BuildRejection {
     /// `PlacementMinPowerLevel`).
     #[error("site is not powered")]
     Unpowered,
+    /// The structure is a module that adds production lines ([`sim_types::ExtraLinesSpec`]), and
+    /// the site touches no structure of the player's that it could serve and that has no module.
+    #[error("site touches no structure the module could serve")]
+    NothingToServe,
     /// A ground unit stands on the site of a structure an ability lays (plan `2026-12-02-creep`
     /// D-10): the cast is refused rather than lay a foundation on the unit. A worker's `Build`
     /// waits for the site to clear instead and never reports it.
@@ -508,9 +512,14 @@ impl SimWorld {
         // A power user needs its place level at the site's centre (plan
         // `2026-12-02-morphs-larva-warpin-power` D-12). A player always knows its own fields, so
         // every knowledge judges power alike: the preview, admission and arrival.
-        match arch.capabilities.power_user {
-            Some(user) if !self.placement_powered(player, user, site.centre()) => {
-                Err(BuildRejection::Unpowered)
+        if let Some(user) = arch.capabilities.power_user {
+            if !self.placement_powered(player, user, site.centre()) {
+                return Err(BuildRejection::Unpowered);
+            }
+        }
+        match &arch.capabilities.extra_lines {
+            Some(spec) if self.partner_at(player, spec, site).is_none() => {
+                Err(BuildRejection::NothingToServe)
             }
             _ => Ok(()),
         }
@@ -838,6 +847,12 @@ impl SimWorld {
         prepared.economy.gas -= arch.gas_cost;
 
         let entity = &mut prepared.entity;
+        // The pair is made with the foundation, so a second module laid in this tick is refused.
+        entity.serves = arch
+            .capabilities
+            .extra_lines
+            .as_ref()
+            .and_then(|spec| self.partner_at(owner, spec, site));
         let ticks = arch.build_time_ticks;
         // Life and shields start at the row's `build_vital_start` of their maxima and rise with
         // each worked tick (plan `2026-12-10-faction-construction` D-8, B-350; 5.0.14

@@ -3,12 +3,17 @@
 //! A ready front remains registered until a legal child is committed. Dead entities
 //! retain ledger contributions until validated reap; no refund or resurrection occurs.
 //! Cancelling is the one voluntary exit from a queue: it returns the job's exact payment.
-//! Only the front job is ever in production, and only it holds supply: a front job that has
-//! not started takes its supply on the update it first counts down, and waits there, publishing
-//! `ProductionBlock::SupplyWait`, while it does not fit (plan `2026-11-23-production-queue` D-1,
-//! D-2). A job that has not started has not counted down and holds no supply; a queue that
-//! breaks any of this is an invariant failure. A tick counts a job down by the producer's rate
-//! (`StatusModifiers::production_rate_factor`), exactly over the queue ([`count_down`]).
+//! A queue has one line, and one more for each a module beside the structure adds
+//! (`super::lines`). The front job may be of any kind; the jobs on the added lines are units, so
+//! research and a morph wait for the front. Only a job on a line is ever in production, and only
+//! it holds supply: a job that has not started takes its supply on the update it first counts
+//! down, and waits there, publishing `ProductionBlock::SupplyWait`, while it does not fit (plan
+//! `2026-11-23-production-queue` D-1, D-2). No job starts before one ahead of it, so a cheap unit
+//! never takes the supply a dearer one in front waits for, and the running jobs are always the
+//! first of the queue. A job whose line is lost with its module waits again: it gives its supply
+//! back and keeps its progress and its payment ([`suspend_lost_lines`]). A waiting job holds no
+//! supply; a queue that breaks any of this is an invariant failure. A tick counts every running
+//! job down by the producer's rate (`StatusModifiers::production_rate_factor`, [`count_down`]).
 //! Producers start in `EntityId` order, which decides who takes the last supply.
 
 use super::{
@@ -17,6 +22,7 @@ use super::{
 };
 use crate::{PlayerResources, SimWorld, SimulationDiagnostic};
 use sim_types::{EntityId, ShapeKind, SimScalar, Supply, Tick, UnitTypeId};
+use std::collections::VecDeque;
 
 impl SimWorld {
     pub(crate) fn advance_production(&mut self) {
@@ -42,49 +48,39 @@ impl SimWorld {
             if self.power.is_unpowered(entity.id) {
                 continue;
             }
-            if let Err(source) = entity
-                .production_queue
-                .front()
-                .ok_or(ProductionInvariant::EntityState {
-                    entity: entity.id,
-                    reason: "production source has no front job",
-                })
-                .and_then(|job| {
-                    validate_job_source(
-                        &self.catalog,
-                        &self.upgrade_catalog,
-                        &self.map,
-                        entity,
-                        job,
-                    )
-                })
-                .and_then(|()| validate_queue_states(entity))
-            {
-                self.tick_diagnostics
-                    .push(SimulationDiagnostic::ProductionInvariant {
-                        tick: Tick(self.current_tick),
-                        source,
-                    });
-                continue;
-            }
             let producer = entity.id;
+            let lines = self.production.self_driven.extra_lines.lines_of(producer);
             // The ledger was validated above, so every supply owner is a player slot; a
             // controlled unit's jobs stay its paying owner's (plan `2026-12-08-control-spells`
             // D-7).
             let Some(slot) = entity.supply_owner().slot() else {
                 continue;
             };
-            let rate = entity.status_modifiers().production_rate_factor;
-            let mut credit = entity.production_credit;
-            let job = match start_front_job(&self.catalog, &mut self.player_resources[slot], entity)
-            {
-                Ok(Some(job)) => job,
-                Ok(None) => {
-                    self.production
-                        .blocks
-                        .push(ProductionBlock::SupplyWait { producer });
-                    continue;
-                }
+            let resources = &mut self.player_resources[slot];
+            let started = validate_queue_states(entity)
+                .and_then(|()| {
+                    let on_a_line = |&(position, job): &(usize, &ProductionJob)| {
+                        position < lines || job.in_production
+                    };
+                    let jobs = entity.production_queue.iter().enumerate();
+                    jobs.take_while(on_a_line).try_for_each(|(_, job)| {
+                        validate_job_source(
+                            &self.catalog,
+                            &self.upgrade_catalog,
+                            &self.map,
+                            entity,
+                            job,
+                        )
+                    })
+                })
+                .and_then(|()| suspend_lost_lines(entity, resources, lines))
+                .and_then(|()| start_jobs(&self.catalog, resources, entity, lines));
+            match started {
+                Ok(true) => {}
+                Ok(false) => self
+                    .production
+                    .blocks
+                    .push(ProductionBlock::SupplyWait { producer }),
                 Err(source) => {
                     self.tick_diagnostics
                         .push(SimulationDiagnostic::ProductionInvariant {
@@ -93,12 +89,18 @@ impl SimWorld {
                         });
                     continue;
                 }
-            };
-            count_down(job, &mut credit, rate);
-            let ready = job.remaining_ticks == 0;
-            entity.production_credit = credit;
+            }
+            if !entity.production_queue.iter().any(|job| job.in_production) {
+                continue;
+            }
+            let rate = entity.status_modifiers().production_rate_factor;
+            count_down(
+                &mut entity.production_queue,
+                &mut entity.production_credit,
+                rate,
+            );
             self.match_state.note_progress(self.current_tick);
-            if ready {
+            if entity.production_queue.iter().any(ProductionJob::is_ready) {
                 self.production.ready.push(producer);
             }
         }
@@ -114,72 +116,107 @@ impl SimWorld {
         }
         for index in 0..self.production.ready.len() {
             let producer = self.production.ready[index];
-            let Some(entity) = self
-                .entities
-                .get(&producer)
-                .filter(|e| e.is_alive() && e.is_completed)
-            else {
-                continue;
-            };
-            let Some(job) = entity.production_queue.front().copied() else {
-                continue;
-            };
-            // The job's reservation is its paying owner's, so is what it makes (plan
-            // `2026-12-08-control-spells` D-7; equal to the owner for every uncontrolled unit).
-            let owner = entity.supply_owner();
-            let product = match job.item {
-                ProductionItem::Unit(product) => product,
-                ProductionItem::Research(upgrade) => {
-                    self.complete_research(producer, owner, upgrade, &job);
-                    continue;
-                }
-                ProductionItem::Morph(_) => {
-                    self.complete_structure_morph(producer, &job);
-                    continue;
-                }
-            };
-            let result = self
-                .production_exit(producer, product)
-                .and_then(|position| {
-                    position
-                        .map(|pos| self.prepare_spawn(product, owner, pos, job.reserved_supply))
-                        .transpose()
-                });
-            match result {
-                Ok(Some(prepared)) => {
-                    let position = prepared.entity.position;
-                    let radius = prepared.radius;
-                    let Some(source) = self.entities.get_mut(&producer) else {
-                        self.report_production_failure(ProductionInvariant::EntityState {
-                            entity: producer,
-                            reason: "validated producer disappeared before completion commit",
-                        });
-                        continue;
+            let mut position = 0;
+            let mut obstructed = false;
+            // The running jobs are the first of the queue, so the walk ends at the first waiting
+            // one, which a job that left may have brought to the front.
+            while let Some(job) = self.running_job(producer, position) {
+                let left = job.is_ready()
+                    && match self.complete_job(producer, position, &job) {
+                        Ok(left) => {
+                            obstructed |= !left;
+                            left
+                        }
+                        Err(error) => {
+                            self.report_production_failure(error);
+                            false
+                        }
                     };
-                    if source.production_queue.front() != Some(&job) {
-                        self.report_production_failure(ProductionInvariant::EntityState {
-                            entity: producer,
-                            reason: "validated front changed before completion commit",
-                        });
-                        continue;
-                    }
-                    // All fallible preparation is complete. Pop and insertion are one
-                    // exclusive commit; no domain error can occur between these writes.
-                    source.production_queue.pop_front();
-                    let child = self.commit_spawn(prepared);
-                    self.production.occupancy.insert(child, position);
-                    self.production.max_radius = self.production.max_radius.max(radius);
-                    // The new unit takes its rally's order in this tick, so it moves in this
-                    // tick's movement phase (plan `2026-11-23-production-queue` D-4).
-                    self.give_rally_order(producer, child);
-                }
-                Ok(None) => self
-                    .production
+                position += usize::from(!left);
+            }
+            if obstructed {
+                self.production
                     .blocks
-                    .push(ProductionBlock::ExitObstructed { producer }),
-                Err(error) => self.report_production_failure(error),
+                    .push(ProductionBlock::ExitObstructed { producer });
             }
         }
+    }
+
+    /// The job at `position` of the living, completed `producer`'s queue, if it is running.
+    fn running_job(&self, producer: EntityId, position: usize) -> Option<ProductionJob> {
+        self.entities
+            .get(&producer)
+            .filter(|entity| entity.is_alive() && entity.is_completed)
+            .and_then(|entity| entity.production_queue.get(position).copied())
+            .filter(|job| job.in_production)
+    }
+
+    /// Delivers the ready `job` at `position` of `producer`'s queue. Returns whether the job left
+    /// the queue; a unit without a free exit stays.
+    ///
+    /// # Errors
+    /// [`ProductionInvariant`] when the unit cannot be prepared or the queue changed meanwhile;
+    /// the job stays.
+    fn complete_job(
+        &mut self,
+        producer: EntityId,
+        position: usize,
+        job: &ProductionJob,
+    ) -> Result<bool, ProductionInvariant> {
+        let corrupt = |reason| ProductionInvariant::EntityState {
+            entity: producer,
+            reason,
+        };
+        let source = self
+            .entities
+            .get(&producer)
+            .ok_or_else(|| corrupt("ready producer disappeared before completion"))?;
+        // The job's reservation is its paying owner's, so is what it makes (plan
+        // `2026-12-08-control-spells` D-7; equal to the owner for every uncontrolled unit).
+        let owner = source.supply_owner();
+        let queued = source.production_queue.len();
+        let product = match job.item {
+            ProductionItem::Unit(product) => product,
+            // Research and morphs run at the front only.
+            ProductionItem::Research(upgrade) => {
+                self.complete_research(producer, owner, upgrade, job);
+                return Ok(self.queue_is_shorter(producer, queued));
+            }
+            ProductionItem::Morph(_) => {
+                self.complete_structure_morph(producer, job);
+                return Ok(self.queue_is_shorter(producer, queued));
+            }
+        };
+        let Some(exit) = self.production_exit(producer, product)? else {
+            return Ok(false);
+        };
+        let prepared = self.prepare_spawn(product, owner, exit, job.reserved_supply)?;
+        let place = prepared.entity.position;
+        let radius = prepared.radius;
+        let source = self
+            .entities
+            .get_mut(&producer)
+            .ok_or_else(|| corrupt("validated producer disappeared before completion commit"))?;
+        if source.production_queue.get(position) != Some(job) {
+            return Err(corrupt("validated job changed before completion commit"));
+        }
+        // All fallible preparation is complete. Removal and insertion are one exclusive commit;
+        // no domain error can occur between these writes.
+        source.production_queue.remove(position);
+        let child = self.commit_spawn(prepared);
+        self.production.occupancy.insert(child, place);
+        self.production.max_radius = self.production.max_radius.max(radius);
+        // The new unit takes its rally's order in this tick, so it moves in this tick's movement
+        // phase (plan `2026-11-23-production-queue` D-4).
+        self.give_rally_order(producer, child);
+        Ok(true)
+    }
+
+    /// Whether `producer`'s queue holds fewer than `queued` jobs now.
+    fn queue_is_shorter(&self, producer: EntityId, queued: usize) -> bool {
+        self.entities
+            .get(&producer)
+            .is_none_or(|entity| entity.production_queue.len() < queued)
     }
 
     /// Removes the queued job at `job_index` and returns its payment and the supply it holds
@@ -370,40 +407,81 @@ impl SimWorld {
     }
 }
 
-/// Counts `job` down by one tick worth `rate` ticks. A job counts whole ticks; what the rate
-/// leaves over, a fraction or the ticks beyond the job's end, stays in `credit` for the next tick
-/// and the next job, so a queue loses nothing to rounding. A job that is done and waits for its
-/// exit earns nothing.
-fn count_down(job: &mut ProductionJob, credit: &mut SimScalar, rate: SimScalar) {
-    if job.remaining_ticks == 0 {
+/// Counts every running job of `queue` down by one tick worth `rate` ticks. A job counts whole
+/// ticks; what the rate leaves over, a fraction or the ticks beyond the end of the longest job,
+/// stays in `credit` for the next tick and the next job, so a queue with one line loses nothing to
+/// rounding. All lines run on this one clock: a job that ends with ticks to spare beside a longer
+/// one gives up those, less than one tick of the rate. A queue whose running jobs are all done and
+/// wait for an exit earns nothing.
+fn count_down(queue: &mut VecDeque<ProductionJob>, credit: &mut SimScalar, rate: SimScalar) {
+    let running = queue.iter().filter(|job| job.in_production);
+    let longest = running.map(|job| job.remaining_ticks).max().unwrap_or(0);
+    if longest == 0 {
         return;
     }
     let earned = credit.saturating_add(rate);
-    let counted = earned.saturating_to_u32().min(job.remaining_ticks);
-    job.remaining_ticks -= counted;
+    let counted = earned.saturating_to_u32().min(longest);
+    for job in queue.iter_mut().filter(|job| job.in_production) {
+        job.remaining_ticks = job.remaining_ticks.saturating_sub(counted);
+    }
     *credit = earned - SimScalar::from_num(counted);
 }
 
-/// Starts `entity`'s front job if it has not started and its supply fits (plan
-/// `2026-11-23-production-queue` D-2): it takes the product's supply from `resources` and is in
-/// production from this update. Research needs no supply and always starts. Returns the front
-/// job when it is in production; `None` means it waits for supply, its countdown not started.
-fn start_front_job<'e>(
+/// Sends every running job of `entity` behind its first `lines` jobs back to waiting, as when the
+/// module that gave the line is lost: the job's supply returns to `resources`, and it keeps its
+/// progress and its payment, so nothing is lost or paid twice.
+fn suspend_lost_lines(
+    entity: &mut crate::Entity,
+    resources: &mut PlayerResources,
+    lines: usize,
+) -> Result<(), ProductionInvariant> {
+    let behind = entity.production_queue.iter_mut().skip(lines);
+    for job in behind.filter(|job| job.in_production) {
+        resources.supply_used = resources
+            .supply_used
+            .checked_sub(job.reserved_supply)
+            .ok_or(ProductionInvariant::Arithmetic {
+                operation: "suspended job supply",
+            })?;
+        job.reserved_supply = Supply::ZERO;
+        job.in_production = false;
+    }
+    Ok(())
+}
+
+/// Starts the jobs on `entity`'s first `lines` places that are not running, in queue order. A job
+/// behind the front starts only if it is a unit. Returns `false` when a job waits for supply; no
+/// job behind it starts.
+fn start_jobs(
     catalog: &crate::UnitCatalog,
     resources: &mut PlayerResources,
-    entity: &'e mut crate::Entity,
-) -> Result<Option<&'e mut ProductionJob>, ProductionInvariant> {
-    let id = entity.id;
-    let source_type = entity.unit_type_id;
-    let job = entity
-        .production_queue
-        .front_mut()
-        .ok_or(ProductionInvariant::EntityState {
-            entity: id,
-            reason: "validated front disappeared before countdown",
-        })?;
+    entity: &mut crate::Entity,
+    lines: usize,
+) -> Result<bool, ProductionInvariant> {
+    let (id, source_type) = (entity.id, entity.unit_type_id);
+    for (position, job) in entity.production_queue.iter_mut().take(lines).enumerate() {
+        if position > 0 && !matches!(job.item, ProductionItem::Unit(_)) {
+            break;
+        }
+        if !start_job(catalog, resources, (id, source_type), job)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Starts `job` of the producer `id` of type `source_type` if it is not running and its supply
+/// fits (plan `2026-11-23-production-queue` D-2): it takes the product's supply from `resources`
+/// and is in production from this update. Research needs no supply and always starts. Returns
+/// whether the job is in production; `false` means it waits for supply.
+fn start_job(
+    catalog: &crate::UnitCatalog,
+    resources: &mut PlayerResources,
+    (id, source_type): (EntityId, UnitTypeId),
+    job: &mut ProductionJob,
+) -> Result<bool, ProductionInvariant> {
     if job.in_production {
-        return Ok(Some(job));
+        return Ok(true);
     }
     let supply = match job.item {
         ProductionItem::Unit(product) => {
@@ -428,29 +506,31 @@ fn start_front_job<'e>(
                 operation: "start supply",
             })?;
     if !supply.is_zero() && used > resources.supply_max {
-        return Ok(None);
+        return Ok(false);
     }
     resources.supply_used = used;
     job.reserved_supply = supply;
     job.in_production = true;
-    Ok(Some(job))
+    Ok(true)
 }
 
 /// Checks the start state of every job in `entity`'s queue (plan `2026-11-23-production-queue`
-/// D-1): only the front job may be in production, and a job that has not started has not
-/// counted down and holds no supply.
-pub(super) fn validate_queue_states(entity: &crate::Entity) -> Result<(), ProductionInvariant> {
-    for (index, job) in entity.production_queue.iter().enumerate() {
-        if index > 0 && job.in_production {
+/// D-1): no job runs behind one that waits, a waiting job holds no supply, and no job needs more
+/// ticks than it was admitted with.
+fn validate_queue_states(entity: &crate::Entity) -> Result<(), ProductionInvariant> {
+    let mut waiting = false;
+    for job in &entity.production_queue {
+        waiting |= !job.in_production;
+        if waiting && job.in_production {
             return Err(ProductionInvariant::EntityState {
                 entity: entity.id,
-                reason: "a job behind the front is in production",
+                reason: "a job behind a waiting one is in production",
             });
         }
-        if !job.in_production && job.remaining_ticks != job.total_ticks {
+        if job.remaining_ticks > job.total_ticks {
             return Err(ProductionInvariant::EntityState {
                 entity: entity.id,
-                reason: "a job that has not started has counted down",
+                reason: "a job needs more ticks than it was admitted with",
             });
         }
         if !job.in_production && !job.reserved_supply.is_zero() {
@@ -586,7 +666,7 @@ fn validate_unit_job(
             entity: entity.id,
             unit_type: product,
         })?;
-    // Only the job in production holds the product's supply (D-1).
+    // Only a job in production holds the product's supply (D-1).
     let held = if job.in_production {
         target.supply_cost
     } else {
@@ -632,5 +712,45 @@ fn validate_unit_job(
             entity: entity.id,
             reason: "producer no longer permits its accepted product",
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{count_down, ProductionItem, ProductionJob};
+    use sim_types::{SimScalar, Supply, UnitTypeId};
+    use std::collections::VecDeque;
+
+    fn job(remaining_ticks: u32, in_production: bool) -> ProductionJob {
+        ProductionJob {
+            item: ProductionItem::Unit(UnitTypeId(1)),
+            remaining_ticks,
+            total_ticks: 100,
+            reserved_supply: Supply::ZERO,
+            in_production,
+            paid_minerals: 0,
+            paid_gas: 0,
+        }
+    }
+
+    /// A production boost hastens every line alike, and no waiting job.
+    #[test]
+    fn a_boost_counts_both_lines_down_and_carries_the_fraction() {
+        let mut queue: VecDeque<_> = [job(10, true), job(5, true), job(100, false)].into();
+        let mut credit = SimScalar::ZERO;
+        let rate = SimScalar::from_num(1.5);
+        let left = |queue: &VecDeque<ProductionJob>| -> Vec<u32> {
+            queue.iter().map(|job| job.remaining_ticks).collect()
+        };
+        count_down(&mut queue, &mut credit, rate);
+        assert_eq!((left(&queue), credit), (vec![9, 4, 100], SimScalar::HALF));
+        count_down(&mut queue, &mut credit, rate);
+        assert_eq!((left(&queue), credit), (vec![7, 2, 100], SimScalar::ZERO));
+        for _ in 0..5 {
+            count_down(&mut queue, &mut credit, rate);
+        }
+        // 7.5 more ticks were earned: the longer job is done with half a tick over, and two jobs
+        // that wait for their exits earn nothing.
+        assert_eq!((left(&queue), credit), (vec![0, 0, 100], SimScalar::HALF));
     }
 }

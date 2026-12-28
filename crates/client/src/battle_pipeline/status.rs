@@ -114,6 +114,10 @@ const NEEDS_CREEP_REASON: &str = "must be built on creep";
 /// power field"; plan `2026-12-02-morphs-larva-warpin-power` D-12).
 const UNPOWERED_SITE_REASON: &str = "must be placed in a power field";
 
+/// The reason for a module's site that touches no structure it could serve.
+const NOTHING_TO_SERVE_REASON: &str =
+    "it must touch a building it works for that has no such module yet";
+
 /// Says why a site cannot be ordered, in the words of the matching [`BuildRejection`].
 #[must_use]
 pub const fn site_reason(refusal: SiteRefusal) -> &'static str {
@@ -135,6 +139,7 @@ pub const fn site_reason(refusal: SiteRefusal) -> &'static str {
         SiteRefusal::OnCreep => ON_CREEP_REASON,
         SiteRefusal::NeedsCreep => NEEDS_CREEP_REASON,
         SiteRefusal::Unpowered => UNPOWERED_SITE_REASON,
+        SiteRefusal::NothingToServe => NOTHING_TO_SERVE_REASON,
     }
 }
 
@@ -265,6 +270,7 @@ pub fn write_build_rejection(output: &mut String, rejection: &BuildRejection) {
         BuildRejection::ExtractorNeedsGas => "it must be built on a gas node",
         BuildRejection::Obstructed => "a unit stands on the site",
         BuildRejection::Unpowered => UNPOWERED_SITE_REASON,
+        BuildRejection::NothingToServe => NOTHING_TO_SERVE_REASON,
         BuildRejection::FlaggedSite { flag, .. } => match flag {
             PlacementFlag::NearResources => NEAR_RESOURCES_REASON,
             PlacementFlag::Fogged => NOT_VISIBLE_REASON,
