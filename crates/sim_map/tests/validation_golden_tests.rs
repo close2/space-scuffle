@@ -1,8 +1,8 @@
-//! Bit-exact characterisation of map validation, map decoding and mesh routes.
+//! Bit-exact characterisation of map validation and map decoding.
 //!
 //! # Responsibility
-//! Pins the observable output of three large `sim_map` entry points, `validate_map`,
-//! `MapFile::decode` and `Pathfinder::find_path_with_vision`, so that their Phase 9 step 9.2
+//! Pins the observable output of two large `sim_map` entry points, `validate_map` and
+//! `MapFile::decode`, so that their Phase 9 step 9.2
 //! split into smaller functions is proven behaviour-preserving. Each test drives its entry point
 //! over a fixed, seeded corpus and compares one `xxh64` digest with a constant recorded on the
 //! code before the split.
@@ -17,9 +17,9 @@
 //! - Decoding: the 203 well-shaped documents of that corpus encoded to `MapFile`, damaged at the file level (bad
 //!   dimensions, missing or overlong rows, invalid characters), serialised to RON and parsed back,
 //!   then decoded. Every result's `Debug` text is hashed.
-//! - Pathfinding: 250 seeded requests on each shipped map, with structures placed, every one
-//!   known (the mesh search takes no player knowledge). Waypoints and lengths are hashed by
-//!   their raw fixed-point bits.
+//!
+//! The third corpus, the mesh routes of seeded requests, went with the mesh route search; the
+//! mesh's answers to a seeded corpus are pinned in `determinism_tests.rs`.
 //!
 //! # Invariants
 //! - The corpus is a pure function of the seeds below and the shipped map files, on every
@@ -50,21 +50,15 @@ mod arena;
 mod draw;
 use draw::draw_index;
 
-#[path = "support/radii.rs"]
-mod radii;
-use radii::{LARGE_RADIUS, MEDIUM_RADIUS, SMALL_RADIUS};
-
 use std::collections::BTreeSet;
 
 use rand::Rng;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use sim_map::{
-    validate_map, CellFlags, CliffLevel, GameMap, MapDocument, MapEntityId, MapFile,
-    MapFormatError, MapValidationError, PathRequest, PathRequestWithVision, PathResult, Pathfinder,
-    RampDir, TerrainKind,
+    validate_map, CellFlags, CliffLevel, MapDocument, MapEntityId, MapFile, MapFormatError,
+    MapValidationError, RampDir, TerrainKind,
 };
-use sim_types::{EntityId, SimScalar, SimVec2};
 use xxhash_rust::xxh64::xxh64;
 use xxhash_rust::xxh64::Xxh64;
 
@@ -72,105 +66,11 @@ use xxhash_rust::xxh64::Xxh64;
 const DOCUMENT_SEED: u64 = 0x0009_2a11_da7e_5eed;
 /// Seed of the file-level damage applied before decoding.
 const DECODE_SEED: u64 = 0x0009_2dec_0de5_eed5;
-/// Seed of the path request generator.
-const PATH_SEED: u64 = 0x0009_2a7e_45ee_d500;
-/// Digest of every path result over a corpus with seeded 5.0.14 contour structures (plan
-/// `2026-11-18-contour-footprints` WP3), pinned when the contour cut landed. Its draws use only
-/// fixed-width integer ranges, so the same corpus is drawn on 32-bit and 64-bit targets.
-///
-/// Re-recorded for plan `2026-11-19-funnel-fallbacks` WP2 (D-3, obstacle vertices near a leg;
-/// was `0x9069_95c7_29b7_3498`, which the tree reproduces with D-3 switched off). Two of the 500
-/// requests change: a wedged start on the showcase (r 0.75) now rounds an obstacle vertex outside
-/// its channel, legal both ways, 53.72 -> 53.54 long; and a partial-knowledge request (r 0.625)
-/// that falls back both ways through another channel's midpoints (B-146). The new value is the
-/// same in native debug, native release and `wasm32-wasip1` release.
-///
-/// Re-recorded for WP3 of the same plan (D-2, the zero-room retry, with Amendments 1 and 2; was
-/// `0x6637_d70a_80d8_a859`, which the tree reproduces with D-2 switched off, and
-/// `0x9069_95c7_29b7_3498` with D-2 and D-3 off). One of the 500 requests changes: a class E
-/// zero-room pinch on the showcase under partial knowledge, r 1.0, (34.5, 23.5) -> (50.0, 47.5),
-/// which fell back to the portal midpoints (91.45 long) and is now legal (51.27). The new value
-/// is the same in native debug and release and in `wasm32-wasip1` release and debug.
-///
-/// Re-recorded for plan `2026-11-19-partial-knowledge-funnel` WP2 (D-1, D-4, D-5; before,
-/// `0x36ff_bf4b_e967_0683`, which the tree reproduces with the rules switched off). 43 of the 500
-/// requests change, all under partial knowledge: 12 fallbacks become legal routes, one wedged-start
-/// fallback falls back through another channel's midpoints, and 30 legal routes get shorter (least
-/// 0.913, median 0.9989); none gets longer and none starts to fall back. The new value is the
-/// same in native debug and release and in `wasm32-wasip1` release and debug.
-///
-/// Re-recorded for WP3 of the same plan (D-2, D-3; before, `0x01f9_a949_e9c0_77ef`, which the tree
-/// reproduces with D-2 and D-3 off, and `0x36ff_bf4b_e967_0683` with every rule off). Against
-/// `main` 42 requests change: 15 fallbacks become legal, 27 legal routes get shorter; none gets
-/// longer and none starts to fall back. The new value is the same in native debug and release and
-/// in `wasm32-wasip1` release and debug (Amendment 1 applied).
-///
-/// Re-recorded for plan `2026-11-20-tastar-budget` WP2 (D-1, TA*'s channel-geodesic bound;
-/// before, `0x1da8_6365_bcbd_3b37`, which the measurement tree reproduces with D-1 switched off).
-/// Of the 258 requests TA* routes, 16 change, none all-known: one wedged-start fallback becomes
-/// legal ((16.75, 24.5) -> (58, 53.5), r 1.0, 81.457 by midpoints -> 57.897), 13 legal routes get
-/// shorter, and 2 get longer: (49.5, 57.5) -> (4.5, 0.5), r 0.5, fitting, 87.626 -> 88.919
-/// (+1.48 %), and the wedged (26.75, 25.5) -> (54.5, 18.5), r 1.0, 30.972 -> 32.416 (+4.66 %),
-/// both the visit cap's choice under the new order (B-154). None starts to fall back. The new
-/// value is the same in native debug and release and in `wasm32-wasip1` release and debug.
-///
-/// Re-recorded for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0x30cd_bf6a_3de1_a900`): routes on
-/// `showcase_canyon` meet its diagonal cuts' walls. The digest of the `default_arena` half of the
-/// corpus, printed per map by the measurement tree, is unchanged (`0x1ef4_5821_1ccd_628d`); the
-/// corpus's cornered paths go from 256 to 255 and its failures from 141 to 142, all on the canyon.
-///
-/// Re-recorded for plan `2026-11-19-partial-knowledge-funnel` WP6 (Amendments 2 and 3, B-255:
-/// D-3 keeps a free vertex's circle only under an obstacle corner's arc, and a clamped point gives
-/// way to the circle it lies on; before, `0xd9c6_d0fd_244d_d2b0`, which the measurement tree
-/// reproduces with both amendments switched off, and `0x0acb_a4b6_ac5b_061c` with Amendment 2 alone).
-/// Of the 257 requests TA* routes, 11 change, all under partial knowledge and none all-known: 10
-/// get shorter (least 0.954 of their length, (26.75, 25.5) -> (54.5, 18.5), r 1.0, wedged) and one
-/// gets longer, (47.25, 13.5) -> (36, 50.5), r 1.0, fitting, 38.716 -> 38.721 (+0.01 %). No request
-/// changes its fallback status (6, all wedged starts). The new value is the same in native debug
-/// and release and in `wasm32-wasip1` release and debug.
-///
-/// Re-recorded for plan `2026-12-03-movement-work-on-solver` Amendment 3 (D-A3: a start inside the
-/// rounding circle of the first corner it rounds leaves along its own tangent; Amendments 6 and 7
-/// set the re-record's condition; before, `0x13d0_1f0d_8f7b_4b44`, which `main` reproduces). Two
-/// requests change, (8.25, 56.5) -> (59.25, 2.5) and (49.75, 22.5) -> (11.5, 31.5), both r 1.0 and
-/// starting 0.559 from their first turn's vertex, inside its circle (`rho` 1.05); no other request
-/// moves, and the cornered paths (255) and failures (142) are unchanged. The new value is the same
-/// in native debug and release and in `wasm32-wasip1` release and debug.
-/// Ported to `horizon-fix` by plan `2026-11-28-unified-crowd-horizon` Amendment 7 `WP16` step 1:
-/// the same value on this tree.
-/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (B-250) (before,
-/// `0xf2b9_70aa_3b0a_5ed7`): every map's convex corners are bevelled, so the mesh round them, and the triangles
-/// fanning from them across open ground, change; the corpus still finds 255 cornered paths and
-/// 142 failures, as before (evidence §12).
-///
-/// Re-recorded for plan `2026-12-16-refine-cycle-closure` WP3 (B-289; before,
-/// `0x826e_4103_790a_1b71`, which the base `1274885e` reproduces): the funnel's refinement closes
-/// its cycles instead of stopping at its round bound. Three requests change, each with a pull that
-/// cycled to the bound on the base (P-3's buckets), all r 1.0: (16.75, 24.5) -> (58, 53.5), K4,
-/// 57.881 -> 57.960; (42.25, 54.5) -> (15, 7.5), K4, a zero-room route of 70.212 -> a route that
-/// keeps the corner margin, 70.260; (34.5, 23.5) -> (50, 47.5), K2, a zero-room route of 52.071 ->
-/// 51.445 with the margin. No other request moves, and the cornered paths (255) and failures (142)
-/// are unchanged. The new value is the same in native debug and release and in `wasm32-wasip1`
-/// release and debug.
-///
-/// Re-recorded when the clamp of a free portal end began to look round its own answer
-/// (`clamp_free_end`, `DESIGN.md` B-258; before: `0x98d1_54df_1d88_673d`). Two of the 500 requests
-/// move, both r 1.0 under partial knowledge: (42.25, 54.5) -> (15, 7.5), 70.260 -> 69.662, and
-/// (47.25, 13.5) -> (36, 50.5), 38.721 -> 38.743 on 4 waypoints for 8. No request gains a
-/// fallback; cornered paths and failures are unchanged. Same value in native debug and release.
-///
-/// Re-recorded 2026-12-28 (before, `0x587f_d60e_387d_ae4d`): the mesh search takes no player
-/// knowledge any more (`MapError::RouteWithPlayerKnowledge`), so the corpus draws no known mask
-/// and every request knows every structure; its requests are therefore other requests.
-const CONTOUR_PATH_GOLDEN: u64 = 0xffd7_cfd6_ca22_e040;
 /// Documents at the head of the validation corpus: both shipped maps, the short grid and the
 /// walled arena.
 const FIXED_DOCUMENTS: usize = 4;
 /// Number of mutated documents derived from the default arena.
 const MUTATED_DOCUMENTS: usize = 200;
-/// Path requests issued on each shipped map.
-const PATH_REQUESTS_PER_MAP: usize = 250;
-
 /// Digest of every validation report over the corpus, recorded before the step 9.2 split
 /// (`0xf028_1611_929c_52d1`). Re-recorded for plan `2026-11-18-contour-footprints` WP2 (D-5:
 /// a footprint cell must be walkable ground): 17 start footprints the corpus already refused as
@@ -227,78 +127,6 @@ const VALIDATION_GOLDEN: u64 = 0x085d_b180_9a13_7bd9;
 /// Re-recorded when `default_arena`'s slot 0 start moved from cell (18, 4) to (9, 3), beside its
 /// mineral line, 2026-12-22 (before, `0x8aa3_3f5e_c0af_266e`): the corpus is built from that map.
 const DECODE_GOLDEN: u64 = 0xc7cd_48ca_142f_255f;
-/// Digest of every path result over the corpus. Re-recorded for sc2 pathfinding WP9: routes
-/// come from the navigation mesh at the request's radius (before, the grid corridor:
-/// `0x52cf_7f61_9e6e_88b1`, recorded before the step 9.2 split). Re-recorded under Amendment 4:
-/// the switch commit's `0x574b_ceb4_0a08_2c4d` was recorded before the last edits of that
-/// commit, whose own tree already produced this value.
-///
-/// Re-recorded for B-140 (plan `2026-11-18-contour-footprints` Amendment 5; before,
-/// `0xa1a3_327e_2a30_f8b7`): the radius index is a `u32` draw instead of a `usize` one. The new
-/// value is the one `wasm32-wasip1` already produced on the old corpus, since `rand` drew that
-/// `usize` as a `u32` there: routing never differed, the corpus did. Native debug, native
-/// release and `wasm32-wasip1` release produce this same value.
-///
-/// Re-recorded for plan `2026-11-19-partial-knowledge-funnel` WP2 (D-1 free portal vertices
-/// pulled as points, D-4, D-5; before, `0xa243_924f_8125_f760`, which the tree reproduces with
-/// the rules switched off). 49 of the 500 requests change, all under partial knowledge: 11
-/// fallbacks become legal routes (2 from wedged starts), and 38 legal routes get shorter (least
-/// 0.823 of their length, median 0.9967); none gets longer and none starts to fall back. The new
-/// value is the same in native debug and release and in `wasm32-wasip1` release and debug.
-///
-/// Re-recorded for WP3 of the same plan (D-2 the clamp, D-3 clearance corners kept round; before,
-/// `0x254e_64e8_49c1_5bd2`, which the tree reproduces with D-2 and D-3 off, and
-/// `0xa243_924f_8125_f760` with every rule off). Against `main` 49 requests change: 10 fallbacks
-/// become legal, one wedged-start fallback falls back through other midpoints (57.93 -> 64.72), 38
-/// legal routes get shorter; none gets longer. The new value is the same in native debug and
-/// release and in `wasm32-wasip1` release and debug (Amendment 1 applied).
-///
-/// Re-recorded for plan `2026-11-20-tastar-budget` WP2 (D-1, TA*'s channel-geodesic bound;
-/// before, `0x4062_b0b6_83dd_1afb`, which the measurement tree reproduces with D-1 switched off).
-/// Of the 174 requests TA* routes, 12 change, none all-known: 11 legal routes get shorter and one
-/// gets longer, (17.5, 6.5) -> (18.25, 54.5), r 1.0, fitting, 58.471 -> 58.611 (+0.24 %), the
-/// visit cap's choice under the new order (B-154). No fallback changes (3, all wedged starts).
-/// The new value is the same in native debug and release and in `wasm32-wasip1` release and debug.
-///
-/// Re-recorded for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0xf322_b17b_9841_7b5e`): routes on
-/// `showcase_canyon` meet its diagonal cuts' walls. The digest of the `default_arena` half of the
-/// corpus, printed per map by the measurement tree, is unchanged (`0x9e48_1e0b_f0b6_cfeb`); the
-/// corpus's cornered paths go from 167 to 166 and its failures from 199 to 200, all on the canyon.
-///
-/// Re-recorded for plan `2026-11-19-partial-knowledge-funnel` WP6 (Amendments 2 and 3, B-255;
-/// before, `0x5ecd_7578_fc4e_fece`, which the measurement tree reproduces with both amendments
-/// switched off; Amendment 2 alone gives this same value, as no clamped point of this corpus lies
-/// on a circle the route rounds). Of the 174 requests TA* routes, 6 change, all r 1.0 under partial
-/// knowledge: 5 get shorter (least 0.994) and one gets longer, (17.5, 6.5) -> (18.25, 54.5),
-/// fitting, 58.611 -> 58.729 (+0.20 %). No request changes its fallback status (2, both wedged
-/// starts). The new value is the same in native debug and release and in `wasm32-wasip1` release
-/// and debug.
-///
-/// Re-recorded for plan `2026-12-03-movement-work-on-solver` Amendment 3 (D-A3, as for
-/// `CONTOUR_PATH_GOLDEN`; before, `0x8fcd_24a1_44de_9cee`, which `main` reproduces). Two requests
-/// change, (27, 26.5) -> (57, 35.5), r 0.625, 0.500 from its first turn's vertex (`rho` 0.675), and
-/// (12.75, 51.5) -> (10, 27.5), r 1.0, 0.901 from it (`rho` 1.05), both starting inside the circle;
-/// no other request moves, and the cornered paths (166) and failures (200) are unchanged. The new
-/// value is the same in native debug and release and in `wasm32-wasip1` release and debug.
-/// Ported to `horizon-fix` by plan `2026-11-28-unified-crowd-horizon` Amendment 7 `WP16` step 1:
-/// the same value on this tree.
-/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (B-250) (before,
-/// `0x5bfc_6643_c551_9c1c`): every map's convex corners are bevelled, so the mesh round them, and the triangles
-/// fanning from them across open ground, change; the corpus still finds 166 cornered paths and
-/// 200 failures, as before (evidence §12).
-///
-/// Re-recorded for plan `2026-12-16-refine-cycle-closure` WP3 (B-289; before,
-/// `0xa22d_2028_ed1d_1295`, which the base `1274885e` reproduces): the funnel's refinement closes
-/// its cycles instead of stopping at its round bound. Two requests change, each with a pull that
-/// cycled to the bound on the base (P-3's buckets): (36, 40.5) -> (27.5, 1.5), r 1.0, K2, still a
-/// portal-midpoint fallback, 64.794 -> 58.004; (0.25, 0.5) -> (42, 53.5), r 0.625, K4, 83.277 ->
-/// 83.350. No other request moves, and the cornered paths (166) and failures (200) are unchanged.
-/// The new value is the same in native debug and release and in `wasm32-wasip1` release and debug.
-///
-/// Re-recorded 2026-12-28 (before, `0x7678_7e44_6220_27d3`): as `CONTOUR_PATH_GOLDEN`, the corpus
-/// draws no vision map, no unexplored-ramp rule and no known mask.
-const PATH_GOLDEN: u64 = 0x564d_0d0b_dd6f_2160;
-
 /// Builds the validation corpus: both shipped maps, then the seeded mutations.
 fn document_corpus() -> Vec<MapDocument> {
     let base = arena::load_document(arena::DEFAULT_ARENA_FILE);
@@ -819,212 +647,5 @@ fn encode_accepts_every_document_decode_produces() {
     assert!(
         decoded >= 50,
         "the corpus decodes enough documents: {decoded}"
-    );
-}
-
-/// Places a few seeded structures, so known-structure and occupancy paths are exercised.
-fn place_seeded_structures(map: &mut GameMap, rng: &mut ChaCha8Rng) {
-    for index in 0..8 {
-        let x = rng.gen_range::<u32, _>(0..map.width().saturating_sub(4));
-        let y = rng.gen_range::<u32, _>(0..map.height().saturating_sub(4));
-        let w = rng.gen_range::<u8, _>(2..=4);
-        let h = rng.gen_range::<u8, _>(2..=4);
-        // Blocked placements are part of the seeded outcome and are simply skipped.
-        let _ = map.place_structure(
-            EntityId(9_000 + index),
-            (x, y),
-            sim_map::StructureFootprint::square(w, h),
-        );
-    }
-}
-
-/// A seeded world point inside `map`, on a cell centre or at a quarter offset.
-fn random_point(map: &GameMap, rng: &mut ChaCha8Rng) -> SimVec2 {
-    let quarter = SimScalar::from_num(rng.gen_range::<i32, _>(0..4)) / SimScalar::from_num(4);
-    SimVec2::new(
-        SimScalar::from_num(rng.gen_range::<u32, _>(0..map.width())) + quarter,
-        SimScalar::from_num(rng.gen_range::<u32, _>(0..map.height())) + SimScalar::HALF,
-    )
-}
-
-/// Hashes one path outcome by raw fixed-point bits, or by the error's `Debug` text.
-fn hash_outcome(hasher: &mut Xxh64, outcome: &Result<PathResult, sim_map::MapError>) {
-    match outcome {
-        Ok(path) => {
-            hasher.update(&[1]);
-            hasher.update(&(path.waypoints.len() as u64).to_le_bytes());
-            for waypoint in &path.waypoints {
-                hasher.update(&waypoint.x.raw().to_le_bytes());
-                hasher.update(&waypoint.y.raw().to_le_bytes());
-            }
-            hasher.update(&path.total_length.raw().to_le_bytes());
-        }
-        Err(error) => {
-            hasher.update(&[0]);
-            hasher.update(format!("{error:?}").as_bytes());
-        }
-    }
-}
-
-/// How a corpus routes one request: `Pathfinder::find_path_with_vision`, or a probe around it.
-type RouteFn<'f> = dyn FnMut(
-        &GameMap,
-        &mut Pathfinder,
-        &PathRequestWithVision<'_>,
-    ) -> Result<PathResult, sim_map::MapError>
-    + 'f;
-
-/// Routes every request of the `PATH_GOLDEN` corpus with `route`, in corpus order; returns the
-/// digest of the outcomes, the number of paths with a corner and the number of failures. A plain
-/// request is routed as `Pathfinder::find_path` routes it, converted with no vision and no mask.
-fn path_corpus(route: &mut RouteFn<'_>) -> (u64, usize, usize) {
-    let mut rng = ChaCha8Rng::seed_from_u64(PATH_SEED);
-    let mut hasher = Xxh64::new(0);
-    let mut cornered = 0usize;
-    let mut failed = 0usize;
-    for file in [arena::DEFAULT_ARENA_FILE, arena::SHOWCASE_CANYON_FILE] {
-        let mut map = arena::load_game_map(file);
-        place_seeded_structures(&mut map, &mut rng);
-        let mut pathfinder = Pathfinder::new(&map);
-        for _ in 0..PATH_REQUESTS_PER_MAP {
-            let radius = [SMALL_RADIUS, MEDIUM_RADIUS, LARGE_RADIUS][draw_index(&mut rng, 3)];
-            let request: PathRequestWithVision<'_> = PathRequest {
-                start: random_point(&map, &mut rng),
-                goal: random_point(&map, &mut rng),
-                radius,
-            }
-            .into();
-            let outcome = route(&map, &mut pathfinder, &request);
-            match &outcome {
-                Ok(path) if path.waypoints.len() > 2 => cornered += 1,
-                Ok(_) => {}
-                Err(_) => failed += 1,
-            }
-            hash_outcome(&mut hasher, &outcome);
-        }
-    }
-    (hasher.digest(), cornered, failed)
-}
-
-#[test]
-fn find_path_with_vision_matches_the_recorded_corpus_digest() {
-    let (digest, cornered, failed) =
-        path_corpus(&mut |map, pathfinder, request| pathfinder.find_path_with_vision(map, request));
-    eprintln!("path digest 0x{digest:016x}; {cornered} cornered paths; {failed} failures");
-    assert!(
-        cornered >= 50,
-        "corpus must exercise portals and the funnel"
-    );
-    assert!(failed > 0, "corpus must exercise error paths");
-    assert_eq!(digest, PATH_GOLDEN, "path output changed");
-}
-
-/// The §2.3 contours as `(cells, half extent, chamfer)` in quarter cells.
-const CONTOURS: [(u8, u16, u16); 5] = [(5, 10, 6), (3, 6, 2), (3, 6, 3), (2, 4, 2), (2, 2, 1)];
-
-/// Places twelve seeded contour structures where they fit; every draw is a `u32` range.
-fn place_seeded_contours(map: &mut GameMap, rng: &mut ChaCha8Rng) -> u32 {
-    let mut placed_contours = 0;
-    for index in 0..12_u32 {
-        let pick = rng.gen_range::<u32, _>(0..5);
-        let (size, half, chamfer) = CONTOURS[usize::try_from(pick).unwrap_or(0)];
-        let x = rng.gen_range::<u32, _>(0..map.width().saturating_sub(5));
-        let y = rng.gen_range::<u32, _>(0..map.height().saturating_sub(5));
-        let footprint = sim_map::StructureFootprint {
-            width: size,
-            height: size,
-            shape: sim_types::FootprintShape::Box {
-                half_width_q: half,
-                half_height_q: half,
-                chamfer_q: chamfer,
-            },
-        };
-        // A blocked placement is part of the seeded outcome and leaves the map as it was.
-        if map
-            .place_structure(EntityId(9_100 + index), (x, y), footprint)
-            .is_ok()
-        {
-            placed_contours += 1;
-        }
-    }
-    placed_contours
-}
-
-/// Routes every request of the `CONTOUR_PATH_GOLDEN` corpus with `route`, in corpus order; returns
-/// what [`path_corpus`] returns.
-fn contour_path_corpus(route: &mut RouteFn<'_>) -> (u64, usize, usize) {
-    const RADII: [i64; 6] = [5, 6, 8, 10, 12, 16];
-    let mut rng = ChaCha8Rng::seed_from_u64(PATH_SEED ^ 0xc0_47_0e);
-    let mut hasher = Xxh64::new(0);
-    let mut cornered = 0usize;
-    let mut failed = 0usize;
-    for file in [arena::DEFAULT_ARENA_FILE, arena::SHOWCASE_CANYON_FILE] {
-        let mut map = arena::load_game_map(file);
-        assert!(place_seeded_contours(&mut map, &mut rng) > 0);
-        let mut pathfinder = Pathfinder::new(&map);
-        for _ in 0..PATH_REQUESTS_PER_MAP {
-            let pick = rng.gen_range::<u32, _>(0..6);
-            let radius = SimScalar::from_raw(RADII[usize::try_from(pick).unwrap_or(0)] << 28);
-            let request: PathRequestWithVision<'_> = PathRequest {
-                start: random_point(&map, &mut rng),
-                goal: random_point(&map, &mut rng),
-                radius,
-            }
-            .into();
-            let outcome = route(&map, &mut pathfinder, &request);
-            match &outcome {
-                Ok(path) if path.waypoints.len() > 2 => cornered += 1,
-                Ok(_) => {}
-                Err(_) => failed += 1,
-            }
-            hash_outcome(&mut hasher, &outcome);
-        }
-    }
-    (hasher.digest(), cornered, failed)
-}
-
-/// Plan `2026-11-18-contour-footprints` WP3: routes on both shipped maps among seeded contour
-/// structures, at the shipped terrain radii.
-#[test]
-fn find_path_with_vision_on_contours_matches_the_recorded_corpus_digest() {
-    let (digest, cornered, failed) = contour_path_corpus(&mut |map, pathfinder, request| {
-        pathfinder.find_path_with_vision(map, request)
-    });
-    eprintln!("contour path digest 0x{digest:016x}; {cornered} cornered paths; {failed} failures");
-    assert!(
-        cornered >= 50,
-        "corpus must exercise portals and the funnel"
-    );
-    assert!(failed > 0, "corpus must exercise error paths");
-    assert_eq!(digest, CONTOUR_PATH_GOLDEN, "contour path output changed");
-}
-
-/// In both path corpora a route falls back to the portal midpoints only from a start where the
-/// disc does not fit (a wedged start, pathfinding plan D-3).
-/// How many routes of `corpus` fall back to the portal midpoints from a start where the disc
-/// fits, read from `Pathfinder::mesh_funnel_fallbacks` around each request.
-fn fitting_start_fallbacks(corpus: fn(&mut RouteFn<'_>) -> (u64, usize, usize)) -> usize {
-    let mut count = 0usize;
-    corpus(&mut |map, pathfinder, request| {
-        let fits = pathfinder.segment_is_passable(map, request, request.start, request.start);
-        let before = pathfinder.mesh_funnel_fallbacks();
-        let outcome = pathfinder.find_path_with_vision(map, request);
-        if fits && pathfinder.mesh_funnel_fallbacks() > before {
-            count += 1;
-        }
-        outcome
-    });
-    count
-}
-
-#[test]
-fn golden_corpora_fall_back_only_from_wedged_starts() {
-    assert_eq!(
-        (
-            fitting_start_fallbacks(path_corpus),
-            fitting_start_fallbacks(contour_path_corpus)
-        ),
-        (0, 0),
-        "fallbacks from fitting starts in the PATH_GOLDEN and CONTOUR_PATH_GOLDEN corpora"
     );
 }

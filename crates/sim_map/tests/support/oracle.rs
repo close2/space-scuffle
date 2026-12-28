@@ -1,5 +1,5 @@
-//! Exact shortest paths for a disc among lattice walls: the reference the mesh search is
-//! measured against (sc2 pathfinding WP6).
+//! Exact shortest paths for a disc among lattice walls: the reference that reachability on the
+//! mesh and the route layer's walks are measured against (sc2 pathfinding WP6).
 //!
 //! # Responsibility
 //! Computes the length of the shortest route of a disc of radius `rho` between two points among
@@ -9,8 +9,9 @@
 //! result is exact up to floating-point tolerance and the one-degree arc sampling below.
 //!
 //! # How it fits
-//! `pathfinding_properties.rs` and `funnel_tests.rs` compare `Pathfinder::find_route_mesh`
-//! against it. It shares no code with the mesh: walls are derived from `GameMap` directly.
+//! `pathfinding_properties.rs` compares `Pathfinder::reaches` with it, and `sim_core`'s
+//! `cleanroom_route_rows_tests.rs` the length of the route layer's walks. It shares no code with
+//! the mesh: walls are derived from `GameMap` directly.
 //!
 //! # Invariants
 //! - Test-only, in `f64`; it is never part of the simulation.
@@ -421,59 +422,4 @@ fn dijkstra(n: usize, edges: &[(usize, usize, f64)], source: usize, target: usiz
         }
     }
     None
-}
-
-/// The length of a mesh route measured as tangents plus arcs, from its turns (smooth length),
-/// so that it compares with [`Oracle::shortest`] without the polyline's corner cuts.
-#[must_use]
-pub fn smooth_length(start: P, goal: P, turns: &[(P, i8)], rho: f64) -> f64 {
-    let mut anchors: Vec<(P, i8)> = vec![(start, 0)];
-    anchors.extend_from_slice(turns);
-    anchors.push((goal, 0));
-    let probe = Oracle {
-        walls: Vec::new(),
-        corners: Vec::new(),
-        rho,
-        blocked_prefix: Vec::new(),
-        nodes: Vec::new(),
-        edges: Vec::new(),
-    };
-    let mut total = 0.0;
-    let mut points: Vec<(P, P)> = Vec::new();
-    for pair in anchors.windows(2) {
-        let ((ca, sa), (cb, sb)) = (pair[0], pair[1]);
-        let (ta, tb) = probe.tangent(ca, sa, cb, sb).unwrap_or((ca, cb));
-        total += len(sub(tb, ta));
-        points.push((ta, tb));
-    }
-    for j in 1..anchors.len() - 1 {
-        let (c, sigma) = anchors[j];
-        let a = sub(points[j - 1].1, c);
-        let b = sub(points[j].0, c);
-        let mut sweep = b.1.atan2(b.0) - a.1.atan2(a.0);
-        if sigma > 0 {
-            sweep = -sweep;
-        }
-        total += turn_sweep(sweep) * rho;
-    }
-    total
-}
-
-/// Angles closer than this to a full turn, in radians, are a straight pass rounded below zero.
-const STRAIGHT_PASS_EPS: f64 = 1e-6;
-
-/// The arc swept round one turn, in `[0, 2π)` radians, from the signed angle between the
-/// incoming and outgoing tangent points (positive in the turn's own direction).
-///
-/// A turn on a corner that lies on the straight line between its neighbours (three collinear
-/// corners passed on one side) sweeps nothing; rounding can make that angle a hair below zero,
-/// which `rem_euclid` would turn into a whole circle (bug B-143: 2π · 0.31 = 1.95 added to a
-/// 7.21 route, ratio 1.270). Such an angle counts as no sweep.
-fn turn_sweep(signed: f64) -> f64 {
-    let sweep = signed.rem_euclid(std::f64::consts::TAU);
-    if std::f64::consts::TAU - sweep < STRAIGHT_PASS_EPS {
-        0.0
-    } else {
-        sweep
-    }
 }

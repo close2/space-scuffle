@@ -515,33 +515,27 @@ fn disc_fits(map: &GameMap, pathfinder: &mut Pathfinder, p: SimVec2, r: SimScala
         && pathfinder.segment_is_passable(map, &req, p, p)
 }
 
-/// T-BW2's classes on `map` for radius `r`, and every funnel route found on the way. Only a
-/// funnel route joins a class (a portal-midpoint fallback makes no claim about its legs; T-W2's
-/// reasoning), so the classes do not depend on the order of the representatives.
+/// T-BW2's classes on `map` for radius `r`: a way ([`Pathfinder::reaches`]) from a sample to an
+/// earlier class's representative decides its class (T-W2's reasoning).
 fn reachability(
     name: &str,
     map: &GameMap,
     pathfinder: &mut Pathfinder,
     r: SimScalar,
-) -> (ReachabilityRecord, Vec<Vec<SimVec2>>) {
+) -> ReachabilityRecord {
     let cells = sample_cells(map);
     let mut representatives: Vec<SimVec2> = Vec::new();
     let mut classes = Vec::with_capacity(cells.len());
     let mut fits = Vec::with_capacity(cells.len());
-    let mut routes = Vec::new();
     for &(x, y) in &cells {
         let p = sample_point(map, x, y, r);
         fits.push(disc_fits(map, pathfinder, p, r));
         let mut class = None;
         for (k, &rep) in representatives.iter().enumerate() {
             let req = request(p, rep, r);
-            let fallbacks = pathfinder.mesh_funnel_fallbacks();
-            if let Ok(route) = pathfinder.find_path_with_vision(map, &req) {
-                if pathfinder.mesh_funnel_fallbacks() == fallbacks {
-                    routes.push(route.waypoints);
-                    class = Some(k);
-                    break;
-                }
+            if pathfinder.reaches(map, &req) == Ok(true) {
+                class = Some(k);
+                break;
             }
         }
         let class = class.unwrap_or_else(|| {
@@ -550,16 +544,13 @@ fn reachability(
         });
         classes.push(u32::try_from(class).expect("invariant: few classes"));
     }
-    (
-        ReachabilityRecord {
-            map: name.to_owned(),
-            radius_raw: r.raw(),
-            cells,
-            classes,
-            fits,
-        },
-        routes,
-    )
+    ReachabilityRecord {
+        map: name.to_owned(),
+        radius_raw: r.raw(),
+        cells,
+        classes,
+        fits,
+    }
 }
 
 #[expect(
@@ -596,7 +587,7 @@ fn assert_no_route_lost(name: &str, map: &GameMap) {
     let mut pathfinder = Pathfinder::new(map);
     let records: Vec<ReachabilityRecord> = radii()
         .into_iter()
-        .map(|r| reachability(name, map, &mut pathfinder, r).0)
+        .map(|r| reachability(name, map, &mut pathfinder, r))
         .collect();
     let file = format!("convex_bevel_reachability_{name}.ron");
     if recording() {
@@ -718,36 +709,14 @@ fn behind_cell(map: &GameMap, bevel: &ConvexBevel) -> Option<(u32, u32)> {
         })
 }
 
-/// T-BW3: every funnel route T-BW2 finds passes `segment_is_passable` leg by leg (legs from a
-/// point where the disc does not fit are exempt, as in T-W3), and the nearest reachable point to
-/// a goal in `T_V`, from a cell behind the bevel, is no point of the bevel's quadrant closer
-/// than the radius to the toe.
+/// T-BW3: the nearest reachable point to a goal in `T_V`, from a cell behind the bevel, is no
+/// point of the bevel's quadrant closer than the radius to the toe. (Its other half, the legs of
+/// the routes T-BW2 found, went with the mesh route search.)
 #[test]
-fn routes_and_contact_agree_on_bevels() {
+fn the_nearest_reachable_point_respects_bevels() {
     let mut failures = Vec::new();
     for (name, map) in maps() {
         let mut pathfinder = Pathfinder::new(&map);
-        let mut legs = 0_usize;
-        for r in radii() {
-            let (_, routes) = reachability(name, &map, &mut pathfinder, r);
-            for route in routes {
-                for leg in route.windows(2) {
-                    if !disc_fits(&map, &mut pathfinder, leg[0], r) {
-                        continue;
-                    }
-                    legs += 1;
-                    let req = request(leg[0], leg[1], r);
-                    if !pathfinder.segment_is_passable(&map, &req, leg[0], leg[1]) {
-                        failures.push(format!(
-                            "{name} r {}: leg {:?} -> {:?} is not passable",
-                            r.to_f32(),
-                            to_f64(leg[0]),
-                            to_f64(leg[1])
-                        ));
-                    }
-                }
-            }
-        }
         let mut goals = 0_usize;
         for bevel in independent_bevels(&map) {
             let goal = bevel_goal(&bevel);
@@ -786,7 +755,7 @@ fn routes_and_contact_agree_on_bevels() {
                 }
             }
         }
-        println!("{name}: {legs} legs, {goals} goals in bevel triangles");
+        println!("{name}: {goals} goals in bevel triangles");
     }
     assert!(
         failures.is_empty(),

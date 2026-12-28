@@ -1455,12 +1455,15 @@ fn assert_is_its_own_turned_image(name: &str, doc: &MapDocument) {
     assert_eq!(turned(one.cell, (1, 1)), other.cell, "{name}");
 }
 
-/// The way between the two starts, and between the two natural expansions, is its own image under
-/// half a turn. An obstacle on the middle of the map has two equally long ways round it, each the
-/// other's image; route finding takes the same one for both players, their armies then meet
-/// lopsided, and one start wins nearly every even fight.
+/// There is a way between the two starts, and between the two natural expansions, there and
+/// back, for the smallest and the largest ground body.
+///
+/// Until the mesh route search was removed this compared the mesh's route with its own image
+/// under half a turn (an obstacle on the middle of the map has two equally long ways round it;
+/// route finding takes the same one for both players, their armies then meet lopsided). No unit
+/// walked that route any more; the same question of the route layer's ways is not asked here.
 #[test]
-fn the_ways_across_every_offered_map_favour_neither_start() {
+fn the_starts_of_every_offered_map_reach_each_other() {
     /// The middle of slot 0's natural expansion on the map with free fields, in world units
     /// (`NATURAL` in the map's script).
     const NATURAL: (f64, f64) = (11.5, 46.5);
@@ -1470,15 +1473,13 @@ fn the_ways_across_every_offered_map_favour_neither_start() {
         if doc.metadata.title == skirmish_map().metadata.title {
             places.push(NATURAL);
         }
-        assert_ways_are_their_own_images(&name, &doc, &places);
+        assert_ways_exist_both_ways(&name, &doc, &places);
     }
 }
 
-/// The way from each of `places`, in world units, to its turned place, for the smallest and the
-/// largest ground body.
-fn assert_ways_are_their_own_images(name: &str, doc: &MapDocument, places: &[(f64, f64)]) {
-    /// How far a waypoint may lie from the turned one, in world units.
-    const TOLERANCE: f64 = 0.05;
+/// A way from each of `places`, in world units, to its turned place and back, for the smallest
+/// and the largest ground body.
+fn assert_ways_exist_both_ways(name: &str, doc: &MapDocument, places: &[(f64, f64)]) {
     let map = doc.to_game_map().expect("the map converts");
     let mut world = sim_fixtures::world(map, 1);
     let radii: Vec<SimScalar> = world
@@ -1501,15 +1502,17 @@ fn assert_ways_are_their_own_images(name: &str, doc: &MapDocument, places: &[(f6
                 goal: size - from,
                 radius,
             };
-            let way = world
-                .pathfinder
-                .find_path(&world.map, &request)
-                .expect("a way across the map")
-                .waypoints;
-            for (at, back) in way.iter().zip(way.iter().rev()) {
-                assert!(
-                    at.distance(size - *back) < SimScalar::from_num(TOLERANCE),
-                    "{name}: from {from:?} at {radius:?}, {at:?} against {back:?}: {way:?}"
+            let back = PathRequest {
+                start: request.goal,
+                goal: request.start,
+                radius,
+            };
+            for request in [request, back] {
+                assert_eq!(
+                    world.pathfinder.reaches(&world.map, &request.into()),
+                    Ok(true),
+                    "{name}: from {:?} at {radius:?}",
+                    request.start
                 );
             }
         }
@@ -1579,11 +1582,8 @@ fn every_field_of_the_skirmish_map_takes_a_base_that_every_body_can_reach() {
                     goal,
                     radius,
                 };
-                let path = world.pathfinder.find_path(&world.map, &request);
-                assert!(
-                    path.is_ok(),
-                    "{start:?} to {goal:?} at {radius:?}: {path:?}"
-                );
+                let way = world.pathfinder.reaches(&world.map, &request.into());
+                assert_eq!(way, Ok(true), "{start:?} to {goal:?} at {radius:?}");
             }
         }
     }
