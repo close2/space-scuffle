@@ -68,6 +68,8 @@ if-addrs = "0.15.0"
 # already locked through bevy's and egui's dependencies; nothing new is downloaded.
 fontdb = "0.16.2"
 ab_glyph = "0.2.32"
+# The renderer Bevy uses, named only to turn its memory counters on (`src/media/texture_layout.rs`).
+wgpu = { version = "23.0.1", default-features = false, features = ["counters"] }
 
 # The digest of the simulation's code (`build/simulation_sources.rs`).
 [build-dependencies]

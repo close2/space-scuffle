@@ -4,15 +4,16 @@
 //! `assets/catalog/media_budget.ron` holds a default budget in MiB, named presets and an ordered
 //! ladder of tiers. A tier names the finest mip level a session uploads (`first_mip`) and whether
 //! damaged companion atlases are composed in (`damaged`). When a session starts, the client sums
-//! the exact GPU bytes of its working set for each tier from the files' headers
-//! ([`AtlasFootprint`]) and takes the **first tier whose bytes fit** ([`MediaBudget::choose`]).
+//! the GPU bytes of its working set for each tier from the files' headers ([`AtlasFootprint`]), as
+//! this card stores them ([`TextureLayout`]), adds what the game holds beside its atlases
+//! (`beside_atlases_mib`) and takes the **first tier whose sum fits** ([`MediaBudget::choose`]).
 //! If none fits it takes the last tier and says so in the media summary line: not an error, the
 //! driver pages and the game runs slower.
 //!
 //! Invariants:
-//! - The choice depends only on this file, the command line ([`BudgetSelection`]) and the files'
-//!   headers, never on the device: CI, the RX 580 and the owner's machine pick the same tier for
-//!   the same match (§A2.5; reading the device's memory is O-5, Q0241 (c)).
+//! - The choice depends only on this file, the command line ([`BudgetSelection`]), the files'
+//!   headers and the card's [`TextureLayout`]. How much memory the card has is not read: the budget
+//!   is the file's or the player's (O-5, Q0241 (c)).
 //! - The loader is strict (the `bubble_optics.ron` pattern): a missing file, a parse error, an
 //!   unknown version, an empty ladder, a duplicate name or a zero budget is a typed
 //!   [`MediaBudgetError`] that stops presentation; a tier whose `first_mip` lies beyond a GPU
@@ -20,6 +21,7 @@
 //! - Byte counts are in bytes (`u64`); MiB and GiB appear only in the data file and the summary
 //!   line.
 
+use crate::media::TextureLayout;
 use asset_baker::gpu_texture::ktx2_file::{self, TextureFormat};
 use bevy::prelude::Resource;
 use serde::Deserialize;
@@ -143,8 +145,10 @@ pub struct BudgetPreset {
 pub struct MediaBudgetFile {
     /// Must be 1.
     pub format_version: u32,
-    /// The default budget in MiB.
+    /// The default budget in MiB: the graphics memory the whole game may take.
     pub budget_mib: u32,
+    /// What the game takes beside its flipbook atlases, and the system beside the game, in MiB.
+    pub beside_atlases_mib: u32,
     /// Named budgets.
     pub presets: Vec<BudgetPreset>,
     /// Tiers, best first.
@@ -225,6 +229,8 @@ pub struct BudgetSelection {
 pub struct MediaBudget {
     /// The budget in bytes.
     pub budget_bytes: u64,
+    /// The part of the budget that is not for atlases, in bytes.
+    pub beside_bytes: u64,
     /// The budget's label in the summary line: the preset's name, `budget_mib` for the file's
     /// default, or `--media-budget-mib` for a number given on the command line.
     pub label: String,
@@ -273,6 +279,7 @@ impl MediaBudget {
             .transpose()?;
         Ok(Self {
             budget_bytes: u64::from(mib) * MIB,
+            beside_bytes: u64::from(file.beside_atlases_mib) * MIB,
             label,
             tiers: file.tiers.clone(),
             forced,
@@ -290,20 +297,24 @@ impl MediaBudget {
         )
     }
 
-    /// Chooses the tier of a working set whose distinct uploads are `uploads`: the forced tier
-    /// if any, else the first tier whose bytes fit the budget, else the last tier.
+    /// Chooses the tier of a working set whose distinct uploads are `uploads` on a card that stores
+    /// them in `layout`: the forced tier if any, else the first tier that fits the budget with what
+    /// the game takes beside its atlases, else the last tier.
     ///
     /// # Errors
     /// [`MediaBudgetError::FirstMipBeyondChain`] when a tier that is counted starts beyond an
     /// upload's chain (every tier is counted, so the error does not depend on the budget).
-    pub fn choose(&self, uploads: &[UploadFootprint]) -> Result<TierChoice, MediaBudgetError> {
+    pub fn choose(
+        &self,
+        uploads: &[UploadFootprint],
+        layout: TextureLayout,
+    ) -> Result<TierChoice, MediaBudgetError> {
+        let fits = |bytes: u64| bytes.saturating_add(self.beside_bytes) <= self.budget_bytes;
         let mut per_tier = Vec::with_capacity(self.tiers.len());
         for tier in &self.tiers {
-            per_tier.push(working_set_bytes(tier, uploads)?);
+            per_tier.push(working_set_bytes(tier, uploads, layout)?);
         }
-        let fitting = per_tier
-            .iter()
-            .position(|&bytes| bytes <= self.budget_bytes);
+        let fitting = per_tier.iter().position(|&bytes| fits(bytes));
         let index = self
             .forced
             .or(fitting)
@@ -311,15 +322,13 @@ impl MediaBudget {
         Ok(TierChoice {
             index,
             bytes: per_tier.get(index).copied().unwrap_or(0),
-            fits: per_tier
-                .get(index)
-                .is_some_and(|&bytes| bytes <= self.budget_bytes),
+            fits: per_tier.get(index).is_some_and(|&bytes| fits(bytes)),
             forced: self.forced.is_some(),
         })
     }
 
     /// The media summary line of `choice`, e.g. "Media tier full (from mip 0, damaged clips):
-    /// 2.26 of 4.00 GiB (4gib)."; a working set that does not fit says so.
+    /// 3.24 of 4.00 GiB (4gib), 2.26 of them atlases."; a working set that does not fit says so.
     #[must_use]
     pub fn summary(&self, choice: &TierChoice) -> String {
         let Some(tier) = self.tiers.get(choice.index) else {
@@ -336,12 +345,14 @@ impl MediaBudget {
             (false, false) => "; no tier fits, the driver pages",
         };
         format!(
-            "Media tier {} (from mip {}, {clips}): {:.2} of {:.2} GiB ({}){how}.",
+            "Media tier {} (from mip {}, {clips}): {:.2} of {:.2} GiB ({}), {:.2} of them \
+             atlases{how}.",
             tier.name,
             tier.first_mip,
-            gib(choice.bytes),
+            gib(choice.bytes + self.beside_bytes),
             gib(self.budget_bytes),
-            self.label
+            self.label,
+            gib(choice.bytes)
         )
     }
 }
@@ -360,9 +371,9 @@ fn gib(bytes: u64) -> f64 {
 pub struct TierChoice {
     /// Its index in the ladder.
     pub index: usize,
-    /// The working set's GPU bytes at that tier.
+    /// The working set's GPU bytes at that tier, as the card stores them.
     pub bytes: u64,
-    /// Whether those bytes fit the budget.
+    /// Whether they fit the budget with what the game takes beside them.
     pub fits: bool,
     /// Whether `--media-tier` forced it.
     pub forced: bool,
@@ -389,12 +400,12 @@ pub struct AtlasFootprint {
 }
 
 impl AtlasFootprint {
-    /// The bytes uploaded for this atlas from level `first_mip` down to the last level.
+    /// The bytes this atlas takes on a card of `layout`, from the tier's first level down to the last.
     ///
     /// # Errors
     /// [`MediaBudgetError::FirstMipBeyondChain`] when `first_mip` is not a level of the file's
     /// chain.
-    pub fn bytes(&self, tier: &MediaTier) -> Result<u64, MediaBudgetError> {
+    pub fn bytes(&self, tier: &MediaTier, layout: TextureLayout) -> Result<u64, MediaBudgetError> {
         let first = if self.has_chain { tier.first_mip } else { 0 };
         if first >= self.levels {
             return Err(MediaBudgetError::FirstMipBeyondChain {
@@ -404,15 +415,16 @@ impl AtlasFootprint {
                 atlas: self.atlas.clone(),
             });
         }
-        Ok((first..self.levels)
+        let levels = self.levels - first;
+        let finest = [
+            (self.width >> first).max(1),
+            (self.height >> first).max(1),
+            self.layers,
+        ];
+        let [width, height, layers] = layout.stored(finest, levels);
+        Ok((0..levels)
             .map(|level| {
-                ktx2_file::level_bytes(
-                    self.format,
-                    self.width,
-                    self.height,
-                    self.layers,
-                    level as usize,
-                ) as u64
+                ktx2_file::level_bytes(self.format, width, height, layers, level as usize) as u64
             })
             .sum())
     }
@@ -428,17 +440,23 @@ pub struct UploadFootprint {
     pub companion: Option<AtlasFootprint>,
 }
 
-/// The GPU bytes of `uploads` at `tier`.
+/// The GPU bytes of `uploads` at `tier` on a card of `layout`.
 fn working_set_bytes(
     tier: &MediaTier,
     uploads: &[UploadFootprint],
+    layout: TextureLayout,
 ) -> Result<u64, MediaBudgetError> {
     let mut total = 0_u64;
     for upload in uploads {
-        total += upload.atlas.bytes(tier)?;
-        if let (true, Some(companion)) = (tier.damaged, &upload.companion) {
-            total += companion.bytes(tier)?;
-        }
+        total += match (&upload.companion, tier.damaged) {
+            // One array of both files' frames, which have the same size.
+            (Some(companion), true) => AtlasFootprint {
+                layers: upload.atlas.layers + companion.layers,
+                ..upload.atlas.clone()
+            }
+            .bytes(tier, layout)?,
+            _ => upload.atlas.bytes(tier, layout)?,
+        };
     }
     Ok(total)
 }
@@ -525,7 +543,7 @@ mod tests {
     fn bad_files_are_typed_errors() {
         let tier = "(name: \"a\", first_mip: 0, damaged: false)";
         let doc = |version: u32, mib: u32, presets: &str, tiers: &str| {
-            format!("(format_version: {version}, budget_mib: {mib}, presets: [{presets}], tiers: [{tiers}])")
+            format!("(format_version: {version}, budget_mib: {mib}, beside_atlases_mib: 0, presets: [{presets}], tiers: [{tiers}])")
         };
         assert!(matches!(
             MediaBudgetFile::parse(&doc(2, 1, "", tier)),
@@ -607,10 +625,13 @@ mod tests {
     }
 
     /// §A2.2's table: the largest match at 48 frames, untrimmed (512 px) and trimmed (360 px),
-    /// under both presets, on synthetic headers.
+    /// under both presets, on synthetic headers, for atlases alone.
     #[test]
     fn the_largest_match_picks_the_tiers_of_the_amendment_2_table() -> TestResult {
-        let file = shipped()?;
+        let file = MediaBudgetFile {
+            beside_atlases_mib: 0,
+            ..shipped()?
+        };
         let untrimmed = largest_match(512);
         let trimmed = largest_match(360);
         let large = MediaBudget::resolve(&file, &select(Some("4gib"), None, None))?;
@@ -622,7 +643,7 @@ mod tests {
             (&small, &untrimmed, "half", 1.15),
         ];
         for (budget, uploads, tier, table_gib) in expected {
-            let choice = budget.choose(uploads)?;
+            let choice = budget.choose(uploads, TextureLayout::Exact)?;
             assert_eq!(tier_name(budget, &choice), tier, "{}", budget.label);
             assert!(choice.fits);
             assert!(
@@ -632,7 +653,7 @@ mod tests {
             );
         }
         let quarter = large.tiers.len() - 1;
-        let bytes = working_set_bytes(&large.tiers[quarter], &untrimmed)?;
+        let bytes = working_set_bytes(&large.tiers[quarter], &untrimmed, TextureLayout::Exact)?;
         assert!((gib(bytes) - 0.20).abs() < 0.01);
         Ok(())
     }
@@ -645,28 +666,32 @@ mod tests {
             companion: Some(bc7(5, 512)),
         }];
         let ladder = MediaBudget::resolve(&file, &BudgetSelection::default())?;
-        let full = working_set_bytes(&ladder.tiers[0], &uploads)?;
+        let full = working_set_bytes(&ladder.tiers[0], &uploads, TextureLayout::Exact)?;
         let mut budget = ladder.clone();
-        budget.budget_bytes = full;
+        budget.budget_bytes = full + budget.beside_bytes;
         assert_eq!(
-            budget.choose(&uploads)?.index,
+            budget.choose(&uploads, TextureLayout::Exact)?.index,
             0,
             "exactly at the budget fits"
         );
-        budget.budget_bytes = full - 1;
+        budget.budget_bytes = full + budget.beside_bytes - 1;
         assert_eq!(
-            budget.choose(&uploads)?.index,
+            budget.choose(&uploads, TextureLayout::Exact)?.index,
             1,
             "one byte over steps down"
         );
         budget.budget_bytes = 1;
-        let none = budget.choose(&uploads)?;
+        let none = budget.choose(&uploads, TextureLayout::Exact)?;
         assert_eq!((none.index, none.fits), (ladder.tiers.len() - 1, false));
         assert!(budget.summary(&none).contains("no tier fits"));
         budget.forced = Some(0);
-        let forced = budget.choose(&uploads)?;
+        let forced = budget.choose(&uploads, TextureLayout::Exact)?;
         assert_eq!((forced.index, forced.fits, forced.forced), (0, false, true));
-        assert_eq!(budget.choose(&uploads)?, forced, "same inputs, same tier");
+        assert_eq!(
+            budget.choose(&uploads, TextureLayout::Exact)?,
+            forced,
+            "same inputs, same tier"
+        );
         Ok(())
     }
 
@@ -682,7 +707,7 @@ mod tests {
             companion: None,
         };
         assert!(matches!(
-            budget.choose(&[short]),
+            budget.choose(&[short], TextureLayout::Exact),
             Err(MediaBudgetError::FirstMipBeyondChain {
                 first_mip: 2,
                 levels: 2,
@@ -698,10 +723,82 @@ mod tests {
             },
             companion: None,
         };
-        let choice = budget.choose(std::slice::from_ref(&png))?;
+        let choice = budget.choose(std::slice::from_ref(&png), TextureLayout::Exact)?;
         assert_eq!(choice.bytes, 4 * 512 * 512 * 4);
         let quarter = &budget.tiers[budget.tiers.len() - 1];
-        assert_eq!(png.atlas.bytes(quarter)?, choice.bytes);
+        assert_eq!(
+            png.atlas.bytes(quarter, TextureLayout::Exact)?,
+            choice.bytes
+        );
+        Ok(())
+    }
+
+    /// A match of two factions as shipped on 2026-12-28, 1.1 GiB of texels.
+    fn match_of_two_factions() -> Vec<UploadFootprint> {
+        let atlases = |count: usize, width, height, layers| {
+            let atlas = AtlasFootprint {
+                width,
+                height,
+                ..bc7(layers, 512)
+            };
+            std::iter::repeat_n(
+                UploadFootprint {
+                    atlas,
+                    companion: None,
+                },
+                count,
+            )
+        };
+        atlases(16, 512, 320, 192)
+            .chain(atlases(6, 480, 320, 144))
+            .chain(atlases(60, 416, 320, 32))
+            .collect()
+    }
+
+    /// Cards of 2, 3, 4, 6 and 8 GB, once storing texels as they are and once rounding every array
+    /// up to powers of two, as the RX 580 does.
+    #[test]
+    fn a_match_gets_the_tier_that_fits_the_card_with_the_rest_of_the_game() -> TestResult {
+        let file = shipped()?;
+        let uploads = match_of_two_factions();
+        let expected = [
+            (2, "half", "half"),
+            (3, "full", "half"),
+            (4, "full", "full"),
+            (6, "full", "full"),
+            (8, "full", "full"),
+        ];
+        for (card_gib, exact, rounded) in expected {
+            let budget = MediaBudget::resolve(&file, &select(None, Some(card_gib * 1024), None))?;
+            for (layout, tier) in [
+                (TextureLayout::Exact, exact),
+                (TextureLayout::PowersOfTwo, rounded),
+            ] {
+                let choice = budget.choose(&uploads, layout)?;
+                assert_eq!(
+                    tier_name(&budget, &choice),
+                    tier,
+                    "{card_gib} GiB, {layout:?}, {:.2} GiB",
+                    gib(choice.bytes)
+                );
+                assert!(choice.fits);
+                assert!(choice.bytes + budget.beside_bytes <= budget.budget_bytes);
+            }
+        }
+        Ok(())
+    }
+
+    /// A damaged companion is frames of the same array, so both are rounded up together.
+    #[test]
+    fn a_companion_is_counted_in_the_array_it_is_composed_into() -> TestResult {
+        let file = shipped()?;
+        let upload = UploadFootprint {
+            atlas: bc7(144, 512),
+            companion: Some(bc7(48, 512)),
+        };
+        let together = working_set_bytes(&file.tiers[0], &[upload], TextureLayout::PowersOfTwo)?;
+        let of_256 = bc7(256, 512).bytes(&file.tiers[0], TextureLayout::Exact)?;
+        assert_eq!(together, of_256);
         Ok(())
     }
 
@@ -709,11 +806,11 @@ mod tests {
     fn the_summary_names_tier_bytes_and_budget() -> TestResult {
         let file = shipped()?;
         let budget = MediaBudget::resolve(&file, &select(Some("4gib"), None, None))?;
-        let choice = budget.choose(&largest_match(512))?;
+        let choice = budget.choose(&largest_match(360), TextureLayout::Exact)?;
         assert_eq!(
             budget.summary(&choice),
-            "Media tier full_without_damaged (from mip 0, no damaged clips): 3.24 of 4.00 GiB \
-             (4gib)."
+            "Media tier full (from mip 0, damaged clips): 3.26 of 4.00 GiB (4gib), 2.26 of them \
+             atlases."
         );
         Ok(())
     }

@@ -1768,6 +1768,7 @@ fn a_bc7_file_without_block_compression_stops_presentation_and_uploads_nothing()
     let without_bc = client::media::MediaDevice {
         limits: None,
         block_compression: false,
+        layout: client::media::TextureLayout::Exact,
     };
     let mut images = Assets::<Image>::default();
     let (registry, status) = client::media::load_registry(
@@ -1836,11 +1837,11 @@ fn a_working_set_tier_is_chosen_from_the_gpu_file_headers() -> TestResult {
     let layers = u64::from(gpu[0].atlas.layers);
     let budget = MediaBudget::load(&root(), &BudgetSelection::default())?;
     let only_gpu = [gpu[0].clone()];
-    let full = budget.choose(&only_gpu)?;
+    let full = budget.choose(&only_gpu, client::media::TextureLayout::Exact)?;
     assert_eq!((full.index, full.bytes), (0, 21 * 16 * layers));
     let mut tight = budget.clone();
-    tight.budget_bytes = 21 * 16 * layers - 1;
-    let half = tight.choose(&only_gpu)?;
+    tight.budget_bytes = tight.beside_bytes + 21 * 16 * layers - 1;
+    let half = tight.choose(&only_gpu, client::media::TextureLayout::Exact)?;
     assert_eq!(
         (tight.tiers[half.index].first_mip, half.bytes),
         (1, 5 * 16 * layers),
@@ -1853,7 +1854,12 @@ fn a_working_set_tier_is_chosen_from_the_gpu_file_headers() -> TestResult {
             ..BudgetSelection::default()
         },
     )?;
-    assert_eq!(forced.choose(&only_gpu)?.bytes, 16 * layers);
+    assert_eq!(
+        forced
+            .choose(&only_gpu, client::media::TextureLayout::Exact)?
+            .bytes,
+        16 * layers
+    );
     assert_eq!(
         status.working_set_tier(&set, &budget)?,
         status.working_set_tier(&set, &budget)?,
@@ -2052,7 +2058,7 @@ fn cycling_the_catalog_faction_by_faction_keeps_one_working_set_resident() -> Te
             "{faction:?}: the tier's count is what is uploaded"
         );
         assert!(
-            bytes <= budget.budget_bytes,
+            bytes + budget.beside_bytes <= budget.budget_bytes,
             "{faction:?}: within the budget"
         );
         for id in previous.iter().filter(|id| !resident.contains(id)) {
