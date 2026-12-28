@@ -86,6 +86,8 @@ pub struct Network {
     under_way: Vec<(u64, Address, Address, Vec<u8>)>,
     /// Bytes and datagrams sent by both sides.
     pub sent: (usize, usize),
+    /// Every datagram given out, while somebody wants to know: from where, to where, and its bytes.
+    pub log: Option<Vec<(Address, Address, Vec<u8>)>>,
 }
 
 impl Network {
@@ -95,12 +97,16 @@ impl Network {
             rng: ChaCha8Rng::seed_from_u64(seed),
             under_way: Vec::new(),
             sent: (0, 0),
+            log: None,
         }
     }
 
     pub fn send(&mut self, now: u64, from: Address, to: Address, datagram: &[u8]) {
         self.sent.0 += datagram.len();
         self.sent.1 += 1;
+        if let Some(log) = &mut self.log {
+            log.push((from, to, datagram.to_vec()));
+        }
         let weather = self.weather;
         let copies = 1 + u32::from(self.rng.gen_range::<u32, _>(0..100) < weather.doubled);
         for _ in 0..copies {

@@ -33,7 +33,8 @@
 //! - A side whose game was closed can come back with the other's help (`rejoin`), once it has shown
 //!   that it played the match. Nobody else learns that there is one.
 //! - The peer may move to another address. Only an update with this session's tag that is newer
-//!   than every one before shows where it is ([`Lockstep::receive_from_elsewhere`]).
+//!   than every one before shows where it is ([`Lockstep::receive_from_elsewhere`]), or, of a
+//!   player on the way back, the proof of the match (`session/returning.rs`).
 
 use crate::again::{MatchKey, Whereabouts};
 use crate::countdown::COUNTED_SILENCE;
@@ -758,7 +759,11 @@ impl Lockstep {
                 };
                 self.outbox.push_back(offer.encode(link.peer_token));
             }
-            Stage::Returning(back) => self.outbox.push_back(back.speak(self.token)),
+            Stage::Returning(back) => {
+                self.outbox.push_back(back.speak(self.token));
+                self.outbox
+                    .extend(back.show_place(self.token, self.silence));
+            }
             Stage::Linked(link) => {
                 if link.write_pieces(&mut self.outbox) {
                     return;
@@ -784,9 +789,10 @@ impl Lockstep {
     /// A router that starts again, or a computer that wakes in another network, gives the peer a
     /// new address in the middle of a match. The tag shows that the sender knows the token of
     /// this session's handshake. That the update is newer than every one before shows that it is
-    /// no copy of an earlier datagram. Anything else is a stranger's and changes nothing.
+    /// no copy of an earlier datagram. A player who comes back sends no updates and shows the proof of
+    /// the match instead. Anything else is a stranger's and changes nothing.
     pub fn receive_from_elsewhere(&mut self, datagram: &[u8]) -> bool {
-        if self.admit_return(datagram) {
+        if self.admit_return(datagram) || self.follow_return(datagram) {
             return true;
         }
         let is_peer = match &mut self.stage {
@@ -1047,7 +1053,7 @@ impl Lockstep {
     /// Another program at its address that asks for a match is answered as from elsewhere. A player
     /// of this match who comes back may do so from the address they had.
     fn receive_late_question(&mut self, datagram: &[u8]) -> bool {
-        if self.admit_return(datagram) {
+        if self.admit_return(datagram) || self.hear_return_again(datagram) {
             return true;
         }
         let Stage::Linked(link) = &self.stage else {

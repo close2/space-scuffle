@@ -433,6 +433,52 @@ fn a_way_back_that_nobody_answered_does_not_end_the_match() -> TestResult {
     Ok(())
 }
 
+/// The router of the player who comes back starts again at any moment of the way back: before the first
+/// part arrives, between two parts, while their game runs the match again.
+#[test]
+fn a_player_who_moves_on_the_way_back_is_found() -> TestResult {
+    for seed in 0..16 {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let side = usize::from(seed % 2 == 0);
+        let old = u32::try_from(side)?;
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, 60_000)?;
+        let tick = game.toys[other(side)].record.len();
+        game.restart(side, old + 100)?;
+        game.replayed = 2;
+        game.run_until_let_in(side)?;
+        for moved in 2..5 {
+            game.run(rng.gen_range::<u64, _>(0..1_500))?;
+            game.pair.address[side] = old + 100 * moved;
+        }
+        game.run(8_000)?;
+        let left = game.pair.sides[other(side)].outage_left();
+        let is_heard = left.is_none_or(|left| left + OUTAGE_NOTICE > OUTAGE_LIMIT);
+        assert!(is_heard, "seed {seed}: {left:?}");
+        game.replayed = 20;
+        game.run(30_000)?;
+        assert!(game.common() > tick + 300, "seed {seed}");
+        assert_eq!(game.pair.peer[other(side)], old + 400);
+    }
+    Ok(())
+}
+
+/// A datagram of a player who is heard, said again from elsewhere, does not lead the record away.
+#[test]
+fn a_late_copy_of_the_request_does_not_move_a_player_who_is_heard() -> TestResult {
+    let mut game = ToyMatch::running(3, Weather::CLEAR, 60_000)?;
+    game.replayed = 0;
+    game.restart(1, 101)?;
+    game.pair.network.log = Some(Vec::new());
+    game.run_until(0, |stage| matches!(stage, ReturnStage::Replays { .. }))?;
+    let log = game.pair.network.log.take().unwrap_or_default();
+    let requests: Vec<_> = log.iter().filter(|(from, _, _)| *from == 101).collect();
+    assert!(requests.len() > 2);
+    for (_, _, copy) in requests {
+        assert!(!game.pair.sides[0].receive_from_elsewhere(copy));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_slow_replay_is_waited_for_and_both_sides_see_how_far_it_is() -> TestResult {
     let mut game = ToyMatch::running(3, Weather::ROUGH, 120_000)?;

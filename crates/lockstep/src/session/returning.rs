@@ -12,6 +12,10 @@
 //! - Whoever comes back speaks to the address the partner had. A partner that has moved shows with its
 //!   hello that it waits ([`waiting_proof`]) and is answered where it is now. It is written to there
 //!   once its offer or a newer update came from there, both of which need this session's token.
+//! - A returning side that hears nothing for [`PLACE_NOTICE`] says its [`Message::Return`] again beside
+//!   the rest, because it may have moved and nothing else shows the partner where it is before it
+//!   plays. The partner believes it only once the address it knows has been silent for
+//!   [`PLACE_SILENCE`]: while the player is heard there, a late copy from elsewhere changes nothing.
 //! - Another [`Message::Return`] of a new session is always heard, so a second crash on the way
 //!   back is no worse than the first. A way back that ends before any of the record has come says no
 //!   goodbye, so that there can be another.
@@ -30,6 +34,14 @@ use crate::rejoin::{read_package, write_package, History, RejoinError, ReturnSta
 use crate::transfer::{Arrivals, Shipment};
 use sim_types::Tick;
 use std::time::Duration;
+
+/// How long a returning side hears nothing before it shows again where it is. The parts of a record
+/// that do not arrive are sent twice a second.
+const PLACE_NOTICE: Duration = Duration::from_secs(3);
+
+/// How long the returning side must be silent at the address the partner knows before the partner looks
+/// for it elsewhere. It speaks five times a second.
+const PLACE_SILENCE: Duration = Duration::from_secs(1);
 
 /// The session of a player who comes back.
 #[derive(Debug)]
@@ -87,15 +99,24 @@ impl Returning {
                 let replayed = replay.map_or(Tick(0), |(_, history)| history.progress().0);
                 Message::Coming(self.arrivals.coming(replayed)).encode(link.peer_token)
             }
-            link => {
-                let message = Message::Return {
-                    token,
-                    proof: self.key.proof(token),
-                    pass: link.as_ref().map_or(0, |link| link.peer_token),
-                };
-                message.encode(OPEN_KEY)
-            }
+            _ => self.ask(token),
         }
+    }
+
+    /// The request for the record, with the pass of the partner's offer once there is one.
+    fn ask(&self, token: u64) -> Vec<u8> {
+        let message = Message::Return {
+            token,
+            proof: self.key.proof(token),
+            pass: self.link.as_ref().map_or(0, |link| link.peer_token),
+        };
+        message.encode(OPEN_KEY)
+    }
+
+    /// What shows a partner who has not been heard for `silence` where this session is, whose token is
+    /// `token`, if [`Self::speak`] does not do so already.
+    pub(super) fn show_place(&self, token: u64, silence: Duration) -> Option<Vec<u8>> {
+        (self.is_heard() && silence >= PLACE_NOTICE).then(|| self.ask(token))
     }
 
     /// Whether `datagram` is the partner's first offer or an update newer than every one before, so
@@ -374,6 +395,36 @@ impl Lockstep {
         self.token = token;
         self.connect(fresh);
         true
+    }
+
+    /// Partner: whether `datagram` is the request of the session that gets the record, said again.
+    fn repeats_return(&self, datagram: &[u8]) -> bool {
+        let Stage::Linked(link) = &self.stage else {
+            return false;
+        };
+        link.shipment.is_some()
+            && proven_return(link, datagram) == Some((link.peer_token, self.token))
+    }
+
+    /// Partner: whether `datagram`, which came from an unknown address, shows that the player who gets
+    /// the record is there now.
+    pub(super) fn follow_return(&mut self, datagram: &[u8]) -> bool {
+        let is_there = self.silence >= PLACE_SILENCE && self.repeats_return(datagram);
+        if is_there {
+            self.silence = Duration::ZERO;
+            self.due = true;
+        }
+        is_there
+    }
+
+    /// Partner: whether `datagram`, which came from the address it knows, is a sign of life of the
+    /// player who gets the record and has nothing of it yet.
+    pub(super) fn hear_return_again(&mut self, datagram: &[u8]) -> bool {
+        let is_heard = self.repeats_return(datagram);
+        if is_heard {
+            self.silence = Duration::ZERO;
+        }
+        is_heard
     }
 
     /// Partner: how far the returning side is, and that it is there.
