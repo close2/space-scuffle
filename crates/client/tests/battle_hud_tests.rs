@@ -22,9 +22,7 @@
     clippy::cast_precision_loss
 )]
 
-use bevy::input::ButtonState;
 use bevy::prelude::*;
-use bevy::time::TimeUpdateStrategy;
 use bevy_egui::{egui, EguiContexts};
 use client::battle_hud::catalog::CommandCatalog;
 use client::battle_hud::feed::{BattleFeed, FeedTone, FEED_LINES};
@@ -43,7 +41,6 @@ use client::input_policy::{InputOwnership, UiGeometry};
 use client::media::{ClientMediaError, ClientMediaStatus};
 use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
-use std::time::Duration;
 
 use client::{window_title, ClientMode, FlipbookRegistry, LabState, RtsCamera};
 use sim_core::UnitArchetype;
@@ -60,7 +57,7 @@ use sim_types::{
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
 
-use battle_harness::{Harness, PoweredBase, LOCAL_PLAYER};
+use battle_harness::{Harness, PointerInput, PoweredBase, LOCAL_PLAYER};
 
 const ENEMY: PlayerId = PlayerId(1);
 
@@ -1743,47 +1740,17 @@ fn a_selection_without_power_reuses_its_buffers_on_every_tick() {
     assert_eq!(after, warmed);
 }
 
-/// One input of a slow frame, at a window position in logical pixels.
-#[derive(Debug, Clone, Copy)]
-enum Input {
-    To(Vec2),
-    Down,
-    Up,
-}
-
-/// Plays `frames`, each a frame `frame_ms` long holding its inputs in order, then lets the
-/// interface catch up.
-fn slowly(harness: &mut Harness, frame_ms: u64, frames: &[&[Input]]) {
-    harness
-        .app
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-            frame_ms,
-        )));
-    let window = harness.window();
-    for frame in frames {
-        for &input in *frame {
-            match input {
-                Input::To(position) => harness.queue_cursor(window, position),
-                Input::Down => harness.queue_mouse(MouseButton::Left, ButtonState::Pressed),
-                Input::Up => harness.queue_mouse(MouseButton::Left, ButtonState::Released),
-            }
-        }
-        harness.step(1);
-    }
-    harness.step(8);
-}
-
 /// Each gesture clicks the pause button `clicks` times: it is played at a few pictures a second,
 /// and the pause must flip that often.
 #[test]
 fn a_button_counts_every_click_and_no_drag_however_slow_the_picture_is() {
-    use Input::{Down, To, Up};
+    use PointerInput::{Down, To, Up};
     let mut harness = skirmish();
     harness.step(2);
     let at = point(hud(&harness).pause.expect("the pause button"));
     let near = at + Vec2::new(3.0, 2.0);
     let off = at + Vec2::new(0.0, 300.0);
-    let gestures: [(&str, u64, u32, &[&[Input]]); 12] = [
+    let gestures: [(&str, u64, u32, &[&[PointerInput]]); 12] = [
         ("in one frame", 250, 1, &[&[Down, Up]]),
         ("in two frames", 250, 1, &[&[Down], &[Up]]),
         (
@@ -1824,9 +1791,9 @@ fn a_button_counts_every_click_and_no_drag_however_slow_the_picture_is() {
     ];
     let mut wrong = Vec::new();
     for (name, frame_ms, clicks, frames) in gestures {
-        slowly(&mut harness, 250, &[&[To(at)]]);
+        harness.play_slowly(250, &[&[To(at)]]);
         let before = harness.app.world().resource::<LabState>().battle_paused;
-        slowly(&mut harness, frame_ms, frames);
+        harness.play_slowly(frame_ms, frames);
         let flipped = harness.app.world().resource::<LabState>().battle_paused != before;
         if flipped != (clicks % 2 == 1) {
             wrong.push(name);

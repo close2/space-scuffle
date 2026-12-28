@@ -26,6 +26,7 @@ fn camera_app() -> (App, Entity, Entity) {
         .add_event::<MouseWheel>()
         .init_resource::<EguiUserTextures>()
         .init_resource::<UiGeometry>()
+        .init_resource::<client::world_pointer::WorldPointer>()
         .insert_resource(InputOwnership::interactive());
     let mut window = Window {
         focused: true,

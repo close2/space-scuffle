@@ -15,8 +15,8 @@
 //! Registered by the [`MinimapPlugin`](crate::minimap::MinimapPlugin), so only under the player's
 //! profile. Runs in [`BattleSet::CollectIntent`](crate::battle_pipeline::BattleSet::CollectIntent)
 //! after the HUD wrote the intent and before the world's pointer system. The world never sees these
-//! presses: the pointer is over the HUD, so [`InputOwnership`](crate::input_policy::InputOwnership)
-//! denies it the pointer.
+//! presses: the HUD lies where they are made, so [`WorldPointer`](crate::world_pointer::WorldPointer)
+//! does not count them as the world's.
 //!
 //! # Invariants
 //! - The world's rules hold: orders only while the battle's controls are open and orders are
@@ -148,7 +148,6 @@ pub fn collect_minimap_orders(
     let frame = PointerFrame {
         owner,
         shift: intent.shift,
-        cursor: None,
     };
     if intent.aim_right.is_some() {
         if !selection.ids().is_empty() && session.world().is_none_or(orders_open) {

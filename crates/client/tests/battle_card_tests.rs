@@ -65,7 +65,7 @@ use sim_types::{
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
 
-use battle_harness::{assets, Harness, PoweredBase, LOCAL_PLAYER};
+use battle_harness::{assets, Harness, PointerInput, PoweredBase, LOCAL_PLAYER};
 
 /// A structure with shipped media whose only prerequisite is the starting base.
 const STRUCTURE: &str = "assembly_bay_dome";
@@ -406,6 +406,79 @@ fn the_same_flow_works_by_mouse_alone() {
 
     assert_build_at_site(&harness, worker, structure);
     assert_foundation_paid(&mut harness, structure);
+}
+
+/// At four pictures a second an armed command and a press on the minimap act where the button
+/// went down, though the cursor has left by the end of the frame.
+#[test]
+fn an_armed_press_and_a_minimap_press_act_at_their_place_when_the_picture_is_slow() {
+    use PointerInput::{Down, RightDown, RightUp, To, Up};
+    let mut harness = skirmish();
+    let (worker, site) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let at = harness.ground_on_screen(site);
+    let away = harness.ground_on_screen(site + Vec2::new(-4.0, 3.0));
+    let square = geometry(&harness).minimap.expect("the minimap is drawn");
+    let minimap = point(square);
+    let place = CommandMode::Place(structure);
+    let mut wrong = Vec::new();
+
+    for armed in [CommandMode::AttackMove, place] {
+        let gestures: [&[&[PointerInput]]; 3] = [
+            &[&[To(at), Down, Up, To(away)]],
+            &[&[To(at), Down, To(away)], &[Up]],
+            &[&[To(at), Down, Up, To(minimap)]],
+        ];
+        for (index, frames) in gestures.into_iter().enumerate() {
+            *harness.app.world_mut().resource_mut::<CommandMode>() = armed;
+            let before = harness.pending_orders();
+            harness.play_slowly(250, frames);
+            let given = pending(&harness).split_off(before);
+            let right = matches!(&given[..], [command] if match command.order {
+                UnitOrder::Build { cell_x, cell_y, .. } => (cell_x, cell_y) == SITE_CORNER,
+                UnitOrder::AttackMove { target } =>
+                    Vec2::from_array(target.to_f32_array()).distance(site) < 0.5,
+                _ => false,
+            });
+            if !right || harness.selection().ids() != [worker] {
+                let ids = harness.selection().ids();
+                wrong.push(format!(
+                    "{armed:?} gesture {index}: {given:?}, {ids:?} selected"
+                ));
+            }
+            *harness.app.world_mut().resource_mut::<CommandMode>() = CommandMode::Normal;
+        }
+    }
+
+    // On the minimap a left press moves the camera and a right press orders; the world under the
+    // place the cursor went to hears of neither.
+    harness.select(worker);
+    let target = |harness: &mut Harness| {
+        let world = harness.app.world_mut();
+        world.query::<&RtsCamera>().single(world).target
+    };
+    let camera = target(&mut harness);
+    let before = harness.pending_orders();
+    harness.play_slowly(250, &[&[To(minimap), Down, Up, To(away)]]);
+    if target(&mut harness).distance(camera) < 1.0 {
+        wrong.push("minimap left: the camera".to_owned());
+    }
+    if harness.selection().ids() != [worker] || harness.pending_orders() != before {
+        wrong.push("minimap left: the world".to_owned());
+    }
+    harness.look_at_unit(worker);
+    harness.select(worker);
+    harness.play_slowly(250, &[&[To(minimap), RightDown, RightUp, To(away)]]);
+    let given = pending(&harness).split_off(before);
+    let middle = harness.world().map.width() as f32 * 0.5;
+    let far = matches!(&given[..], [command] if match command.order {
+        UnitOrder::Move { target } => (target.x.to_f32() - middle).abs() < 2.0,
+        _ => false,
+    });
+    if !far {
+        wrong.push(format!("minimap right: {given:?}"));
+    }
+    assert_eq!(wrong, Vec::<String>::new());
 }
 
 /// Shift keeps an armed command for the next order, and only Shift does: once it is released the

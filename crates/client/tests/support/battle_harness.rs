@@ -65,6 +65,21 @@ const UPLOAD_FRAMES: usize = 16;
 /// Camera distance that fits a starting army on screen, in world units.
 const OVERVIEW_DISTANCE: f32 = 26.0;
 
+/// One input of a frame of [`Harness::play_slowly`]; positions are logical window pixels.
+#[derive(Debug, Clone, Copy)]
+pub enum PointerInput {
+    /// The cursor moves here.
+    To(Vec2),
+    /// The left button goes down.
+    Down,
+    /// The left button goes up.
+    Up,
+    /// The right button goes down.
+    RightDown,
+    /// The right button goes up.
+    RightUp,
+}
+
 /// A production client with no window or renderer, driven by real input events.
 pub struct Harness {
     /// The running application, for assertions on any of its resources.
@@ -540,6 +555,41 @@ impl Harness {
                 .set_cursor_position(Some(last));
         }
         self.step(1);
+    }
+
+    /// Plays `frames`, each a rendered frame `frame_ms` long holding its inputs in order, then
+    /// lets the interface catch up. The window's cursor ends each frame at its last position, as
+    /// winit leaves it.
+    pub fn play_slowly(&mut self, frame_ms: u64, frames: &[&[PointerInput]]) {
+        self.app
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                frame_ms,
+            )));
+        let window = self.window();
+        for frame in frames {
+            for &input in *frame {
+                match input {
+                    PointerInput::To(position) => {
+                        self.app
+                            .world_mut()
+                            .query::<&mut Window>()
+                            .single_mut(self.app.world_mut())
+                            .set_cursor_position(Some(position));
+                        self.queue_cursor(window, position);
+                    }
+                    PointerInput::Down => self.queue_mouse(MouseButton::Left, ButtonState::Pressed),
+                    PointerInput::Up => self.queue_mouse(MouseButton::Left, ButtonState::Released),
+                    PointerInput::RightDown => {
+                        self.queue_mouse(MouseButton::Right, ButtonState::Pressed);
+                    }
+                    PointerInput::RightUp => {
+                        self.queue_mouse(MouseButton::Right, ButtonState::Released);
+                    }
+                }
+            }
+            self.step(1);
+        }
+        self.step(8);
     }
 
     pub fn click(&mut self, button: MouseButton, position: Vec2) {
