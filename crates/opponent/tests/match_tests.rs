@@ -35,7 +35,8 @@ mod raid;
 mod surrender;
 
 use arena::{
-    assets_root, loadouts, map_with_free_fields, shipped_map, with_starts_swapped, AnyError, Arena,
+    assets_root, loadouts, map_named, map_with_free_fields, shipped_map, with_starts_swapped,
+    AnyError, Arena,
 };
 use opponent::{
     ArmyFirst, Opponent, OpponentScript, ScriptGoal, ScriptLibrary, ScriptShare, Subject,
@@ -269,7 +270,7 @@ fn workers_pause_for_the_army_and_then_grow() -> TestResult {
     })
 }
 
-/// Two duels of three scripts end in a victory, one on each skirmish map; where there are free
+/// Duels of three scripts end in a victory, one on each skirmish map; where there are free
 /// fields, both sides take one. All pairings, both slots and several seeds are a sweep of the
 /// `spar` example, too long for every run.
 #[test]
@@ -281,6 +282,7 @@ fn scripts_play_their_duels_to_a_result() -> TestResult {
     let pairs = [
         (first, last, shipped_map()?),
         (second, first, map_with_free_fields()?),
+        (last, second, map_named("twin_terraces")?),
     ];
     all(&pairs, |(first, second, map)| {
         let mut arena = Arena::on(map, [first, second], &[0, 1], 24)?;

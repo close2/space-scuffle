@@ -1397,14 +1397,6 @@ fn every_shipped_resource_footprint_fits() {
     assert!(checked >= 100, "every node of every map was checked");
 }
 
-/// The shipped map made for a fair match of two (`tools/maps/sunken_quarry.py`).
-fn skirmish_map() -> MapDocument {
-    MapFile::load(&resolve_path("../../assets/maps/sunken_quarry.scmap.ron"))
-        .expect("the map loads")
-        .decode()
-        .expect("the map decodes")
-}
-
 /// Half a turn about its middle gives every offered map again, with the two players swapped.
 #[test]
 fn every_offered_map_is_the_same_from_both_starts() {
@@ -1464,16 +1456,20 @@ fn assert_is_its_own_turned_image(name: &str, doc: &MapDocument) {
 /// walked that route any more; the same question of the route layer's ways is not asked here.
 #[test]
 fn the_starts_of_every_offered_map_reach_each_other() {
-    /// The middle of slot 0's natural expansion on the map with free fields, in world units
-    /// (`NATURAL` in the map's script).
-    const NATURAL: (f64, f64) = (11.5, 46.5);
+    /// The middle of slot 0's natural expansion on each map, in world units (`NATURAL` and the
+    /// turned `SECOND` in the maps' scripts).
+    const NATURALS: [(&str, (f64, f64)); 2] = [
+        ("Sunken Quarry", (11.5, 46.5)),
+        ("Twin Terraces", (10.5, 16.5)),
+    ];
     for (name, doc) in offered_maps() {
         let (x, y) = doc.start_locations[0].cell;
-        let mut places = vec![(f64::from(x) + 2.5, f64::from(y) + 2.5)];
-        if doc.metadata.title == skirmish_map().metadata.title {
-            places.push(NATURAL);
-        }
-        assert_ways_exist_both_ways(&name, &doc, &places);
+        let start = (f64::from(x) + 2.5, f64::from(y) + 2.5);
+        let (_, natural) = NATURALS
+            .into_iter()
+            .find(|(title, _)| *title == doc.metadata.title)
+            .expect("a natural expansion in the list for every offered map");
+        assert_ways_exist_both_ways(&name, &doc, &[start, natural]);
     }
 }
 
@@ -1519,14 +1515,19 @@ fn assert_ways_exist_both_ways(name: &str, doc: &MapDocument, places: &[(f64, f6
     }
 }
 
-/// Every resource field of the skirmish map has a place for every town hall within reach of its
+/// Every resource field of every offered map has a place for every town hall within reach of its
 /// nodes, and the smallest and the largest ground body can walk from each such place to every
 /// other.
 #[test]
-fn every_field_of_the_skirmish_map_takes_a_base_that_every_body_can_reach() {
+fn every_field_of_every_offered_map_takes_a_base_that_every_body_can_reach() {
+    for (name, doc) in offered_maps() {
+        assert_fields_take_bases(&name, &doc);
+    }
+}
+
+fn assert_fields_take_bases(name: &str, doc: &MapDocument) {
     /// Eight mineral nodes and two gas nodes, one after the other in the file.
     const FIELD_NODES: usize = 10;
-    let doc = skirmish_map();
     let map = doc.to_game_map().expect("the map converts");
     let mut world = sim_fixtures::world(map, 1);
     let halls: Vec<_> = world
@@ -1556,7 +1557,7 @@ fn every_field_of_the_skirmish_map_takes_a_base_that_every_body_can_reach() {
                         .all(|node| node.distance(centre) < SimScalar::from_i32(9))
                         && world.preview_site(PlayerId(0), hall, x, y).is_ok()
                 });
-            let (_, centre) = place.expect("a town hall fits beside the field");
+            let (_, centre) = place.expect("a town hall fits beside every field");
             if !places.contains(&centre) {
                 places.push(centre);
             }
@@ -1583,7 +1584,7 @@ fn every_field_of_the_skirmish_map_takes_a_base_that_every_body_can_reach() {
                     radius,
                 };
                 let way = world.pathfinder.reaches(&world.map, &request.into());
-                assert_eq!(way, Ok(true), "{start:?} to {goal:?} at {radius:?}");
+                assert_eq!(way, Ok(true), "{name}: {start:?} to {goal:?} at {radius:?}");
             }
         }
     }
