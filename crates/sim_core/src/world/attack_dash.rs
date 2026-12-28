@@ -28,12 +28,15 @@
 //! What the data name but do not define, the owner's engine notes on Q0071 settle:
 //! - the 0.6 is measured edge to edge ([`AttackDashSpec::min_gap`]), as weapon ranges are;
 //! - the autocast looks on every tick of the attack order, until the window holds;
-//! - the 4 (`Pathing 1`) is the ground path distance: the length of the route the dasher's
-//!   disc walks on the navigation mesh to the target's centre. Where no route query is
-//!   possible (a map without a mesh, a dasher that does not walk on the ground, a dasher or a
-//!   target centre where the dasher's disc does not fit, such as a structure), the straight
-//!   line between the centres stands in; a target the dasher cannot walk to at all is never
-//!   in the window;
+//! - the 4 (`Pathing 1`) is the ground path distance. Here the straight line between the
+//!   centres is that path wherever a disc of half the dasher's radius sweeps it freely
+//!   ([`LINE_WIDTH`]), to the target's centre or, where no disc fits there (a structure, a unit
+//!   against a wall), as far as the target's body. Where terrain or a structure bars the line
+//!   there is no dash, whatever the length of the way round: the dasher dashes once it has
+//!   walked to where the line is open. (The units' own routes are cost fields, which count the
+//!   nearness of walls and give no length; the mesh route search that gave one had no other
+//!   reader.) A dasher that does not walk on the ground, or a map without a mesh, has the
+//!   straight line only;
 //! - an explicit `Move`, `Stop` or `HoldPosition` order ends a running dash
 //!   ([`crate::entity::Entity::end_attack_dash`]), and a retarget to another attack keeps it.
 //!
@@ -49,8 +52,16 @@ use crate::movement::{MovementInvariant, MovementLayer};
 use crate::upgrades::ATTACK_DASH_ABILITY_SLUG;
 use crate::weapon_timing::SimulationDiagnostic;
 use crate::SimWorld;
-use sim_map::{MapError, PathRequestWithVision};
-use sim_types::{AttackDashSpec, AutocastSource, EntityId, SimScalar, Tick, UnitOrder};
+use sim_map::PathRequestWithVision;
+use sim_types::{AttackDashSpec, AutocastSource, EntityId, SimScalar, SimVec2, Tick, UnitOrder};
+
+/// The share of the dasher's terrain radius the disc has that sweeps the straight line. With
+/// the whole radius, a corner the line only grazes bars it, though the way round such a corner
+/// is longer than the line by a few hundredths: measured on 40 mirror matches (seeds 900 to
+/// 939), a whole disc lost 14 % of the dashes the route search gave, half a disc 6 %. A gap the
+/// half disc passes and the unit does not is dashed at wrongly; the gap must be narrower than the
+/// unit and wider than half of it.
+const LINE_WIDTH: SimScalar = SimScalar::HALF;
 
 impl SimWorld {
     /// Starts the attack dash of every unit whose trigger window holds this tick.
@@ -72,8 +83,8 @@ impl SimWorld {
                 .filter_map(|(&id, entity)| self.attack_dash_ready(entity).map(|spec| (id, spec))),
         );
         // The straight line is never longer than the walk, so only the units it admits are
-        // measured along the ground.
-        starting.retain(|&(id, spec)| self.is_walk_shorter_than(id, spec.max_distance));
+        // judged on the ground.
+        starting.retain(|&(id, _)| self.is_walk_shorter_than_maximum(id));
         for &(id, spec) in &starting {
             let Some(entity) = self.entities.get_mut(&id) else {
                 continue;
@@ -130,13 +141,14 @@ impl SimWorld {
     }
 
     /// Whether the ground path from unit `id` to the target of its attack order is shorter than
-    /// `limit` world units (`ChargeMaxDistance`'s `Pathing 1`, the owner's engine note on
-    /// Q0071). The straight line is judged through the owner's knowledge of the map, as the
-    /// unit's routes are; a way round is measured on the map as it is.
-    ///
-    /// `true` where no route query is possible, so the straight line the caller checked stands
-    /// (see the module docs); `false` when the dasher cannot walk to the target at all.
-    fn is_walk_shorter_than(&mut self, id: EntityId, limit: SimScalar) -> bool {
+    /// the dash's maximum distance (`ChargeMaxDistance`'s `Pathing 1`, the owner's engine note on
+    /// Q0071), for a unit the caller found nearer than that in a straight line: whether that
+    /// line is the walk. It is one for a dasher that does not walk on the ground, on a map
+    /// without a mesh, and where a disc of [`LINE_WIDTH`] of the dasher's radius sweeps the line
+    /// freely, on its owner's knowledge of the map as the unit's routes are, to the target's
+    /// centre or as far as the target's body ([`Self::body_extent`]). Behind terrain or a
+    /// structure there is no dash, however short the way round (see the module docs).
+    fn is_walk_shorter_than_maximum(&mut self, id: EntityId) -> bool {
         let Some(entity) = self.entities.get(&id) else {
             return false;
         };
@@ -162,7 +174,7 @@ impl SimWorld {
         let request = PathRequestWithVision {
             start: entity.position,
             goal,
-            radius: entity.locomotion(arch).terrain_radius,
+            radius: entity.locomotion(arch).terrain_radius * LINE_WIDTH,
             vision: knowledge.map(|(vision, _)| vision),
             block_unexplored_ramps: false,
             known_structures: knowledge.map(|(_, known)| known.as_slice()),
@@ -172,27 +184,41 @@ impl SimWorld {
                     sim_map::TerrainClass::with_step(spec.max_level_step)
                 }),
         };
-        // An open straight line is the walk; only a blocked one needs a route.
+        let start = request.start;
         if self
             .pathfinder
-            .segment_is_passable(&self.map, &request, request.start, goal)
+            .segment_is_passable(&self.map, &request, start, goal)
         {
             return true;
         }
-        // The route is searched with every structure known: the mesh search takes no player
-        // knowledge (`MapError::RouteWithPlayerKnowledge`). Such a route is never shorter than the
-        // one the owner believes in, so the only dash this withholds is one whose way a structure
-        // the owner has not seen makes `limit` or longer.
-        let route = PathRequestWithVision {
-            vision: None,
-            known_structures: None,
-            ..request
-        };
-        match self.pathfinder.find_path_with_vision(&self.map, &route) {
-            Ok(path) => path.total_length < limit,
-            Err(MapError::NoPathFound { .. }) => false,
-            Err(_) => true,
+        // A disc fits nowhere on a structure, and may not at the centre of a unit that stands
+        // against a wall: the line then ends where the dasher's body meets the target's.
+        let offset = goal - start;
+        let short = offset.length() - arch.collision_radius - self.body_extent(target);
+        short <= SimScalar::ZERO
+            || self.pathfinder.segment_is_passable(
+                &self.map,
+                &request,
+                start,
+                start + offset.normalize_or_zero() * short,
+            )
+    }
+
+    /// How far the body of `target` reaches from its centre in any direction, world units: half
+    /// the diagonal of a structure's footprint, else the unit's collision radius. A disc that
+    /// stops this far short of the centre, and its own radius, touches the body at most.
+    fn body_extent(&self, target: EntityId) -> SimScalar {
+        if let Some(placed) = self.map.structures().get(&target) {
+            let half = SimVec2::new(
+                SimScalar::from_num(placed.width),
+                SimScalar::from_num(placed.height),
+            ) * SimScalar::HALF;
+            return half.length();
         }
+        self.entities
+            .get(&target)
+            .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
+            .map_or(SimScalar::ZERO, |arch| arch.collision_radius)
     }
 
     /// Whether `entity`'s owner sees `target` and may attack it: the autocast's `Visible`

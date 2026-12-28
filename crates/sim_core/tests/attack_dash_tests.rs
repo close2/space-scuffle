@@ -18,6 +18,7 @@
 
 use sim_core::{SimWorld, UnitArchetype, UpgradeCatalog, WeaponSpec};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
+use sim_types::ShapeKind;
 use sim_types::{
     AttackDashSpec, AttributeBonuses, AttributeFlags, AutocastSource, AutocastSpec, EntityId,
     PlayerId, SimAngle, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
@@ -596,5 +597,109 @@ fn q0071_the_maximum_is_the_walk_not_the_straight_line() {
     assert!(
         start.y > SimScalar::from_num(12),
         "the dash starts round the wall's end, not through it: {start:?}"
+    );
+}
+
+/// The tick on which the dasher starts its dash within `ticks`, and where it stands after it.
+fn dash_start(duel: &mut Duel, ticks: u32) -> Option<(u32, SimVec2)> {
+    (0..ticks).find_map(|tick| {
+        duel.step()
+            .1
+            .then(|| (tick, duel.world.entities[&duel.dasher].position))
+    })
+}
+
+#[test]
+fn a_barred_line_is_no_dash_until_it_opens_however_short_the_way_round() {
+    // A wall of unpathable cells at column 11, rows 0 to 9, ends on the line y = 10 to a target
+    // at (13.9, 10) and bars the dasher's disc on it. The way round its end is about 4.1 at
+    // first and below the maximum after a step; the dash waits for the open line, which the
+    // dasher has once it stands clear of the wall's end, a quarter unit above the line.
+    let cell = MapCell::default_ground(CliffLevel(0));
+    let mut map = GameMap::new(64, 64, cell).expect("invariant: valid map");
+    for y in 0..=9 {
+        map.cell_mut(11, y).expect("in bounds").flags = CellFlags::empty();
+    }
+    let world = sim_fixtures::world(map, 0x0b43);
+    let mut duel = Duel::on(world, Some(dash(40, 300)), 13.9, UnitOrder::attack);
+    let (tick, start) = dash_start(&mut duel, 40).expect("a dash once the line is open");
+    assert!(
+        tick > 2 && start.y > SimScalar::from_num(10.2),
+        "tick {tick}: the dash waits for the open line: {start:?}"
+    );
+}
+
+/// A shipped unarmed structure of at most 3 by 3 cells, spawned for player 1 with its minimum
+/// cell at (`x`, `y`), and the dasher at (10, 10) told to attack it.
+fn dasher_against_structure(mut world: SimWorld, x: u32, y: u32) -> Duel {
+    let row = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.weapon.is_none()
+                && matches!(
+                    arch.shape,
+                    ShapeKind::BuildingDome {
+                        footprint_w: 3,
+                        footprint_h: 3,
+                        ..
+                    }
+                )
+        })
+        .expect("a shipped 3 by 3 structure")
+        .unit_type_id;
+    let dasher_type = register_dasher(&mut world, Some(dash(40, 300)));
+    let dasher = world
+        .spawn_unit(dasher_type, PlayerId(0), at(10.0, 10.0))
+        .expect("spawn dasher");
+    let target = world
+        .spawn_structure(row, PlayerId(1), x, y)
+        .expect("spawn structure");
+    world
+        .entities
+        .get_mut(&dasher)
+        .expect("dasher exists")
+        .issue_order(UnitOrder::attack(target), false)
+        .expect("order admitted");
+    Duel {
+        world,
+        dasher,
+        target,
+        tick: 0,
+    }
+}
+
+#[test]
+fn a_structure_is_dashed_at_over_open_ground_and_not_through_a_wall() {
+    // The dasher's disc fits nowhere on a structure, so no line to its centre is open: the line
+    // counts as far as the structure's body.
+    let open = || {
+        let cell = MapCell::default_ground(CliffLevel(0));
+        sim_fixtures::world(
+            GameMap::new(64, 64, cell).expect("invariant: valid map"),
+            0x0b43,
+        )
+    };
+    // Cells 12 to 14 from row 9 or row 10: the centre is (13.5, 10.5) or (13.5, 11.5), 3.5 or
+    // 3.8 from the dasher, which comes at the second one's corner.
+    for row in [9, 10] {
+        let mut duel = dasher_against_structure(open(), 12, row);
+        let (tick, _) = dash_start(&mut duel, 5).expect("a dash at a structure in the open");
+        assert_eq!(tick, 0, "row {row}");
+    }
+    // Behind the wall of column 11 the straight line is as short, and the walk is not.
+    let mut duel = dasher_against_structure(walled_world(), 13, 9);
+    let mut walked = 0;
+    let start = loop {
+        let (_, dashing, _) = duel.step();
+        if dashing {
+            break duel.world.entities[&duel.dasher].position;
+        }
+        walked += 1;
+        assert!(walked < 80, "no dash round the wall's end");
+    };
+    assert!(
+        walked > 25 && start.y > SimScalar::from_num(12),
+        "the dash starts round the wall's end: {walked} ticks, {start:?}"
     );
 }
