@@ -8,7 +8,7 @@ use radii::{required_clearance, LARGE_RADIUS, MEDIUM_RADIUS, SMALL_RADIUS};
 
 use sim_map::{
     CellFlags, CliffLevel, GameMap, MapCell, MapFile, PathRequest, PathRequestWithVision,
-    Pathfinder, PlayerVisionMap, RampDir,
+    Pathfinder, RampDir,
 };
 use sim_types::{EntityId, SimScalar, SimVec2};
 
@@ -249,40 +249,10 @@ fn clearance_and_smoothing_keep_ramp_side_walls_closed() -> TestResult {
 }
 
 #[test]
-fn unexplored_ramps_are_not_reintroduced_by_smoothing() -> TestResult {
-    let map = ramp_map()?;
-    let vision = PlayerVisionMap::new(16, 16);
-    let request = PathRequestWithVision {
-        start: center(4, 6),
-        goal: center(7, 9),
-        radius: SMALL_RADIUS,
-        vision: Some(&vision),
-        block_unexplored_ramps: true,
-        known_structures: None,
-        class: sim_map::TerrainClass::GROUND,
-    };
-    assert!(Pathfinder::new(&map)
-        .find_path_with_vision(&map, &request)
-        .is_err());
-    let mut explored = PlayerVisionMap::new(16, 16);
-    explored.set_all_fogged();
-    let request = PathRequestWithVision {
-        vision: Some(&explored),
-        ..request
-    };
-    let path = Pathfinder::new(&map).find_path_with_vision(&map, &request)?;
-    assert!(path
-        .waypoints
-        .windows(2)
-        .all(|pair| segment(&map, pair[0], pair[1])));
-    Ok(())
-}
-
-#[test]
 fn real_structures_obey_knowledge_and_same_cell_footprint_policy() -> TestResult {
     let mut map = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(1)))?;
-    // A wall closes every physical route. An observer who has not discovered it
-    // must still plan the straight route through the underlying ground surface.
+    // A wall closes every physical route. For an observer who has not discovered it the
+    // straight segment is still open ground; a route is searched with every structure known.
     for y in 0..16 {
         map.place_structure(
             EntityId(y + 1),
@@ -298,57 +268,47 @@ fn real_structures_obey_knowledge_and_same_cell_footprint_policy() -> TestResult
     )?;
     let mut pathfinder = Pathfinder::new(&map);
     let unknown = vec![false; 256];
-    let known = vec![true; 256];
     let request = PathRequestWithVision {
         start: center(3, 7),
         goal: center(12, 7),
         radius: SMALL_RADIUS,
         vision: None,
         block_unexplored_ramps: false,
-        known_structures: Some(&unknown),
+        known_structures: None,
         class: sim_map::TerrainClass::GROUND,
     };
-    let path = pathfinder.find_path_with_vision(&map, &request)?;
-    assert_eq!(path.waypoints, [request.start, request.goal]);
+    let unaware = PathRequestWithVision {
+        known_structures: Some(&unknown),
+        ..request
+    };
+    assert!(pathfinder.segment_is_passable(&map, &unaware, request.start, request.goal));
+    assert!(matches!(
+        pathfinder.find_path_with_vision(&map, &unaware),
+        Err(sim_map::MapError::RouteWithPlayerKnowledge)
+    ));
     assert!(!segment(&map, request.start, request.goal));
-    assert!(pathfinder
-        .find_path_with_vision(
-            &map,
-            &PathRequestWithVision {
-                known_structures: Some(&known),
-                ..request
-            }
-        )
-        .is_err());
-    // The cell itself is clear, but no point in it fits a Large disc between known walls.
+    assert!(pathfinder.find_path_with_vision(&map, &request).is_err());
+    // The cell itself is clear, but no point in it fits a Large disc between the walls.
     let same_cell = PathRequestWithVision {
         start: center(7, 7),
         goal: center(7, 7),
         radius: LARGE_RADIUS,
-        known_structures: Some(&known),
         ..request
     };
     assert!(pathfinder.find_path_with_vision(&map, &same_cell).is_err());
-    assert!(pathfinder
-        .find_path_with_vision(
-            &map,
-            &PathRequestWithVision {
-                known_structures: Some(&unknown),
-                ..same_cell
-            }
-        )
-        .is_ok());
+    let unaware_same_cell = PathRequestWithVision {
+        known_structures: Some(&unknown),
+        ..same_cell
+    };
+    assert!(pathfinder.segment_is_passable(
+        &map,
+        &unaware_same_cell,
+        same_cell.start,
+        same_cell.goal
+    ));
     map.remove_structure(EntityId(8))?;
     pathfinder.recompute_clearance(&map);
-    assert!(pathfinder
-        .find_path_with_vision(
-            &map,
-            &PathRequestWithVision {
-                known_structures: Some(&known),
-                ..request
-            }
-        )
-        .is_ok());
+    assert!(pathfinder.find_path_with_vision(&map, &request).is_ok());
     Ok(())
 }
 

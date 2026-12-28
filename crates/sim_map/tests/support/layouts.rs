@@ -8,8 +8,10 @@
 //! centres. Structures are full squares or the 5.0.14 contours of the same `Place` sizes.
 //!
 //! # How it fits
-//! `pathfinding_properties.rs` includes this file with `#[path = "support/layouts.rs"] mod
-//! layouts;`, beside `support/arena.rs` as `mod arena`, for the oracle test over the corpus and for the B-149 cases it names. The draw
+//! `sim_core/tests/cleanroom_route_rows_tests.rs` includes this file with `#[path = ...] mod
+//! layouts;`, beside `support/arena.rs` as `mod arena`, and walks the corpus on the route layer.
+//! The navigation mesh's own tests over it went with its partial-knowledge routes (2026-12-28,
+//! B-258). The draw
 //! order is the corpus's own, so layout `n` request `q` here is the request the plans measured.
 //!
 //! # Invariants

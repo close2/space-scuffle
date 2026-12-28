@@ -8,8 +8,9 @@
 //!
 //! # How it fits
 //! `Pathfinder::find_path_with_vision`, `Pathfinder::segment_is_passable` and
-//! `Pathfinder::nearest_reachable_point` are thin wrappers over this module; since WP9 every
-//! route, every route check and every unreachable-goal answer of the simulation comes from it.
+//! `Pathfinder::nearest_reachable_point` are thin wrappers over this module. No unit walks its
+//! routes since the route layer of `sim_core` (plan `2026-12-20-cleanroom-movement` WP-C10): the
+//! attack dash reads a route's length and map validation whether one exists.
 //!
 //! # Invariants
 //! - Search nodes are paths, not triangles (TA*): a triangle may be reached along several
@@ -41,10 +42,16 @@
 //!   channel, counted in [`MeshSearch::fallbacks`].
 //! - The start triangle is entered whatever its width (D-3); every later triangle passed through
 //!   must admit the disc between its entry and exit edges.
-//! - A vertex at which no edge blocks the request (a free vertex, such as a corner of a structure
-//!   the request does not know) bounds nothing: the width test treats it as unbounded, the funnel
-//!   pulls it as a point, and the fitted retry's channel width leaves it out (plan
-//!   `2026-11-19-partial-knowledge-funnel` D-1, D-5).
+//! - A route is searched with every structure known: [`find_route`] refuses a request that
+//!   carries player knowledge ([`MapError::RouteWithPlayerKnowledge`]). A vertex at which no edge
+//!   blocks the request (a free vertex, as a corner of a structure the request does not know
+//!   was) bounds nothing: the width test treats it as unbounded, the funnel pulls it as a
+//!   point, and the fitted retry's channel width leaves it out (plan
+//!   `2026-11-19-partial-knowledge-funnel` D-1, D-5). The width test is then incomplete: the
+//!   obstacles on the two sides of a free corner are compared at no corner, so a channel may be
+//!   admitted that the disc cannot pass. That, with the funnel's clamp of free portal ends, made
+//!   about one random partial-knowledge request in 49,000 fall back or miss its route (B-258),
+//!   against none in 1,000,000 with everything known.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -991,6 +998,7 @@ fn endpoints(
 /// Finds a route on the mesh for a disc of `request.radius` (D-4 to D-7).
 ///
 /// # Errors
+/// [`MapError::RouteWithPlayerKnowledge`] when the request carries player knowledge;
 /// [`MapError::InvalidStart`] when the start is off the map or in a triangle the request may not
 /// enter; [`MapError::InvalidGoal`] likewise, or when a disc does not fit at the goal;
 /// [`MapError::NoPathFound`] when no channel admits the disc.
@@ -1001,6 +1009,9 @@ pub fn find_route(
     request: &PathRequestWithVision<'_>,
 ) -> Result<MeshRoute> {
     let access = Access::new(mesh, map, request);
+    if !access.is_all_known() {
+        return Err(MapError::RouteWithPlayerKnowledge);
+    }
     let (start_triangle, goal_triangle) = endpoints(mesh, &access, &mut search.segment, request)?;
     let (start, goal) = (request.start, request.goal);
     let straight = |expansions| MeshRoute {
@@ -1718,73 +1729,6 @@ mod tests {
                 current = on.parent;
             }
         }
-    }
-
-    /// T5 of plan `2026-11-20-tastar-budget` (per-cell squares layout 142 q 0, r 1.0, a route of
-    /// 34.324): the free vertex (26, 26) is 1.0 from the known corner (25, 26), within `rho`
-    /// 1.05, so the radius funnel clamps that portal end outwards and the route passes beyond it
-    /// (x 26.42 at y 26). The channel bound gives that end no side, and no node of any channel
-    /// with a legal pull bounds the route above its length.
-    #[test]
-    fn a_clamped_free_end_bounds_nothing() -> std::result::Result<(), String> {
-        let (map, known, requests) = layout(142, false, Knowledge::PerCell)?;
-        let mesh = NavMesh::build(&map).map_err(|e| e.to_string())?;
-        let (start, goal, radius) = requests[0];
-        assert_eq!(
-            (start, goal, radius),
-            (at(21.5, 20.5), at(40.5, 48.5), SimScalar::ONE),
-            "layout 142 q 0 is not the plan's request"
-        );
-        let request = PathRequestWithVision {
-            start,
-            goal,
-            radius,
-            vision: None,
-            block_unexplored_ramps: false,
-            known_structures: known.as_deref(),
-            class: crate::TerrainClass::GROUND,
-        };
-        let mut search = MeshSearch::default();
-        let route = find_route(&mesh, &mut search, &map, &request).map_err(|e| e.to_string())?;
-        assert!(!route.fallback);
-        // The clamped end is a portal end of the route's channel, and clampable.
-        let access = Access::new(&mesh, &map, &request);
-        let query = Query {
-            mesh: &mesh,
-            access: &access,
-            start,
-            goal,
-            goal_triangle: 0,
-            radius,
-            start_fits: true,
-            end_checks: false,
-            legal_only: false,
-        };
-        search.begin_clampable(mesh.vertex_count());
-        let channel = search.portals.clone();
-        let clamped = at(26.0, 26.0);
-        let portals: Vec<BoundPortal> = channel
-            .iter()
-            .map(|&portal| search.bound_portal(&query, portal))
-            .collect();
-        assert!(
-            portals
-                .iter()
-                .any(|p| (p.right == clamped && !p.right_bounds)
-                    || (p.left == clamped && !p.left_bounds)),
-            "(26, 26) is not a clampable end of the channel"
-        );
-        let f = largest_f(start, goal, &portals);
-        assert!(
-            f <= route.total_length,
-            "the channel bound {} exceeds the route's {}",
-            f.to_f32(),
-            route.total_length.to_f32()
-        );
-        let audit = audit_channels(&mesh, &mut search, &map, &request);
-        assert!(audit.legal_channels > 0);
-        assert!(audit.excess.is_empty(), "{:?}", audit.excess);
-        Ok(())
     }
 
     /// D-2 of plan `2026-11-20-tastar-budget` on T1 (whole squares layout 25 q 11) and T7 (113

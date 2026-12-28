@@ -131,7 +131,8 @@ impl SimWorld {
 
     /// Whether the ground path from unit `id` to the target of its attack order is shorter than
     /// `limit` world units (`ChargeMaxDistance`'s `Pathing 1`, the owner's engine note on
-    /// Q0071), seen through the owner's knowledge of the map as its routes are.
+    /// Q0071). The straight line is judged through the owner's knowledge of the map, as the
+    /// unit's routes are; a way round is measured on the map as it is.
     ///
     /// `true` where no route query is possible, so the straight line the caller checked stands
     /// (see the module docs); `false` when the dasher cannot walk to the target at all.
@@ -178,7 +179,16 @@ impl SimWorld {
         {
             return true;
         }
-        match self.pathfinder.find_path_with_vision(&self.map, &request) {
+        // The route is searched with every structure known: the mesh search takes no player
+        // knowledge (`MapError::RouteWithPlayerKnowledge`). Such a route is never shorter than the
+        // one the owner believes in, so the only dash this withholds is one whose way a structure
+        // the owner has not seen makes `limit` or longer.
+        let route = PathRequestWithVision {
+            vision: None,
+            known_structures: None,
+            ..request
+        };
+        match self.pathfinder.find_path_with_vision(&self.map, &route) {
             Ok(path) => path.total_length < limit,
             Err(MapError::NoPathFound { .. }) => false,
             Err(_) => true,
