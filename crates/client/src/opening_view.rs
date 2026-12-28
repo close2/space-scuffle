@@ -1,14 +1,16 @@
-//! What a player sees when a match opens: the own hall, the workers and the whole resource field.
+//! What a player sees when a match opens, and when a key leads back to a base: the own hall and
+//! the whole resource field.
 //!
 //! # Responsibility
-//! [`OpeningSights`] gathers what a start has to show from the map and the battle's first world,
-//! and says where a camera of the opening distance has to look so that all of it is in the part of
-//! the window that the panels leave free.
+//! [`OpeningSights`] gathers what a base has to show, at the start from the map and the battle's
+//! first world, and says where a camera has to look so that all of it is in the part of the window
+//! that the panels leave free.
 //!
 //! # How it fits
 //! The battle's commit gathers the sights ([`crate::runtime_battle`]), and
 //! [`camera_control_system`](crate::camera::camera_control_system) asks for the target on every
-//! frame until the player moves the view, so a window that changes its size keeps them. The
+//! frame until the player moves the view, so a window that changes its size keeps them. During the
+//! match [`BaseView`](crate::battle_hud::base_view::BaseView) asks once for each press of a key. The
 //! camera's viewport is that free part, so its lens alone tells what is in view.
 //!
 //! # Invariants
@@ -18,16 +20,17 @@
 
 use crate::camera::{RtsCamera, DEFAULT_CAMERA_PITCH_RAD};
 use crate::map_billboard::MapVisualEntry;
-use crate::runtime_battle::{ground_at, BattleDefinition};
+use crate::runtime_battle::{ground_at, BattleDefinition, MapVisualCatalog};
 use bevy::prelude::*;
 use sim_core::SimWorld;
+use sim_map::GameMap;
 use sim_types::{PlayerId, ResourceNodeId, SimScalar, SimVec2};
 
 /// Room at the top of the world that the hints and notices of a match take, in logical pixels.
 const HINT_ROOM: f32 = 84.0;
 
-/// The outermost points of what the start of a match shows, in Bevy world space.
-#[derive(Debug, Clone, PartialEq)]
+/// The outermost points of what the view of a base shows, in Bevy world space.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct OpeningSights {
     /// Of the hall, the units about it and the minerals.
     first: Vec<Vec3>,
@@ -46,6 +49,11 @@ impl Span {
 
     const fn and(self, other: Self) -> Self {
         Self(self.0.max(other.0), self.1.min(other.1))
+    }
+
+    /// Whether `target` is one of these, give or take what rounding costs.
+    fn holds(self, target: f32) -> bool {
+        (self.0 - 1e-3..=self.1 + 1e-3).contains(&target)
     }
 
     const fn middle(self) -> f32 {
@@ -89,28 +97,55 @@ impl OpeningSights {
             middle(start.cell.1, start.footprint.1),
         );
         let map = &world.map;
-        let field = opponent::field_beside(map, hall)?;
+        let (mut sights, reach) = Self::of_field(map, &definition.visuals, hall, |_| true)?;
+        // An army that a scenario posts elsewhere is not part of the start.
+        let own = world.entities.values().filter(|unit| unit.owner == local);
+        for unit in own.filter(|unit| unit.position.distance(hall) <= reach) {
+            let archetype = world.catalog.get(unit.unit_type_id);
+            let radius = archetype.map_or(0.0, |archetype| archetype.drawn_radius().to_f32());
+            sights.add(ground_at(map, unit.position), radius);
+        }
+        Some(sights)
+    }
 
+    /// The sights of the resource field that a hall at `hall` (world units) mines, without the hall,
+    /// and how far from it the farthest node lies, in world units. `stands` says which nodes the
+    /// player still believes to be there. `None` when none of them is, or no field lies beside
+    /// the hall.
+    pub(crate) fn of_field(
+        map: &GameMap,
+        visuals: &MapVisualCatalog,
+        hall: SimVec2,
+        stands: impl Fn(ResourceNodeId) -> bool,
+    ) -> Option<(Self, SimScalar)> {
+        let mut field = opponent::field_beside(map, hall)?;
+        field.minerals.retain(|(id, _)| stands(*id));
+        field.gas.retain(|(id, _)| stands(*id));
+        let nodes = field.minerals.iter().chain(&field.gas);
+        let reach = nodes.map(|(_, place)| place.distance(hall)).max()?;
         let pictures = |nodes: &[(ResourceNodeId, SimVec2)], visual: &MapVisualEntry| {
             let corners = nodes
                 .iter()
                 .flat_map(|(_, place)| picture_corners(visual, ground_at(map, *place)));
             corners.collect::<Vec<_>>()
         };
-        let gas = pictures(&field.gas, &definition.visuals.gas);
-        let mut first = pictures(&field.minerals, &definition.visuals.mineral);
-        // An army that a scenario posts elsewhere is not part of the start.
-        let nodes = field.minerals.iter().chain(&field.gas);
-        let reach = nodes.map(|(_, place)| place.distance(hall)).max()?;
-        let own = world.entities.values().filter(|unit| unit.owner == local);
-        for unit in own.filter(|unit| unit.position.distance(hall) <= reach) {
-            let archetype = world.catalog.get(unit.unit_type_id);
-            let radius = archetype.map_or(0.0, |archetype| archetype.drawn_radius().to_f32());
-            let ground = ground_at(map, unit.position);
-            let rim = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z, Vec3::Y];
-            first.extend(rim.map(|side| ground + side * radius));
-        }
-        Some(Self { first, gas })
+        let sights = Self {
+            first: pictures(&field.minerals, &visuals.mineral),
+            gas: pictures(&field.gas, &visuals.gas),
+        };
+        Some((sights, reach))
+    }
+
+    /// Adds a hall or unit of `radius` world units that stands at `ground`.
+    pub(crate) fn add(&mut self, ground: Vec3, radius: f32) {
+        let rim = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z, Vec3::Y];
+        self.first.extend(rim.map(|side| ground + side * radius));
+    }
+
+    /// Whether `camera` has all of the sights in view through `lens`, a perspective one.
+    pub(crate) fn are_in_view(&self, camera: &RtsCamera, lens: &Camera) -> bool {
+        let mut points = self.first.iter().chain(&self.gas);
+        points.all(|point| is_in_view(camera, lens, *point))
     }
 
     /// The target from which `camera` shows the sights through `lens`, a perspective one. `bound`
@@ -122,8 +157,7 @@ impl OpeningSights {
         bound: impl Fn(Vec2) -> Vec2,
     ) -> Vec2 {
         let height = lens.logical_viewport_size().map_or(0.0, |size| size.y);
-        let clip = lens.clip_from_view();
-        let half = Vec2::new(clip.x_axis.x.recip(), clip.y_axis.y.recip());
+        let half = half_view(lens);
         // At least the lower half of a very low window stays for the sights.
         let hints = (2.0 * HINT_ROOM / height.max(1.0)).min(1.0);
         self.look(camera, half, half.y * (1.0 - hints), bound)
@@ -156,6 +190,19 @@ impl OpeningSights {
         let x = Span::best(wishes(&columns, &columns));
         bound(Vec2::new(x, y))
     }
+}
+
+/// Whether `camera` has `point` in view through `lens`, a perspective one.
+pub(crate) fn is_in_view(camera: &RtsCamera, lens: &Camera, point: Vec3) -> bool {
+    let (half, target) = (half_view(lens), camera.target);
+    rows(camera, point, half.y, half.y).holds(target.y)
+        && columns(camera, point, target.y, half.x).holds(target.x)
+}
+
+/// Half the width and height of what `lens` shows, as shares of the depth.
+fn half_view(lens: &Camera) -> Vec2 {
+    let clip = lens.clip_from_view();
+    Vec2::new(clip.x_axis.x.recip(), clip.y_axis.y.recip())
 }
 
 /// The corners of the picture of a map object of the kind `visual` that stands at `ground`.

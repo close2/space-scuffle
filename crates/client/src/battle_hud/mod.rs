@@ -12,7 +12,7 @@
 //! CollectIntent        battle_hud_system, battle_result_system, draw_match_notices, then
 //!                      lab_ui_system computes the world rectangle
 //!                      apply_hud_intent, before take_turns
-//! InputTurn            select_idle_worker and collect_card_keys, after collect_key_intent
+//! InputTurn            select_idle_worker, show_next_base and collect_card_keys, after collect_key_intent
 //! PreparePresentation  sync_live_battle_system, refresh_hud_model, refresh_battle_fog,
 //!                      apply_battle_fog, refresh_hud_focus, collect_battle_feed,
 //!                      refresh_command_card, refresh_queue_panel, refresh_result_screen,
@@ -42,6 +42,7 @@
 
 pub mod actions;
 pub mod attack_snapshots;
+pub mod base_view;
 pub mod borrowed_letters;
 pub mod card;
 pub mod card_names;
@@ -286,7 +287,11 @@ impl Plugin for BattleHudPlugin {
             .init_resource::<held_back::PowerLosses>()
             .add_systems(
                 InputTurn,
-                (idle_workers::select_idle_worker, actions::collect_card_keys)
+                (
+                    idle_workers::select_idle_worker,
+                    base_view::show_next_base,
+                    actions::collect_card_keys,
+                )
                     .chain()
                     .after(collect_key_intent)
                     .run_if(resource_equals(BattleProfile::Player)),

@@ -166,6 +166,9 @@ pub const IDLE_WORKER_KEY: KeyCode = KeyCode::KeyI;
 /// The letter of [`IDLE_WORKER_KEY`], as a button shows it.
 pub const IDLE_WORKER_KEY_LABEL: &str = "I";
 
+/// Shows the next own hall with its resource field (`StarCraft` II's Backspace).
+pub const BASE_KEY: KeyCode = KeyCode::Backspace;
+
 /// Every key acted on only with [`ALT_MODIFIERS`] held, grouped by action. A chord is its own
 /// binding: `Alt+T` is not the card position `T`.
 pub const ALT_ACTION_KEYS: [&[KeyCode]; 3] = [
@@ -175,7 +178,7 @@ pub const ALT_ACTION_KEYS: [&[KeyCode]; 3] = [
 ];
 
 /// Every action key, grouped by the action that owns it.
-pub const ACTION_KEYS: [&[KeyCode]; 15] = [
+pub const ACTION_KEYS: [&[KeyCode]; 16] = [
     &PAN_FORWARD_KEYS,
     &PAN_BACK_KEYS,
     &PAN_LEFT_KEYS,
@@ -190,6 +193,7 @@ pub const ACTION_KEYS: [&[KeyCode]; 15] = [
     &CONTROL_GROUP_KEYS,
     &[ALERT_JUMP_KEY],
     &[IDLE_WORKER_KEY],
+    &[BASE_KEY],
     &[ARMY_KEY],
 ];
 
@@ -199,12 +203,12 @@ Ctrl+click selects all of that type in view, F5 the whole army (twice jumps to i
 each unit does what it can with the target (moves, attacks, follows, gathers, builds or boards), \
 Shift queues; with a structure it sets the rally, and Shift adds a rally waypoint. H holds, X \
 stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell; comma and period set a structure's rally points. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it (twice jumps to it). On the minimap, \
-left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker; Alt+click \
+left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker, Backspace to the next own base; Alt+click \
 pings; Alt+F and Alt+T toggle colours and terrain.";
 
 /// What a player's devices do, as the setup screen and the match menu list it: the control and its
 /// effect.
-pub const PLAYER_CONTROLS: [(&str, &str); 17] = [
+pub const PLAYER_CONTROLS: [(&str, &str); 18] = [
     ("Left click, drag", "Select; Shift adds"),
     (
         "Double click, Ctrl + click",
@@ -235,6 +239,7 @@ pub const PLAYER_CONTROLS: [(&str, &str); 17] = [
     ),
     ("Shift + 0–9", "Add the selection to a control group"),
     ("I", "Next idle worker"),
+    ("Backspace", "Look at your base; again for the next one"),
     ("Space", "Look at the latest alert"),
     ("Shift", "Queue an order after the current one"),
     (

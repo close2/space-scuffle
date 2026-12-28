@@ -1642,6 +1642,64 @@ fn a_player_whose_match_ended_without_them_reads_who_won() {
     }
 }
 
+/// One computer stands still for some seconds. The other player closes the window meanwhile, which gives
+/// the interrupted match up and leaves the ticket. The first one reads so, goes back to the setup screen, and
+/// can still say how the match ended, host or guest, until they turn to another match.
+#[test]
+fn a_player_who_was_told_that_the_other_gave_up_still_answers_from_the_setup_screen() {
+    for (host_closes, hosts_again) in [(false, false), (true, false), (false, true)] {
+        let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+        let (ada, ben) = playing_from(ada, ben);
+        let (mut stays, mut closes, home, [own, name]) = if host_closes {
+            (ben, ada, homes[0].path(), ["Ben", "Ada"])
+        } else {
+            (ada, ben, homes[1].path(), ["Ada", "Ben"])
+        };
+        let place = address(&stays).unwrap();
+        until(&mut [&mut closes], "an interruption", |all| {
+            session(all[0]).unwrap().outage_left().is_some()
+        });
+        close(&mut closes);
+        drop(closes);
+        assert_eq!(tickets(home), 1);
+        until(&mut [&mut stays], "the news", |all| net(all[0]).is_over());
+        let sign = net(&stays).match_sign().unwrap();
+        assert_eq!(sign.title, format!("{name} left the match"));
+        let mut screen = stays.app.world_mut().resource_mut::<SkirmishSetup>();
+        screen.request_open();
+        until(&mut [&mut stays], "the choices", |all| {
+            is_on_choices(all[0])
+        });
+        // Long enough for all that is said without being asked.
+        stays.step(60);
+        let waits = |client: &Harness| !client.app.world().resource::<Farewells>().is_empty();
+        assert!(waits(&stays), "it can be asked");
+        if hosts_again {
+            stays
+                .app
+                .world_mut()
+                .resource_mut::<NetTrial>()
+                .host_address = Some(place);
+            assert_eq!(host(&mut stays), place);
+            assert!(!waits(&stays));
+        }
+        let mut back = restart(&mut stays, home);
+        let words = reads_on_the_way_back(&mut stays, &mut back);
+        if hosts_again {
+            assert!(words.starts_with("Ada's game does not answer."), "{words}");
+            assert!(net(&stays).is_on(), "it waits for a guest");
+            continue;
+        }
+        assert_eq!(
+            words,
+            format!("You left the match with {own} while it was interrupted. It has no winner.")
+        );
+        assert_eq!(tone(&back), Some(Tone::Result));
+        assert_eq!(tickets(home), 0);
+    }
+}
+
 /// Neither game has the match any more, and each player reads so.
 #[test]
 fn two_players_who_both_come_back_read_that_the_match_is_lost() {

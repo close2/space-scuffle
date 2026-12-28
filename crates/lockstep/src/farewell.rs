@@ -12,6 +12,8 @@
 //! leaver  --Goodbye--> peer     five times at once, then every second, and in answer to
 //!                               whatever the peer still sends
 //!         <--Heard---- peer     once for each goodbye that arrives; the leaver falls silent
+//!         <--Heard---- peer     and every second to a leaver who gave an interrupted match up, for
+//!                               they may have closed the window and can come back to ask
 //! both    <--Heard---> both     every second with their whereabouts, while both have said where
 //!                               they are and neither has parted
 //! ```
@@ -19,6 +21,8 @@
 //! # Invariants
 //! - Only an update with this session's tag, newer than every one before, is believed or
 //!   answered. A stranger's datagram and a copy of an old one are not.
+//! - The time a player who gave the match up is awaited runs from their first word of it, whatever is
+//!   heard later, so two sides that both wait fall silent.
 //! - It never sends more often than every [`REPEAT`], and unasked repeats beyond the first few go
 //!   only to a peer that has answered at its address, so nobody can point it at someone else.
 
@@ -28,7 +32,7 @@ use crate::link::Link;
 use crate::message::{Goodbye, Message};
 use crate::outcome::Outcome;
 use crate::rejoin::comes_back;
-use crate::session::{LONGEST_STEP, OUTAGE_LIMIT, REPEAT};
+use crate::session::{EndReason, LONGEST_STEP, OUTAGE_LIMIT, REPEAT};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -69,10 +73,14 @@ enum Words {
 }
 
 impl Farewell {
-    /// The goodbye of the session with `token` over `link`.
-    pub(crate) fn parting(token: u64, link: Box<Link>, says: Goodbye) -> Self {
+    /// The goodbye of the session with `token` over `link`, which ended for `reason`.
+    pub(crate) fn parting(token: u64, link: Box<Link>, says: Goodbye, reason: &EndReason) -> Self {
+        let mut parting = Parting::new(token, link, says);
+        if *reason == EndReason::PeerGaveUp {
+            parting.awaited = OUTAGE_LIMIT;
+        }
         Self {
-            words: Words::Parting(Parting::new(token, link, says)),
+            words: Words::Parting(parting),
             answer: None,
         }
     }
@@ -92,6 +100,13 @@ impl Farewell {
         match &self.words {
             Words::Parting(parting) => parting.is_over() && self.answer.is_none(),
             Words::GivingUp(giving_up) => giving_up.is_over(),
+        }
+    }
+
+    /// Waits no longer for a peer that gave the match up and may come back to ask how it ended.
+    pub(crate) fn forget_returning(&mut self) {
+        if let Words::Parting(parting) = &mut self.words {
+            parting.awaited = Duration::ZERO;
         }
     }
 
@@ -187,6 +202,9 @@ pub(crate) struct Parting {
     since_sent: Duration,
     /// Time since the peer was heard, or since the session ended.
     silence: Duration,
+    /// How much longer a peer that gave the interrupted match up may come back to ask how it ended:
+    /// one whose window was closed still has what leads back.
+    awaited: Duration,
     outbox: VecDeque<Vec<u8>>,
 }
 
@@ -200,6 +218,7 @@ impl Parting {
             news: 0,
             since_sent: Duration::ZERO,
             silence: Duration::ZERO,
+            awaited: Duration::ZERO,
             outbox: VecDeque::new(),
         };
         farewell.speak();
@@ -208,8 +227,13 @@ impl Parting {
 
     fn is_over(&self) -> bool {
         let is_said = self.left == 0 && self.news == 0 && self.outbox.is_empty();
-        let settled = self.says == Goodbye::Heard && is_said && !self.keeps_in_touch();
+        let settled = self.says == Goodbye::Heard && is_said && !self.is_open();
         settled || self.silence >= OUTAGE_LIMIT
+    }
+
+    /// Whether the peer may still want something of this side once both know that the match is over.
+    fn is_open(&self) -> bool {
+        self.keeps_in_touch() || !self.awaited.is_zero()
     }
 
     /// Whether the two players may still find together: this one has said where it is and has not
@@ -254,7 +278,10 @@ impl Parting {
                 self.outbox.clear();
             }
             // The peer has ended too, and wants to hear that this side knows.
-            Some(_) => {
+            Some(goodbye) => {
+                if goodbye == Goodbye::GaveUp && self.says != Goodbye::Heard {
+                    self.awaited = OUTAGE_LIMIT;
+                }
                 self.says = Goodbye::Heard;
                 self.remind();
             }
@@ -287,10 +314,12 @@ impl Parting {
     fn advance(&mut self, elapsed: Duration) {
         self.since_sent += elapsed;
         self.silence += elapsed;
+        self.awaited = self.awaited.saturating_sub(elapsed);
         if self.silence >= OUTAGE_LIMIT {
             return;
         }
-        let repeats = self.link.answered && (self.says != Goodbye::Heard || self.keeps_in_touch());
+        // Also to one that is awaited: a guest's router lets the question in only while it speaks.
+        let repeats = self.link.answered && (self.says != Goodbye::Heard || self.is_open());
         if ((self.left > 0 || self.news > 0) && self.since_sent >= REPEAT)
             || (repeats && self.since_sent >= SLOW_REPEAT)
         {

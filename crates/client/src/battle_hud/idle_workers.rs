@@ -2,7 +2,8 @@
 //!
 //! # Responsibility
 //! Owns [`IdleWorkers`], the list with its cached caption, and [`select_idle_worker`], which
-//! selects the next of them and centres the camera on it.
+//! selects the next of them and shows it: with the whole base if it stands at one, else in the
+//! middle of the view.
 //!
 //! # How it fits
 //! [`HudModel`] holds the list and refreshes it with the rest of what it reads from the world. The
@@ -22,12 +23,11 @@ use sim_core::SimWorld;
 use sim_types::{EntityId, PlayerId};
 
 use super::actions::HudIntent;
+use super::base_view::BaseView;
 use super::catalog::CommandCatalog;
 use super::model::HudModel;
 use crate::battle_input::controls_open;
-use crate::battle_pipeline::session::BattleSession;
 use crate::battle_selection::BattleSelection;
-use crate::camera_drag::CameraDragState;
 use crate::input_bindings::{IDLE_WORKER_KEY, IDLE_WORKER_KEY_LABEL};
 use crate::input_policy::InputOwnership;
 use crate::lab_ui::LabState;
@@ -99,11 +99,11 @@ impl IdleWorkers {
     }
 }
 
-/// Selects the next idle worker and centres the camera on it, on a click on the button or a press
-/// of [`IDLE_WORKER_KEY`].
+/// Selects the next idle worker and shows it, on a click on the button or a press of
+/// [`IDLE_WORKER_KEY`]. A worker at the field of an own hall is shown with both, so that the panels
+/// do not hide what it can mine; any other, or one that does not fit in with them, is centred.
 #[expect(
     clippy::needless_pass_by_value,
-    clippy::too_many_arguments,
     reason = "Bevy passes each system parameter by value"
 )]
 pub fn select_idle_worker(
@@ -112,20 +112,21 @@ pub fn select_idle_worker(
     ownership: Res<'_, InputOwnership>,
     lab: Res<'_, LabState>,
     model: Res<'_, HudModel>,
-    session: Res<'_, BattleSession>,
+    mut view: BaseView<'_, '_>,
     mut selection: ResMut<'_, BattleSelection>,
-    mut cameras: Query<'_, '_, &mut crate::RtsCamera>,
-    mut drag: ResMut<'_, CameraDragState>,
 ) {
     let clicked = std::mem::take(&mut intent.idle_worker);
     let typed = pointer
         .key()
         .is_some_and(|(key, held)| key == IDLE_WORKER_KEY && !held.control() && !held.alt());
     let pressed = clicked || (typed && ownership.keyboard);
-    if !pressed || model.viewer.is_none() || !controls_open(&lab, &session) {
+    let Some(viewer) = model.viewer.filter(|_| pressed) else {
+        return;
+    };
+    if !controls_open(&lab, &view.session) {
         return;
     }
-    let bubbles = session.frames.presented().bubbles.as_slice();
+    let bubbles = view.session.frames.presented().bubbles.as_slice();
     let found = model.idle_workers.next(selection.ids()).and_then(|id| {
         let index = bubbles.binary_search_by_key(&id, |bubble| bubble.entity_id);
         index.ok().and_then(|index| bubbles.get(index))
@@ -133,11 +134,11 @@ pub fn select_idle_worker(
     let Some(worker) = found else {
         return;
     };
-    selection.select_only(worker.entity_id);
-    for mut camera in &mut cameras {
-        camera.target = Vec2::new(worker.world_pos[0], worker.world_pos[1]);
+    let (id, [x, y, _]) = (worker.entity_id, worker.world_pos);
+    selection.select_only(id);
+    if !view.show_at_base(viewer, id) {
+        view.centre(Vec2::new(x, y));
     }
-    drag.interrupt();
 }
 
 #[cfg(test)]

@@ -26,6 +26,8 @@ use crate::opening_view::OpeningSights;
 use crate::world_pointer::{PointerStep, WorldPointer};
 use bevy::input::mouse::{MouseMotion, MouseScrollUnit};
 use bevy::prelude::*;
+use sim_map::GameMap;
+use sim_types::{SimScalar, SimVec2};
 use std::collections::HashMap;
 
 /// Minimum zoom distance in world units for close inspection.
@@ -118,6 +120,26 @@ impl GroundReach {
             axis(target.y, (self.far, FAR_VOID_MARGIN), self.near, size.y),
         )
     }
+}
+
+/// `target` moved onto a map of `size` cells, half a cell from its edges at least.
+fn within_map(target: Vec2, size: Vec2) -> Vec2 {
+    target.clamp(Vec2::splat(0.5), size - 0.5)
+}
+
+/// The width and height of `map` in cells.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a map is a few hundred cells wide"
+)]
+fn map_size(map: &GameMap) -> Vec2 {
+    Vec2::new(map.width() as f32, map.height() as f32)
+}
+
+/// The [`RtsCamera::look_at_y`] that a camera pointed at `target` on `map` settles at.
+fn look_height(map: &GameMap, target: Vec2) -> f32 {
+    let focus = SimVec2::new(SimScalar::from_num(target.x), SimScalar::from_num(target.y));
+    map.terrain_altitude_scalar(focus).to_f32() + 1.2
 }
 
 /// Converts a wheel event's declared units into the camera's line sensitivity.
@@ -242,6 +264,42 @@ impl RtsCamera {
         }
     }
 
+    /// Points the camera where it shows `sights`, those of a base about `hall` (world units),
+    /// through `lens` at the present distance, as far as the edges of `map` allow. This ends the
+    /// framing of the start. Returns whether all of them are then in view; if some would not be,
+    /// the camera moves only if `partly` says so. A lens that is not ready yet shows nothing.
+    pub(crate) fn show(
+        &mut self,
+        sights: &OpeningSights,
+        lens: &Camera,
+        (map, hall): (&GameMap, Vec2),
+        partly: bool,
+    ) -> bool {
+        let Some(reach) = GroundReach::of(self, lens.clip_from_view()) else {
+            return false;
+        };
+        let size = map_size(map);
+        let bound = |target| within_map(reach.bound(target, size), size);
+        // The view as it will stand once its height has settled, which hangs on the target.
+        let mut settled = Self {
+            target: hall,
+            distance: self.distance,
+            pitch: self.pitch,
+            look_at_y: look_height(map, hall),
+            ..Self::default()
+        };
+        for _ in 0..2 {
+            settled.target = sights.target(&settled, lens, bound);
+            settled.look_at_y = look_height(map, settled.target);
+        }
+        let whole = sights.are_in_view(&settled, lens);
+        if whole || partly {
+            self.target = settled.target;
+            self.framed = None;
+        }
+        whole
+    }
+
     /// Applies directional pan velocity clamped by delta time.
     pub fn pan(&mut self, direction: Vec2, dt: f32) {
         if direction.length_squared() > 0.0 {
@@ -298,10 +356,6 @@ impl RtsCamera {
 }
 
 /// System controlling RTS camera movement via keyboard, mouse grab, scroll wheel, and bookmarks.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "presentation values are bounded by frame, atlas and window sizes"
-)]
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -392,17 +446,13 @@ pub fn camera_control_system(
 
     if lab.is_some_and(|state| state.current_tab == crate::LabTab::LiveBattle) {
         if let Some(terrain) = terrain {
-            let size = Vec2::new(terrain.map.width() as f32, terrain.map.height() as f32);
+            let size = map_size(&terrain.map);
             let framed = cam.framed.take();
             cam.framed = framed
                 .filter(|_| player)
                 .and_then(|f| f.keep(&mut cam, lens, size));
-            cam.target = cam.target.clamp(Vec2::splat(0.5), size - 0.5);
-            let focus = sim_types::SimVec2::new(
-                sim_types::SimScalar::from_num(cam.target.x),
-                sim_types::SimScalar::from_num(cam.target.y),
-            );
-            let target_y = terrain.map.terrain_altitude_scalar(focus).to_f32() + 1.2;
+            cam.target = within_map(cam.target, size);
+            let target_y = look_height(&terrain.map, cam.target);
             cam.ease_look_at_y(target_y, dt);
         }
     }
