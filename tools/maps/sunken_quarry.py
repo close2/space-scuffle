@@ -17,8 +17,12 @@ Cells are (x, y) with x to the east and y to the north; a file's row 0 is the no
 Two terraces step down into a pit: the main (level 2), the natural expansion below its only ramp
 (level 1), and the pit floor (level 0). The natural is entered by a ramp from the pit and by a pass
 from the corner field to its north; the corner field has a ramp of its own. A fourth field lies on
-the pit floor below the main's cliff, on the other side from the natural. A mesa in the middle and
-two chasms split the pit into three lanes.
+the pit floor below the main's cliff, on the other side from the natural. Two mesas, each the other's
+turned image, and two chasms split the pit into lanes. The widest runs through the middle.
+
+Nothing may stand on the middle itself. The ways round an obstacle there are each other's turned
+images and equally long; route finding settles such a tie by a direction of the map, both armies
+take the same side of the obstacle, and one player wins nearly every even fight.
 """
 
 import re
@@ -49,7 +53,7 @@ RAMPS = [
     (16, 30, 6, 4, "S"),  # natural up to the main
     (30, 43, 4, 8, "W"),  # pit up to the natural
     (35, 74, 4, 8, "W"),  # pit up to the corner field
-    (46, 39, 4, 4, "N"),  # pit up to the mesa
+    (42, 38, 4, 4, "E"),  # pit up to the mesa on the natural's side of the middle
 ]
 # Cells round a ramp's two ends where nothing may be built, so that no base walls itself in.
 RAMP_APRON = 3
@@ -90,7 +94,8 @@ def in_corner(x, y):
 
 
 def in_mesa(x, y):
-    return 43 <= x < 53 and 43 <= y < 53 and 89 <= x + y < 102 and abs(x - y) < 7
+    corners = min(x - 46, 56 - x) + min(y - 37, 42 - y)
+    return 46 <= x < 57 and 37 <= y < 43 and corners >= 1
 
 
 def in_chasm(x, y):
