@@ -11,7 +11,7 @@ on:
       play:
         description: Arguments of tools/ci/platform_match/retest.py
         type: string
-        default: --scenes f2,ipv6,crash,late
+        default: --scenes first --rounds 4
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
   GH_TOKEN: ${{ github.token }}
-  PACKAGE_RUN: '52261102192'
+  PACKAGE_RUN: '52333557321'
 
 jobs:
   match:
