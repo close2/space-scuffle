@@ -314,6 +314,13 @@ fn two_clients_play_from_the_setup_to_a_goodbye() {
     assert_closed(&ada, place);
 }
 
+/// Makes the world of `harness` differ from the one it should be.
+fn shift_a_unit(harness: &mut Harness) {
+    let unit = harness.world().entities.keys().next().copied().unwrap();
+    let entities = &mut harness.world_mut().entities;
+    entities.get_mut(&unit).unwrap().position.x += SimScalar::from_i32(1);
+}
+
 #[test]
 fn a_match_that_comes_apart_ends_on_both_sides_and_is_written_down() {
     let records = tempfile::tempdir().unwrap();
@@ -324,9 +331,7 @@ fn a_match_that_comes_apart_ends_on_both_sides_and_is_written_down() {
     let place = host(&mut ada);
     agree(&mut ada, &mut ben, place);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
-    let unit = ada.world().entities.keys().next().copied().unwrap();
-    let position = &mut ada.world_mut().entities.get_mut(&unit).unwrap().position;
-    position.x += SimScalar::from_i32(1);
+    shift_a_unit(&mut ada);
     until(&mut [&mut ada, &mut ben], "the difference", |all| {
         all.iter().all(|client| net(client).is_over())
     });
@@ -1520,6 +1525,74 @@ fn reads_on_the_way_back(partner: &mut Harness, back: &mut Harness) -> String {
         is_on_choices(all[1])
     });
     failure(back).to_owned()
+}
+
+/// Ada's world goes wrong in a tick that Ben's game does not live to compare. The world that Ben's next
+/// game rebuilds shows it, and both sides read and write down what they would have in a running match.
+#[test]
+fn a_rebuilt_world_that_differs_is_written_down_on_both_sides() {
+    let records = tempfile::tempdir().unwrap();
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [mut ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let is_recorded = |client: &mut Harness| {
+        client.app.world_mut().resource_mut::<NetTrial>().record_to = Some(records.path().into());
+    };
+    is_recorded(&mut ada);
+    let (mut ada, mut ben) = playing_from(ada, ben);
+    // Ada already has the turn for the next tick, and Ben's game has not run it.
+    until(&mut [&mut ada, &mut ben], "equal ticks", |all| {
+        all[0].world().current_tick == all[1].world().current_tick
+    });
+    let healthy = ada.world().current_tick;
+    shift_a_unit(&mut ada);
+    until(&mut [&mut ada], "a tick without Ben", |all| {
+        all[0].world().current_tick > healthy
+    });
+    assert!(!net(&ada).is_over());
+    crash(ben);
+
+    let mut ben = restart(&mut ada, homes[1].path());
+    is_recorded(&mut ben);
+    let bens_words = reads_on_the_way_back(&mut ada, &mut ben);
+    until(&mut [&mut ada, &mut ben], "the news", |all| {
+        net(all[0]).is_over()
+    });
+    let adas = net(&ada).match_sign().unwrap();
+    let files = std::fs::read_dir(records.path()).unwrap().count();
+    assert_eq!(adas.title, "The two games no longer agree");
+    assert!(
+        bens_words.starts_with("The two games no longer agree. The match with Ada has no winner."),
+        "{bens_words}"
+    );
+    assert_eq!(files, 2);
+    for home in &homes {
+        assert_eq!(tickets(home.path()), 0);
+    }
+    let read = |words: &str| {
+        let (_, path) = words.split_once("The match is recorded in ").unwrap();
+        MatchRecord::read(Path::new(path)).unwrap()
+    };
+    let records = [read(adas.lines.last().unwrap()), read(&bens_words)];
+    let [ours, theirs] = records.each_ref().map(|record| record.desync.unwrap());
+    assert_eq!(
+        (ours.tick, ours.ours, ours.theirs),
+        (theirs.tick, theirs.theirs, theirs.ours)
+    );
+    assert_eq!(records[1].ticks.len(), theirs.tick.0 as usize);
+
+    // The file of the one who stayed holds the tick in which it began.
+    let [adas_run, bens_run] = records
+        .each_ref()
+        .map(|record| replay(record, &assets()).unwrap());
+    let ticks = theirs.tick.0;
+    assert_eq!(bens_run.outcome, Outcome::Matches { ticks });
+    assert_eq!(bens_run.parts, Some(Vec::new()));
+    let first = sim_types::Tick(healthy + 1);
+    assert!(matches!(adas_run.outcome, Outcome::Differs { tick, .. } if tick == first));
+    let parts = adas_run.parts.unwrap();
+    assert!(parts
+        .iter()
+        .any(|part| part.as_str() == "units and structures"));
 }
 
 /// Ben's game crashes when Ada's already has the turn with their surrender, so that the match ends

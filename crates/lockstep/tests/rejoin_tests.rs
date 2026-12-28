@@ -16,9 +16,9 @@ mod network;
 mod world;
 
 use lockstep::{
-    EndReason, HostConfig, Lockstep, MatchKey, NoWinner, Outcome, Phase, RejoinError, ReturnStage,
-    Side, Slug, Step, Turn, UdpLink, Wait, WonBy, OUTAGE_LIMIT, OUTAGE_NOTICE, PAUSE_ALLOWANCE,
-    RESUME_COUNTDOWN,
+    Desync, EndReason, HostConfig, Lockstep, MatchKey, NoWinner, Outcome, Phase, RejoinError,
+    ReturnStage, Side, Slug, Step, Turn, UdpLink, Wait, WonBy, OUTAGE_LIMIT, OUTAGE_NOTICE,
+    PAUSE_ALLOWANCE, RESUME_COUNTDOWN,
 };
 use network::{guest_config, host_config, offered, play_due, AnyError, Pair, TestResult, Weather};
 use rand::{Rng, SeedableRng};
@@ -152,7 +152,7 @@ fn a_real_match_goes_on_after_either_side_was_closed() -> TestResult {
 }
 
 #[test]
-fn a_world_that_is_not_the_partners_is_refused() -> TestResult {
+fn a_world_that_is_not_the_partners_ends_the_match_on_both_sides() -> TestResult {
     let mut game = Match::new(55)?;
     let refused = game.pair.sides[0].rejoin(Tick(0), 0);
     assert_eq!(refused, Err(RejoinError::NotReplaying));
@@ -184,16 +184,18 @@ fn a_world_that_is_not_the_partners_is_refused() -> TestResult {
         turn.bundle.commands.clear();
         world.step_into(&turn.bundle, &mut snapshot);
     }
-    let wrong = session.rejoin(Tick(world.current_tick), world.last_checksum());
-    assert!(matches!(wrong, Err(RejoinError::WrongWorld { .. })));
-    // The right one is still taken, once.
-    let Err(RejoinError::WrongWorld { partner, .. }) = wrong else {
-        return Err("checked above".into());
-    };
-    let tick = Tick(world.current_tick);
-    assert_eq!(session.rejoin(tick, partner), Ok(()));
-    let again = session.rejoin(tick, partner);
+    let (tick, checksum) = (Tick(world.current_tick), world.last_checksum());
+    assert_eq!(session.rejoin(tick, checksum), Ok(()));
+    let again = session.rejoin(tick, checksum);
     assert_eq!(again, Err(RejoinError::NotReplaying));
+
+    let theirs = game.player(0)?.checksums[tick.0 as usize];
+    game.pair.run(Duration::from_secs(5), |_, _| Ok(()))?;
+    let found = |ours, theirs| EndReason::Desync(Desync { tick, ours, theirs });
+    let ends = [found(theirs, checksum), found(checksum, theirs)];
+    for (side, end) in game.pair.sides.iter().zip(&ends) {
+        assert_eq!(side.phase(), Phase::Ended(end));
+    }
     Ok(())
 }
 

@@ -551,6 +551,9 @@ fn way_back_words(reason: &EndReason, peer: &str, detail: Option<&str>) -> Strin
         EndReason::TimedOut => {
             format!("The connection to {peer} was lost for too long. The match has no winner.")
         }
+        EndReason::Desync(_) => format!(
+            "The two games no longer agree. The match with {peer} has no winner."
+        ),
         // This side ended it, and `detail` says why.
         EndReason::Left => format!("The way back into the match with {peer} failed."),
         _ => format!(
