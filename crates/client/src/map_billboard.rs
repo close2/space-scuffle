@@ -49,10 +49,12 @@ impl MapVisualEntry {
     /// Index into [`Self::sprites`] of the picture for the object on `cell`, map cells.
     ///
     /// Depends on the cell alone, so an object keeps its picture for the whole match, for every
-    /// player and in the editor. Neighbours in the mineral lines of the offered maps differ.
+    /// player and in the editor. The column alone decides: in the arcs of mineral fields of the
+    /// offered maps neighbours never share a column, while the sum of column and row is equal
+    /// for two fields on a falling diagonal.
     #[must_use]
     pub fn variant(&self, cell: (u32, u32)) -> usize {
-        (cell.0 as usize + cell.1 as usize) % self.sprites.len().max(1)
+        cell.0 as usize % self.sprites.len().max(1)
     }
 
     /// Why the entry cannot be drawn, if it cannot.
