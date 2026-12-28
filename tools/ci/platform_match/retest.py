@@ -15,7 +15,7 @@ NAMES = dict(h='Ada', j='Ben'); GO = (1068, 601); procs, wins, runs, mark = {}, 
 def say(*x): print(time.strftime('%H:%M:%S', time.gmtime()) + '.%03d' % (time.time() % 1 * 1000), '%7.1f' % (time.time() - T0), *x, flush=True)
 def W(s): time.sleep(s * a.slow)
 def log(s): return (OUT / f'client-{s}{runs[s]}.log').read_text(encoding='utf-8', errors='replace')
-def client(s, address=None):
+def client(s, address=None, extra=()):
     home = OUT / f'home-{s}'; e = dict(os.environ, RUST_BACKTRACE='1', NO_COLOR='1'); runs[s] += 1; mark[s] = 0
     conf = {'win': home, 'mac': home / 'Library/Application Support', 'x11': home / '.config'}[back.OS] / 'space-scuffle'
     if back.OS == 'win': e.update(APPDATA=str(home), LOCALAPPDATA=str(home / 'local'))
@@ -25,7 +25,7 @@ def client(s, address=None):
         text.update(dict(map=f'maps/{a.map}.scmap.ron', port=str(a.port)) if s == 'h' else dict(address=address))
         (conf / 'settings.ron').write_text('{\n' + ''.join(f'    "{k}": "{v}",\n' for k, v in text.items()) + '}')
     exe = a.package / ('space-scuffle.exe' if back.OS == 'win' else 'space-scuffle')
-    c = [str(exe), '--play', '--net-record', str(OUT / f'rec-{s}')] + a.client
+    c = [str(exe), '--play', '--net-record', str(OUT / f'rec-{s}')] + a.client + list(extra)
     procs[s] = sp.Popen(c, cwd=a.package, env=e, stdin=sp.DEVNULL, stdout=open(OUT / f'client-{s}{runs[s]}.log', 'wb'), stderr=sp.STDOUT)
     w = back.Win(procs[s].pid); wins[s] = w
     if not until(f'window {s}', lambda: 'Settings are kept' in log(s) and w.find(), 180): desktop('d-no-window'); finish(2)
@@ -85,7 +85,7 @@ def step(s, x, y, test, what, wait=8, tries=6):
             if test(): say('step', s, what, 'clicks', n); return True
     say('STEP FAILED', s, what); shot('x-' + what.replace(' ', '-'), s)
 def type_address(s, text):
-    w = wins[s]; click(s, 640, 333); [(w.key('BackSpace', d), time.sleep(.05)) for _ in range(26) for d in (1, 0)]; W(.5)
+    w = wins[s]; click(s, 640, 333); W(2); [(w.key('BackSpace', d), time.sleep(.05)) for _ in range(26) for d in (1, 0)]; W(1.5); shot('erased', s)
     if back.OS == 'x11': sp.run(['xdotool', 'type', '--delay', '120', text])
     else:
         for c in text:
@@ -121,7 +121,7 @@ def play(again=None):
 def hidden_times():
     for s in 'hj':
         for l in log(s).splitlines():
-            if 'The window is' in l: say('  log', s, l[:27], 'hidden' if 'hidden' in l else 'drawn')
+            if 'The window is' in l: say('  log', s, l[:27], 'hidden' if 'is hidden' in l else 'drawn')
 def phase(name, secs, t):
     if a.quick: secs = min(secs, 25)
     n0 = t.now(); m = []
@@ -129,6 +129,10 @@ def phase(name, secs, t):
     n1 = m[-1]; d = n1['t'] - n0['t']
     say('PHASE', name, '%.0f s: ticks per second h %.1f j %.1f; datagrams per second h %.1f j %.1f; countdowns %d; unread %d' % (d, (n1['h'] - n0['h']) / d, (n1['j'] - n0['j']) / d, (n1['gh'] - n0['gh']) / d, (n1['gj'] - n0['gj']) / d, n1['c'] - n0['c'], n1['x'] - n0['x']),
         '| each 10 s:', ' '.join('%.0f' % ((y['h'] - x['h']) / (y['t'] - x['t'])) for x, y in zip([n0] + m, m)))
+def mine(s):
+    "a box round the six workers and a right click on the minerals of Twin Terraces, from the first view"
+    w = wins[s]; back.focus(w); W(1); (x, y, x2, y2), m = ((600, 180, 810, 235), (572, 142)) if s == 'h' else ((640, 435, 880, 485), (760, 510))
+    w.move(x, y); W(.4); w.button(1, 1); W(.4); w.move((x + x2) // 2, (y + y2) // 2); W(.4); w.move(x2, y2); W(.4); w.button(1, 0); W(2.5); shot('chosen', s); w.move(*m); W(.5); w.button(3, 1); W(.3); w.button(3, 0); W(1); say('sent to mine', s)
 def surrender(kill=None):
     "Ben gives the match up; `kill`: his program is ended as soon as the click has been taken"
     rest('h'); draw('j'); W(2)
@@ -168,7 +172,7 @@ def leave():
         except sp.TimeoutExpired: say(s, 'still runs after Exit')
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC)
 threading.Thread(target=sample, daemon=True).start()
-first = f'127.0.0.1:{a.port + 1}' if set(SC) & {'f2', 'late'} else '192.168.1.20:7250'
+first = f'127.0.0.1:{a.port + 1}' if 'f2' in SC else '192.168.1.20:7250'
 client('h'); client('j', first); desktop('d-start'); shot('setup')
 if wins['h'].size()[0] < 1280: say('the window does not fit this screen'); finish(2)
 if set(SC) & {'f2', 'late'}: t = tap.Tap(('127.0.0.1', a.port + 1), ('127.0.0.1', a.port), OUT / 'ticks.csv')
@@ -181,14 +185,8 @@ if 'f2' in SC:
     rest('j'); phase('BOTH MINIMISED AGAIN', 120, t)
     draw('j'); say('clock j', clock('j')); hidden_times()
     surrender(); results(); to_setup(); shot('setup-again')
-if 'late' in SC:
-    t.j.__init__(); t.h.__init__(); play(); shot('late-start'); rest('h'); rest('j'); time.sleep(20); surrender(kill=t); procs['j'].wait(); del procs['j']; draw('h'); until('the result of the host', lambda: any(250 < g[1] < 530 for g in golds(wins['h'].shot())), 60); W(1); shot('host-result', 'h')
-    client('j'); until('the offer', lambda: any(250 < g[1] < 530 and g[2] > 150 for g in golds(wins['j'].shot())), 60); W(2); shot('late-offer', 'j')
-    g = [x for x in golds(wins['j'].shot()) if 250 < x[1] < 530]
-    if g: step('j', g[0][0], g[0][1], lambda: not gold_at('j', g[0][0], g[0][1]), 'Back into the ended match'); W(12); shot('late-answer', 'j')
-    if set(SC) & {'ipv6', 'crash'}: procs.pop('j').kill(); W(2); client('j', first); wins['j'].minimise(); back.focus(wins['h']); W(1); step('h', 640, 360, lambda: gold_at('h', *GO), 'Match setup', wait=25)
 if set(SC) & {'ipv6', 'crash'}:
-    draw('j'); type_address('j', f'[::1]:{a.port}'); shot('typed', 'j'); play(f'[::1]:{a.port}'); t1 = time.time(); shot('ipv6-start')
+    draw('j'); type_address('j', f'[::1]:{a.port}'); shot('typed', 'j'); play(f'[::1]:{a.port}'); t1 = time.time(); mine('h'); shot('ipv6-start')
     c0 = clock('j'); rest('h'); rest('j'); time.sleep(25 if a.quick else 80); draw('j'); c1 = clock('j'); shot('ipv6-minute'); say('IPV6 clock from', c0, 'to', c1, 'in', round(time.time() - t1), 's')
 if 'crash' in SC:
     rest('h'); draw('j'); shot('before-crash', 'j'); procs['j'].kill(); procs['j'].wait(); say('KILLED j'); draw('h')
@@ -199,5 +197,13 @@ if 'crash' in SC:
         x = g[0]; t1 = time.time(); step('j', x[0], x[1], lambda: not gold_at('j', x[0], x[1]), 'Back into the match'); shot('coming-back', 'j'); shot('partner-coming', 'h'); rest('h'); rest('j')
         until('the guest plays again', lambda: 'Orders take' in log('j'), 240); say('back after', round(time.time() - t1), 's'); shot('back', 'j')
         c0 = until('a clock', lambda: clock('j'), 60); rest('h'); rest('j'); time.sleep(20 if a.quick else 50); draw('j'); say('AFTER THE CRASH clock j from', c0, 'to', clock('j')); shot('back-later'); surrender(); results()
+if 'late' in SC:
+    # the host's answers take a second, so that the guest's surrender is under way for some pictures before it counts
+    for s in 'hj': wins.pop(s); procs.pop(s).kill()
+    W(3); client('h', extra=['--net-delay-ms', '1000']); client('j', f'127.0.0.1:{a.port + 1}')
+    t.j.__init__(); t.h.__init__(); play(); shot('late-start'); rest('h'); rest('j'); time.sleep(20); surrender(kill=t); procs['j'].wait(); del procs['j']; draw('h'); until('the result of the host', lambda: any(250 < g[1] < 530 for g in golds(wins['h'].shot())), 60); W(1); shot('host-result', 'h')
+    client('j'); until('the offer', lambda: any(250 < g[1] < 530 and g[2] > 150 for g in golds(wins['j'].shot())), 60); W(2); shot('late-offer', 'j')
+    g = [x for x in golds(wins['j'].shot()) if 250 < x[1] < 530]
+    if g: step('j', g[0][0], g[0][1], lambda: not gold_at('j', g[0][0], g[0][1]), 'Back into the ended match'); W(12); shot('late-answer', 'j')
 hidden_times(); say('records', {s: [f.name for f in (OUT / f'rec-{s}').glob('*')] for s in 'hj'})
 finish(0)
