@@ -34,3 +34,5 @@ Pictures on the development server: `~/scratch/ramp-step-back/canyon-before-afte
 
 ## Answer
 
+(c) Keep looking (group-level route finding, after the network milestone; `ramp-file` does not land meanwhile) (2026-12-28).
+
