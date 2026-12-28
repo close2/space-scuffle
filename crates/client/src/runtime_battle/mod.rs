@@ -13,12 +13,12 @@ mod verification;
 pub use environment::SceneEnvironmentPlugin;
 
 pub use loading::MatchLoad;
-pub(crate) use scene::RetiringBattle;
 pub use scene::{
     clear_effects_of_replaced_battle, manage_battle_scene, mip_map_object_pictures,
     sync_scene_camera, update_map_presentation, BattleSceneRoot, MapObject, MapObjectSnapshot,
     MapPresentation,
 };
+pub(crate) use scene::{ground_at, RetiringBattle};
 pub use verification::{BattleRenderStatus, BattleRenderVerificationPlugin};
 
 use std::collections::{BTreeMap, BTreeSet};

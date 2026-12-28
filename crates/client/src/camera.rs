@@ -11,7 +11,8 @@
 //!   distance, [`MATCH_OPENING_DISTANCE`] ([`RtsCamera::max_distance`]): a player may look closer,
 //!   never see more than the match opened with.
 //! - Camera look target sits squarely on the ground plane (y = 0 or terrain surface).
-//! - A player's camera frames the start of a match so that the view shows at most [`VOID_MARGIN`]
+//! - A player's camera opens a match on the start's hall and resource field
+//!   ([`crate::opening_view`]), and frames it so that the view shows at most [`VOID_MARGIN`]
 //!   or [`FAR_VOID_MARGIN`] beyond the map's edge ([`GroundReach::bound`]). It may be moved further,
 //!   to the edge itself, because a unit behind a building there is only seen and picked from nearer
 //!   above.
@@ -21,6 +22,7 @@ use crate::input_bindings::{
     any_pressed, CAMERA_BOOKMARK_KEYS, CONTROL_MODIFIERS, PAN_BACK_KEYS, PAN_FORWARD_KEYS,
     PAN_LEFT_KEYS, PAN_RIGHT_KEYS,
 };
+use crate::opening_view::OpeningSights;
 use crate::world_pointer::{PointerStep, WorldPointer};
 use bevy::input::mouse::{MouseMotion, MouseScrollUnit};
 use bevy::prelude::*;
@@ -155,6 +157,36 @@ pub fn focus_plane_drag(previous: Ray3d, current: Ray3d, elevation: f32) -> Opti
 /// player's camera goes during the match.
 pub const MATCH_OPENING_DISTANCE: f32 = 22.0;
 
+/// The view the start of a match gave a camera.
+#[derive(Debug, Clone)]
+pub struct Framing {
+    /// The camera's [`RtsCamera::target`] as last framed, by which a move is noticed.
+    pub target: Vec2,
+    /// The camera's [`RtsCamera::distance`] as framed, by which a zoom is noticed.
+    pub distance: f32,
+    /// What the view is to show; `None` keeps the target it was given.
+    pub sights: Option<OpeningSights>,
+}
+
+impl Framing {
+    /// Points `camera`, which shows a map of `size` cells through `lens`, at what the framing is
+    /// to show, within the void margins. `None` when the camera was moved since the last time.
+    fn keep(mut self, camera: &mut RtsCamera, lens: &Camera, size: Vec2) -> Option<Self> {
+        if (self.target, self.distance) != (camera.target, camera.distance) {
+            return None;
+        }
+        if let Some(reach) = GroundReach::of(camera, lens.clip_from_view()) {
+            let bound = |target| reach.bound(target, size);
+            camera.target = match &self.sights {
+                Some(sights) => sights.target(camera, lens, bound),
+                None => bound(camera.target),
+            };
+            self.target = camera.target;
+        }
+        Some(self)
+    }
+}
+
 /// Component configuring an RTS perspective camera.
 #[derive(Component, Debug, Clone)]
 pub struct RtsCamera {
@@ -170,9 +202,9 @@ pub struct RtsCamera {
     pub look_at_y: f32,
     /// Saved camera bookmarks mapping hotkey to (target, distance).
     pub bookmarks: HashMap<KeyCode, (Vec2, f32)>,
-    /// The target and distance the start of a match gave this camera, until anything moves it. The
-    /// view is kept within the void margins that long, while the panels around it settle.
-    pub framed: Option<(Vec2, f32)>,
+    /// How the start of a match framed this camera, until anything moves it. The view is fitted to
+    /// the window that long, while the panels around it settle.
+    pub framed: Option<Framing>,
     /// The farthest [`Self::distance`] that zooming or a bookmark reaches, in world units:
     /// [`MATCH_OPENING_DISTANCE`] in a match, [`MAX_CAMERA_DISTANCE`] in the Visual Lab and the
     /// map editor ([`crate::runtime_battle::sync_scene_camera`]).
@@ -361,15 +393,10 @@ pub fn camera_control_system(
     if lab.is_some_and(|state| state.current_tab == crate::LabTab::LiveBattle) {
         if let Some(terrain) = terrain {
             let size = Vec2::new(terrain.map.width() as f32, terrain.map.height() as f32);
-            cam.framed = cam
-                .framed
-                .filter(|framed| player && *framed == (cam.target, cam.distance));
-            if cam.framed.is_some() {
-                if let Some(reach) = GroundReach::of(&cam, lens.clip_from_view()) {
-                    cam.target = reach.bound(cam.target, size);
-                    cam.framed = Some((cam.target, cam.distance));
-                }
-            }
+            let framed = cam.framed.take();
+            cam.framed = framed
+                .filter(|_| player)
+                .and_then(|f| f.keep(&mut cam, lens, size));
             cam.target = cam.target.clamp(Vec2::splat(0.5), size - 0.5);
             let focus = sim_types::SimVec2::new(
                 sim_types::SimScalar::from_num(cam.target.x),

@@ -153,9 +153,7 @@ impl<'a> Sight<'a> {
     /// Every resource node of the map with its kind and centre, world units. Public knowledge;
     /// whether it still stands is not told.
     pub fn nodes(self) -> impl Iterator<Item = (ResourceNodeId, ResourceKind, SimVec2)> + 'a {
-        (0_u32..)
-            .zip(self.world.map.resources())
-            .map(|(index, node)| (ResourceNodeId(index), node.kind, node.pos))
+        crate::ground::nodes(&self.world.map)
     }
 
     /// The nodes the player has not seen spent, with kind and centre.

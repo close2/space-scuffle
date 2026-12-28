@@ -77,6 +77,7 @@ pub mod media_working_set;
 pub mod minimap;
 pub mod net_match;
 pub mod offscreen;
+pub mod opening_view;
 mod parallel;
 pub mod player_presentation;
 pub mod presentation;

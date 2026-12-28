@@ -4,7 +4,8 @@
 //!
 //! # Responsibility
 //! Boots the production client on the shipped skirmish with the local player on either slot, and
-//! proves that control, camera, sight, economy, orders, alerts and the verdict are that player's.
+//! proves that control, camera, sight, economy, orders, alerts and the verdict are that player's,
+//! and that a match opens on that player's hall, workers and resource field.
 //!
 //! # Limits
 //! Shares the limits of `support/battle_harness.rs`: no window and no renderer. Its helpers that
@@ -12,18 +13,24 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::path::Path;
+
 use bevy::prelude::*;
+use bevy_egui::egui;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::{ResultScreen, ViewerResult};
+use client::battle_hud::HudGeometry;
 use client::battle_pipeline::fog::BattleFog;
 use client::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
 use client::battle_presentation::BattlePresentation;
 use client::input_bindings::STOP_KEY;
+use client::input_policy::UiGeometry;
 use client::minimap::alerts::AlertLog;
-use client::runtime_battle::{BattleDefinition, SKIRMISH_SCENARIO};
+use client::runtime_battle::{BattleDefinition, MapObject, SKIRMISH_SCENARIO};
 use client::scene_controller::RenderEntityMap;
+use client::skirmish::content::SkirmishContent;
 use client::{ClientMode, LabState, RtsCamera};
-use sim_types::{EntityId, PlayerId, SimScalar};
+use sim_types::{EntityId, PlayerId, ResourceKind, SimScalar, SimVec2};
 
 #[allow(
     dead_code,
@@ -202,4 +209,139 @@ fn a_local_player_outside_the_match_is_refused() {
     let mut definition = BattleDefinition::load(&assets(), SKIRMISH_SCENARIO.as_ref()).unwrap();
     definition.scenario.local_player = Some(5);
     assert!(CommittedBattleMetadata::from_definition(&definition).is_err());
+}
+
+/// A window with too little height to keep the field clear of the hints, in logical pixels.
+const SMALL_WINDOW: Vec2 = Vec2::new(1024.0, 600.0);
+
+/// Window sizes a match is opened in, in logical pixels: the usual ones, an ultrawide one and a
+/// small one.
+const WINDOWS: [Vec2; 4] = [
+    Vec2::new(1280.0, 720.0),
+    Vec2::new(1920.0, 1080.0),
+    Vec2::new(3440.0, 1440.0),
+    SMALL_WINDOW,
+];
+
+/// Ticks after which the first hint is on the screen.
+const HINT_TICKS: u32 = 210;
+
+/// The skirmish on `map` as the player on slot `local` sees it.
+fn battle_on(map: &Path, local: PlayerId) -> Harness {
+    let mut harness =
+        Harness::boot_root_with(&assets(), ClientMode::Skirmish, SKIRMISH_SCENARIO, |app| {
+            let mut definition = app.world_mut().resource_mut::<BattleDefinition>();
+            let mut scenario = definition.scenario.clone();
+            scenario.map = map.into();
+            scenario.local_player = Some(local.0);
+            let source = definition.source.clone();
+            let catalogs = definition.catalogs.clone();
+            *definition = BattleDefinition::from_scenario(&assets(), source, scenario, catalogs)
+                .expect("an offered map");
+        });
+    run_ticks(&mut harness, 2);
+    harness
+}
+
+/// The rectangle of the window that `points` of the world are drawn within.
+fn drawn_within(harness: &mut Harness, points: &[Vec3]) -> egui::Rect {
+    let mut rect = egui::Rect::NOTHING;
+    for point in points {
+        let at = harness.screen_position(*point);
+        rect.extend_with(egui::pos2(at.x, at.y));
+    }
+    rect
+}
+
+/// What the opening view owes `local`, with the rectangle of the window each is drawn in: the
+/// hall, the workers where the match starts them, and the pictures of the resource nodes.
+fn opening_sights(harness: &mut Harness, local: PlayerId) -> Vec<(String, egui::Rect)> {
+    let start = harness.app.world().resource::<BattleDefinition>();
+    let start = start.instantiate().expect("a valid match");
+    let mut sights = Vec::new();
+    let mut hall = SimVec2::ZERO;
+    for unit in start.entities.values().filter(|unit| unit.owner == local) {
+        let archetype = start.catalog.get(unit.unit_type_id).unwrap();
+        let radius = archetype.drawn_radius().to_f32();
+        if unit.is_immobile {
+            hall = unit.position;
+        }
+        let ground = Vec3::new(
+            unit.position.x.to_f32(),
+            start.map.terrain_altitude_scalar(unit.position).to_f32(),
+            unit.position.y.to_f32(),
+        );
+        let rim = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z, Vec3::Y];
+        let rim = rim.map(|side| ground + side * radius);
+        sights.push((archetype.name.clone(), drawn_within(harness, &rim)));
+    }
+    assert!(sights.len() > 1, "a hall and workers");
+
+    let mut nodes: Vec<_> = start.map.resources().iter().enumerate().collect();
+    nodes.sort_by_key(|(_, node)| node.pos.distance(hall));
+    nodes.truncate(10);
+    let minerals = nodes
+        .iter()
+        .filter(|(_, node)| node.kind == ResourceKind::Mineral);
+    assert_eq!(
+        minerals.count(),
+        8,
+        "a start has eight minerals and two gas"
+    );
+    for (index, node) in nodes {
+        let world = harness.app.world_mut();
+        let (_, picture) = world
+            .query::<(&MapObject, &GlobalTransform)>()
+            .iter(world)
+            .find(|(object, _)| object.index() == index)
+            .expect("a node has a picture");
+        let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)]
+            .map(|(x, y)| picture.transform_point(Vec3::new(x, y, 0.0)));
+        let name = format!("{:?} at {:?}", node.kind, node.cell);
+        sights.push((name, drawn_within(harness, &corners)));
+    }
+    sights
+}
+
+/// Every start of every offered map opens on the hall, the workers and the whole resource field,
+/// in the part of the window that the panels leave free, at every window size, and clear of the
+/// hints in all but the small one.
+#[test]
+fn a_match_opens_on_the_hall_the_workers_and_the_whole_field() {
+    let mut hidden = Vec::new();
+    let mut hints = 0;
+    let catalogs = BattleDefinition::load(&assets(), SKIRMISH_SCENARIO.as_ref())
+        .expect("the skirmish")
+        .catalogs;
+    let offered = SkirmishContent::discover(&assets(), &catalogs.units).maps;
+    assert!(offered.len() >= 2);
+    for map in &offered {
+        for local in [HOST, GUEST] {
+            let mut harness = battle_on(&map.path, local);
+            run_ticks(&mut harness, HINT_TICKS);
+            for size in WINDOWS {
+                let window = harness.window();
+                let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
+                window.resolution.set(size.x, size.y);
+                harness.step(40);
+                let world = harness.app.world();
+                let free = world.resource::<UiGeometry>().world.unwrap();
+                let hud = world.resource::<HudGeometry>();
+                let hint = [hud.match_notices, hud.feed];
+                hints += hint.iter().flatten().count();
+                for (name, rect) in opening_sights(&mut harness, local) {
+                    let covered = size != SMALL_WINDOW
+                        && hint.iter().flatten().any(|hint| hint.intersects(rect));
+                    if !free.contains_rect(rect) || covered {
+                        hidden.push(format!(
+                            "{} {local:?} {size}: {name} {rect:?}, free {free:?}, hints {hint:?}",
+                            map.path.display()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(hints > 0, "the hint must be up to be kept clear of");
+    assert!(hidden.is_empty(), "{}", hidden.join("\n"));
 }
