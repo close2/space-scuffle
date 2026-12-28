@@ -56,7 +56,7 @@
 use bevy::prelude::*;
 use sim_types::{
     AttackSnapshotView, BubbleRenderInstance, CombatEventVisual, Concealment, EntityId, FactionId,
-    PlayerId, PlayerView, RememberedStructureView, Tick, VisibilityState,
+    PlayerId, PlayerView, RememberedStructureView, ResourceNodeId, Tick, VisibilityState,
 };
 
 use super::commands::SessionGeneration;
@@ -123,6 +123,8 @@ pub struct BattleFog {
     cells: Vec<VisibilityState>,
     /// Last seen presence of each node, in map order.
     node_present: Vec<bool>,
+    /// See [`Self::node_last_seen`]; one entry per entry of `node_present`.
+    node_last_seen: Vec<Option<u32>>,
     /// Concealed units of other players the viewer detects, sorted, as the view listed them.
     revealed: Vec<EntityId>,
     /// Units of other players their own attacks reveal to the viewer, sorted, as the view listed
@@ -169,6 +171,11 @@ impl BattleFog {
                 "fog.node_present",
                 self.node_present.as_ptr().addr(),
                 self.node_present.capacity(),
+            ),
+            (
+                "fog.node_last_seen",
+                self.node_last_seen.as_ptr().addr(),
+                self.node_last_seen.capacity(),
             ),
             (
                 "fog.revealed",
@@ -376,6 +383,12 @@ impl BattleFog {
         &self.node_present
     }
 
+    /// How much node `id` held when the viewer last saw it, or `None` if they never did.
+    #[must_use]
+    pub fn node_last_seen(&self, id: ResourceNodeId) -> Option<u32> {
+        *self.node_last_seen.get(id.0 as usize)?
+    }
+
     /// Whether this fog already describes `written`, which is `None` when no viewer is presented.
     #[must_use]
     pub fn is_current(&self, written: Option<(SessionGeneration, PlayerId, Tick)>) -> bool {
@@ -397,12 +410,16 @@ impl BattleFog {
 
     /// Address and capacity of each retained buffer, which an allocation would move or grow.
     #[must_use]
-    pub fn buffers(&self) -> [(usize, usize); 6] {
+    pub fn buffers(&self) -> [(usize, usize); 7] {
         [
             (self.cells.as_ptr() as usize, self.cells.capacity()),
             (
                 self.node_present.as_ptr() as usize,
                 self.node_present.capacity(),
+            ),
+            (
+                self.node_last_seen.as_ptr() as usize,
+                self.node_last_seen.capacity(),
             ),
             (self.revealed.as_ptr() as usize, self.revealed.capacity()),
             (
@@ -446,7 +463,8 @@ impl BattleFog {
     /// Takes in `view`, written for `generation`, whose map loaded with the nodes `loaded` says.
     ///
     /// `loaded` runs once per session: how the map looked at load is public, because every node is
-    /// drawn from it. After that, a node changes only if `view` lists it as in sight.
+    /// drawn from it. After that, a node changes only if `view` lists it as in sight. How much a node
+    /// holds is never taken from `loaded`: it is known only once seen.
     pub fn refill(
         &mut self,
         generation: SessionGeneration,
@@ -457,6 +475,8 @@ impl BattleFog {
             self.seeded = Some(generation);
             self.node_present.clear();
             self.node_present.extend(loaded);
+            self.node_last_seen.clear();
+            self.node_last_seen.resize(self.node_present.len(), None);
         }
         self.viewer = Some(view.viewer);
         self.width = view.map_width;
@@ -488,6 +508,9 @@ impl BattleFog {
             if let Some(present) = self.node_present.get_mut(node.id.0 as usize) {
                 *present = node.remaining > 0;
             }
+            if let Some(last_seen) = self.node_last_seen.get_mut(node.id.0 as usize) {
+                *last_seen = Some(node.remaining);
+            }
         }
         self.written = Some((generation, view.viewer, view.tick));
         self.refills += 1;
@@ -497,7 +520,7 @@ impl BattleFog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim_types::{ResourceNodeId, VisibleNodeView};
+    use sim_types::VisibleNodeView;
 
     const ME: PlayerId = PlayerId(0);
     const THEM: PlayerId = PlayerId(1);
@@ -622,6 +645,8 @@ mod tests {
         }];
         let mut fog = fog_of(&view);
         assert_eq!(fog.node_present(), [true, false]);
+        assert_eq!(fog.node_last_seen(ResourceNodeId(1)), Some(0));
+        assert_eq!(fog.node_last_seen(ResourceNodeId(0)), None);
 
         // Node 1 regrowing out of sight would not be known either.
         view.visible_nodes.clear();
@@ -652,6 +677,7 @@ mod tests {
         view.visible_nodes.clear();
         fog.refill(SessionGeneration::FIRST.next()?, &view, [true].into_iter());
         assert_eq!(fog.node_present(), [true]);
+        assert_eq!(fog.node_last_seen(ResourceNodeId(0)), None);
         Ok(())
     }
 
@@ -970,7 +996,7 @@ mod tests {
         view.attack_revealed = vec![EntityId(7), EntityId(3)];
         let mut fog = fog_of(&view);
         let warmed = fog.buffers();
-        assert_eq!(warmed.len(), 6, "the fog retains the attack-revealed list");
+        assert_eq!(warmed.len(), 7, "the fog retains the attack-revealed list");
         view.attack_revealed = vec![EntityId(3)];
         fog.refill(SessionGeneration::FIRST, &view, std::iter::empty());
         assert_eq!(fog.buffers(), warmed, "a refill reuses every buffer");

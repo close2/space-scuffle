@@ -30,9 +30,9 @@ use sim_types::{EntityId, QueuedItem, UnitOrder};
 use super::actions::HudIntent;
 use super::card::CardAction;
 use super::card_panel::{is_whole, socket};
-use super::card_words::TowerWords;
+use super::card_words::MapObjectWords;
 use super::look::{self, HudArt};
-use super::model::{FocusedUnit, HudModel, TowerHolder};
+use super::model::{FocusedUnit, HudModel, MapObjectLook, NodeAmount, TowerHolder};
 use super::panels::{panel_top, visible, CommandSurfaces};
 use super::queue::{item_label, QueuePanel};
 use super::square_clicks::Square;
@@ -97,15 +97,25 @@ const JOB_GAP: f32 = 4.0;
 /// Size of the button cancelling a foundation.
 const CANCEL_BUTTON: Vec2 = egui::vec2(120.0, 24.0);
 
-/// Draws the video of the unit the panel leads with into `rect`, before the sky.
+/// Room round the picture of a thing of the map, as a share of the portrait's width.
+const MAP_OBJECT_MARGIN: f32 = 0.08;
+
+/// Draws the video of the unit the panel leads with, or the picture of the thing of the map looked
+/// at, into `rect`, before the sky.
 pub(super) fn draw_portrait(ui: &egui::Ui, rect: Rect, surfaces: &CommandSurfaces<'_>) {
     let painter = ui.painter().with_clip_rect(rect);
     let art = &surfaces.art;
     look::well(ui.painter(), rect);
     let lead = surfaces.model.lead;
+    let map_object = art.pictures.and_then(HudPictures::map_object);
+    let map_object = map_object.filter(|_| surfaces.model.map_object.is_some());
     let glass = rect.shrink(1.0);
     if let Some(sky) = art.pictures.and_then(HudPictures::sky) {
-        let tint = if lead.is_some() { 200 } else { 90 };
+        let tint = if lead.is_some() || map_object.is_some() {
+            200
+        } else {
+            90
+        };
         look::picture(&painter, glass, sky, Color32::from_gray(tint));
     }
     if let Some(lead) = lead {
@@ -122,6 +132,9 @@ pub(super) fn draw_portrait(ui: &egui::Ui, rect: Rect, surfaces: &CommandSurface
             look::CUT,
             Stroke::new(1.0_f32, owner),
         );
+    } else if let Some(picture) = map_object {
+        let inside = glass.shrink(glass.width() * MAP_OBJECT_MARGIN);
+        look::picture(&painter, inside, picture, Color32::WHITE);
     }
     look::well_edge(ui.painter(), rect);
 }
@@ -232,8 +245,10 @@ pub(super) fn draw_selection(
         draw_focused_unit(&mut stack, surfaces, focus, geometry);
         return;
     }
-    if let Some(holder) = model.tower {
-        geometry.tower_card = draw_tower(&mut stack, model.catalog.tower_words(), holder);
+    if let Some(looked_at) = model.map_object {
+        let words = model.catalog.map_object_words();
+        geometry.map_object_card =
+            draw_map_object(&mut stack, words, looked_at, &model.map_object_line);
         return;
     }
     if model.places().is_empty() {
@@ -252,18 +267,30 @@ pub(super) fn draw_selection(
     draw_grid(ui, below, surfaces, intent, geometry);
 }
 
-/// The watchtower looked at: its name, who holds it and what it does, over as many lines as that
-/// takes. Returns the box of all of it.
-fn draw_tower(stack: &mut Stack<'_>, words: &TowerWords, holder: TowerHolder) -> Option<Rect> {
+/// The watchtower or resource node looked at: its name, `line` on who holds it or how much it holds,
+/// and what it does, over as many lines as that takes. Returns the box of all of it.
+fn draw_map_object(
+    stack: &mut Stack<'_>,
+    words: &MapObjectWords,
+    look: MapObjectLook,
+    line: &str,
+) -> Option<Rect> {
+    let (words, color) = match look {
+        MapObjectLook::Tower(holder) => {
+            let color = match holder {
+                TowerHolder::Nobody => look::MUTED,
+                TowerHolder::You => look::ACCENT,
+                TowerHolder::Enemy => look::WARNING,
+            };
+            (&words.watchtower, color)
+        }
+        MapObjectLook::Node(kind, NodeAmount::InSight(_)) => (words.node(kind), look::BRIGHT),
+        MapObjectLook::Node(kind, _) => (words.node(kind), look::MUTED),
+    };
     let name_font = stack.art.fonts.strong(NAME_SIZE);
     let name = stack.line(&words.name, name_font, look::BRIGHT)?;
     stack.top += 2.0;
-    let color = match holder {
-        TowerHolder::Nobody => look::MUTED,
-        TowerHolder::You => look::ACCENT,
-        TowerHolder::Enemy => look::WARNING,
-    };
-    let held = stack.small(holder.words(), color)?;
+    let line = stack.small(line, color)?;
     let font = stack.art.fonts.text(LINE_SIZE);
     let width = stack.room.width().min(PROSE_WIDTH);
     let galley = stack
@@ -271,7 +298,7 @@ fn draw_tower(stack: &mut Stack<'_>, words: &TowerWords, holder: TowerHolder) ->
         .layout(words.says.clone(), font, look::MUTED, width);
     let at = egui::pos2(stack.room.left(), stack.top + 4.0);
     let says = look::lettered(&stack.painter, at, galley, look::MUTED);
-    Some(name.union(held).union(says))
+    Some(name.union(line).union(says))
 }
 
 /// The names and counts of the selected kinds on one line, the leading one bright.

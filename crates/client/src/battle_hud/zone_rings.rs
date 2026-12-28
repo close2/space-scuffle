@@ -36,7 +36,7 @@ use crate::battle_input::BattleView;
 use crate::battle_pipeline::commands::cast_ability_index;
 use crate::battle_pipeline::fog::{presence_of, BattleFog};
 use crate::battle_pipeline::session::BattleSession;
-use crate::battle_selection::BattleSelection;
+use crate::battle_selection::{BattleSelection, MapObjectId};
 
 /// Linear RGBA of a held zone's ring.
 const ZONE_COLOR: Color = Color::srgba(1.0, 0.55, 0.2, 0.6);
@@ -212,9 +212,10 @@ pub fn update_zone_rings(
         Some(world) => {
             let bubbles = &session.frames.presented().bubbles;
             held_zone_rings(bubbles, &world.catalog, fog.as_deref(), &mut pool.wanted);
-            let tower = selection
-                .tower()
-                .and_then(|index| world.map.watchtowers().get(index));
+            let tower = match selection.map_object() {
+                Some(MapObjectId::Tower(index)) => world.map.watchtowers().get(index),
+                Some(MapObjectId::Node(_)) | None => None,
+            };
             if let Some(tower) = tower {
                 pool.wanted.push(ShownRing {
                     source: TOWER_SOURCE,

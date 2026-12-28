@@ -65,7 +65,7 @@ use crate::battle_pipeline::fog::{presence_of, BattleFog};
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattlePresentation;
-use crate::battle_selection::BattleSelection;
+use crate::battle_selection::{BattleSelection, MapObjectId};
 use crate::bubble_look::{BubbleLook, BubbleStills};
 use crate::bubble_shader::BubbleInstance;
 use crate::camera::RtsCamera;
@@ -382,6 +382,19 @@ impl BattleView<'_, '_> {
             .terrain_distance(ray)
             .is_some_and(|ground| ground + TERRAIN_OCCLUSION_MARGIN < distance);
         (!hidden).then_some(index)
+    }
+
+    /// Returns the resource node or watchtower a left click along `ray` looks at. A node under a
+    /// building the viewer is shown is not drawn, and so not looked at.
+    fn pick_map_object(&self, world: &SimWorld, ray: Ray3d) -> Option<MapObjectId> {
+        let objects = &self.map_objects.as_ref()?.objects;
+        let node = self.pick_node(world, ray).map(|(node, _)| node);
+        node.filter(|node| {
+            let record = objects.get(node.0 as usize);
+            record.is_some_and(|record| !record.covered)
+        })
+        .map(MapObjectId::Node)
+        .or_else(|| self.pick_tower(world, ray).map(MapObjectId::Tower))
     }
 
     /// Returns the terrain point under `ray`, in Bevy world space.
@@ -867,7 +880,7 @@ fn cast_target(
 }
 
 /// Applies a click at `position`. A click on nothing clears the selection unless Shift is held; a
-/// click on a watchtower, with no unit in front of it, looks at the tower.
+/// click on a watchtower or resource node, with no unit in front of it, looks at that.
 /// A double or Ctrl click on an own unit or structure selects all of its type in view, which Shift
 /// adds to the selection.
 fn apply_click(
@@ -908,8 +921,8 @@ fn apply_click(
         Some(unit) => selection.inspect(unit.id),
         None => {
             let ray = view.ray(position);
-            match ray.and_then(|ray| view.pick_tower(world, ray)) {
-                Some(tower) => selection.inspect_tower(tower),
+            match ray.and_then(|ray| view.pick_map_object(world, ray)) {
+                Some(object) => selection.inspect_map_object(object),
                 None => selection.clear(),
             }
         }

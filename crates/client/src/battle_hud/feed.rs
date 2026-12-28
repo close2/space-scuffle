@@ -422,7 +422,7 @@ const fn task_tone(kind: &TaskEventKind) -> FeedTone {
 }
 
 /// Raises the first letter of a sentence. Every status sentence starts with an ASCII letter.
-fn capitalize(line: &mut str) {
+pub(super) fn capitalize(line: &mut str) {
     if let Some(first) = line.get_mut(..1) {
         first.make_ascii_uppercase();
     }
