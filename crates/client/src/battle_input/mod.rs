@@ -21,7 +21,8 @@
 //! bubbles later, by [`sync_live_battle_system`](crate::sync_live_battle_system).
 //!
 //! # Invariants
-//! - Pointer and keyboard input act only when [`InputOwnership`] grants them to the world.
+//! - Keyboard input acts only when [`InputOwnership`] grants it to the world, and a press only when
+//!   the world lay where it was made ([`WorldPointer`]).
 //! - Only units the player can see are picked: Bevy-visible, not behind terrain, pickable under
 //!   the battle's fog ([`presence_of`]: never an undetected cloaked or burrowed enemy, plan
 //!   `2026-11-09-effect-visualization` D-5), and for a unit of another player, one the simulation
@@ -44,7 +45,6 @@ pub mod order_path_bundles;
 pub mod order_path_marker;
 mod picking;
 pub mod rally_marker;
-pub mod right_presses;
 pub mod warp_in;
 
 use bevy::ecs::system::SystemParam;
@@ -79,6 +79,7 @@ use crate::runtime_battle::MapPresentation;
 use crate::scene_controller::LiveBattleBubble;
 use crate::selection::ray_sphere_intersect;
 use crate::terrain::{pick_terrain, TerrainState};
+use crate::world_pointer::{PointerStep, WorldPointer};
 
 use army_select::{archetype_of, is_larva, Clicks};
 use command_mode::{orders_open, CommandMode, ShiftKept};
@@ -86,7 +87,6 @@ use context_order::{is_passed_over, rally_target, resolve_target, smart_plan, Po
 use gesture::{GestureOutcome, SelectionGesture};
 use order_marker::{OrderMarkerKind, OrderMarkers};
 use picking::Sight;
-use right_presses::RightPresses;
 
 /// Pick radius of a resource billboard in world units, about its authored half diagonal.
 const NODE_PICK_RADIUS: f32 = 1.0;
@@ -256,13 +256,6 @@ impl BattleView<'_, '_> {
     pub(crate) fn cursor_in_viewport(&self) -> Option<Vec2> {
         let (_, window) = self.windows.get_single().ok()?;
         self.clamp_to_viewport(window.cursor_position()?)
-    }
-
-    /// The primary window and its cursor now, in window coordinates (none while the cursor is
-    /// outside it).
-    fn primary_window(&self) -> Option<(Entity, Option<Vec2>)> {
-        let (entity, window) = self.windows.get_single().ok()?;
-        Some((entity, window.cursor_position()))
     }
 
     /// Returns `cursor`, a window position, clamped to the world viewport by the rule of
@@ -503,18 +496,20 @@ pub(crate) struct PointerFrame {
     owner: PlayerId,
     /// Whether Shift is held.
     shift: bool,
-    /// The cursor clamped to the world viewport, in window coordinates.
-    cursor: Option<Vec2>,
 }
 
 /// Reads the mouse: left button selects, right button orders, unless a [`CommandMode`] is armed.
+///
+/// The frame's button changes act in the order they came, each where the cursor stood then, so at
+/// a low frame rate none is lost and none lands where the cursor went afterwards. Shift and Ctrl
+/// are the frame's held state.
 #[expect(
     clippy::needless_pass_by_value,
     clippy::too_many_arguments,
     reason = "Bevy passes each system parameter by value"
 )]
 pub fn collect_pointer_intent(
-    mouse: Res<'_, ButtonInput<MouseButton>>,
+    pointer: Res<'_, WorldPointer>,
     keyboard: Res<'_, ButtonInput<KeyCode>>,
     time: Res<'_, Time<Real>>,
     mut clicks: Local<'_, Clicks>,
@@ -524,7 +519,6 @@ pub fn collect_pointer_intent(
     mut session: ResMut<'_, BattleSession>,
     mut markers: OrderMarkers<'_, '_>,
     (mut mode, mut kept): (ResMut<'_, CommandMode>, ResMut<'_, ShiftKept>),
-    mut presses: RightPresses<'_, '_>,
 ) {
     let owner = view.presentation.controlled;
     selection.bind_owner(owner);
@@ -533,146 +527,134 @@ pub fn collect_pointer_intent(
         .windows
         .get_single()
         .is_ok_and(|(_, window)| window.focused);
-    let window = view.primary_window();
     let (Some(owner), true, true) = (owner, focused, view.is_open(&session)) else {
         gesture.cancel();
-        presses.skip(window.and_then(|(_, cursor)| cursor));
         return;
     };
     let frame = PointerFrame {
         owner,
         shift: any_pressed(&keyboard, &SHIFT_MODIFIERS),
-        cursor: view.cursor_in_viewport(),
     };
     clicks.frame(time.elapsed(), any_pressed(&keyboard, &CONTROL_MODIFIERS));
-    if *mode == CommandMode::Normal {
-        handle_normal_pointer(
-            &mouse,
-            &view,
-            frame,
-            (&mut gesture, &mut clicks),
-            &mut selection,
-            &mut session,
-        );
-        issue_right_presses(
-            &mut presses,
-            window,
-            &view,
-            frame,
-            &selection,
-            &mut session,
-            &mut markers,
-        );
-    } else {
+    if *mode != CommandMode::Normal {
         // A mode armed during a drag takes over the button, so the box is abandoned.
         gesture.cancel();
-        // Its right press cancels the mode (`just_pressed`); no press of the frame orders.
-        presses.skip(window.and_then(|(_, cursor)| cursor));
-        handle_targeting_pointer(
-            &mouse,
-            &view,
-            frame,
-            (&mut mode, &mut kept),
-            &selection,
-            &mut session,
-            &mut markers,
-        );
+    }
+    for &step in pointer.steps() {
+        match (step, *mode) {
+            (
+                PointerStep::Pressed {
+                    button: MouseButton::Right,
+                    at,
+                    on_world: true,
+                },
+                CommandMode::Normal,
+            ) => issue_right_press(at, &view, frame, &selection, &mut session, &mut markers),
+            (_, CommandMode::Normal) => {
+                let hands = (&mut *gesture, &mut *clicks);
+                select_with_left(step, &view, frame, hands, &mut selection, &session);
+            }
+            (
+                PointerStep::Pressed {
+                    button,
+                    at,
+                    on_world: true,
+                },
+                _,
+            ) => handle_targeting_press(
+                (button, at),
+                &view,
+                frame,
+                (&mut mode, &mut kept),
+                &selection,
+                &mut session,
+                &mut markers,
+            ),
+            _ => {}
+        }
     }
 }
 
-/// Left press and release select (a right press orders in [`issue_right_presses`]).
-fn handle_normal_pointer(
-    mouse: &ButtonInput<MouseButton>,
+/// Left press and release select, and a move between them draws the box (a right press orders in
+/// [`issue_right_press`]).
+fn select_with_left(
+    step: PointerStep,
     view: &BattleView<'_, '_>,
     frame: PointerFrame,
     (gesture, clicks): (&mut SelectionGesture, &mut Clicks),
     selection: &mut BattleSelection,
-    session: &mut BattleSession,
+    session: &BattleSession,
 ) {
-    let PointerFrame {
-        owner,
-        shift,
-        cursor,
-    } = frame;
-    if mouse.just_pressed(MouseButton::Left) && view.ownership.pointer {
-        if let Some(cursor) = cursor {
-            gesture.begin(cursor);
+    match step {
+        PointerStep::Pressed {
+            button: MouseButton::Left,
+            at,
+            on_world: true,
+        } => {
+            if let Some(at) = view.clamp_to_viewport(at) {
+                gesture.begin(at);
+            }
         }
-    }
-    if let Some(cursor) = cursor {
-        gesture.track(cursor);
-    }
-    // A press and release can arrive in one frame, so the release is checked after the press.
-    if !mouse.pressed(MouseButton::Left) {
-        if let (Some(outcome), Some(world)) = (gesture.finish(), session.world()) {
+        PointerStep::Moved(to) => {
+            if let Some(to) = view.clamp_to_viewport(to) {
+                gesture.track(to);
+            }
+        }
+        PointerStep::Released(MouseButton::Left) => {
+            let (Some(outcome), Some(world)) = (gesture.finish(), session.world()) else {
+                return;
+            };
             match outcome {
                 GestureOutcome::Click(position) => {
                     apply_click(view, world, frame, position, clicks, selection);
                 }
                 GestureOutcome::Box(area) => {
                     clicks.forget();
-                    if !shift {
+                    if !frame.shift {
                         selection.clear();
                     }
-                    let boxed = view.units_in_box(world, owner, area);
-                    selection.extend_conjoined(&boxed, view.larva_view(owner));
+                    let boxed = view.units_in_box(world, frame.owner, area);
+                    selection.extend_conjoined(&boxed, view.larva_view(frame.owner));
                 }
             }
         }
+        _ => {}
     }
 }
 
-/// Every right press of the frame issues the order its target implies, each aimed at the cursor
-/// position it was pressed at (plan `2026-12-03-harvest-yields-to-queued-orders` D-7), so two
-/// Shift-right-clicks within one rendered frame queue two orders in press order.
-///
-/// Whether presses order at all is the frame's: the pointer over the world, a selection, and
-/// orders open; Shift is the frame's held state. `window` is the primary window and its cursor
-/// now. The frame's events are consumed either way.
-fn issue_right_presses(
-    presses: &mut RightPresses<'_, '_>,
-    window: Option<(Entity, Option<Vec2>)>,
+/// A right press at `pressed`, a window position, issues the order its target implies (plan
+/// `2026-12-03-harvest-yields-to-queued-orders` D-7), so two Shift-right-clicks within one
+/// rendered frame queue two orders in press order. It needs a selection and orders open.
+fn issue_right_press(
+    pressed: Vec2,
     view: &BattleView<'_, '_>,
     frame: PointerFrame,
     selection: &BattleSelection,
     session: &mut BattleSession,
     markers: &mut OrderMarkers<'_, '_>,
 ) {
-    let Some((window, cursor)) = window else {
-        presses.skip(None);
+    if selection.ids().is_empty() || !session.world().is_none_or(orders_open) {
         return;
-    };
-    let ordering = view.ownership.pointer
-        && !selection.ids().is_empty()
-        && session.world().is_none_or(orders_open);
-    presses.read(window, cursor, |pressed| {
-        if !ordering {
-            return;
-        }
-        let Some(cursor) = view.clamp_to_viewport(pressed) else {
-            return;
-        };
-        if let Some(ray) = view.ray(cursor) {
-            let aim = session.world().map_or_else(PointerAim::default, |world| {
-                view.aim_along(world, frame.owner, ray)
-            });
-            let at = PointerFrame {
-                cursor: Some(cursor),
-                ..frame
-            };
-            issue_pointer_order(aim, at, selection, session, markers);
-        }
-    });
+    }
+    let ray = view.clamp_to_viewport(pressed).and_then(|at| view.ray(at));
+    if let Some(ray) = ray {
+        let aim = session.world().map_or_else(PointerAim::default, |world| {
+            view.aim_along(world, frame.owner, ray)
+        });
+        issue_pointer_order(aim, frame, selection, session, markers);
+    }
 }
 
-/// A left press issues the armed mode's order at the ground, aims the Attack mode at an enemy
-/// unit under the pointer, or aims its cast at the ground or the unit under the pointer
-/// ([`cast_target`]), and a right press cancels the mode.
+/// A press of `button` at `pressed`, a window position, with a mode armed. The left button issues
+/// the mode's order at the ground, aims the Attack mode at an enemy unit under the pointer, or
+/// aims its cast at the ground or the unit under the pointer ([`cast_target`]), and the right one
+/// cancels the mode.
 ///
 /// Only an accepted order ends the mode, and Shift keeps it for the next site while it is held
-/// ([`ShiftKept`]). A refusal leaves it armed, so the player can try elsewhere. No gesture begins, so the selection stays as it is.
-fn handle_targeting_pointer(
-    mouse: &ButtonInput<MouseButton>,
+/// ([`ShiftKept`]). A refusal leaves it armed, so the player can try elsewhere. No gesture begins,
+/// so the selection stays as it is.
+fn handle_targeting_press(
+    (button, pressed): (MouseButton, Vec2),
     view: &BattleView<'_, '_>,
     frame: PointerFrame,
     (mode, kept): (&mut CommandMode, &mut ShiftKept),
@@ -680,22 +662,18 @@ fn handle_targeting_pointer(
     session: &mut BattleSession,
     markers: &mut OrderMarkers<'_, '_>,
 ) {
-    if !view.ownership.pointer {
-        return;
+    match button {
+        MouseButton::Right => *mode = CommandMode::Normal,
+        MouseButton::Left => {
+            let ray = view.clamp_to_viewport(pressed).and_then(|at| view.ray(at));
+            let aim = match (ray, session.world()) {
+                (Some(ray), Some(world)) => view.aim_along(world, frame.owner, ray),
+                _ => PointerAim::default(),
+            };
+            targeting_press(aim, frame, (mode, kept), selection, session, markers);
+        }
+        _ => {}
     }
-    if mouse.just_pressed(MouseButton::Right) {
-        *mode = CommandMode::Normal;
-        return;
-    }
-    if !mouse.just_pressed(MouseButton::Left) {
-        return;
-    }
-    let ray = frame.cursor.and_then(|cursor| view.ray(cursor));
-    let aim = match (ray, session.world()) {
-        (Some(ray), Some(world)) => view.aim_along(world, frame.owner, ray),
-        _ => PointerAim::default(),
-    };
-    targeting_press(aim, frame, (mode, kept), selection, session, markers);
 }
 
 /// A left press at `aim` with `mode` armed: the mode's order there, as the world's click and
@@ -873,7 +851,6 @@ fn apply_click(
     let PointerFrame {
         owner,
         shift: additive,
-        ..
     } = frame;
     let picked = view
         .ray(position)
@@ -912,7 +889,7 @@ pub(crate) fn issue_pointer_order(
     session: &mut BattleSession,
     markers: &mut OrderMarkers<'_, '_>,
 ) {
-    let PointerFrame { owner, shift, .. } = frame;
+    let PointerFrame { owner, shift } = frame;
     let (world, queue) = session.world_and_commands();
     let Some(world) = world else {
         queue.reject(&SubmissionError::NotReady);

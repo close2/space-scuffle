@@ -37,6 +37,8 @@
 // step off its corridor follows it on, the wall field ends at 4 units, and a unit that steering stops glides.
 // Re-recorded for checksum schema 109 (108 -> 109): each entity's `production_credit` is hashed. No behaviour changed:
 // with the field left out under schema 108 the previous list is reproduced at every checkpoint.
+// Re-recorded for checksum schema 110 (109 -> 110): each entity's `serves`, the structure a module adds production lines
+// to, is hashed. No behaviour changed: with that field left out and the old number, every checkpoint stays as recorded.
 (
     // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
     // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
@@ -74,7 +76,7 @@
     // Re-recorded for checksum schema 102 (WP-C10): the state only the deleted movement code wrote is no
     // longer hashed. Every checkpoint changed by the format only: positions, health, views and results equal
     // those of the tree before.
-    checksum_schema: 109,
+    checksum_schema: 110,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -104,17 +106,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x7e37c0de8182d071,
-        0xc22ba05c3577f14f,
-        0x612491d32e19b3ab,
-        0xcd351deac32c575d,
-        0x634ac13466f7cf78,
-        0x36e6ccb95ad366f6,
-        0x7d2027d8126cabce,
-        0xa1ff55973f13a377,
-        0x7f3ccd3e3767c86d,
-        0x78df24917bf1e3f3,
-        0x6a527d9ec61b103d,
-        0x39c1d439eaea1778,
+        0x6bcdcb58cda900b4,
+        0x9f7086e39c6efa52,
+        0xc451f4571c5588fa,
+        0x86ec901bc795e6e2,
+        0x8d17e2de7b2f843a,
+        0x8c7729a33f69f8f8,
+        0xc25169f52f5535bc,
+        0xedbdecc0752ffa63,
+        0xe6e76d5755af97aa,
+        0xba9d1ae443edcfdc,
+        0xec547f85e514c2b1,
+        0x3506898f9dd905c8,
     ],
 )

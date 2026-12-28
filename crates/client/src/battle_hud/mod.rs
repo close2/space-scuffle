@@ -137,6 +137,8 @@ pub struct HudGeometry {
     pub site_note: Option<egui::Rect>,
     /// The "No power" line at the top of the selection column.
     pub power_line: Option<egui::Rect>,
+    /// The focused module's or served structure's line in the selection column.
+    pub module_line: Option<egui::Rect>,
     /// The focused unit's energy line in the selection column.
     pub energy_line: Option<egui::Rect>,
     /// The focused hangar unit's members line in the selection column (plan

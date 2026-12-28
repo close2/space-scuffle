@@ -1066,7 +1066,7 @@
             name: "duplicator_module_pod",
             faction: "automaton_directorate",
             display_name: "Duplicator Module Pod",
-            lore_description: "Squat annex pod with twin assembly drums that stand idle.",
+            lore_description: "Squat annex pod with twin assembly drums that feed the building beside it.",
             sc2_inspiration: Some("Reactor"),
             footprint: (2, 2),
             // 5.0.14 Shape: Footprint2x2Contour (liberty:6581), Footprint:1951 Offsets.
@@ -1095,8 +1095,11 @@
             is_resource_dropoff: false,
             is_gas_extractor: false,
             hides_harvesters: false,
-            // The Reactor's second production line is not modelled, so the pod would do nothing (Q0295).
-            not_offered: true,
+            // 5.0.14 Reactor: the building it is attached to trains two units at a time (Q0295).
+            extra_lines: Some((
+                lines: 1,
+                serves: ["assembly_bay_dome", "machining_plant_dome", "aerospace_hangar_dome"],
+            )),
             requires_structures: [],
             trains_units: [],
             researches_upgrades: [],

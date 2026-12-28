@@ -14,7 +14,8 @@
 //! # How it fits
 //! The plugin turns off `bevy_egui`'s two readers of the window's cursor and mouse buttons and
 //! feeds its [`EguiInputEvent`]s instead, from the ordered [`WindowEvent`]s. It serves window
-//! contexts only; the client draws no egui into an image. Clicks on the world do not pass here.
+//! contexts only; the client draws no egui into an image. Clicks on the world do not pass here:
+//! they are [`crate::world_pointer`]'s.
 //!
 //! # Invariants
 //! - No change is dropped or reordered; a waiting one is given on a later frame.

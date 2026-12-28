@@ -79,7 +79,9 @@ fn leaves_a_lane(arena: &Arena, kind: UnitTypeId, (left, bottom): (u32, u32)) ->
             cell.occupying_structure.is_none() && cell.flags.contains(CellFlags::GROUND_PATHABLE)
         })
     };
+    // An extractor stands on its geyser, and a module touches the building it serves.
     archetype.capabilities.is_gas_extractor
+        || archetype.capabilities.extra_lines.is_some()
         || (left.saturating_sub(1)..=right)
             .all(|x| (bottom.saturating_sub(1)..=top).all(|y| open(x, y)))
 }

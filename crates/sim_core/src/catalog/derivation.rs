@@ -1303,7 +1303,6 @@ impl References for StructureArchetypeDef {
             abilities,
             modes,
             placed_by_ability: _,
-            not_offered: _,
             death_spawn,
             // A creep source names a rule of `creep_rules.ron`, shared by every creep faction.
             creep_source: _,
@@ -1314,6 +1313,7 @@ impl References for StructureArchetypeDef {
             // Power network names are keys shared by every row on the network.
             power_sources: _,
             power_user: _,
+            extra_lines,
             warp_train,
             larva,
             transport,
@@ -1344,6 +1344,7 @@ impl References for StructureArchetypeDef {
         death_spawn.walk(visitor)?;
         morphs.walk(visitor)?;
         autocasts.walk(visitor)?;
+        extra_lines.walk(visitor)?;
         warp_train.walk(visitor)?;
         larva.walk(visitor)?;
         transport.walk(visitor)
