@@ -3,7 +3,7 @@
 //! # Responsibility
 //! Owns [`IdleWorkers`], the list with its cached caption, and [`select_idle_worker`], which
 //! selects the next of them and shows it: with the whole base if it stands at one, else in the
-//! middle of the view.
+//! middle of the view. With Ctrl it selects all of them and leaves the view where it is.
 //!
 //! # How it fits
 //! [`HudModel`] holds the list and refreshes it with the rest of what it reads from the world. The
@@ -14,6 +14,8 @@
 //! - Idle is [`Entity::is_idle`](sim_core::entity::Entity::is_idle): no order, or a finished one. A
 //!   worker inside a carrier or a foundation is not listed.
 //! - Repeated presses walk the list in ID order and start over at its end.
+//! - A press selects from the list as of the latest tick, so a worker sent back to work since an
+//!   earlier press is not selected again.
 //! - A refresh that finds the same number of workers rewrites no text, and none allocates once warm.
 
 use std::fmt::Write;
@@ -28,7 +30,9 @@ use super::catalog::CommandCatalog;
 use super::model::HudModel;
 use crate::battle_input::controls_open;
 use crate::battle_selection::BattleSelection;
-use crate::input_bindings::{IDLE_WORKER_KEY, IDLE_WORKER_KEY_LABEL};
+use crate::input_bindings::{
+    any_pressed, CONTROL_MODIFIERS, IDLE_WORKER_KEY, IDLE_WORKER_KEY_LABEL,
+};
 use crate::input_policy::InputOwnership;
 use crate::lab_ui::LabState;
 use crate::world_pointer::WorldPointer;
@@ -72,6 +76,12 @@ impl IdleWorkers {
         (!self.ids.is_empty()).then_some(self.line.as_str())
     }
 
+    /// Every idle worker, sorted by ID.
+    #[must_use]
+    pub fn ids(&self) -> &[EntityId] {
+        &self.ids
+    }
+
     /// The worker after the first of `selected` in the list, or the first one.
     #[must_use]
     pub fn next(&self, selected: &[EntityId]) -> Option<EntityId> {
@@ -102,12 +112,14 @@ impl IdleWorkers {
 /// Selects the next idle worker and shows it, on a click on the button or a press of
 /// [`IDLE_WORKER_KEY`]. A worker at the field of an own hall is shown with both, so that the panels
 /// do not hide what it can mine; any other, or one that does not fit in with them, is centred.
+/// With one of the [`CONTROL_MODIFIERS`] held, the click or the press selects every idle worker
+/// instead, and the view stays.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes each system parameter by value"
 )]
 pub fn select_idle_worker(
-    pointer: Res<'_, WorldPointer>,
+    (pointer, keyboard): (Res<'_, WorldPointer>, Res<'_, ButtonInput<KeyCode>>),
     mut intent: ResMut<'_, HudIntent>,
     ownership: Res<'_, InputOwnership>,
     lab: Res<'_, LabState>,
@@ -115,15 +127,25 @@ pub fn select_idle_worker(
     mut view: BaseView<'_, '_>,
     mut selection: ResMut<'_, BattleSelection>,
 ) {
-    let clicked = std::mem::take(&mut intent.idle_worker);
+    // Each says whether it asks for all of them.
+    let clicked =
+        std::mem::take(&mut intent.idle_worker).then(|| any_pressed(&keyboard, &CONTROL_MODIFIERS));
     let typed = pointer
         .key()
-        .is_some_and(|(key, held)| key == IDLE_WORKER_KEY && !held.control() && !held.alt());
-    let pressed = clicked || (typed && ownership.keyboard);
-    let Some(viewer) = model.viewer.filter(|_| pressed) else {
+        .filter(|(key, held)| *key == IDLE_WORKER_KEY && !held.alt() && ownership.keyboard)
+        .map(|(_, held)| held.control());
+    let (Some(all), Some(viewer)) = (clicked.or(typed), model.viewer) else {
         return;
     };
     if !controls_open(&lab, &view.session) {
+        return;
+    }
+    if all {
+        let ids = model.idle_workers.ids();
+        if !ids.is_empty() {
+            selection.clear();
+            selection.extend(ids.iter().copied());
+        }
         return;
     }
     let bubbles = view.session.frames.presented().bubbles.as_slice();
