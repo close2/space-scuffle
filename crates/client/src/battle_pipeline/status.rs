@@ -115,8 +115,7 @@ const NEEDS_CREEP_REASON: &str = "must be built on creep";
 const UNPOWERED_SITE_REASON: &str = "must be placed in a power field";
 
 /// The reason for a module's site that touches no structure it could serve.
-const NOTHING_TO_SERVE_REASON: &str =
-    "it must touch a building it works for that has no such module yet";
+const NOTHING_TO_SERVE_REASON: &str = "it must touch a free building it works for";
 
 /// Says why a site cannot be ordered, in the words of the matching [`BuildRejection`].
 #[must_use]

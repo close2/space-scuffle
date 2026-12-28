@@ -439,7 +439,7 @@ fn a_structure_neither_moves_nor_pushes_a_body_outside_its_footprint_envelope() 
 }
 
 /// S-4: a slim body walks east along a structure's south face (y = 18) at 0.4 below it:
-/// between its terrain radius and its collision radius, and clear of the funnel's corner offset
+/// between its terrain radius and its collision radius, and clear of the corner offset
 /// `T + 0.05`. Its route is the straight line, and nothing bends it: on every tick it keeps its
 /// line, and it arrives.
 #[test]

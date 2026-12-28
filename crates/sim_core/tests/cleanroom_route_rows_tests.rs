@@ -15,7 +15,7 @@
 //! # How it fits
 //! The route layer is world-free (`movement::cleanroom::route`), so the walk needs no crowd and
 //! measures layer 1 alone: no steer, contact or clamp moves the point. The rows' navmesh
-//! instruments (`find_route_mesh`, fallbacks, TA*'s caps) do not exist under `Cleanroom`, whose
+//! instruments (the mesh route search, its fallbacks, TA*'s caps) are removed; `Cleanroom`'s
 //! route is the tile portal graph with corridor cost fields and a string-pulled downhill aim; the
 //! equivalent defects are a fitting request that is never reached, a walked step that leaves the
 //! disc's clearance, and a walked route longer than the oracle's.
@@ -395,7 +395,7 @@ const BESIDE_ENTRANCE: i32 = 9;
 /// The canonical wall's west face there, in cells.
 const BESIDE_WALL: i32 = 12;
 
-/// The square map's eight symmetries, as in `funnel_tests.rs`: the mirror `x -> side - x` when
+/// The square map's eight symmetries, as in the removed `funnel_tests.rs`: the mirror `x -> side - x` when
 /// bit 2 is set, then a quarter turn counter-clockwise per unit of the low two bits; `unit`ths
 /// of a cell.
 fn beside_symmetry(symmetry: u8, unit: i32, (x, y): (i32, i32)) -> (i32, i32) {
@@ -473,8 +473,9 @@ fn beside_belief(symmetry: u8, diameter_q: i32) -> Result<GameMap, Box<dyn std::
 /// far exit) and B-397 (an exact-fit gate split by a free vertex), on their own constructed
 /// layout: every start of that removed property (eight symmetries, radii
 /// 3/8, 5/8 and 1, unknown squares of side 2 to 4 at every row below the passage) walks through
-/// the exact-fit passage to its far end, at most 1.01 times the navmesh's route on the same
-/// believed map. Radii 3/8 and 5/8 make a passage an odd number of quarter cells wide (0.75,
+/// the exact-fit passage to its far end, at most 1.01 times the exact shortest route of the disc
+/// ([`exact_passage_length`]; the navigation mesh's route was the reference until the mesh route
+/// search was removed). Radii 3/8 and 5/8 make a passage an odd number of quarter cells wide (0.75,
 /// 1.25), whose midline lies between lattice points: the route passes it through its crest
 /// edges (B-439, fixed; plan Amendment 24 (C8c)). Under `Cleanroom` the unknown square is not
 /// part of the belief, so no free vertex exists; the passage is what the rows' routes failed at.
@@ -515,15 +516,15 @@ fn the_exact_fit_passage_beside_a_wall_is_walked_through() -> TestResult {
                     if !pathfinder.segment_is_passable(&map, &request, start, start) {
                         continue;
                     }
-                    let reference = pathfinder.find_route_mesh(&map, &request)?;
+                    let reference = exact_passage_length(eighths, size, row);
                     let label =
                         format!("symmetry {symmetry}, r {eighths}/8, side {size}, row {row}");
                     let walked = walk(&mut layer, class, start, goal, 2000, |_| {})?;
                     cases += 1;
                     match walked {
                         Walked::Reached { length, .. } => {
-                            let ratio = length / f64::from(reference.total_length.to_f32());
-                            assert!(ratio <= 1.01, "{label}: {ratio:.4} of the navmesh route");
+                            let ratio = length / reference;
+                            assert!(ratio <= 1.01, "{label}: {ratio:.4} of the exact route");
                             worst = worst.max(ratio);
                             passed.push(eighths);
                         }
@@ -542,11 +543,37 @@ fn the_exact_fit_passage_beside_a_wall_is_walked_through() -> TestResult {
             count(&refused, e)
         );
     }
-    eprintln!("exact-fit passage: {cases} cases, worst {worst:.4} of the navmesh route");
+    eprintln!("exact-fit passage: {cases} cases, worst {worst:.4} of the exact route");
     assert!(cases >= 8 * 3 * 10, "only {cases} cases fit at the start");
     // B-439 (fixed): no radius is refused, the odd-quarter exact fits included.
     assert!(refused.is_empty(), "exact fits refused: {refused:?}");
     Ok(())
+}
+
+/// The exact length of the shortest route of a disc of radius `eighths / 8` through the passage
+/// of [`beside_belief`], from the start of a square of side `size` at `row` to the passage's far
+/// end, in world units and in the canonical frame (a symmetry keeps lengths).
+///
+/// The passage is exactly as wide as the disc, so the centre walks the line `x = wall - r` from
+/// the entrance row on. Below it the centre rounds the square corner `C = (wall - 2r, entrance)`
+/// of the block's face on the circle of radius `r`: a tangent from the start to that circle, the
+/// arc from the tangent point to the circle's east point, then straight up. The start lies at
+/// least `r` below the entrance row and no further east than `wall - r`, so the tangent point
+/// lies on the circle's lower right quarter and the tangent meets nothing else.
+fn exact_passage_length(eighths: i32, size: i32, row: i32) -> f64 {
+    let r = f64::from(eighths) / 8.0;
+    let wall = f64::from(BESIDE_WALL);
+    let entrance = f64::from(BESIDE_ENTRANCE);
+    let half = f64::from(size) / 2.0;
+    let (dx, dy) = (
+        (wall - half) - (wall - 2.0 * r),
+        (f64::from(row) + half) - entrance,
+    );
+    let distance = dx.hypot(dy);
+    let tangent = (distance * distance - r * r).max(0.0).sqrt();
+    // The tangent point's angle round `C`, counter-clockwise from east; never above zero here.
+    let angle = dy.atan2(dx) + (r / distance).clamp(-1.0, 1.0).acos();
+    tangent + r * (-angle).max(0.0) + (f64::from(BESIDE_SIDE) - 1.0 - entrance)
 }
 
 /// Radii of B-439's regression, in eighths: 0.375, 0.5, 0.625, 0.75 and 1.0. Their exact-fit

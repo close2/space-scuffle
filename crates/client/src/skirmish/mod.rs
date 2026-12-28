@@ -37,6 +37,7 @@ pub mod loading_screen;
 pub mod map_pictures;
 pub mod match_up;
 pub mod network;
+mod notice;
 pub mod screen;
 pub mod settings;
 
@@ -66,6 +67,7 @@ use content::{MapChoice, SkirmishContent};
 use match_up::{fresh_seed, replay_text, MatchUp};
 use network::view::{AgreedMatch, Leaving};
 use network::NetScreens;
+pub use notice::{Notice, Tone};
 
 /// The unit and upgrade rules every match of this client run is played under.
 ///
@@ -162,8 +164,9 @@ pub struct SkirmishSetup {
     pub content: SkirmishContent,
     /// What is picked.
     pub choices: Choices,
-    /// Why the last start failed; shown until the next one.
-    pub failure: Option<String>,
+    /// Why the last start failed, or how a match ended while the player was away; shown until the
+    /// next start.
+    pub notice: Option<Notice>,
     /// Whether the menu of a running match is open. A match against the computer then stands.
     pub menu_open: bool,
     /// The question that menu is asking, if it is asking one.
@@ -444,7 +447,7 @@ fn open_setup(
         battle.retire(&mut commands);
         if let Err(error) = session.end() {
             error!("The finished match could not be ended: {error}");
-            setup.failure = Some(error.to_string());
+            setup.notice = Some(Notice::fault(error.to_string()));
         }
     }
     if let Some(media) = media.as_deref_mut() {
@@ -490,7 +493,9 @@ fn start_match(
     });
     let (Some(rules), Some(AgreedMatch { scenario, theme })) = (rules, agreed) else {
         setup.phase = SetupPhase::Open;
-        setup.failure = Some("Pick a faction for each side, a strength and a map first.".into());
+        setup.notice = Some(Notice::fault(
+            "Pick a faction for each side, a strength and a map first.",
+        ));
         return;
     };
     let source = MatchSource::Scenario {
@@ -544,7 +549,7 @@ fn settle_load(
     match outcome {
         Ok(()) => {
             if started {
-                setup.failure = None;
+                setup.notice = None;
                 setup.from_screen = true;
                 setup.phase = SetupPhase::Closed;
             }
@@ -560,7 +565,7 @@ fn settle_load(
         }
         Err(error) if started => {
             net.decline();
-            setup.failure = Some(format!("The match could not start: {error}"));
+            setup.notice = Some(Notice::fault(format!("The match could not start: {error}")));
             setup.phase = SetupPhase::Open;
         }
         Err(error) => lab.battle_failure = Some(error.to_string()),
