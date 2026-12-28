@@ -26,6 +26,10 @@
     reason = "test maps are at most 64 cells a side; a broken law must fail the test loudly"
 )]
 
+#[path = "support/way.rs"]
+mod way;
+use way::way_exists;
+
 use sim_map::validation::validate_resource_footprints;
 use sim_map::{
     CellFlags, CliffLevel, FootprintOccupant, GameMap, MapCell, MapError, MapFile,
@@ -282,7 +286,7 @@ fn a_node_is_closed_to_every_request() {
         .collect();
     let mut map =
         GameMap::from_cells(side, 3, cells, nodes, Vec::new()).expect("invariant: a valid size");
-    // Row 0 is cut from row 2 only by the fields: with them standing no route crosses.
+    // Row 0 is cut from row 2 only by the fields: with them standing there is no way across.
     let request = |vision, known| PathRequestWithVision {
         start: at16(8, 8),
         goal: at16(8, 40),
@@ -293,7 +297,7 @@ fn a_node_is_closed_to_every_request() {
         class: sim_map::TerrainClass::GROUND,
     };
     let mut open = Pathfinder::new(&map);
-    assert!(open.find_route_mesh(&map, &request(None, None)).is_ok());
+    assert!(way_exists(&mut open, &map, request(None, None)));
     map.place_resource_footprints(&table())
         .expect("invariant: open ground");
     let mut pathfinder = Pathfinder::new(&map);
@@ -305,8 +309,8 @@ fn a_node_is_closed_to_every_request() {
         ("no structure known", request(None, Some(&nothing_known))),
     ] {
         assert!(
-            pathfinder.find_route_mesh(&map, &req).is_err(),
-            "{label}: a route crossed the fields"
+            !way_exists(&mut pathfinder, &map, req),
+            "{label}: a way crosses the fields"
         );
     }
     let mesh = mesh_of(&map);
@@ -318,7 +322,7 @@ fn a_node_is_closed_to_every_request() {
 }
 
 #[test]
-fn routes_round_a_mineral_line_and_through_its_notches() {
+fn ways_round_a_mineral_line_and_through_its_notches() {
     // The showcase's slot 0 line (D-10) on a flat map: front fields at y 14 (x 3, 6, 9, 12) and
     // back fields at y 15 (x 4, 7, 10). The back field at (4, 15) is reached from the south
     // through the one-cell notch at x 5 between the front fields at x 3 and 6.
@@ -341,44 +345,30 @@ fn routes_round_a_mineral_line_and_through_its_notches() {
     // The notch cell's centre (5.5, 14.5): 0.5 from both front fields and from the back field.
     let notch = at16(88, 232);
     let from_south = at16(88, 120);
-    let route = |pathfinder: &mut Pathfinder, radius: SimScalar| {
-        pathfinder.find_route_mesh(
-            &map,
-            &PathRequest {
-                start: from_south,
-                goal: notch,
-                radius,
-            }
-            .into(),
-        )
+    let to_notch = |radius: SimScalar| PathRequest {
+        start: from_south,
+        goal: notch,
+        radius,
     };
     let worker = SimScalar::from_raw(3 << 29); // 0.375
-    let reached = route(&mut pathfinder, worker).expect("a worker-sized disc reaches the notch");
-    assert_eq!(reached.waypoints.last(), Some(&notch));
+    assert!(
+        way_exists(&mut pathfinder, &map, to_notch(worker)),
+        "a worker-sized disc reaches the notch"
+    );
     // A disc wider than the notch (diameter 1.125 > 1) cannot stand in it.
-    assert!(route(&mut pathfinder, SimScalar::from_raw(9 << 28)).is_err());
-    // North of the line, a route from the west end to the east end rounds the line and never
-    // enters a field.
-    let start = at16(16, 280);
-    let goal = at16(16 * 20, 200);
-    let around = pathfinder
-        .find_route_mesh(
-            &map,
-            &PathRequest {
-                start,
-                goal,
-                radius: worker,
-            }
-            .into(),
-        )
-        .expect("the line can be rounded");
-    for leg in around.waypoints.windows(2) {
-        assert!(
-            map.footprint_occupants_touched(leg[0], leg[1], worker)
-                .all(|(_, footprint)| !footprint.capsule_meets(leg[0], leg[1], worker)),
-            "leg {leg:?} meets a field"
-        );
-    }
+    assert!(matches!(
+        pathfinder.reaches(&map, &to_notch(SimScalar::from_raw(9 << 28)).into()),
+        Err(MapError::InvalidGoal(_))
+    ));
+    // North of the line, the straight line from the west end to the east end meets the fields,
+    // and a way rounds the line.
+    let around = PathRequest {
+        start: at16(16, 280),
+        goal: at16(16 * 20, 200),
+        radius: worker,
+    };
+    assert!(!pathfinder.segment_is_passable(&map, &around.into(), around.start, around.goal));
+    assert!(way_exists(&mut pathfinder, &map, around));
 }
 
 #[test]

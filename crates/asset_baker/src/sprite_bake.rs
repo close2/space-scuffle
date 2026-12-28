@@ -37,7 +37,6 @@ use crate::canonical_decode::area_scale::axis_taps;
 use crate::canonical_decode::colour::{linear_to_srgb, srgb_to_linear};
 use crate::ledger::{read_ledger_numbered, sha256_hex, LedgerError};
 use crate::matte::refine::pad_frame;
-use crate::provenance::MediaSource;
 use crate::still::{check_still, read_still, PixelBox, SpriteBakeSpec, StillError, StillLimits};
 use crate::still::{subject_box, StillMeasures};
 use crate::still_handin::{find_still_line, StillLine, StillLineError};
@@ -70,11 +69,16 @@ pub enum SpriteAnchor {
 }
 
 /// The media repository file a sprite was baked from.
+///
+/// A picture made through the image API is baked before the media repository's owner has filed
+/// it: its record then says so with `commit: None`, and names the path it is to be filed under.
+/// The ledger line and the still's SHA-256 identify it either way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpriteMedia {
-    /// The media repository commit that holds the still, 40 lowercase hex digits.
-    pub commit: String,
+    /// The media repository commit that holds the still, 40 lowercase hex digits; `None` while
+    /// the still is not filed there.
+    pub commit: Option<String>,
     /// The still's path relative to the repository root, `/`-separated.
     pub path: String,
 }
@@ -448,9 +452,12 @@ fn relative_inside(root: &Path, path: &Path) -> Result<String, SpriteError> {
 /// One `bake-sprite` run.
 #[derive(Debug, Clone, Copy)]
 pub struct SpriteBakeRequest<'a> {
-    /// The media checkout and its commit.
-    pub media: &'a MediaSource,
-    /// The still, inside the checkout.
+    /// The folder laid out as the media repository that holds the still.
+    pub media_root: &'a Path,
+    /// The media repository commit `media_root` is a checkout of; `None` for downloads that are
+    /// not filed there yet.
+    pub media_commit: Option<&'a str>,
+    /// The still, inside `media_root`.
     pub still: &'a Path,
     /// The `map_entity_visuals.ron` entry it is for.
     pub catalog_entry: &'a str,
@@ -491,7 +498,7 @@ pub fn sprite_paths(out_dir: &Path, name: &str) -> Result<(PathBuf, PathBuf), Sp
 /// for another entry, a still check, and I/O.
 pub fn bake_sprite_files(request: &SpriteBakeRequest<'_>) -> Result<SpriteProvenance, SpriteError> {
     let (png_path, record_path) = sprite_paths(request.out_dir, request.name)?;
-    let media_path = relative_inside(request.media.root(), request.still)?;
+    let media_path = relative_inside(request.media_root, request.still)?;
     let (bytes, still) = read_still(request.still)?;
     let sha256 = sha256_hex(&bytes);
     let ledger = read_ledger_numbered(request.ledger)?;
@@ -513,7 +520,7 @@ pub fn bake_sprite_files(request: &SpriteBakeRequest<'_>) -> Result<SpriteProven
         catalog_entry: request.catalog_entry.to_string(),
         source: SpriteSource {
             media: SpriteMedia {
-                commit: request.media.commit().to_string(),
+                commit: request.media_commit.map(str::to_string),
                 path: media_path,
             },
             sha256,
@@ -607,7 +614,9 @@ pub fn sprite_records(dir: &Path) -> Result<Vec<(PathBuf, SpriteProvenance)>, Sp
 
 /// Checks a sprite record against a checkout of its media commit (`<checkouts>/<commit>/`): the
 /// committed sprite hashes as recorded, and the re-bake of the still gives the same bytes
-/// (`verify-media`, plan T-6). Returns every failure; empty means verified.
+/// (`verify-media`, plan T-6). A record without a commit has no checkout to re-bake from, so only
+/// the committed sprite is checked; the caller says so. Returns every failure; empty means
+/// verified.
 #[must_use]
 pub fn verify_sprite(
     record_path: &Path,
@@ -624,7 +633,10 @@ pub fn verify_sprite(
         )),
         Err(error) => failures.push(format!("{}: {error}", record.sprite)),
     }
-    let checkout = checkouts.join(&record.source.media.commit);
+    let Some(commit) = &record.source.media.commit else {
+        return failures;
+    };
+    let checkout = checkouts.join(commit);
     match rebake_sprite(record, &checkout) {
         Ok(png) if sha256_hex(&png) == record.sprite_sha256 => {}
         Ok(_) => failures.push(format!(

@@ -133,7 +133,8 @@ pub struct SimWorld {
     pub next_boarding_seq: u64,
     /// Static terrain grid, cliffs, and placed building footprint blocks.
     pub map: SimMap,
-    /// Dynamic clearance A* pathfinder and Simple Stupid Funnel string-puller.
+    /// The navigation mesh with its segment, contact and reachability queries, and the
+    /// clearance field.
     pub pathfinder: Pathfinder,
     /// Per-player Fog of War visibility maps, one per [`sim_types::PlayerSlot`].
     pub vision_maps: PerPlayer<PlayerVisionMap>,

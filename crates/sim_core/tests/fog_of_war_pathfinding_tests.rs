@@ -74,7 +74,7 @@ fn test_unexplored_ramp_blocks_path_until_scouted() {
         "Distant ramp must be Fogged at tick 0"
     );
 
-    // Direct pathfinder query: a mesh route is searched on the terrain, with no player knowledge.
+    // Direct pathfinder query: on the terrain, with no player knowledge, there is a way.
     let req = PathRequestWithVision {
         start: start_pos,
         goal: high_goal,
@@ -85,20 +85,10 @@ fn test_unexplored_ramp_blocks_path_until_scouted() {
         class: sim_map::TerrainClass::GROUND,
     };
 
-    let path_result = world.pathfinder.find_path_with_vision(&world.map, &req);
-    assert!(
-        path_result.is_ok(),
+    assert_eq!(
+        world.pathfinder.reaches(&world.map, &req),
+        Ok(true),
         "Ground unit must be able to path up distant fogged ramp to high ground from tick 0"
-    );
-
-    let waypoints = path_result.unwrap().waypoints;
-    assert!(
-        !waypoints.is_empty(),
-        "Path must contain valid string-pulled waypoints"
-    );
-    assert!(
-        waypoints.last().unwrap().distance(high_goal) <= SimScalar::from_num(1),
-        "Final waypoint must reach the high-ground goal"
     );
 }
 

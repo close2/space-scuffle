@@ -35,18 +35,19 @@ decoration.
 
 | Slug | What it is | Sprite today | Size (world units) | Triangles | On Sunken Quarry / Twin Terraces |
 |---|---|---|---|---|---|
-| `mineral_field` | Cluster of tall glowing cyan crystals | `assets/textures/map_entities/mineral_cluster.png` | 2.0 wide (X), 1.0 deep (Z), 1.4 high | 1,500 | 64 / 16 |
-| `gas_geyser` | Low hexagonal industrial vent with green plasma | `assets/textures/map_entities/plasma_vent.png` | within 2.5 x 2.5, vent about 0.7 high, 1.6 with the plasma | 2,500 | 16 / 4 |
-| `watchtower` | Slender sensor tower with a cyan scanner dish | `assets/textures/map_entities/sensor_tower.png` | about 0.8 wide, 2.4 high | 3,000 | 2 / 2 |
+| `mineral_field` | Low, wide cluster of faceted crystals, deep sapphire blue with pale ice-blue tips, growing out of chunks of dark basalt | `assets/textures/map_entities/mineral_field_c1.png` to `mineral_field_c4.png` | 2.0 wide (X), 1.0 deep (Z), about 1.0 high | 1,500 | 64 / 16 |
+| `gas_geyser` | Raised ring of cracked dark volcanic rock with glowing gold-amber cracks, a thick gold-amber column of gas rising from the crater | `assets/textures/map_entities/gas_geyser_c3.png` | within 2.5 x 2.5, ring about 0.7 high, about 2.0 with the gas | 2,500 | 16 / 4 |
+| `watchtower` | Ancient tapering obelisk of pale grey-white stone with dull bronze bands on a square stepped plinth, a clear white crystal in a bronze cradle on top | `assets/textures/map_entities/observation_tower_c1.png` | plinth about 1.0 wide, 2.4 high | 3,000 | 2 / 2 |
 
-- **`mineral_field`:** three variants (`_a`, `_b`, `_c`), because eight stand side by side at every base. It fills its two
+- **`mineral_field`:** four variants (`_a` to `_d`, one per picture), because eight stand side by side at every base. It fills its two
   cells lengthwise and must not reach beyond them: workers stand right beside it. It is not turned freely, at most by
   180 degrees. A mined-out field disappears. Optional: a half-mined form of each variant (`_a_low` and so on); today's game
   shows no such step.
-- **`gas_geyser`:** the plasma is a separate node named `plume`, so that the game can move it or leave it out. A gas
-  building is later built on top of it and covers it. An empty geyser has no look of its own today; optional: `gas_geyser_empty` without the glow.
-- **`watchtower`:** the dish is a separate node named `dish` with its origin on the turning axis; the game turns it. The
-  parts that show who holds the tower are a separate material named `owner`, light grey in the file.
+- **`gas_geyser`:** natural rock, no machinery. The gas is solid, rounded puffs, not mist, and a separate node named `plume`, so that the game can move it or leave it out. A gas
+  building is later built on top of it and covers it. An empty geyser has no look of its own today; optional: `gas_geyser_empty` without the gas and the glow.
+- **`watchtower`:** the crystal is a separate node named `crystal` with its origin on the turning axis; the game may turn it.
+  Whoever holds the tower colours it: today's picture is tinted as a whole. The stone and the crystal are therefore a
+  separate material named `owner`, light grey in the file; the bronze keeps its colour.
 
 ## 3. Large decorations (second)
 

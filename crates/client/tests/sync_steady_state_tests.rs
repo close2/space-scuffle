@@ -446,6 +446,7 @@ fn retained_buffers(world: &World) -> Vec<Buffer> {
     if let Some(map) = world.get_resource::<MapPresentation>() {
         found.push(vector("map.objects", &map.objects));
         found.push(vector("map.sprite_images", &map.sprite_images));
+        found.push(vector("map.structures", &map.structures));
     }
     if let Some(beams) = world.get_resource::<client::effects::beams::HeldBeams>() {
         found.extend(beams.buffers());

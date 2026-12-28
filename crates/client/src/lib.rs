@@ -70,6 +70,7 @@ pub mod lab_portrait;
 pub mod lab_stage;
 pub mod lab_ui;
 pub mod layered_upload;
+pub mod map_billboard;
 pub mod media;
 pub mod media_budget;
 pub mod media_working_set;
@@ -658,6 +659,7 @@ fn add_battle_pipeline_systems(app: &mut App) {
 /// per-frame presentation systems.
 fn add_presentation_systems(app: &mut App) {
     app.add_systems(PostUpdate, runtime_battle::update_map_presentation)
+        .add_systems(Update, runtime_battle::mip_map_object_pictures)
         .add_systems(
             Update,
             (

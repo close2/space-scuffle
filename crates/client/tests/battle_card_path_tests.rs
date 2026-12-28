@@ -30,7 +30,7 @@ use client::battle_hud::model::HudModel;
 use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::CommandMode;
 use client::battle_pipeline::session::BattleSession;
-use client::runtime_battle::SKIRMISH_SCENARIO;
+use client::runtime_battle::{MapObject, SKIRMISH_SCENARIO};
 use client::{ClientMode, LabState};
 use sim_types::{
     EntityId, OptionLock, PlayerCommand, PlayerSlot, ResourceKind, UnitOrder, UnitTypeId,
@@ -213,6 +213,7 @@ fn gas_through_the_card_extractor_snap_harvest_and_income() {
     let gas_at = Vec2::new(GAS_CELL.0 as f32 + 0.5, GAS_CELL.1 as f32 + 0.5);
     harness.look_at(gas_at);
     harness.select(worker);
+    assert_shown_on_the_geyser(&mut harness, true);
 
     harness.tap_key(client::input_bindings::BUILD_KEY);
     let mut guard = 0;
@@ -254,6 +255,7 @@ fn gas_through_the_card_extractor_snap_harvest_and_income() {
             .values()
             .any(|unit| unit.unit_type_id == extractor && unit.is_completed)
     });
+    assert_shown_on_the_geyser(&mut harness, false);
     let building = unit_of(&harness, extractor);
     let gas_before = harness.world().player_resources[PlayerSlot::ALL[0]].gas;
     harness.look_at(gas_at);
@@ -280,6 +282,25 @@ fn gas_through_the_card_extractor_snap_harvest_and_income() {
     run_until(&mut harness, "gas income", |harness| {
         harness.world().player_resources[PlayerSlot::ALL[0]].gas > gas_before
     });
+}
+
+/// Whether the skirmish's first geyser is drawn: its picture gives way to the building on it.
+fn assert_shown_on_the_geyser(harness: &mut Harness, shown: bool) {
+    let index = harness
+        .world()
+        .map
+        .resources()
+        .iter()
+        .position(|node| node.kind == ResourceKind::Gas && node.cell == GAS_CELL)
+        .expect("the skirmish map holds this node");
+    let world = harness.app.world_mut();
+    let visibility = world
+        .query::<(&MapObject, &Visibility)>()
+        .iter(world)
+        .find(|(object, _)| object.index() == index)
+        .map(|(_, visibility)| *visibility)
+        .expect("every node has a billboard");
+    assert_eq!(visibility != Visibility::Hidden, shown, "{visibility:?}");
 }
 
 #[test]

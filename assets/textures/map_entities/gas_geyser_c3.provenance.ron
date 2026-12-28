@@ -1,0 +1,35 @@
+(
+    format_version: 1,
+    sprite: "gas_geyser_c3.png",
+    sprite_sha256: "b570cb632e0fbf6049d695ffd97ce0796f086eba4e58e7d120a60396acc41f13",
+    catalog_entry: "gas",
+    source: (
+        media: (
+            commit: None,
+            path: "raw/neutral_g3/gas_geyser_c3.png",
+        ),
+        sha256: "da67908fcfaed17df136b83447edfb6d5560a98995e224c797b4dcf2138c9a78",
+        width: 2720,
+        height: 1530,
+        generator: "gemini-nano-banana-3 (Vertex AI Express, 2K, 16:9, background TRANSPARENT, thinking MEDIUM)",
+        prompt_sha256: "0222fadf7f4caf8cd5e9e8c6d09110e8af28371831001c8eabde0d140a715a48",
+        ledger_line: 2175,
+    ),
+    bake: (
+        algorithm_version: 1,
+        margin_permille: 20,
+        size_px: 512,
+        anchor: BottomCentre,
+        clear_alpha_max: 15,
+        resample: "area, premultiplied, linear light",
+        trimmed_box: (685, 91, 1350, 1366),
+    ),
+    checks: (
+        clear_ppm: 738320,
+        opaque_ppm: 258189,
+        margin_max_alpha: 8,
+        main_component_ppm: 1000000,
+        soft_in_box_ppm: 7875,
+        straight_edge_ppm: 520210,
+    ),
+)

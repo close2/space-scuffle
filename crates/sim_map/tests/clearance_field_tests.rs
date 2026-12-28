@@ -54,38 +54,30 @@ fn centre(x: u32, y: u32) -> SimVec2 {
 }
 
 fn route_exists(map: &GameMap, from: (u32, u32), to: (u32, u32), radius: SimScalar) -> bool {
-    Pathfinder::new(map)
-        .find_path(
-            map,
-            &PathRequest {
-                start: centre(from.0, from.1),
-                goal: centre(to.0, to.1),
-                radius,
-            },
-        )
-        .is_ok()
+    matches!(
+        route_between(map, centre(from.0, from.1), centre(to.0, to.1), radius),
+        Ok(true)
+    )
 }
 
 fn at(x: f64, y: f64) -> SimVec2 {
     SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y))
 }
 
-/// The route of a disc of `radius` between two world points (the mesh refuses a
-/// goal where the whole disc does not fit, plan Amendment 2).
+/// Whether a disc of `radius` has a way between two world points (the mesh refuses a goal where
+/// the whole disc does not fit, plan Amendment 2).
 fn route_between(
     map: &GameMap,
     start: SimVec2,
     goal: SimVec2,
     radius: SimScalar,
-) -> sim_map::Result<sim_map::PathResult> {
-    Pathfinder::new(map).find_path(
-        map,
-        &PathRequest {
-            start,
-            goal,
-            radius,
-        },
-    )
+) -> sim_map::Result<bool> {
+    let request = PathRequest {
+        start,
+        goal,
+        radius,
+    };
+    Pathfinder::new(map).reaches(map, &request.into())
 }
 
 /// Mirrors a blocked-cell list through the map centre on both axes.
@@ -145,11 +137,17 @@ fn m8_large_unit_can_stand_beside_a_wall_on_any_side() -> TestResult {
     );
     // The wall occupies 12 <= x <= 13: a disc of radius 1 touches it at x = 11 and x = 14.
     assert!(
-        route_between(&map, at(5.5, 5.5), at(11.0, 5.5), large).is_ok(),
+        matches!(
+            route_between(&map, at(5.5, 5.5), at(11.0, 5.5), large),
+            Ok(true)
+        ),
         "touching the wall from the west"
     );
     assert!(
-        route_between(&map, at(18.5, 5.5), at(14.0, 5.5), large).is_ok(),
+        matches!(
+            route_between(&map, at(18.5, 5.5), at(14.0, 5.5), large),
+            Ok(true)
+        ),
         "touching the wall from the east"
     );
     // A goal the disc overlaps is refused on both sides alike.
@@ -173,7 +171,10 @@ fn m8_large_unit_can_reach_every_map_edge() -> TestResult {
     let far = f64::from(SIDE) - 1.0;
     for goal in [(1.0, 12.5), (far, 12.5), (12.5, 1.0), (12.5, far)] {
         assert!(
-            route_between(&map, at(12.5, 12.5), at(goal.0, goal.1), large).is_ok(),
+            matches!(
+                route_between(&map, at(12.5, 12.5), at(goal.0, goal.1), large),
+                Ok(true)
+            ),
             "edge point {goal:?}"
         );
     }
@@ -217,7 +218,12 @@ fn m8_known_structures_block_symmetrically() -> TestResult {
         sim_map::StructureFootprint::square(2, 16),
     )?;
     // The structure occupies 11 <= x <= 13: a disc of radius 1 touches it at x = 10 and 14.
-    let reach = |x: f64| route_between(&map, at(x, 1.5), at(x, 8.5), LARGE_RADIUS).is_ok();
+    let reach = |x: f64| {
+        matches!(
+            route_between(&map, at(x, 1.5), at(x, 8.5), LARGE_RADIUS),
+            Ok(true)
+        )
+    };
     assert!(reach(10.0), "west face of the structure");
     assert!(reach(14.0), "east face of the structure");
     Ok(())
@@ -273,8 +279,8 @@ fn f7_no_tier_passes_between_structures_touching_at_a_corner() -> TestResult {
         };
         assert!(
             matches!(
-                Pathfinder::new(&map).find_path(&map, &request),
-                Err(MapError::NoPathFound { .. })
+                Pathfinder::new(&map).reaches(&map, &request.into()),
+                Ok(false)
             ),
             "a corner contact has no width for {radius:?}"
         );

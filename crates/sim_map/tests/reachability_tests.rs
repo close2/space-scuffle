@@ -10,7 +10,10 @@
 
 #[path = "support/radii.rs"]
 mod radii;
+#[path = "support/way.rs"]
+mod way;
 use radii::{ALL_RADII, SMALL_RADIUS};
+use way::way_exists;
 
 use sim_map::{
     CellFlags, CliffLevel, GameMap, MapCell, MapError, PathRequest, Pathfinder, PlayerVisionMap,
@@ -46,9 +49,10 @@ fn nearest_point_is_shared_across_a_connected_region() -> TestResult {
     let map = divided(32, 16)?;
     let mut pathfinder = Pathfinder::new(&map);
     let goal = at(24.5, 20.5);
-    assert!(matches!(
-        pathfinder.find_path_with_vision(&map, &request(at(4.5, 4.5), goal)),
-        Err(MapError::NoPathFound { .. })
+    assert!(!way_exists(
+        &mut pathfinder,
+        &map,
+        request(at(4.5, 4.5), goal)
     ));
     let first = pathfinder.nearest_reachable_point(&map, &request(at(4.5, 4.5), goal))?;
     let second = pathfinder.nearest_reachable_point(&map, &request(at(9.5, 28.5), goal))?;
@@ -87,12 +91,12 @@ fn nearest_point_rejects_a_start_without_clearance() -> TestResult {
 }
 
 #[test]
-fn clear_line_needs_no_search_and_gives_the_straight_route() -> TestResult {
+fn a_clear_line_is_a_way() -> TestResult {
     let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
     let mut pathfinder = Pathfinder::new(&map);
     let (start, goal) = (at(3.25, 4.75), at(28.5, 22.125));
-    let route = pathfinder.find_path_with_vision(&map, &request(start, goal))?;
-    assert_eq!(route.waypoints, [start, goal]);
+    assert!(pathfinder.segment_is_passable(&map, &request(start, goal), start, goal));
+    assert!(way_exists(&mut pathfinder, &map, request(start, goal)));
     Ok(())
 }
 
@@ -168,19 +172,16 @@ fn structure_wall() -> Result<GameMap, Box<dyn std::error::Error>> {
     Ok(map)
 }
 
-/// A route is searched with every structure known, and a request that carries player knowledge
-/// is refused; the segment predicate still reads that knowledge.
+/// The segment predicate and the reachability query read a request's knowledge: a wall of
+/// structures the request does not know stops neither.
 #[test]
-fn mesh_routes_know_every_structure_and_the_predicate_reads_knowledge() -> TestResult {
+fn the_predicate_and_the_reachability_read_knowledge() -> TestResult {
     let map = structure_wall()?;
     let mut pathfinder = Pathfinder::new(&map);
     let (start, goal) = (at(4.5, 9.5), at(15.5, 9.5));
     let radius = SimScalar::from_num(0.375);
     let known_all = mesh_request(start, goal, radius);
-    assert!(matches!(
-        pathfinder.find_route_mesh(&map, &known_all),
-        Err(MapError::NoPathFound { .. })
-    ));
+    assert!(!way_exists(&mut pathfinder, &map, known_all));
     assert!(!pathfinder.segment_is_passable(&map, &known_all, start, goal));
     let unknown = vec![false; 400];
     let unseen = PlayerVisionMap::new(20, 20);
@@ -199,10 +200,10 @@ fn mesh_routes_know_every_structure_and_the_predicate_reads_knowledge() -> TestR
             pathfinder.segment_is_passable(&map, &request, start, goal),
             "an unknown structure does not stop the segment"
         );
-        assert!(matches!(
-            pathfinder.find_route_mesh(&map, &request),
-            Err(MapError::RouteWithPlayerKnowledge)
-        ));
+        assert!(
+            way_exists(&mut pathfinder, &map, request),
+            "an unknown wall does not close the way"
+        );
     }
     let mut known_cells = vec![false; 400];
     known_cells[9 * 20 + 10] = true;
