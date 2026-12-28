@@ -927,7 +927,15 @@ fn assert_plays_again(ada: &mut Harness, ben: &mut Harness, place: SocketAddr) {
         .iter()
         .any(|client| !matches!(net(client).view(), NetView::Playing(_)))
     {
-        assert!(begun.elapsed() < LIMIT, "{:?}", net(ada).view());
+        // Neither is off any more once both have pressed the button, but for a session that failed.
+        let clients = [(&*ada, "Ada, who hosts"), (&*ben, "Ben, who joins")];
+        let is_off = clients.iter().any(|(client, _)| !net(client).is_on());
+        assert!(
+            !is_off && begun.elapsed() < LIMIT,
+            "after {:?}: {:?}",
+            begun.elapsed(),
+            clients.map(|(client, who)| (who, net(client).view(), failure(client)))
+        );
         assert_eq!(net(ada).question(), None, "nobody is asked");
         ada.step(1);
         ben.step(1);

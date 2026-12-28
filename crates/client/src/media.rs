@@ -55,6 +55,9 @@ mod companion;
 mod playback;
 mod residency;
 pub mod still;
+mod texture_layout;
+
+pub use texture_layout::TextureLayout;
 
 pub use playback::{PlaybackRates, PlaybackRatesError, MAX_RATE_PERCENT, PLAYBACK_RATES_PATH};
 pub use residency::{apply_media_residency_system, ResidencyRequests};
@@ -544,7 +547,7 @@ impl ClientMediaStatus {
         set: &crate::media_working_set::WorkingSet,
         budget: &MediaBudget,
     ) -> Result<TierChoice, MediaBudgetError> {
-        budget.choose(&self.working_set_uploads(set))
+        budget.choose(&self.working_set_uploads(set), self.residency.device.layout)
     }
 
     /// Forgets a failure that stopped a match, when the player leaves that match: another one may
@@ -576,6 +579,8 @@ pub struct MediaDevice {
     /// Whether the device can sample BC formats (`TEXTURE_COMPRESSION_BC`). `true` without a
     /// device, where no texture is ever uploaded.
     pub block_compression: bool,
+    /// How the device stores the arrays, which the media budget counts with.
+    pub layout: TextureLayout,
 }
 
 impl MediaDevice {
@@ -583,9 +588,11 @@ impl MediaDevice {
     pub const CPU_ONLY: Self = Self {
         limits: None,
         block_compression: true,
+        layout: TextureLayout::Exact,
     };
 
-    /// The limits and BC support of `device`.
+    /// The limits, BC support and texture layout of `device` ([`TextureLayout::of`] says when it may
+    /// be called).
     #[must_use]
     pub fn of(device: &RenderDevice) -> Self {
         let limits = device.limits();
@@ -597,6 +604,7 @@ impl MediaDevice {
             block_compression: device
                 .features()
                 .contains(bevy::render::render_resource::WgpuFeatures::TEXTURE_COMPRESSION_BC),
+            layout: TextureLayout::of(device),
         }
     }
 }

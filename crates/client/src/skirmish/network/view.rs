@@ -583,6 +583,11 @@ fn last_guest_words(guest: &LastGuest) -> String {
         LastGuest::TurnedAway(Refusal::Loadout) => {
             "The last guest was turned away: their faction is not offered here.".into()
         }
+        LastGuest::Barred => {
+            "Somebody has tried to join, but this computer did not let the game answer them. Allow \
+             the game in its firewall, or in the VPN if one is on."
+                .into()
+        }
         // The player has done that, and is not told.
         LastGuest::TurnedAway(Refusal::Declined) => "You declined the last guest.".into(),
     }

@@ -44,6 +44,8 @@ pub struct Weather {
     pub damaged: u32,
     /// Whether nothing passes at all.
     pub cut: bool,
+    /// The longest datagram that passes, in bytes.
+    pub longest: usize,
 }
 
 impl Weather {
@@ -54,6 +56,7 @@ impl Weather {
         doubled: 0,
         damaged: 0,
         cut: false,
+        longest: usize::MAX,
     };
 
     /// A poor connection: 80 to 140 ms each way, one datagram in ten lost.
@@ -64,6 +67,7 @@ impl Weather {
         doubled: 5,
         damaged: 2,
         cut: false,
+        longest: usize::MAX,
     };
 }
 
@@ -82,6 +86,8 @@ pub struct Network {
     under_way: Vec<(u64, Address, Address, Vec<u8>)>,
     /// Bytes and datagrams sent by both sides.
     pub sent: (usize, usize),
+    /// Every datagram given out, while somebody wants to know: from where, to where, and its bytes.
+    pub log: Option<Vec<(Address, Address, Vec<u8>)>>,
 }
 
 impl Network {
@@ -91,16 +97,21 @@ impl Network {
             rng: ChaCha8Rng::seed_from_u64(seed),
             under_way: Vec::new(),
             sent: (0, 0),
+            log: None,
         }
     }
 
     pub fn send(&mut self, now: u64, from: Address, to: Address, datagram: &[u8]) {
         self.sent.0 += datagram.len();
         self.sent.1 += 1;
+        if let Some(log) = &mut self.log {
+            log.push((from, to, datagram.to_vec()));
+        }
         let weather = self.weather;
         let copies = 1 + u32::from(self.rng.gen_range::<u32, _>(0..100) < weather.doubled);
         for _ in 0..copies {
-            if weather.cut || self.rng.gen_range::<u32, _>(0..100) < weather.loss {
+            let is_barred = weather.cut || datagram.len() > weather.longest;
+            if is_barred || self.rng.gen_range::<u32, _>(0..100) < weather.loss {
                 continue;
             }
             let mut copy = datagram.to_vec();

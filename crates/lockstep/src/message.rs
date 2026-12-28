@@ -12,8 +12,8 @@
 //! who has not seen the token. It is no cryptography: someone who can read the traffic can forge.
 //!
 //! # Invariants
-//! - The first five bytes keep their layout in every version, so two versions can tell each
-//!   other apart.
+//! - The first five bytes keep their layout in every version, and so does the answer to another
+//!   version, which is nothing else, so two versions can tell each other apart.
 //! - No datagram is longer than [`MAX_DATAGRAM`], which passes every common link unfragmented.
 
 use crate::again::Whereabouts;
