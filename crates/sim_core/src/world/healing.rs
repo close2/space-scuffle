@@ -1,6 +1,6 @@
 //! The healing pass: restoring a vital of a unit over time while the healer's order is the cast
 //! (plan `2026-12-16-heal-and-repair` D-1 to D-5; 5.0.14 `CEffectCreateHealer`, the Medivac's
-//! Heal and the SCV's Repair; B-382).
+//! Heal, the SCV's Repair and the Shield Battery's Recharge; B-382, B-385).
 //!
 //! # Responsibility
 //! A cast of an ability whose effect is a [`sim_types::HealerSpec`] commits through the targeted
@@ -8,18 +8,21 @@
 //! caster; the caster's order stays the cast. Each tick [`SimWorld::run_healing`] visits every
 //! healer in ascending `EntityId` and, in order:
 //! 1. ends the healing when the caster's front order is no longer the cast
-//!    ([`HealEnd::Ordered`]), the caster is dead, gone, loaded or stunned
-//!    ([`HealEnd::CasterLost`]), the target is dead, gone or loaded ([`HealEnd::TargetLost`]),
+//!    ([`HealEnd::Ordered`]), the caster is dead, gone, loaded, stunned or
+//!    unpowered ([`HealEnd::CasterLost`]), the target is dead, gone or loaded ([`HealEnd::TargetLost`]),
 //!    or the target no longer passes the ability's filter or is not seen by the caster's owner
 //!    ([`HealEnd::TargetRefused`]);
 //! 2. restores nothing while the target's edge is beyond `cast_range + range_slop` of the
 //!    caster's edge (the movement phase walks the caster back into reach, D-5), or, for a caster
-//!    holding position, which never walks, ends with [`HealEnd::OutOfReach`];
+//!    that holds position or cannot walk, ends with [`HealEnd::OutOfReach`];
 //! 3. otherwise restores the least of the rate, the missing points and what the payer can
 //!    afford, and pays for it (D-2, D-3);
 //! 4. ends with [`HealEnd::Full`] when the target is full, [`HealEnd::OutOfEnergy`] when the
 //!    caster's energy limited the restore, and [`HealEnd::Unaffordable`] when the owner's bank
 //!    cannot pay the next whole mineral or gas (in which case nothing is restored that tick).
+//!
+//! A healer that cannot walk (a structure) is not run by the movement phase, so its cast, ordered
+//! or started by itself, commits at once ([`SimWorld::heal_in_place`]) or is dropped.
 //!
 //! An ended healing completes its order, so the queue advances, and is published as a
 //! [`HealEndRecord`] ([`SimWorld::heal_ends`]).
@@ -34,7 +37,7 @@
 //!
 //! # Invariants
 //! - Healers are visited in ascending `EntityId`; each touches only its own state, its target's
-//!   life and its payer (its own energy, or its owner's bank), so the pass is deterministic and
+//!   healed vital and its payer (its own energy, or its owner's bank), so the pass is deterministic and
 //!   the bank is drawn in id order.
 //! - Restoring never raises a vital above its maximum, never drives energy or a bank below
 //!   zero, and is not damage: it touches neither `ticks_since_last_damage` nor any shield delay.
@@ -44,6 +47,7 @@
 //! - No code names a unit or an ability: every rule reads the ability's [`sim_types::HealerSpec`]
 //!   (charter §3.3).
 
+use crate::catalog::UnitArchetype;
 use crate::entity::Entity;
 use crate::SimWorld;
 use sim_types::{
@@ -76,12 +80,12 @@ pub enum HealEnd {
     TargetLost,
     /// The target no longer passes the ability's filter or is not seen by the caster's owner.
     TargetRefused,
-    /// The caster died, vanished, was loaded or stunned.
+    /// The caster died, vanished, was loaded or stunned, or lost its power.
     CasterLost,
     /// The caster's front order is no longer the cast: another order replaced it.
     Ordered,
-    /// The caster holds position and its target left reach: a holding unit never walks after
-    /// it (plan `2026-12-16-heal-and-repair` As built; owner rule: Hold Position never moves).
+    /// The caster holds position or cannot walk, and its target left reach: a holding unit never
+    /// walks after it (plan `2026-12-16-heal-and-repair` As built; owner rule: Hold Position never moves).
     OutOfReach,
 }
 
@@ -199,11 +203,21 @@ impl SimWorld {
         let Ok(arch) = self.catalog.get(target.unit_type_id) else {
             return false;
         };
-        let (current, max) = healed_vital(spec, target);
-        current < max
-            && spec
-                .rate_per_tick(target.max_hp, arch.build_time_ticks)
-                .is_some()
+        let (current, max) = healed_vital(spec, target, arch);
+        current < max && spec.rate_per_tick(max, arch.build_time_ticks).is_some()
+    }
+
+    /// Commits the healer cast at the front of `caster`'s orders at once, for a caster that cannot
+    /// walk (module docs): the healing starts and keeps the order, or, when the cast is refused,
+    /// the order is dropped. `caster`'s front order is the cast of the ability at `ability_index`
+    /// on `target`.
+    pub(crate) fn heal_in_place(&mut self, caster: EntityId, ability_index: u8, target: EntityId) {
+        if self.execute_ability_prevalidated(caster, ability_index, None, Some(target)) {
+            return;
+        }
+        if let Some(entity) = self.entities.get_mut(&caster) {
+            entity.order_queue.pop_front();
+        }
     }
 
     /// Steps every healer by one tick in ascending id (see the module docs).
@@ -247,7 +261,11 @@ impl SimWorld {
         let Some(entity) = self.entities.get(&caster) else {
             return HealStep::End(HealEnd::CasterLost);
         };
-        if !entity.is_alive() || entity.is_hidden() || entity.status_modifiers().stun {
+        if !entity.is_alive()
+            || entity.is_hidden()
+            || entity.status_modifiers().stun
+            || self.is_unpowered(caster)
+        {
             return HealStep::End(HealEnd::CasterLost);
         }
         if !entity.heals_by_front_order() {
@@ -266,8 +284,8 @@ impl SimWorld {
             return HealStep::End(HealEnd::TargetRefused);
         }
         if !self.heal_target_in_reach(entity, ability, spec, target) {
-            // A holding healer does not follow (Hold Position never moves).
-            return if entity.is_on_hold() {
+            // A holding healer does not follow (Hold Position never moves); a structure cannot.
+            return if entity.is_on_hold() || self.is_immobile_caster(caster) {
                 HealStep::End(HealEnd::OutOfReach)
             } else {
                 HealStep::Pause
@@ -311,12 +329,12 @@ impl SimWorld {
         let Ok(arch) = self.catalog.get(target.unit_type_id) else {
             return HealStep::End(HealEnd::TargetLost);
         };
-        let (current, max) = healed_vital(spec, target);
+        let (current, max) = healed_vital(spec, target, arch);
         let missing = max.saturating_sub(current).max(SimScalar::ZERO);
         if missing == SimScalar::ZERO {
             return HealStep::End(HealEnd::Full);
         }
-        let Some(rate) = spec.rate_per_tick(target.max_hp, arch.build_time_ticks) else {
+        let Some(rate) = spec.rate_per_tick(max, arch.build_time_ticks) else {
             return HealStep::End(HealEnd::TargetRefused);
         };
         let wanted = rate.min(missing);
@@ -461,14 +479,16 @@ impl SimWorld {
     }
 }
 
-/// The healed vital's current and maximum points on `target` (life or shields).
-fn healed_vital(spec: &HealerSpec, target: &Entity) -> (SimScalar, SimScalar) {
+/// The healed vital's current and maximum points on `target` of archetype `arch` (life or
+/// shields).
+pub(super) fn healed_vital(
+    spec: &HealerSpec,
+    target: &Entity,
+    arch: &UnitArchetype,
+) -> (SimScalar, SimScalar) {
     match spec.vital {
         HealedVital::Life => (target.hp, target.max_hp),
-        // The Shield Battery analogue's plan (B-385) gives shields their maximum here; catalog
-        // validation refuses a shield healer until then, so this arm restores to the shields
-        // the unit has.
-        HealedVital::Shields => (target.shields, target.shields),
+        HealedVital::Shields => (target.shields, arch.max_shields),
     }
 }
 

@@ -506,13 +506,18 @@ impl EditorHarness {
 
     fn send_key(&mut self, key_code: KeyCode, state: ButtonState) {
         let window = self.window();
-        self.app.world_mut().send_event(KeyboardInput {
+        let input = KeyboardInput {
             key_code,
             logical_key: Key::Unidentified(NativeKey::Unidentified),
             state,
             repeat: false,
             window,
-        });
+        };
+        // As winit delivers it: the event and its `WindowEvent` copy.
+        self.app.world_mut().send_event(input.clone());
+        self.app
+            .world_mut()
+            .send_event(bevy::window::WindowEvent::KeyboardInput(input));
     }
 
     /// Presses and releases `key` across two real frames.

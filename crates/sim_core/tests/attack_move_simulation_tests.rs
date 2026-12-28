@@ -409,6 +409,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         shield_regen_delay_ticks: None,
         energy_regen_per_tick: SimScalar::ZERO,
         collision_radius: SimScalar::from_num(0.6),
+        look_radius: None,
         separation_radius: SimScalar::from_num(0.7),
         push_priority: 30,
         sight_radius: SimScalar::from_num(9),

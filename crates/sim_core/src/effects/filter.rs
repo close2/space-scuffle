@@ -177,6 +177,8 @@ pub(crate) fn passes_filter_on_cargo(
     // 5.0.14's `NotWarpingIn` and `HasNoCargo` (plan `2026-12-08-control-spells` D-2).
     let warping = filter.not_warping && entity.is_warping();
     let cargo = filter.without_cargo && carries_passengers(entities, catalog, entity.id);
+    // 5.0.14's `NotInterceptor`.
+    let hangar_member = filter.without_hangar_members && entity.hangar_link().is_some();
     structures
         && garrison
         && attributes
@@ -186,6 +188,7 @@ pub(crate) fn passes_filter_on_cargo(
         && producer
         && !warping
         && !cargo
+        && !hangar_member
         && filter
             .without_statuses
             .as_slice()

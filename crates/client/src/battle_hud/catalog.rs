@@ -28,6 +28,7 @@
 
 use std::collections::BTreeMap;
 
+use sim_core::catalog::EffectNode;
 use sim_core::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABILITY_SLUG};
 use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::enums::ShapeKind;
@@ -37,7 +38,8 @@ use sim_types::{
 };
 
 use super::card_names::CardNames;
-use super::card_words::{CardWords, CommandWords};
+use super::card_words::{healed_units, listed, CardWords, CommandWords};
+use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::{
     cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget, ZoneKey,
 };
@@ -116,6 +118,9 @@ pub struct ArchetypeCommands {
     /// is reached only by morphing (`morph_only`) is never raised, so it is not listed (plan
     /// `2026-12-02-morphs-larva-warpin-power` D-3).
     pub raises: Vec<UnitTypeId>,
+    /// Whether one of `raises` takes minerals and gas in, which makes it a town hall: without one
+    /// a player's structures are revealed.
+    pub founds_hall: bool,
     /// The archetypes it can morph into, one per authored `MorphSpec`, in authored order (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP3). Empty for one that morphs into nothing.
     pub morphs: Vec<UnitTypeId>,
@@ -127,6 +132,8 @@ pub struct ArchetypeCommands {
     /// D-8, WP8; the spawner's card stands in for larva's conjoined selection, B-281). Empty for
     /// one that spawns no larva.
     pub larva_products: Vec<UnitTypeId>,
+    /// What to tell of its larva, for a larva spawner.
+    pub larva: Option<LarvaWords>,
     /// The units its warp ability warps in, in authored order (plan D-13, WP8). Empty for one
     /// without a warp ability.
     pub warps: Vec<UnitTypeId>,
@@ -147,6 +154,18 @@ pub struct ArchetypeCommands {
     /// Its autocast switches, in the order of its switch bits (plan
     /// `2026-12-07-autocast-toggle` D-8). Empty for one without an autocast.
     pub autocasts: Vec<AutocastCommand>,
+}
+
+/// What a player must know of the larva of one spawner, in words from the catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LarvaWords {
+    /// How larva come and what brings more, one sentence a line, for the tooltip of a product
+    /// that waits for one.
+    pub help: String,
+    /// The same as one line, for a player whose minerals pile up without a larva.
+    pub hint: String,
+    /// Mineral price of the hall that brings more.
+    pub hall_minerals: u32,
 }
 
 /// One autocast of an archetype, as the card needs it (plan `2026-12-07-autocast-toggle` D-8).
@@ -237,6 +256,10 @@ pub struct CastCommand {
     pub unlock: Option<u32>,
     /// What a cast takes.
     pub spend: AbilitySpend,
+    /// Minerals a cast takes of the player: the price of the structure it lays.
+    pub minerals: u32,
+    /// Gas a cast takes of the player, likewise.
+    pub gas: u32,
 }
 
 /// The name of one cast and what arms it.
@@ -251,6 +274,8 @@ pub struct CastLabels {
     pub key: CastKey,
     /// Whether it aims at a point or a unit.
     pub target: CastTarget,
+    /// Whether a cast ends its caster ([`destroys_caster`]).
+    pub destroys_caster: bool,
 }
 
 /// The names of one mode and of its two commands.
@@ -277,6 +302,8 @@ pub struct UpgradeCommand {
     pub short: String,
     /// What it gives and to whom, in one sentence.
     pub says: String,
+    /// Display name of the structure that researches it.
+    pub researched_at: String,
 }
 
 /// Labels and capabilities of every identity a card can show, from catalog data alone.
@@ -291,6 +318,9 @@ pub struct CommandCatalog {
     /// Every autocast's card name and toggle captions, by key; from the first archetype that
     /// declares it.
     autocasts: BTreeMap<AutocastKey, AutocastLabels>,
+    /// The targets of the mobile units' morphs, each with its number within its faction
+    /// ([`unit_morphs`]).
+    unit_morphs: BTreeMap<UnitTypeId, usize>,
     /// What the commands that are no authored ability do.
     commands: CommandWords,
 }
@@ -326,7 +356,12 @@ impl CommandCatalog {
                 .map(|archetype| {
                     let id = archetype.unit_type_id;
                     let mut commands = commands_of(archetype, units, upgrades, unpresentable(id));
-                    commands.summary = summary_of(archetype, units, &commands);
+                    commands.summary = summary_of(archetype, units, upgrades, &commands);
+                    let larva = archetype.capabilities.larva.as_ref();
+                    commands.larva_products = larva
+                        .and_then(|spec| units.get(spec.larva).ok())
+                        .map_or_else(Vec::new, |larva| hatching_of(larva, units));
+                    commands.larva = larva_words(archetype, units);
                     commands.modes = mode_commands(archetype, upgrades, &modes);
                     commands.casts =
                         cast_commands(archetype, units, upgrades, (&casts, &CardWords::default()));
@@ -341,6 +376,9 @@ impl CommandCatalog {
                         label,
                         short: String::new(),
                         says: String::new(),
+                        researched_at: units
+                            .get_by_slug(&upgrade.researched_at)
+                            .map_or_else(String::new, |lab| lab.display_name.clone()),
                     };
                     (upgrade.upgrade_id, command)
                 })
@@ -348,8 +386,23 @@ impl CommandCatalog {
             modes,
             casts,
             autocasts: intern_autocasts(units),
+            unit_morphs: unit_morphs(units),
             commands: CommandWords::default(),
         }
+    }
+
+    /// The number of the morph into `target` among those of its faction's mobile units, from 0 in
+    /// the catalog's order of the units that morph; `None` for a structure's morph and for what
+    /// hatches.
+    #[must_use]
+    pub fn unit_morph_rank(&self, target: UnitTypeId) -> Option<usize> {
+        self.unit_morphs.get(&target).copied()
+    }
+
+    /// The most morphs of mobile units any faction has.
+    #[must_use]
+    pub fn most_unit_morphs(&self) -> usize {
+        self.unit_morphs.values().max().map_or(0, |last| last + 1)
     }
 
     /// The card name of the autocast `key`, or an empty string for one the catalog lacks.
@@ -439,6 +492,16 @@ impl CommandCatalog {
         }
     }
 
+    /// What to tell a player who lacks the larva that hatches `product`; `None` for a product no
+    /// larva hatches.
+    #[must_use]
+    pub fn larva_words(&self, product: UnitTypeId) -> Option<&LarvaWords> {
+        self.archetypes
+            .values()
+            .find(|spawner| spawner.larva_products.contains(&product))
+            .and_then(|spawner| spawner.larva.as_ref())
+    }
+
     /// Gives each ability, mode, command and upgrade its sentence from `words`, and each cast the
     /// name its faction shows. Casts are interned anew: two factions that name one ability
     /// differently have an entry each.
@@ -457,7 +520,10 @@ impl CommandCatalog {
         }
         for labels in self.autocasts.values_mut() {
             if let Some(says) = words.abilities.get(&labels.name) {
-                labels.says.clone_from(says);
+                // The button of the same name has the filled sentence; this one is its right click.
+                if !says.contains('{') {
+                    labels.says.clone_from(says);
+                }
             }
         }
         for upgrade in upgrades.upgrades() {
@@ -501,6 +567,7 @@ impl CommandCatalog {
 fn summary_of(
     archetype: &UnitArchetype,
     units: &UnitCatalog,
+    upgrades: &UpgradeCatalog,
     commands: &ArchetypeCommands,
 ) -> String {
     let capabilities = &archetype.capabilities;
@@ -532,6 +599,33 @@ fn summary_of(
     if !commands.researches.is_empty() {
         lines.push("Researches upgrades.".into());
     }
+    if let Some(spec) = &capabilities.extra_lines {
+        let served: Vec<&str> = spec
+            .serves
+            .iter()
+            .filter_map(|slug| units.get_by_slug(slug))
+            .map(|structure| structure.display_name.as_str())
+            .collect();
+        lines.push(format!(
+            "Build it against one of these, and that building trains {} units at once: {}. Each takes one.",
+            1 + u16::from(spec.lines),
+            served.join(", ")
+        ));
+    }
+    if is_structure(archetype) && sees_farthest(archetype, units) {
+        lines.push(format!(
+            "Sees {} cells far, farther than any other unit or building of yours.",
+            archetype.sight_radius.to_f32()
+        ));
+    }
+    if lines.len() == 1 && !is_armed(archetype) {
+        lines.extend(allowed_by(archetype, units, upgrades));
+    }
+    let healed = archetype
+        .abilities
+        .iter()
+        .find_map(|ability| healed_units(units, archetype, ability));
+    lines.extend(healed.map(|names| format!("Heals {names}.")));
     let attack = match (&archetype.ground_weapon, &archetype.air_weapon) {
         (Some(_), Some(_)) => Some("Attacks ground and air."),
         (Some(_), None) => Some("Attacks ground only."),
@@ -541,6 +635,44 @@ fn summary_of(
     lines.extend(attack.map(Into::into));
     lines.retain(|line| !line.is_empty());
     lines.join("\n")
+}
+
+/// Whether `archetype` sees farther than everything else of its faction, in any mode.
+fn sees_farthest(archetype: &UnitArchetype, units: &UnitCatalog) -> bool {
+    units
+        .archetypes()
+        .filter(|other| other.faction == archetype.faction)
+        .filter(|other| other.unit_type_id != archetype.unit_type_id)
+        .all(|other| {
+            let modes = other
+                .modes
+                .iter()
+                .filter_map(|mode| mode.sight_radius_override);
+            modes
+                .chain([other.sight_radius])
+                .all(|sight| sight < archetype.sight_radius)
+        })
+}
+
+/// What needs `structure` to stand, in one sentence: the use of a building that has no other.
+fn allowed_by(
+    structure: &UnitArchetype,
+    units: &UnitCatalog,
+    upgrades: &UpgradeCatalog,
+) -> Option<String> {
+    if !is_structure(structure) {
+        return None;
+    }
+    let made = units
+        .archetypes()
+        .filter(|made| made.requires_structures.contains(&structure.slug))
+        .map(|made| made.display_name.as_str());
+    let researched = upgrades
+        .upgrades()
+        .filter(|upgrade| upgrade.requires_structures.contains(&structure.slug))
+        .map(|upgrade| upgrade.display_name.as_str());
+    let names: Vec<&str> = made.chain(researched).collect();
+    listed(&names).map(|names| format!("Needed for {names}."))
 }
 
 /// Whether anything of `archetype` spends its energy: an ability that costs some, a healer that
@@ -631,6 +763,9 @@ fn commands_of(
             .filter(|structure| archetype.can_raise(structure) && !structure.morph_only)
             .map(|structure| structure.unit_type_id)
             .collect(),
+        founds_hall: units.archetypes().any(|hall| {
+            hall.capabilities.is_resource_dropoff && !hall.morph_only && archetype.can_raise(hall)
+        }),
         morphs: archetype
             .capabilities
             .morphs
@@ -639,12 +774,8 @@ fn commands_of(
             .map(|target| target.unit_type_id)
             .collect(),
         hatching: hatching_of(archetype, units),
-        larva_products: archetype
-            .capabilities
-            .larva
-            .as_ref()
-            .and_then(|spec| units.get(spec.larva).ok())
-            .map_or_else(Vec::new, |larva| hatching_of(larva, units)),
+        larva_products: Vec::new(),
+        larva: None,
         warps: archetype
             .capabilities
             .warp_train
@@ -734,6 +865,44 @@ fn intern_autocasts(units: &UnitCatalog) -> BTreeMap<AutocastKey, AutocastLabels
     names
 }
 
+/// The words on the larva of `archetype`, if it spawns any: its own timer, the hall of its faction
+/// a builder can raise, and the ability of its faction that injects larva.
+fn larva_words(archetype: &UnitArchetype, units: &UnitCatalog) -> Option<LarvaWords> {
+    let spec = archetype.capabilities.larva.as_ref()?;
+    let own = |other: &&UnitArchetype| other.faction == archetype.faction;
+    let hall = units
+        .archetypes()
+        .filter(own)
+        .find(|other| other.capabilities.larva.is_some() && !other.morph_only)
+        .unwrap_or(archetype);
+    let spells = units.spells();
+    let injects = |ability: &&AbilitySpec| {
+        matches!(&ability.effect, AbilityEffectSpec::Effect(name) if spells
+            .effect_id(name)
+            .and_then(|id| spells.node(id))
+            .is_some_and(|node| matches!(node.kind, EffectNode::QueueLarvaInject { .. })))
+    };
+    let inject = units.archetypes().filter(own).find_map(|caster| {
+        let ability = caster.abilities.iter().find(injects)?;
+        Some(format!(", or {} ({})", ability.name, caster.display_name))
+    });
+    let more = format!(
+        "For more: another {}{}.",
+        hall.display_name,
+        inject.unwrap_or_default()
+    );
+    let period = SIM_TICK_PERIOD.as_secs_f32() * spec.period_ticks.to_f32();
+    Some(LarvaWords {
+        help: format!(
+            "This unit hatches from a larva. Your {} grows one every {period:.0} s while fewer than \
+             {} are there.\n{more}",
+            archetype.display_name, spec.natural_cap
+        ),
+        hint: format!("No larva is left to hatch a unit from. {more}"),
+        hall_minerals: hall.mineral_cost,
+    })
+}
+
 /// The targets of `archetype`'s morphs that hatch as new units (a hatch range), in authored
 /// order.
 fn hatching_of(archetype: &UnitArchetype, units: &UnitCatalog) -> Vec<UnitTypeId> {
@@ -745,6 +914,35 @@ fn hatching_of(archetype: &UnitArchetype, units: &UnitCatalog) -> Vec<UnitTypeId
         .filter_map(|spec| units.get_by_slug(&spec.into))
         .map(|target| target.unit_type_id)
         .collect()
+}
+
+/// The targets of the morphs of mobile units, each with its number within the faction of the unit
+/// that morphs, in catalog order. What hatches from a larva is a product, not a morph of the unit.
+fn unit_morphs(units: &UnitCatalog) -> BTreeMap<UnitTypeId, usize> {
+    let mut ranks = BTreeMap::new();
+    let mut counts = BTreeMap::new();
+    for source in units.archetypes().filter(|source| !is_structure(source)) {
+        let count = counts.entry(source.faction).or_insert(0_usize);
+        let morphs = source.capabilities.morphs.iter();
+        for target in morphs
+            .filter(|spec| spec.hatch_range.is_none())
+            .filter_map(|spec| units.get_by_slug(&spec.into))
+        {
+            ranks.entry(target.unit_type_id).or_insert_with(|| {
+                *count += 1;
+                *count - 1
+            });
+        }
+    }
+    ranks
+}
+
+/// Whether a use of `ability` ends its caster, by the effect that does so.
+const fn destroys_caster(ability: &AbilitySpec) -> bool {
+    matches!(
+        ability.effect,
+        AbilityEffectSpec::Detonate | AbilityEffectSpec::Salvage(_)
+    )
 }
 
 /// The upgrade whose effects unlock `archetype`'s ability named `ability`, if any.
@@ -863,12 +1061,13 @@ fn intern_casts(units: &UnitCatalog, words: &CardWords) -> Vec<CastLabels> {
                 .map_or(casts.len(), |index| index + 1);
             let labels = CastLabels {
                 name: name.to_owned(),
-                says: words.of_ability(units, ability),
+                says: words.of_ability(units, archetype, ability),
                 key: CastKey {
                     holder: archetype.unit_type_id,
                     ability_index,
                 },
                 target,
+                destroys_caster: destroys_caster(ability),
             };
             casts.insert(place, (&ability.name, labels));
         }
@@ -900,11 +1099,18 @@ fn cast_commands(
         if commands.iter().any(|command| command.cast == CastId(id)) {
             continue;
         }
+        // The price the simulation takes (`SimWorld::check_placed_site`): the structure's own.
+        let laid = match &ability.effect {
+            AbilityEffectSpec::PlaceStructure(spec) => units.get_by_slug(&spec.structure),
+            _ => None,
+        };
         commands.push(CastCommand {
             cast: CastId(id),
             ability_index,
             unlock: unlock_of(archetype, &ability.name, upgrades),
             spend: AbilitySpend::of(ability),
+            minerals: laid.map_or(0, |structure| structure.mineral_cost),
+            gas: laid.map_or(0, |structure| structure.gas_cost),
         });
     }
     commands.sort_unstable_by_key(|command| command.cast);

@@ -234,6 +234,32 @@ impl SimWorld {
             }
         }
         self.write_channel_links(output);
+        self.write_healing_links(output);
+    }
+
+    /// Adds a link from each healer to the unit it restores, so that the client draws the beam its
+    /// catalog row names for the ability, if any (B-385).
+    fn write_healing_links(&self, output: &mut RenderSnapshot) {
+        for (id, entity) in &self.entities {
+            let Some(healing) = entity.healing().filter(|_| entity.is_alive()) else {
+                continue;
+            };
+            if self
+                .entities
+                .get(&healing.target)
+                .is_some_and(Entity::is_alive)
+            {
+                output.links.push(sim_types::LinkView {
+                    from: *id,
+                    to: healing.target,
+                    owner: entity.owner,
+                    source: sim_types::AbilitySource {
+                        unit_type: entity.unit_type_id,
+                        ability: healing.ability,
+                    },
+                });
+            }
+        }
     }
 
     /// Adds a link from each channelling unit to the unit its channel holds (plan

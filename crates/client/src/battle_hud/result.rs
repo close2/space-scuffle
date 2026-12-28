@@ -266,7 +266,7 @@ impl ResultScreen {
     }
 
     /// Whether `player` has given the match up.
-    fn has_surrendered(&self, player: PlayerId) -> bool {
+    pub(crate) fn has_surrendered(&self, player: PlayerId) -> bool {
         let slot = player.slot();
         slot.is_some_and(|slot| self.gave_up & (1 << slot.index()) != 0)
     }

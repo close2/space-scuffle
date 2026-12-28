@@ -1,4 +1,4 @@
-//! Bit-exact characterisation of map validation, map decoding and vision-aware pathfinding.
+//! Bit-exact characterisation of map validation, map decoding and mesh routes.
 //!
 //! # Responsibility
 //! Pins the observable output of three large `sim_map` entry points, `validate_map`,
@@ -17,9 +17,9 @@
 //! - Decoding: the 203 well-shaped documents of that corpus encoded to `MapFile`, damaged at the file level (bad
 //!   dimensions, missing or overlong rows, invalid characters), serialised to RON and parsed back,
 //!   then decoded. Every result's `Debug` text is hashed.
-//! - Pathfinding: 250 seeded requests on each shipped map, with structures placed, mixing plain
-//!   requests, partial player vision with and without unexplored-ramp blocking, and a known
-//!   structure mask. Waypoints and lengths are hashed by their raw fixed-point bits.
+//! - Pathfinding: 250 seeded requests on each shipped map, with structures placed, every one
+//!   known (the mesh search takes no player knowledge). Waypoints and lengths are hashed by
+//!   their raw fixed-point bits.
 //!
 //! # Invariants
 //! - The corpus is a pure function of the seeds below and the shipped map files, on every
@@ -62,9 +62,9 @@ use rand_chacha::ChaCha8Rng;
 use sim_map::{
     validate_map, CellFlags, CliffLevel, GameMap, MapDocument, MapEntityId, MapFile,
     MapFormatError, MapValidationError, PathRequest, PathRequestWithVision, PathResult, Pathfinder,
-    PlayerVisionMap, RampDir, TerrainKind, VisionSource,
+    RampDir, TerrainKind,
 };
-use sim_types::{EntityId, MoverType, SimScalar, SimVec2};
+use sim_types::{EntityId, SimScalar, SimVec2};
 use xxhash_rust::xxh64::xxh64;
 use xxhash_rust::xxh64::Xxh64;
 
@@ -152,7 +152,17 @@ const PATH_SEED: u64 = 0x0009_2a7e_45ee_d500;
 /// 51.445 with the margin. No other request moves, and the cornered paths (255) and failures (142)
 /// are unchanged. The new value is the same in native debug and release and in `wasm32-wasip1`
 /// release and debug.
-const CONTOUR_PATH_GOLDEN: u64 = 0x98d1_54df_1d88_673d;
+///
+/// Re-recorded when the clamp of a free portal end began to look round its own answer
+/// (`clamp_free_end`, `DESIGN.md` B-258; before: `0x98d1_54df_1d88_673d`). Two of the 500 requests
+/// move, both r 1.0 under partial knowledge: (42.25, 54.5) -> (15, 7.5), 70.260 -> 69.662, and
+/// (47.25, 13.5) -> (36, 50.5), 38.721 -> 38.743 on 4 waypoints for 8. No request gains a
+/// fallback; cornered paths and failures are unchanged. Same value in native debug and release.
+///
+/// Re-recorded 2026-12-28 (before, `0x587f_d60e_387d_ae4d`): the mesh search takes no player
+/// knowledge any more (`MapError::RouteWithPlayerKnowledge`), so the corpus draws no known mask
+/// and every request knows every structure; its requests are therefore other requests.
+const CONTOUR_PATH_GOLDEN: u64 = 0xffd7_cfd6_ca22_e040;
 /// Documents at the head of the validation corpus: both shipped maps, the short grid and the
 /// walled arena.
 const FIXED_DOCUMENTS: usize = 4;
@@ -284,7 +294,10 @@ const DECODE_GOLDEN: u64 = 0xc7cd_48ca_142f_255f;
 /// portal-midpoint fallback, 64.794 -> 58.004; (0.25, 0.5) -> (42, 53.5), r 0.625, K4, 83.277 ->
 /// 83.350. No other request moves, and the cornered paths (166) and failures (200) are unchanged.
 /// The new value is the same in native debug and release and in `wasm32-wasip1` release and debug.
-const PATH_GOLDEN: u64 = 0x7678_7e44_6220_27d3;
+///
+/// Re-recorded 2026-12-28 (before, `0x7678_7e44_6220_27d3`): as `CONTOUR_PATH_GOLDEN`, the corpus
+/// draws no vision map, no unexplored-ramp rule and no known mask.
+const PATH_GOLDEN: u64 = 0x564d_0d0b_dd6f_2160;
 
 /// Builds the validation corpus: both shipped maps, then the seeded mutations.
 fn document_corpus() -> Vec<MapDocument> {
@@ -825,27 +838,6 @@ fn place_seeded_structures(map: &mut GameMap, rng: &mut ChaCha8Rng) {
     }
 }
 
-/// A partially explored player view of `map`.
-fn seeded_vision(map: &GameMap, rng: &mut ChaCha8Rng) -> PlayerVisionMap {
-    let mut vision = PlayerVisionMap::new(map.width(), map.height());
-    vision.begin_tick_update();
-    for _ in 0..6 {
-        let source = VisionSource {
-            pos: random_point(map, rng),
-            mover_type: if rng.gen_bool(0.3) {
-                MoverType::Air
-            } else {
-                MoverType::Ground
-            },
-            sight_radius: SimScalar::from_num(rng.gen_range::<i32, _>(4..12)),
-            detection_radius: SimScalar::ZERO,
-        };
-        vision.apply_vision_source(map, &source);
-    }
-    vision.end_tick_update();
-    vision
-}
-
 /// A seeded world point inside `map`, on a cell centre or at a quarter offset.
 fn random_point(map: &GameMap, rng: &mut ChaCha8Rng) -> SimVec2 {
     let quarter = SimScalar::from_num(rng.gen_range::<i32, _>(0..4)) / SimScalar::from_num(4);
@@ -893,29 +885,15 @@ fn path_corpus(route: &mut RouteFn<'_>) -> (u64, usize, usize) {
     for file in [arena::DEFAULT_ARENA_FILE, arena::SHOWCASE_CANYON_FILE] {
         let mut map = arena::load_game_map(file);
         place_seeded_structures(&mut map, &mut rng);
-        let vision = seeded_vision(&map, &mut rng);
-        let known: Vec<bool> = map
-            .cells()
-            .iter()
-            .map(|cell| cell.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE) && rng.gen_bool(0.5))
-            .collect();
         let mut pathfinder = Pathfinder::new(&map);
         for _ in 0..PATH_REQUESTS_PER_MAP {
             let radius = [SMALL_RADIUS, MEDIUM_RADIUS, LARGE_RADIUS][draw_index(&mut rng, 3)];
-            let base = PathRequest {
+            let request: PathRequestWithVision<'_> = PathRequest {
                 start: random_point(&map, &mut rng),
                 goal: random_point(&map, &mut rng),
                 radius,
-            };
-            let mut request: PathRequestWithVision<'_> = base.into();
-            match rng.gen_range::<i32, _>(0..4) {
-                0 => {}
-                3 => request.known_structures = Some(&known),
-                mode => {
-                    request.vision = Some(&vision);
-                    request.block_unexplored_ramps = mode == 1;
-                }
             }
+            .into();
             let outcome = route(&map, &mut pathfinder, &request);
             match &outcome {
                 Ok(path) if path.waypoints.len() > 2 => cornered += 1,
@@ -983,24 +961,16 @@ fn contour_path_corpus(route: &mut RouteFn<'_>) -> (u64, usize, usize) {
     for file in [arena::DEFAULT_ARENA_FILE, arena::SHOWCASE_CANYON_FILE] {
         let mut map = arena::load_game_map(file);
         assert!(place_seeded_contours(&mut map, &mut rng) > 0);
-        let known: Vec<bool> = map
-            .cells()
-            .iter()
-            .map(|cell| cell.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE) && rng.gen_bool(0.5))
-            .collect();
         let mut pathfinder = Pathfinder::new(&map);
         for _ in 0..PATH_REQUESTS_PER_MAP {
             let pick = rng.gen_range::<u32, _>(0..6);
             let radius = SimScalar::from_raw(RADII[usize::try_from(pick).unwrap_or(0)] << 28);
-            let base = PathRequest {
+            let request: PathRequestWithVision<'_> = PathRequest {
                 start: random_point(&map, &mut rng),
                 goal: random_point(&map, &mut rng),
                 radius,
-            };
-            let mut request: PathRequestWithVision<'_> = base.into();
-            if rng.gen_range::<u32, _>(0..2) != 0 {
-                request.known_structures = Some(&known);
             }
+            .into();
             let outcome = route(&map, &mut pathfinder, &request);
             match &outcome {
                 Ok(path) if path.waypoints.len() > 2 => cornered += 1,
@@ -1014,7 +984,7 @@ fn contour_path_corpus(route: &mut RouteFn<'_>) -> (u64, usize, usize) {
 }
 
 /// Plan `2026-11-18-contour-footprints` WP3: routes on both shipped maps among seeded contour
-/// structures, at the shipped terrain radii, with and without knowledge rules.
+/// structures, at the shipped terrain radii.
 #[test]
 fn find_path_with_vision_on_contours_matches_the_recorded_corpus_digest() {
     let (digest, cornered, failed) = contour_path_corpus(&mut |map, pathfinder, request| {
@@ -1029,10 +999,8 @@ fn find_path_with_vision_on_contours_matches_the_recorded_corpus_digest() {
     assert_eq!(digest, CONTOUR_PATH_GOLDEN, "contour path output changed");
 }
 
-/// Plan `2026-11-19-partial-knowledge-funnel` (B-146): in both path corpora a route falls back
-/// to the portal midpoints only from a start where the disc does not fit (a wedged start,
-/// pathfinding plan D-3). Before the plan, 8 fallbacks of `PATH_GOLDEN`'s corpus and 13 of
-/// `CONTOUR_PATH_GOLDEN`'s came from fitting starts, every one rounding a free vertex.
+/// In both path corpora a route falls back to the portal midpoints only from a start where the
+/// disc does not fit (a wedged start, pathfinding plan D-3).
 /// How many routes of `corpus` fall back to the portal midpoints from a start where the disc
 /// fits, read from `Pathfinder::mesh_funnel_fallbacks` around each request.
 fn fitting_start_fallbacks(corpus: fn(&mut RouteFn<'_>) -> (u64, usize, usize)) -> usize {

@@ -9,8 +9,8 @@
 //! # How it fits
 //! ```text
 //! CollectIntent  battle_hud_system records a click in HudIntent
-//!                apply_hud_intent carries it out, before collect_pointer_intent
-//!                collect_key_intent, then collect_card_keys, read keys in order
+//!                apply_hud_intent carries it out, before the frame's turns
+//! InputTurn      collect_key_intent, then collect_card_keys, read the turn's key
 //! ```
 //! `battle_input` knows nothing of the card, so the card's keys have their own reader, which runs
 //! after [`collect_key_intent`](crate::battle_input::collect_key_intent). Stop and Hold stay with
@@ -27,7 +27,6 @@
 //!   one.
 //! - Nothing here allocates on a frame without a press.
 
-use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use sim_types::{EntityId, PlayerCommand, PlayerId, UnitOrder};
 
@@ -42,14 +41,14 @@ use crate::battle_input::command_mode::CommandMode;
 use crate::battle_input::controls_open;
 use crate::battle_pipeline::commands::{BattleCommandQueue, CastOrder, SubmissionError};
 use crate::battle_pipeline::session::BattleSession;
-use crate::battle_pipeline::status::GATE_RECHARGING_REASON;
+use crate::battle_pipeline::status::{GATE_RECHARGING_REASON, NO_LARVA_REASON};
 use crate::battle_selection::BattleSelection;
 use crate::input_bindings::{
-    any_pressed, ALT_MODIFIERS, CANCEL_KEY, CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS,
-    STOP_KEY,
+    any_pressed, CANCEL_KEY, CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
 };
 use crate::input_policy::InputOwnership;
 use crate::lab_ui::LabState;
+use crate::world_pointer::WorldPointer;
 
 /// What the player clicked on this frame's panels, for [`apply_hud_intent`].
 #[derive(Resource, Debug, Default)]
@@ -90,7 +89,9 @@ impl CardContext<'_> {
         derive_card(self.model, self.model.selected_facts(), self.card);
     }
 
-    /// The selected finished structure `capable` accepts with the shortest queue, lowest ID first.
+    /// The selected finished structure `capable` accepts that comes to a new job soonest: the one
+    /// with the shortest queue for each unit it trains at once, then the shortest queue, then the
+    /// lowest ID.
     ///
     /// Jobs still waiting for their tick count, so two presses in one frame spread out.
     fn shortest_queue(&self, capable: impl Fn(&ArchetypeCommands) -> bool) -> Option<EntityId> {
@@ -104,7 +105,12 @@ impl CardContext<'_> {
                     .archetype(fact.unit_type)
                     .is_some_and(&capable)
             })
-            .min_by_key(|fact| (self.jobs_of(fact.id), fact.id))
+            .min_by_key(|fact| {
+                let jobs = self.jobs_of(fact.id);
+                let module = self.model.view.module_serving(fact.id);
+                let lines = 1 + module.map_or(0, |link| usize::from(link.extra_lines));
+                (jobs / lines, jobs, fact.id)
+            })
             .map(|fact| fact.id)
     }
 
@@ -323,10 +329,11 @@ fn press_key(key: KeyCode, queued: bool, ctx: &mut CardContext<'_>) {
         apply_card_action(&action, queued, ctx);
     } else {
         // The first line is the reason; what follows describes the entry. A recharging gate's
-        // entry gives the simulation's sentence instead of its short one.
+        // entry and one without a larva give the simulation's sentence instead of their short one.
         let tooltip = &text.tooltip;
         let reason = match slot.lock {
             Some(CardLock::Recharging) => GATE_RECHARGING_REASON,
+            Some(CardLock::NoLarva) => NO_LARVA_REASON,
             _ => tooltip.lines().next().unwrap_or_default(),
         };
         let refusal = SubmissionError::CardLocked(reason.to_owned());
@@ -334,15 +341,8 @@ fn press_key(key: KeyCode, queued: bool, ctx: &mut CardContext<'_>) {
     }
 }
 
-/// Modifiers tracked through one frame's ordered events.
-#[derive(Debug, Default)]
-pub struct HeldModifiers {
-    control: bool,
-    shift: bool,
-    alt: bool,
-}
-
-/// Reads the card's keys, and [`CANCEL_KEY`] as Back when it has no mode left to leave.
+/// Reads the card's key of the current turn ([`crate::world_pointer`]), and [`CANCEL_KEY`] as Back
+/// when it has no mode left to leave.
 ///
 /// Runs after [`collect_key_intent`](crate::battle_input::collect_key_intent), which has already
 /// cleared the mode on that key, so `mode_seen` remembers whether one was armed. Ctrl and Alt are
@@ -354,9 +354,7 @@ pub struct HeldModifiers {
     reason = "Bevy passes each system parameter by value"
 )]
 pub fn collect_card_keys(
-    mut events: EventReader<'_, '_, KeyboardInput>,
-    keyboard: Res<'_, ButtonInput<KeyCode>>,
-    mut held: Local<'_, HeldModifiers>,
+    pointer: Res<'_, WorldPointer>,
     mut mode_seen: Local<'_, CommandMode>,
     ownership: Res<'_, InputOwnership>,
     lab: Res<'_, LabState>,
@@ -366,49 +364,32 @@ pub fn collect_card_keys(
     mut mode: ResMut<'_, CommandMode>,
     mut card: ResMut<'_, CommandCard>,
 ) {
-    let mut armed = *mode_seen != CommandMode::Normal;
+    let armed = *mode_seen != CommandMode::Normal;
     let owned = ownership.keyboard && controls_open(&lab, &session);
     let viewer = model.viewer.filter(|_| owned);
-    if !events.is_empty() && viewer.is_some() {
+    let key = pointer
+        .key()
+        .filter(|(_, held)| !held.control() && !held.alt());
+    if let (Some(viewer), Some((key, held))) = (viewer, key) {
         model.sync_selection(
             session.world(),
             &selection,
             session.frames.presented().bubbles.as_slice(),
         );
         card.follow_selection(&model);
-    }
-    for event in events.read() {
-        let pressed = event.state.is_pressed();
-        if CONTROL_MODIFIERS.contains(&event.key_code) {
-            held.control = pressed;
-        } else if SHIFT_MODIFIERS.contains(&event.key_code) {
-            held.shift = pressed;
-        } else if ALT_MODIFIERS.contains(&event.key_code) {
-            held.alt = pressed;
-        } else if let Some(viewer) =
-            viewer.filter(|_| pressed && !event.repeat && !held.control && !held.alt)
-        {
-            let mut ctx = CardContext {
-                session: &mut session,
-                selection: selection.ids(),
-                mode: &mut mode,
-                card: &mut card,
-                viewer,
-                model: &model,
-            };
-            if event.key_code != CANCEL_KEY {
-                press_key(event.key_code, held.shift, &mut ctx);
-            } else if armed {
-                armed = false;
-            } else {
-                apply_card_action(&CardAction::Back, false, &mut ctx);
-            }
+        let mut ctx = CardContext {
+            session: &mut session,
+            selection: selection.ids(),
+            mode: &mut mode,
+            card: &mut card,
+            viewer,
+            model: &model,
+        };
+        if key != CANCEL_KEY {
+            press_key(key, held.shift(), &mut ctx);
+        } else if !armed {
+            apply_card_action(&CardAction::Back, false, &mut ctx);
         }
     }
-    // The held state is authoritative again once this frame's events are consumed, which also
-    // recovers from a release that went to another window.
-    held.control = any_pressed(&keyboard, &CONTROL_MODIFIERS);
-    held.shift = any_pressed(&keyboard, &SHIFT_MODIFIERS);
-    held.alt = any_pressed(&keyboard, &ALT_MODIFIERS);
     *mode_seen = *mode;
 }

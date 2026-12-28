@@ -25,7 +25,7 @@ use sim_core::{Entity, SimWorld};
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use sim_types::{
     AnimState, CarrierView, EnergyView, EntityId, HangarView, LarvaSpawnerView, MatchResult,
-    PlayerId, PlayerView, QueuedItem, Tick, UnitMorphView, UnitTypeId,
+    PlayerId, PlayerView, QueuedItem, RenderSnapshot, Tick, UnitMorphView, UnitTypeId,
 };
 
 use super::card_names::CardNames;
@@ -175,6 +175,10 @@ pub struct MorphFocus {
 
 /// What the HUD draws, as of the latest refresh.
 #[derive(Resource, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact that a panel or a notice reads"
+)]
 pub struct HudModel {
     /// What the viewer may know.
     pub view: PlayerView,
@@ -184,6 +188,9 @@ pub struct HudModel {
     pub viewer: Option<PlayerId>,
     /// Whether the match still takes orders.
     pub orders_open: bool,
+    /// `false` only for a viewer whose town halls are lost and who has no unit that can raise
+    /// another, as of the latest tick.
+    pub can_found_hall: bool,
     /// The single selected or inspected unit, if there is exactly one.
     pub focus: Option<FocusedUnit>,
     /// The unit the panel leads with, if anything is selected or inspected.
@@ -230,8 +237,14 @@ pub struct HudModel {
     pub morph_line: String,
     /// The target, count and hatching `morph_line` was written for.
     shown_morph: Option<(UnitTypeId, u8, bool)>,
-    /// Cached larva line of the focused spawner (plan `2026-12-02-morphs-larva-warpin-power`
-    /// WP8): "Larva 2 · inject +3 in 12 s", rewritten only when one of its numbers changes; empty
+    /// Cached count of the focused spawner's larva, "Larva 2", and when it grows the next one by
+    /// itself, "next in 8 s" or "next when below 3"; the bar of its timer holds both. Rewritten
+    /// with [`Self::larva_line`].
+    pub larva_count: String,
+    /// See [`Self::larva_count`].
+    pub larva_next: String,
+    /// Cached inject line of the focused spawner (plan `2026-12-02-morphs-larva-warpin-power`
+    /// WP8): "Inject +3 in 12 s", rewritten only when one of its numbers changes; empty
     /// when the focus is no spawner of the viewer's.
     pub larva_line: String,
     /// The numbers `larva_line` was written for.
@@ -252,6 +265,13 @@ pub struct HudModel {
     pub power_line: String,
     /// The selected without power, and selected in all, that `power_line` was written for.
     shown_power: (usize, usize),
+    /// Cached line of the single selected module, saying which structure it serves or that it
+    /// serves none, or of the single selected structure a module serves; empty for any other.
+    pub module_line: String,
+    /// Whether that line is about a module that serves nothing.
+    pub module_idles: bool,
+    /// What `module_line` was written for.
+    shown_module: Option<ModuleLineFacts>,
     generation: Option<SessionGeneration>,
     /// Viewer and tick `view` was written for.
     written: Option<(PlayerId, u32)>,
@@ -274,6 +294,19 @@ pub struct HudModel {
     shown_status: Option<PlayerStatusView>,
     shown_seconds: Option<u64>,
     refills: u64,
+}
+
+/// What the module line of one structure says ([`HudModel::module_line`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModuleLineFacts {
+    /// A module that serves nothing.
+    Idle,
+    /// A module that serves a finished structure of this type, which trains `units` at once.
+    Serves { structure: UnitTypeId, units: u16 },
+    /// A module whose structure, of this type, is still being built.
+    Waits { structure: UnitTypeId },
+    /// A structure that trains `units` at once by a module of this type.
+    ServedBy { module: UnitTypeId, units: u16 },
 }
 
 impl HudModel {
@@ -352,13 +385,17 @@ impl HudModel {
             buffer!("hud.shield_line", self.shield_line),
             buffer!("hud.morph_line", self.morph_line),
             buffer!("hud.larva_line", self.larva_line),
+            buffer!("hud.larva_count", self.larva_count),
+            buffer!("hud.larva_next", self.larva_next),
             buffer!("hud.cargo_line", self.cargo_line),
             buffer!("hud.power_line", self.power_line),
+            buffer!("hud.module_line", self.module_line),
             buffer!("hud.unpowered", self.unpowered),
             buffer!("hud.arriving", self.arriving),
             buffer!("hud.view.visibility", view.visibility),
             buffer!("hud.view.queues", view.queues),
             buffer!("hud.view.jobs", view.jobs),
+            buffer!("hud.view.module_links", view.module_links),
             buffer!("hud.view.carriers", view.carriers),
             buffer!("hud.view.hangars", view.hangars),
             buffer!("hud.view.energies", view.energies),
@@ -478,6 +515,7 @@ impl HudModel {
             })
         }));
         self.rewrite_power_line();
+        self.rewrite_module_line(bubbles);
         let moment = Moment {
             choice: self.seen_choices,
             tick: world.map_or(self.view.tick.0, |world| world.current_tick),
@@ -560,6 +598,69 @@ impl HudModel {
             (_, 1) => write!(self.power_line, "No power"),
             (lost, all) => write!(self.power_line, "No power: {lost} of {all} selected"),
         };
+    }
+
+    /// Rewrites `module_line` when what it says about the single selected structure changed.
+    fn rewrite_module_line(&mut self, bubbles: &[BubbleRenderInstance]) {
+        let about = match self.facts.as_slice() {
+            [fact] => self.module_facts(fact.id, bubbles),
+            _ => None,
+        };
+        if about == self.shown_module {
+            return;
+        }
+        self.shown_module = about;
+        self.module_line.clear();
+        self.module_idles = matches!(about, Some(ModuleLineFacts::Idle));
+        let line = &mut self.module_line;
+        let catalog = &self.catalog;
+        let _ = match about {
+            None => Ok(()),
+            Some(ModuleLineFacts::Idle) => {
+                write!(line, "Idle: touches no building that needs it")
+            }
+            Some(ModuleLineFacts::Serves { structure, units }) => write!(
+                line,
+                "{} beside it: {units} units at once",
+                catalog.label(structure)
+            ),
+            Some(ModuleLineFacts::Waits { structure }) => {
+                write!(line, "Waits for the {}", catalog.label(structure))
+            }
+            Some(ModuleLineFacts::ServedBy { module, units }) => {
+                write!(line, "{}: {units} units at once", catalog.label(module))
+            }
+        };
+    }
+
+    /// What there is to say of the viewer's structure `id` and the module that ties it to another.
+    fn module_facts(
+        &self,
+        id: EntityId,
+        bubbles: &[BubbleRenderInstance],
+    ) -> Option<ModuleLineFacts> {
+        let finished = |id| bubble_of(bubbles, id).map(|b| b.anim_state != AnimState::Constructing);
+        let kind = |id| bubble_of(bubbles, id).map(|bubble| bubble.unit_type);
+        if let Some(link) = self.view.module_link(id) {
+            let units = 1 + u16::from(link.extra_lines);
+            let Some(served) = link.serves else {
+                return Some(ModuleLineFacts::Idle);
+            };
+            let structure = kind(served)?;
+            return Some(if finished(served)? {
+                ModuleLineFacts::Serves { structure, units }
+            } else {
+                ModuleLineFacts::Waits { structure }
+            });
+        }
+        let link = self
+            .view
+            .module_serving(id)
+            .filter(|_| finished(id) == Some(true))?;
+        Some(ModuleLineFacts::ServedBy {
+            module: kind(link.module)?,
+            units: 1 + u16::from(link.extra_lines),
+        })
     }
 
     /// Points `focus` at the single selected or inspected unit, from `bubbles`, and `lead` at it or
@@ -759,10 +860,10 @@ impl HudModel {
         };
     }
 
-    /// Rewrites `larva_line` when the focused spawner's larva or inject numbers changed (plan
-    /// `2026-12-02-morphs-larva-warpin-power` WP8): "Larva 2", then " · inject +3 in 12 s" while
-    /// an inject runs, " (+1 queued)" for injects behind it, and " · releasing 2" while released
-    /// larva wait. Seconds are match seconds, rounded up.
+    /// Rewrites the lines of the focused spawner when its larva or inject numbers changed (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP8): "Larva 2" and "next in 8 s", and below them
+    /// "Inject +3 in 12 s" while an inject runs, " (+1 queued)" for injects behind it, and
+    /// "Releasing 2" while released larva wait. Seconds are match seconds, rounded up.
     fn rewrite_larva_line(&mut self) {
         let shown = self
             .focus
@@ -773,14 +874,23 @@ impl HudModel {
         }
         self.shown_larva = shown;
         self.larva_line.clear();
+        self.larva_count.clear();
+        self.larva_next.clear();
         let Some(facts) = shown else {
             return;
         };
-        let _ = write!(self.larva_line, "Larva {}", facts.larva);
+        let _ = write!(self.larva_count, "Larva {}", facts.larva);
+        let _ = if facts.larva >= facts.natural_cap {
+            write!(self.larva_next, "next when below {}", facts.natural_cap)
+        } else if facts.next_seconds > 0 {
+            write!(self.larva_next, "next in {} s", facts.next_seconds)
+        } else {
+            Ok(())
+        };
         if facts.injects > 0 {
             let _ = write!(
                 self.larva_line,
-                " · inject +{} in {} s",
+                "Inject +{} in {} s",
                 facts.inject_larva, facts.inject_seconds
             );
             if facts.injects > 1 {
@@ -788,7 +898,8 @@ impl HudModel {
             }
         }
         if facts.releasing > 0 {
-            let _ = write!(self.larva_line, " · releasing {}", facts.releasing);
+            let gap = if facts.injects > 0 { " · " } else { "" };
+            let _ = write!(self.larva_line, "{gap}Releasing {}", facts.releasing);
         }
     }
 
@@ -872,6 +983,8 @@ impl HudModel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LarvaLineFacts {
     larva: u8,
+    natural_cap: u8,
+    next_seconds: u64,
     injects: u8,
     inject_larva: u8,
     inject_seconds: u64,
@@ -882,6 +995,8 @@ impl LarvaLineFacts {
     fn of(spawner: LarvaSpawnerView) -> Self {
         Self {
             larva: spawner.larva,
+            natural_cap: spawner.natural_cap,
+            next_seconds: seconds_up(spawner.spawn_remaining_ticks),
             injects: spawner.injects,
             inject_larva: spawner.inject_larva,
             inject_seconds: seconds_up(spawner.inject_remaining_ticks),
@@ -1083,6 +1198,8 @@ pub fn refresh_hud_model(
             &world.map,
         );
         model.orders_open = orders_open(world);
+        let frame = session.frames.presented();
+        model.can_found_hall = can_found_hall(frame, world, &model.catalog, viewer);
         model.verdict_tick = match session.frames.presented().match_result {
             MatchResult::InProgress => None,
             MatchResult::Victory { tick, .. } | MatchResult::Draw { tick } => Some(tick),
@@ -1097,6 +1214,27 @@ pub fn refresh_hud_model(
         model.rebuild_selection(Some(world), &selection, bubbles, !ownership.pointer);
         model.refills += 1;
     }
+}
+
+/// Whether `viewer` of `frame` has a town hall, or a unit in `world` that can raise one. It reads
+/// no entity of another player.
+fn can_found_hall(
+    frame: &RenderSnapshot,
+    world: &SimWorld,
+    catalog: &CommandCatalog,
+    viewer: PlayerId,
+) -> bool {
+    let without_hall = viewer.slot().is_some_and(|slot| {
+        let own = frame.players[slot.index()];
+        own.revealed || own.reveal_ticks_left.is_some()
+    });
+    !without_hall
+        || world.entities.values().any(|unit| {
+            unit.owner == viewer
+                && catalog
+                    .archetype(unit.unit_type_id)
+                    .is_some_and(|archetype| archetype.founds_hall)
+        })
 }
 
 /// Points the panel at the single selected or inspected unit.
@@ -1132,9 +1270,12 @@ pub fn refresh_hud_focus(
 #[allow(clippy::expect_used)]
 mod tests {
     use super::{
-        seconds_up, unit_morph_progress, FocusedUnit, HudModel, MorphFocus, SelectionLead,
+        can_found_hall, seconds_up, unit_morph_progress, CommandCatalog, FocusedUnit, HudModel,
+        MorphFocus, SelectionLead,
     };
-    use sim_types::{EntityId, LarvaSpawnerView, Supply, UnitMorphView, UnitTypeId};
+    use sim_types::{
+        EntityId, LarvaSpawnerView, PlayerId, RenderSnapshot, Supply, UnitMorphView, UnitTypeId,
+    };
 
     fn focused(morph: Option<MorphFocus>, larva: Option<LarvaSpawnerView>) -> FocusedUnit {
         FocusedUnit {
@@ -1152,6 +1293,48 @@ mod tests {
         }
     }
 
+    /// A player without a town hall is told to start one only while a unit of theirs can.
+    #[test]
+    fn only_a_builder_of_the_viewer_can_bring_a_town_hall_back(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut world = sim_fixtures::default_battle_sandbox()?;
+        let catalog = CommandCatalog::build(&world.catalog, &world.upgrade_catalog, |_| None);
+        let builds = |unit_type| {
+            catalog
+                .archetype(unit_type)
+                .is_some_and(|archetype| archetype.founds_hall)
+        };
+        let builder = world
+            .catalog
+            .archetypes()
+            .find(|archetype| builds(archetype.unit_type_id))
+            .ok_or("a builder")?
+            .unit_type_id;
+        // The sandbox holds soldiers only: one of them becomes a builder.
+        let unit = world.entities.values_mut().next().ok_or("a unit")?;
+        unit.unit_type_id = builder;
+        let viewer = unit.owner;
+        let mut frame = RenderSnapshot::default();
+        frame.players[usize::from(viewer.0)].revealed = true;
+        assert!(can_found_hall(&frame, &world, &catalog, viewer));
+
+        // Another player's builders do not count.
+        let other = PlayerId(viewer.0 ^ 1);
+        for unit in world.entities.values_mut() {
+            if builds(unit.unit_type_id) {
+                unit.owner = other;
+            }
+        }
+        assert!(!can_found_hall(&frame, &world, &catalog, viewer));
+        frame.players[usize::from(viewer.0)].revealed = false;
+        frame.players[usize::from(viewer.0)].reveal_ticks_left = Some(5);
+        assert!(!can_found_hall(&frame, &world, &catalog, viewer));
+        // With a town hall nothing is asked.
+        frame.players[usize::from(viewer.0)].reveal_ticks_left = None;
+        assert!(can_found_hall(&frame, &world, &catalog, viewer));
+        Ok(())
+    }
+
     /// Only a status that hurries production is told, and only of the unit in focus.
     #[test]
     fn the_focused_structure_says_how_much_faster_a_status_makes_it_work_and_how_long() {
@@ -1161,7 +1344,7 @@ mod tests {
         let lead = |id| SelectionLead {
             id,
             unit_type: UnitTypeId(1),
-            owner: sim_types::PlayerId(0),
+            owner: PlayerId(0),
         };
         let borne = |entity, status, remaining_ticks| sim_types::StatusTimeView {
             entity,
@@ -1202,6 +1385,8 @@ mod tests {
             inject_larva: if injects > 0 { 3 } else { 0 },
             inject_remaining_ticks,
             releasing: 0,
+            spawn_remaining_ticks: if larva < 3 { 190 } else { 0 },
+            spawn_total_ticks: 268,
         }
     }
 
@@ -1214,21 +1399,26 @@ mod tests {
             ..HudModel::default()
         };
         model.rewrite_larva_line();
-        assert_eq!(model.larva_line, "Larva 2");
-        model.larva_line.push_str(" kept");
+        assert_eq!(model.larva_count, "Larva 2");
+        assert_eq!(model.larva_next, "next in 8 s");
+        assert_eq!(model.larva_line, "");
+        model.larva_count.push_str(" kept");
         model.rewrite_larva_line();
-        assert_eq!(model.larva_line, "Larva 2 kept", "nothing changed");
+        assert_eq!(model.larva_count, "Larva 2 kept", "nothing changed");
         model.focus = Some(focused(None, Some(spawner(1, 2, 301))));
         model.rewrite_larva_line();
-        assert_eq!(model.larva_line, "Larva 1 · inject +3 in 13 s (+1 queued)");
+        assert_eq!(model.larva_line, "Inject +3 in 13 s (+1 queued)");
         let mut releasing = spawner(19, 0, 0);
         releasing.releasing = 2;
         model.focus = Some(focused(None, Some(releasing)));
         model.rewrite_larva_line();
-        assert_eq!(model.larva_line, "Larva 19 · releasing 2");
+        assert_eq!(model.larva_line, "Releasing 2");
+        assert_eq!(model.larva_count, "Larva 19");
+        assert_eq!(model.larva_next, "next when below 3");
         model.focus = Some(focused(None, None));
         model.rewrite_larva_line();
         assert!(model.larva_line.is_empty(), "no spawner, no line");
+        assert!(model.larva_count.is_empty() && model.larva_next.is_empty());
     }
 
     /// Plan WP8: a cocoon morphs into its target; an egg hatches its product, with the count

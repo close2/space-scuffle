@@ -28,7 +28,6 @@
     clippy::cast_precision_loss
 )]
 
-use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -40,7 +39,7 @@ use client::battle_hud::feed::{BattleFeed, FeedTone};
 use client::battle_hud::model::HudModel;
 use client::battle_hud::placement::{PlacementGhost, PlacementGhostAssets, PlacementPreview};
 use client::battle_hud::planned_sites::PlannedSiteMarker;
-use client::battle_hud::queue::{QueuePanel, QUEUE_ROWS};
+use client::battle_hud::queue::{QueuePanel, QUEUE_ROWS, SINGLE_LINE_ROWS};
 use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
@@ -65,7 +64,7 @@ use sim_types::{
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
 
-use battle_harness::{assets, Harness, PoweredBase, LOCAL_PLAYER};
+use battle_harness::{assets, Harness, PointerInput, PoweredBase, LOCAL_PLAYER};
 
 /// A structure with shipped media whose only prerequisite is the starting base.
 const STRUCTURE: &str = "assembly_bay_dome";
@@ -347,15 +346,8 @@ fn spawn_beside(
 
 /// Sends keyboard events that all arrive within one frame.
 fn chord(harness: &mut Harness, events: &[(KeyCode, ButtonState)]) {
-    let window = harness.window();
     for (key_code, state) in events {
-        harness.app.world_mut().send_event(KeyboardInput {
-            key_code: *key_code,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
-            state: *state,
-            repeat: false,
-            window,
-        });
+        harness.queue_key(*key_code, *state);
     }
     harness.step(1);
 }
@@ -406,6 +398,237 @@ fn the_same_flow_works_by_mouse_alone() {
 
     assert_build_at_site(&harness, worker, structure);
     assert_foundation_paid(&mut harness, structure);
+}
+
+/// At four pictures a second an armed command and a press on the minimap act where the button
+/// went down, though the cursor has left by the end of the frame.
+#[test]
+fn an_armed_press_and_a_minimap_press_act_at_their_place_when_the_picture_is_slow() {
+    use PointerInput::{Down, RightDown, RightUp, To, Up};
+    let mut harness = skirmish();
+    let (worker, site) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let at = harness.ground_on_screen(site);
+    let away = harness.ground_on_screen(site + Vec2::new(-4.0, 3.0));
+    let square = geometry(&harness).minimap.expect("the minimap is drawn");
+    let minimap = point(square);
+    let place = CommandMode::Place(structure);
+    let mut wrong = Vec::new();
+
+    for armed in [CommandMode::AttackMove, place] {
+        let gestures: [&[&[PointerInput]]; 3] = [
+            &[&[To(at), Down, Up, To(away)]],
+            &[&[To(at), Down, To(away)], &[Up]],
+            &[&[To(at), Down, Up, To(minimap)]],
+        ];
+        for (index, frames) in gestures.into_iter().enumerate() {
+            *harness.app.world_mut().resource_mut::<CommandMode>() = armed;
+            let before = harness.pending_orders();
+            harness.play_slowly(250, frames);
+            let given = pending(&harness).split_off(before);
+            let right = matches!(&given[..], [command] if match command.order {
+                UnitOrder::Build { cell_x, cell_y, .. } => (cell_x, cell_y) == SITE_CORNER,
+                UnitOrder::AttackMove { target } =>
+                    Vec2::from_array(target.to_f32_array()).distance(site) < 0.5,
+                _ => false,
+            });
+            if !right || harness.selection().ids() != [worker] {
+                let ids = harness.selection().ids();
+                wrong.push(format!(
+                    "{armed:?} gesture {index}: {given:?}, {ids:?} selected"
+                ));
+            }
+            *harness.app.world_mut().resource_mut::<CommandMode>() = CommandMode::Normal;
+        }
+    }
+
+    // On the minimap a left press moves the camera and a right press orders; the world under the
+    // place the cursor went to hears of neither.
+    harness.select(worker);
+    let target = |harness: &mut Harness| {
+        let world = harness.app.world_mut();
+        world.query::<&RtsCamera>().single(world).target
+    };
+    let camera = target(&mut harness);
+    let before = harness.pending_orders();
+    harness.play_slowly(250, &[&[To(minimap), Down, Up, To(away)]]);
+    if target(&mut harness).distance(camera) < 1.0 {
+        wrong.push("minimap left: the camera".to_owned());
+    }
+    if harness.selection().ids() != [worker] || harness.pending_orders() != before {
+        wrong.push("minimap left: the world".to_owned());
+    }
+    harness.look_at_unit(worker);
+    harness.select(worker);
+    harness.play_slowly(250, &[&[To(minimap), RightDown, RightUp, To(away)]]);
+    let given = pending(&harness).split_off(before);
+    let middle = harness.world().map.width() as f32 * 0.5;
+    let far = matches!(&given[..], [command] if match command.order {
+        UnitOrder::Move { target } => (target.x.to_f32() - middle).abs() < 2.0,
+        _ => false,
+    });
+    if !far {
+        wrong.push(format!("minimap right: {given:?}"));
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// The inputs of the frames, the orders they give, each as (is it a building, is it queued),
+/// and whether the worker is still selected afterwards.
+type OrderCase<'a> = (&'a str, &'a [&'a [PointerInput]], &'a [(bool, bool)], bool);
+
+/// At four pictures a second a command's key and the click it is meant for share a frame, and act
+/// in the order the player made them, as do Escape and the release of Shift around a click.
+#[test]
+fn a_command_key_and_a_click_in_one_slow_frame_act_in_their_order() {
+    use PointerInput::{Down, KeyDown, KeyUp, Tap, To, Up};
+    let mut harness = skirmish();
+    let (worker, site) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let at = harness.ground_on_screen(site);
+    let away = harness.ground_on_screen(site + Vec2::new(-4.0, 3.0));
+    let attack = position_of_label(&harness, CardLabel::Attack);
+    let attack = key_at(&harness, attack);
+    harness.tap_key(BUILD_KEY);
+    let place = turn_to(&mut harness, structure);
+    let place = key_at(&harness, place);
+    harness.tap_key(CANCEL_KEY);
+    let shift = SHIFT_MODIFIERS[0];
+
+    let cases: [OrderCase<'_>; 13] = [
+        (
+            "attack key, click",
+            &[&[To(at), Tap(attack), Down, Up, To(away)]],
+            &[(false, false)],
+            true,
+        ),
+        (
+            "click, attack key",
+            &[&[To(at), Down, Up, Tap(attack)]],
+            &[],
+            false,
+        ),
+        (
+            "attack key and press, release in the next frame",
+            &[
+                &[To(at), KeyDown(attack), Down, To(away)],
+                &[KeyUp(attack), Up],
+            ],
+            &[(false, false)],
+            true,
+        ),
+        (
+            "build keys, click",
+            &[&[To(at), Tap(BUILD_KEY), Tap(place), Down, Up, To(away)]],
+            &[(true, false)],
+            true,
+        ),
+        (
+            "build key, structure key with the click",
+            &[&[Tap(BUILD_KEY)], &[To(at), Tap(place), Down, Up]],
+            &[(true, false)],
+            true,
+        ),
+        (
+            "attack key, Escape, click",
+            &[&[To(at), Tap(attack), Tap(CANCEL_KEY), Down, Up]],
+            &[],
+            false,
+        ),
+        (
+            "armed before, Escape, click",
+            &[&[To(at), Tap(attack)], &[Tap(CANCEL_KEY), Down, Up]],
+            &[],
+            false,
+        ),
+        (
+            "armed before, click, Escape",
+            &[&[To(at), Tap(attack)], &[Down, Up, Tap(CANCEL_KEY)]],
+            &[(false, false)],
+            true,
+        ),
+        (
+            "Shift around two clicks, then a plain one",
+            &[&[
+                To(at),
+                Tap(attack),
+                KeyDown(shift),
+                Down,
+                Up,
+                Down,
+                Up,
+                KeyUp(shift),
+                Down,
+                Up,
+            ]],
+            &[(false, true), (false, true)],
+            false,
+        ),
+        (
+            "armed before, Shift around a click",
+            &[
+                &[To(at), Tap(attack)],
+                &[KeyDown(shift), Down, Up, KeyUp(shift)],
+                &[Down, Up],
+            ],
+            &[(false, true)],
+            false,
+        ),
+        (
+            "kept by Shift, a click, then Shift up",
+            &[
+                &[To(at), Tap(attack), KeyDown(shift), Down, Up],
+                &[Down, Up, KeyUp(shift)],
+            ],
+            &[(false, true), (false, true)],
+            true,
+        ),
+        (
+            "kept by Shift, Shift up, then a click",
+            &[
+                &[To(at), Tap(attack), KeyDown(shift), Down, Up],
+                &[KeyUp(shift), Down, Up],
+            ],
+            &[(false, true)],
+            false,
+        ),
+        (
+            "Shift tapped before the click",
+            &[&[To(at), Tap(attack), Tap(shift), Down, Up]],
+            &[(false, false)],
+            true,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, frames, orders, selected) in cases {
+        // A click soon after another is a double click, which selects every worker.
+        harness.play_slowly(250, &[]);
+        harness.select(worker);
+        assert_eq!(mode(&harness), CommandMode::Normal, "before {name}");
+        let before = harness.pending_orders();
+        harness.play_slowly(250, frames);
+        let given = pending(&harness).split_off(before);
+        let as_meant = given.len() == orders.len()
+            && given.iter().zip(orders).all(|(command, &(build, queued))| {
+                command.queue == queued
+                    && match command.order {
+                        UnitOrder::Build { cell_x, cell_y, .. } => {
+                            build && (cell_x, cell_y) == SITE_CORNER
+                        }
+                        UnitOrder::AttackMove { target } => {
+                            !build && Vec2::from_array(target.to_f32_array()).distance(site) < 0.5
+                        }
+                        _ => false,
+                    }
+            });
+        let kept = harness.selection().ids() == [worker];
+        if !as_meant || kept != selected || mode(&harness) != CommandMode::Normal {
+            let mode = mode(&harness);
+            wrong.push(format!("{name}: {given:?}, selected {kept}, {mode:?}"));
+        }
+        *harness.app.world_mut().resource_mut::<CommandMode>() = CommandMode::Normal;
+    }
+    assert_eq!(wrong, Vec::<String>::new());
 }
 
 /// Shift keeps an armed command for the next order, and only Shift does: once it is released the
@@ -829,7 +1052,7 @@ fn overclock_before_research_issues_nothing_by_mouse_or_key() {
     assert!(!slot.enabled);
     assert_eq!(slot.action, CardAction::Order(UnitOrder::UseStim));
     let reason = card(&harness).text[position].tooltip.clone();
-    assert!(reason.starts_with("Requires "), "{reason}");
+    assert!(reason.starts_with("Needs the research "), "{reason}");
 
     click_slot(&mut harness, position);
     assert_eq!(harness.pending_orders(), 0, "the mouse path");
@@ -1419,7 +1642,7 @@ fn a_small_window_shows_the_whole_queue_beside_the_card() {
     let mut window = entity.get_mut::<Window>().expect("a window");
     window.resolution.set(1024.0, 768.0);
     harness.step(3);
-    for _ in 0..QUEUE_ROWS {
+    for _ in 0..SINGLE_LINE_ROWS {
         harness.tap_key(key_at(&harness, position));
         run_ticks(&mut harness, 1);
     }
@@ -1431,7 +1654,8 @@ fn a_small_window_shows_the_whole_queue_beside_the_card() {
     let room = shown.queue_column.expect("the queue's room");
     assert!(room.right() < card.left(), "{room:?} under {card:?}");
     let mut left = room.left();
-    for (picture, bar) in shown.queue.iter().zip(&shown.queue_bars) {
+    let jobs = shown.queue.iter().zip(&shown.queue_bars);
+    for (picture, bar) in jobs.take(SINGLE_LINE_ROWS) {
         let (picture, bar) = (picture.expect("a job"), bar.expect("its bar"));
         assert!(picture.left() >= left, "{picture:?} over its neighbour");
         assert!(room.contains_rect(picture), "{picture:?} outside {room:?}");
@@ -1439,6 +1663,109 @@ fn a_small_window_shows_the_whole_queue_beside_the_card() {
         assert!(picture.contains_rect(bar), "{bar:?} outside {picture:?}");
         left = picture.right();
     }
+}
+
+/// The bay a pod touches shows two large pictures with their own bars and the longer queue, in the
+/// smallest window too; both panels say what the pod does, and a press goes to the bay whose next
+/// line is free first.
+#[test]
+fn a_bay_beside_a_pod_shows_two_units_at_work() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let worker = worker(&harness);
+    let [bay_type, pod_type] =
+        ["assembly_bay_dome", "duplicator_module_pod"].map(|name| slug(&harness, name));
+    let plain = structure_near(&mut harness, worker, bay_type, LOCAL_PLAYER);
+    let bay = structure_near(&mut harness, worker, bay_type, LOCAL_PLAYER);
+    let corner = harness.world().map.structures()[&bay].top_left;
+    let beside = [(3, 0), (0, 3), (-2, 0), (0, -2)];
+    let pod = beside
+        .into_iter()
+        .find_map(|(dx, dy)| {
+            let x = corner.0.checked_add_signed(dx)?;
+            let y = corner.1.checked_add_signed(dy)?;
+            let world = harness.world_mut();
+            world.spawn_structure(pod_type, LOCAL_PLAYER, x, y).ok()
+        })
+        .expect("free cells beside the bay");
+    run_ticks(&mut harness, 2);
+    // Where the pod touches both bays, the older one has it.
+    let link = model(&harness).view.module_link(pod).copied();
+    let served = link.and_then(|link| link.serves).expect("the pod serves");
+    let (plain, bay) = if served == bay {
+        (plain, bay)
+    } else {
+        (bay, plain)
+    };
+
+    harness.look_at_unit(pod);
+    harness.select(pod);
+    harness.step(1);
+    assert_eq!(
+        model(&harness).module_line,
+        "Assembly Bay Dome beside it: 2 units at once"
+    );
+    assert!(geometry(&harness).module_line.is_some());
+
+    harness.look_at_unit(bay);
+    harness.select(bay);
+    let train = position_of(&harness, |action| matches!(action, CardAction::Train(_)))
+        .expect("the bay trains something");
+    let CardAction::Train(unit_type) = card(&harness).slots[train].as_ref().unwrap().action else {
+        panic!("found as one");
+    };
+    // One job in each bay: the plain one is busy, the other has a line free.
+    for structure in [plain, bay] {
+        let world = harness.world_mut();
+        let queued = world.try_queue_production(LOCAL_PLAYER, &[structure], unit_type);
+        queued.expect("a funded bay trains");
+    }
+    run_ticks(&mut harness, 1);
+    let halfway = (harness.simulated_position(plain) + harness.simulated_position(bay)) * 0.5;
+    harness.look_at(halfway);
+    harness.select(bay);
+    let spot = harness.unit_on_screen(plain);
+    harness.with_key_held(SHIFT_MODIFIERS[0], |harness| {
+        harness.click(MouseButton::Left, spot);
+    });
+    assert_eq!(harness.selection().ids().len(), 2);
+    harness.tap_key(key_at(&harness, train));
+    run_ticks(&mut harness, 1);
+    let jobs = |id| harness.world().entities[&id].production_queue.len();
+    assert_eq!((jobs(plain), jobs(bay)), (1, 2));
+
+    harness.look_at_unit(bay);
+    harness.select(bay);
+    for _ in 2..QUEUE_ROWS {
+        harness.tap_key(key_at(&harness, train));
+        run_ticks(&mut harness, 1);
+    }
+    let window = harness.window();
+    let mut entity = harness.app.world_mut().entity_mut(window);
+    let mut window = entity.get_mut::<Window>().expect("a window");
+    window.resolution.set(1024.0, 768.0);
+    harness.step(3);
+    assert_eq!(
+        model(&harness).module_line,
+        "Duplicator Module Pod: 2 units at once"
+    );
+    let shown = geometry(&harness);
+    let room = shown.queue_column.expect("the queue's room");
+    let pictures = shown.queue.map(|picture| picture.expect("a job"));
+    assert!(pictures.iter().all(|picture| room.contains_rect(*picture)));
+    for (index, picture) in pictures.iter().enumerate() {
+        let mut others = pictures[index + 1..].iter();
+        assert!(others.all(|other| !picture.intersects(*other)));
+    }
+    assert_eq!(pictures[0].size(), pictures[1].size());
+    assert!(pictures[1].width() > pictures[2].width());
+    assert!(
+        pictures[2].width() >= 18.0,
+        "{:?} is no target",
+        pictures[2]
+    );
+    let stands = panel(&harness).rows.map(|row| row.expect("a job").stands);
+    assert_eq!(stands[..3], [false, false, true]);
 }
 
 #[test]
@@ -3131,22 +3458,27 @@ fn the_mortar_morph_keeps_its_key_when_the_last_ghoul_dies() {
 /// the types that are left, also when the group was selected all along.
 #[test]
 fn a_recalled_group_whose_type_died_is_laid_out_afresh() {
-    let (mut harness, ghouls, source, _) = coven();
-    select_together(&mut harness, &[source]);
+    let (mut harness, ghouls, _, _) = coven();
+    // The casts of the one stand behind the cast of the other.
+    let [first, behind] = ["blood_spitter", "vampire_matriarch"].map(|name| {
+        let kind = slug(&harness, name);
+        spawn_beside(&mut harness, ghouls[0], kind, LOCAL_PLAYER)
+    });
+    select_together(&mut harness, &[behind]);
     let alone = keys(&harness);
-    select_together(&mut harness, &[ghouls[0], ghouls[1], source]);
+    select_together(&mut harness, &[first, behind]);
     harness.with_key_held(CONTROL_MODIFIERS[0], |harness| {
         harness.tap_key(KeyCode::Digit1);
     });
     let before = keys(&harness);
-    kill(&mut harness, &ghouls);
+    kill(&mut harness, &[first]);
     assert_no_key_changed(&harness, &before);
-    assert_ne!(keys(&harness), alone, "the ghouls' places are kept");
+    assert_ne!(keys(&harness), alone, "the lost unit's place is kept");
 
     harness.tap_key(KeyCode::Digit1);
     harness.step(1);
 
-    assert_eq!(harness.selection().ids(), [source]);
+    assert_eq!(harness.selection().ids(), [behind]);
     assert_eq!(keys(&harness), alone);
 }
 

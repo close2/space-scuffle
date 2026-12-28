@@ -15,7 +15,7 @@ screen on both.
 **Untested, and what is left to do:**
 
 - two computers, over a home network and over the internet;
-- a router with a forwarded port, and the system's firewall prompt;
+- a router with a forwarded port (IPv4) or an opened one (IPv6), and the system's firewall prompt;
 - the client on a real Windows or macOS computer. On GitHub's machines, without a real graphics card, it builds, passes
   the network tests, has the same content identity as on Linux and draws the setup screen, a match and a battle, on
   macOS with its fight (2026-12-26, `client-platforms.yml`, started by hand). Untested there: a real graphics card
@@ -41,3 +41,5 @@ Items the owner wants kept but not worked on during the current milestone.
   push it into an enemy body (at most 0.070 of the radius sum in the validation scenes, bar 0.10). Stopping the push at the
   enemy, as at a wall, removes the overlap, but `t_chase` then has 1.48× the direction reversals (106 → 157). Find out why
   before trying it again.
+- **Group-level route finding (Q0296).** Armies leave a turning ramp nearly in single file. Finding one route for a whole
+  group is looked at after the network milestone; nothing lands before that, and the branch `ramp-file` stays unlanded.

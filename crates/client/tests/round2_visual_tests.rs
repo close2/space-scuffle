@@ -898,6 +898,7 @@ fn test_bevy_ecs_schedule_all_systems_no_conflicts() -> Result<(), Box<dyn std::
     // Direct headless embedding has no focused native window/UI ownership pass.
     // Register explicit noninteractive policy; keep the production Res required.
     app.init_resource::<client::input_policy::InputOwnership>();
+    app.init_resource::<client::world_pointer::WorldPointer>();
     app.init_resource::<client::camera_drag::CameraDragState>();
     app.add_event::<bevy::window::WindowEvent>();
 

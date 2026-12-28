@@ -1039,7 +1039,7 @@ fn selected_structure_keeps_card_queue_and_feed_buffers_on_every_tick() {
         harness.app.world().resource::<QueuePanel>().overflow,
         format!(
             "+{} more",
-            QUEUED_JOBS - client::battle_hud::queue::QUEUE_ROWS
+            QUEUED_JOBS - client::battle_hud::queue::SINGLE_LINE_ROWS
         ),
         "the queue must overflow its rows, so its text is written on every tick"
     );

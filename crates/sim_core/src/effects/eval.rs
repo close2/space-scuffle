@@ -174,18 +174,7 @@ impl SimWorld {
         };
         match node.kind {
             EffectNode::Set { .. } => Some(Frame::new(id, context, context.source_point)),
-            EffectNode::Search {
-                radius,
-                extend_by_unit_radius,
-                filter,
-                max_count,
-                ..
-            } => {
-                let centre = self.effect_point(&context)?;
-                let reach = (radius, extend_by_unit_radius);
-                self.gather_search(centre, reach, filter, max_count, &context);
-                Some(Frame::new(id, context, centre))
-            }
+            EffectNode::Search { .. } => self.enter_search(spells, id, node.kind, context),
             EffectNode::EnumPassengers { .. } => self.enter_enumeration(id, unit?, context),
             EffectNode::Persistent { anchor, .. } => self.create_persistent(id, anchor, context),
             EffectNode::LaunchMissile { to, visibility, .. } => {
@@ -309,6 +298,35 @@ impl SimWorld {
         Some(unit.map_or(NodeTarget::Point, NodeTarget::Unit))
     }
 
+    /// Enters the `Search` node `id` of `kind`: ends the barriers it breaks, gathers the units it
+    /// finds and returns the frame that runs the child on each.
+    fn enter_search(
+        &mut self,
+        spells: &SpellCatalog,
+        id: EffectId,
+        kind: EffectNode,
+        context: EffectContext,
+    ) -> Option<Frame> {
+        let EffectNode::Search {
+            radius,
+            extend_by_unit_radius,
+            filter,
+            max_count,
+            breaks_barriers,
+            ..
+        } = kind
+        else {
+            return None;
+        };
+        let centre = self.effect_point(&context)?;
+        if breaks_barriers {
+            self.break_barriers(spells, centre, radius);
+        }
+        let reach = (radius, extend_by_unit_radius);
+        self.gather_search(centre, reach, filter, max_count, &context);
+        Some(Frame::new(id, context, centre))
+    }
+
     /// Enters an `EnumPassengers` node `id` on `carrier`: gathers its live passengers in
     /// boarding order into the passenger buffer and returns the frame that runs the child on
     /// each, with the carrier's position as the children's source point.
@@ -393,6 +411,29 @@ impl SimWorld {
         buffer.sort_unstable();
         if let Some(max) = max_count {
             buffer.truncate(usize::from(max));
+        }
+    }
+
+    /// Ends every barrier whose disc touches the disc of `radius` round `centre`: it counts as run
+    /// out, so the persistents' own step removes it, on this tick or the next. Removing it here would
+    /// move the list under that step, which may be what runs this walk.
+    fn break_barriers(&mut self, spells: &SpellCatalog, centre: SimVec2, radius: SimScalar) {
+        for persistent in &mut self.effects.persistents {
+            let PersistentAnchor::Point(point) = persistent.anchor else {
+                continue;
+            };
+            let Some(EffectNode::Persistent {
+                barrier: Some(barrier),
+                count,
+                ..
+            }) = spells.node(persistent.node).map(|node| node.kind)
+            else {
+                continue;
+            };
+            let reach = i128::from(radius.saturating_add(barrier.radius).raw());
+            if crate::movement::math::within_distance(centre, point, reach) {
+                persistent.pulses_done = count;
+            }
         }
     }
 

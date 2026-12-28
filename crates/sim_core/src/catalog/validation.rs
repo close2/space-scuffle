@@ -752,6 +752,24 @@ impl UnitArchetypeDef {
         Ok(())
     }
 
+    /// Checks an authored look radius: finite, and above the collision radius, since it exists only
+    /// to make a body visible that is too small at its own size. Runs after `collision_radius` is
+    /// checked positive.
+    fn validate_look_radius(&self) -> SimResult<()> {
+        let Some(look_radius) = self.look_radius else {
+            return Ok(());
+        };
+        positive(&self.slug, "look_radius", look_radius)?;
+        if look_radius <= self.collision_radius {
+            return Err(invalid(
+                &self.slug,
+                "look_radius",
+                "must be larger than collision_radius; omit it when equal",
+            ));
+        }
+        Ok(())
+    }
+
     /// Checks the hull rate, the stationary hull rate when authored, and `turn_before_move`
     /// against both. Runs after `max_speed` is checked nonnegative.
     fn validate_hull_turning(&self) -> SimResult<()> {
@@ -884,6 +902,7 @@ impl UnitArchetypeDef {
             ));
         }
         self.validate_terrain_radius()?;
+        self.validate_look_radius()?;
         if let Some(lateral) = self.lateral_acceleration {
             positive(&self.slug, "lateral_acceleration", lateral)?;
         }

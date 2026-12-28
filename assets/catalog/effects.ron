@@ -629,6 +629,20 @@
             (0.50, (0.05, 0.07, 0.012, 0.55)),
             (1.00, (0.17, 0.22, 0.045, 0.72)),
         ],
+        // The warning where a shell will land (alpha): a dark backing, so it reads on bright sand,
+        // under an opaque yellow-lime, so it reads on grass and in shade.
+        "shell_warning": [
+            (0.00, (0.020, 0.025, 0.004, 0.00)),
+            (0.12, (0.030, 0.040, 0.006, 0.90)),
+            (0.30, (0.78, 0.80, 0.03, 0.96)),
+            (1.00, (1.00, 1.00, 0.30, 1.00)),
+        ],
+        // The ground it covers (alpha): a thin dark olive shade.
+        "shell_shade": [
+            (0.00, (0.020, 0.025, 0.004, 0.00)),
+            (0.40, (0.030, 0.040, 0.006, 0.55)),
+            (1.00, (0.060, 0.080, 0.010, 0.75)),
+        ],
         // Plan 2026-12-08-control-spells D-11. Graviton Beam's light (additive): a cold blue at its
         // edges, a pale blue-white on its axis.
         "graviton": [
@@ -644,6 +658,21 @@
             (0.15, (0.01, 0.05, 0.28, 0.50)),
             (0.75, (0.08, 0.32, 0.90, 0.72)),
             (1.00, (0.45, 0.75, 1.00, 0.80)),
+        ],
+        // Recharge's beam (the light) and its body (alpha): the shield's sea green, apart from
+        // Graviton Beam's blue and the prismatic violet.
+        "recharge": [
+            (0.00, (0.00, 0.00, 0.00, 0.0)),
+            (0.25, (0.01, 0.22, 0.18, 0.35)),
+            (0.60, (0.12, 0.95, 0.72, 0.15)),
+            (0.85, (0.65, 1.00, 0.90, 0.0)),
+            (1.00, (0.95, 1.00, 1.00, 0.0)),
+        ],
+        "recharge_body": [
+            (0.00, (0.00, 0.00, 0.00, 0.00)),
+            (0.15, (0.00, 0.18, 0.15, 0.50)),
+            (0.75, (0.05, 0.70, 0.55, 0.72)),
+            (1.00, (0.45, 1.00, 0.88, 0.80)),
         ],
         // Neural Parasite's tentacle (alpha): an opaque dark violet-grey muscle with darker
         // edges, lighter and redder where thick; no light core, as Abduct's tongue.
@@ -873,6 +902,12 @@
         // The spine crawler's impaling spike, anchored on the struck bubble's glass (WP11 round
         // 4: about 1.15 of its half sizes above the ground): the same rise, from the ground.
         "spine_lift_struck": [(0.00, -2.25, EaseOutCubic), (0.08, -0.53, Linear), (0.62, -0.53, EaseInQuad), (1.00, -2.30, Linear)],
+        // Lift of a falling shell in half sizes: down from the sky at an even speed.
+        "shell_fall": [(0.00, 18.00, Linear), (1.00, 0.30, Linear)],
+        // The same fall for a glow 0.9 / 0.55 times as large.
+        "shell_fall_glow": [(0.00, 11.00, Linear), (1.00, 0.18, Linear)],
+        // Ring progress: closing in at an even speed, a clock the player can read.
+        "closing": [(0.00, 0.00, Linear), (1.00, 1.00, Linear)],
         // Ring progress: a front racing out and stopping at its reach.
         "front": [(0.00, 0.00, EaseOutCubic), (0.40, 1.00, Linear), (1.00, 1.00, Linear)],
         // Ring progress: a shock front at the reach within about 0.1 s.
@@ -3576,6 +3611,39 @@
                 ),
             ],
         ),
+        // Recharge (Shield Battery analogue, B-385): a sea green stream of light from the dome to the
+        // unit whose shields it restores, its pulses running to that unit, and a soft glow where
+        // it goes in. Held while the healing is published.
+        "recharge_beam": (
+            class: Minor,
+            event: Link,
+            layers: [
+                (
+                    block: Ribbon(texture: "droplet", ramp: "recharge_body", shape: Radial, taper: (0.06, 0.06),
+                        sort_bias: -0.05),
+                    size: (scale: 0.2), duration: 0.12, curve: "body_beam_on", held: true, exit: 0.15,
+                    priority: Critical,
+                ),
+                (
+                    block: Ribbon(texture: "droplet", ramp: "recharge", shape: Radial, taper: (0.06, 0.04),
+                        repeat: 0.9, scroll: 2.2,
+                        breakup: (noise: "noise_tile", scale: 1.2, amount: 0.35, softness: 0.4)),
+                    size: (scale: 0.09), duration: 0.12, curve: "beam_on", ramp_curve: "beam_tint",
+                    held: true, exit: 0.15,
+                ),
+                (
+                    block: Ribbon(texture: "smoke_puff", ramp: "recharge", taper: (0.06, 0.04),
+                        repeat: 0.6, scroll: 1.1, soft_depth: 0.1,
+                        breakup: (noise: "noise_tile", scale: 2.0, amount: 0.3, softness: 0.3)),
+                    size: (scale: 0.3), duration: 0.12, curve: "come_in", held: true, exit: 0.15,
+                ),
+                (
+                    block: Sprite(texture: "droplet", ramp: "recharge", shape: Radial, soft_depth: 0.1),
+                    placement: LineEnd(back: (scale: 0.05)),
+                    size: (scale: 0.45), duration: 0.12, curve: "beam_on", held: true, exit: 0.15,
+                ),
+            ],
+        ),
         // Neural Parasite (Infestor analogue): a dark violet tentacle from the caster's body to
         // its victim's, in flight (the tether missile) and while the channel holds (the same
         // link): a narrow opaque core and a strip of bulges travelling back to the caster, and a
@@ -3706,6 +3774,85 @@
                     placement: Circle(count: 14, radius: (bind: AreaRadius, scale: 0.92), spread: 0.0),
                     size: (bind: AreaRadius, scale: 0.24), size_jitter: 0.08,
                     duration: 0.2, curve: "come_in", held: true, exit: 0.3,
+                ),
+            ],
+        ),
+        // Bile Mortar (Ravager analogue): where the shell will land, from the cast until it does. The
+        // search takes a unit by its edge, so the marked circle (`Critical`) is where a small
+        // unit's centre is still hit: twice the search's radius. A second ring closes on it as the
+        // time runs out, and the shell falls in over the last 0.6 s.
+        "bile_mortar": (
+            class: Major,
+            event: Area,
+            impact: Some("bile_splash"),
+            layers: [
+                (
+                    block: Sprite(texture: "droplet", ramp: "shell_shade", shape: Radial, orient: Ground,
+                        lift: 0.03, breakup: (noise: "noise_tile", scale: 1.5, amount: 0.2, softness: 0.3)),
+                    size: (bind: AreaRadius, scale: 2.4), duration: 0.12, curve: "hold_dense", held: true,
+                    exit: 0.05,
+                ),
+                (
+                    block: Ring(texture: "smoke_puff", ramp: "shell_warning", orient: Ground,
+                        thickness: 0.28, mapping: Front, height: 0.05, edge_noise: 0.0,
+                        breakup: (noise: "noise_tile", scale: 6.0, amount: 0.12, softness: 0.2)),
+                    radius: (from: (bind: AreaRadius, scale: 2.0), to: (bind: AreaRadius, scale: 2.0)),
+                    duration: 0.10, curve: "hold_dense", held: true, exit: 0.05, priority: Critical,
+                ),
+                (
+                    block: Ring(texture: "smoke_puff", ramp: "shell_warning", orient: Ground,
+                        thickness: 0.12, mapping: Front, height: 0.05, edge_noise: 0.0,
+                        breakup: (noise: "noise_tile", scale: 6.0, amount: 0.12, softness: 0.2)),
+                    radius: (from: (bind: AreaRadius, scale: 5.0), to: (bind: AreaRadius, scale: 2.0),
+                        curve: "closing"),
+                    duration: 2.14, lasts: AreaTotal, curve: "body_hold",
+                ),
+                (
+                    block: Sprite(texture: "droplet", ramp: "acid_glow", shape: Radial,
+                        lift_curve: "shell_fall_glow"),
+                    size: (scale: 0.90), start: 1.54, duration: 0.62, curve: "body_flight",
+                ),
+                (
+                    block: Sprite(texture: "acid_glob", ramp: "acid_glob", rotation: Random,
+                        lift_curve: "shell_fall"),
+                    size: (scale: 0.55), start: 1.54, duration: 0.62, curve: "body_flight",
+                ),
+            ],
+        ),
+        // The shell bursting: a crown of acid, its wet lip out to the marked circle (`Critical`),
+        // globs thrown up and a stain that dries.
+        "bile_splash": (
+            class: Major,
+            event: Area,
+            layers: [
+                (
+                    block: Light(color: (0.45, 1.0, 0.25), intensity: 40000.0, height: 0.8),
+                    size: (bind: AreaRadius, scale: 7.0), duration: 0.25, curve: "flash",
+                ),
+                (
+                    block: Sprite(texture: "acid_crown", ramp: "acid_crown", lift: 0.6,
+                        soft_depth: 0.3, rotation: Mirror, erosion: "glow_break",
+                        breakup: (noise: "noise_tile", scale: 3.0, amount: 0.7, softness: 0.12, shade: 0.45)),
+                    size: (bind: AreaRadius, scale: 2.6), size_jitter: 0.1, size_curve: "burst_grow",
+                    duration: 0.42, curve: "punch",
+                ),
+                (
+                    block: Ring(texture: "droplet", ramp: "acid_front", orient: Ground,
+                        thickness: 0.40, mapping: Front, height: 0.04, erosion: "front_break",
+                        breakup: (noise: "noise_tile", scale: 6.0, amount: 0.6, softness: 0.15)),
+                    radius: (from: (bind: AreaRadius, scale: 0.6), to: (bind: AreaRadius, scale: 2.0),
+                        curve: "front"),
+                    size_curve: "thin_out", duration: 0.42, curve: "lip_thick", priority: Critical,
+                ),
+                (block: Particles(emitter: "acid_globs"), size: (bind: AreaRadius, scale: 0.8)),
+                (block: Particles(emitter: "acid_spray"), size: (bind: AreaRadius, scale: 0.8)),
+                (
+                    block: Decal(texture: "acid_stain", ramp: "acid_stain", erosion: "stain_dry", depth: 0.6,
+                        breakup: (noise: "noise_tile", scale: 1.4, amount: 0.45, softness: 0.14, shade: 0.25),
+                        liquid: (relief: 0.4, sheen: 1.6, gloss: 30.0, value_noise: 0.75, dry_below: 0.5),
+                        outline: (edge_noise: 0.08, fill: 0.76)),
+                    size: (bind: AreaRadius, scale: 1.9), size_curve: "stain_spread",
+                    ramp_curve: "dry", duration: 4.0, curve: "stain_in",
                 ),
             ],
         ),

@@ -42,6 +42,7 @@ use super::model::HudModel;
 use crate::battle_pipeline::driver::AdmissionOutcome;
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::status;
+use crate::skirmish::network::NetScreens;
 
 /// Most lines shown at once.
 pub const FEED_LINES: usize = 5;
@@ -265,8 +266,9 @@ impl BattleFeed {
         self.lines.supersede();
     }
 
-    /// Reads whatever `session` has newly reported to `viewer`.
-    fn ingest(&mut self, session: &BattleSession, viewer: PlayerId, now: f32) {
+    /// Reads whatever `session` has newly reported to `viewer`. `peer` is the name of the other
+    /// player of a match over a network.
+    fn ingest(&mut self, session: &BattleSession, viewer: PlayerId, peer: Option<&str>, now: f32) {
         if let Some((serial, refusal)) = session.commands.latest_refusal() {
             if serial != self.seen_refusal {
                 self.seen_refusal = serial;
@@ -326,8 +328,9 @@ impl BattleFeed {
             }
         }
         for _ in session.surrenders.iter().filter(|&&who| who != viewer) {
-            self.begin_line(FeedTone::Milestone, now)
-                .push_str("The opponent gives up");
+            let line = self.begin_line(FeedTone::Milestone, now);
+            line.push_str(peer.unwrap_or("The opponent"));
+            line.push_str(" gives up");
         }
     }
 }
@@ -374,9 +377,25 @@ fn task_names<'a>(session: &'a BattleSession, event: &TaskEvent) -> (&'a str, &'
             status::task_place_name(place, name(id))
         }
         TaskEventKind::Unreachable(place) => status::task_place_name(place, None),
+        TaskEventKind::ExtractorLost => gas_building_name(session, event.entity),
         _ => "",
     };
     (name(event.entity).unwrap_or("a unit"), place)
+}
+
+/// The catalog name of the building `gatherer`'s faction puts on gas: the one it gathered from, of
+/// which nothing is left to ask.
+fn gas_building_name(session: &BattleSession, gatherer: EntityId) -> &str {
+    let lookup = || {
+        let catalog = &session.world()?.catalog;
+        let type_id = session.world()?.entities.get(&gatherer)?.unit_type_id;
+        let faction = catalog.get(type_id).ok()?.faction;
+        catalog
+            .archetypes()
+            .find(|a| a.faction == faction && a.capabilities.is_gas_extractor)
+            .map(|a| a.display_name.as_str())
+    };
+    lookup().unwrap_or("building on the gas")
 }
 
 /// How an outcome is reported, or `None` if a player need not hear of it.
@@ -418,6 +437,7 @@ pub fn collect_battle_feed(
     time: Res<'_, Time>,
     session: Res<'_, BattleSession>,
     model: Res<'_, HudModel>,
+    screens: Option<Res<'_, NetScreens>>,
     mut feed: ResMut<'_, BattleFeed>,
 ) {
     if model.settled {
@@ -426,7 +446,9 @@ pub fn collect_battle_feed(
     let now = time.elapsed_secs();
     feed.expire(now);
     if let Some(viewer) = model.viewer {
-        feed.ingest(&session, viewer, now);
+        let players = screens.as_deref().and_then(NetScreens::players);
+        let peer = players.map(|players| players.peer.shown());
+        feed.ingest(&session, viewer, peer, now);
     }
 }
 
@@ -435,6 +457,7 @@ mod tests {
     use super::*;
     use crate::battle_pipeline::commands::SessionGeneration;
     use crate::battle_pipeline::session::CommittedBattleMetadata;
+    use sim_types::Tick;
 
     fn texts(feed: &BattleFeed) -> Vec<&str> {
         feed.lines().map(|line| line.text.as_str()).collect()
@@ -572,6 +595,41 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_gas_building_is_called_as_the_gatherer_s_side_calls_it(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut world = sim_fixtures::default_battle_sandbox()?;
+        let session = BattleSession::prepare(
+            SessionGeneration::FIRST,
+            &mut world,
+            CommittedBattleMetadata::default(),
+        )?;
+        let (&gatherer, entity) = world.entities.iter().next().ok_or("an entity")?;
+        let owner = entity.owner;
+        let faction = world.catalog.get(entity.unit_type_id)?.faction;
+        let building = world
+            .catalog
+            .archetypes()
+            .find(|a| a.faction == faction && a.capabilities.is_gas_extractor)
+            .ok_or("its side has a gas building")?;
+        let expected = format!("The {} was lost", building.display_name);
+        let mut session = session.with_world(world);
+        session.task_events = vec![TaskEvent {
+            tick: Tick(1),
+            entity: gatherer,
+            owner,
+            kind: TaskEventKind::ExtractorLost,
+            build: None,
+        }];
+        let mut feed = BattleFeed {
+            seen_tick: Some(9),
+            ..BattleFeed::default()
+        };
+        feed.ingest(&session, owner, None, 1.0);
+        assert_eq!(texts(&feed), [expected.as_str()]);
+        Ok(())
+    }
+
+    #[test]
     fn an_opponent_who_gives_up_is_told_once_and_the_viewer_is_not_told_of_themself(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let mut world = sim_fixtures::default_battle_sandbox()?;
@@ -587,9 +645,17 @@ mod tests {
             seen_tick: Some(9),
             ..BattleFeed::default()
         };
-        feed.ingest(&session, viewer, 1.0);
-        feed.ingest(&session, viewer, 1.1);
+        feed.ingest(&session, viewer, None, 1.0);
+        feed.ingest(&session, viewer, None, 1.1);
         assert_eq!(texts(&feed), ["The opponent gives up"]);
+
+        // Over a network the other player has a name.
+        let mut feed = BattleFeed {
+            seen_tick: Some(9),
+            ..BattleFeed::default()
+        };
+        feed.ingest(&session, viewer, Some("Ben"), 1.0);
+        assert_eq!(texts(&feed), ["Ben gives up"]);
         Ok(())
     }
 

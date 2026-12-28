@@ -22,7 +22,7 @@ Following document `07-sc2-patch-5-0-14-roster-and-faction-mapping.md` which map
 ### 1.1 Patch 5.0.14 Specific Structure & Upgrade Balancing
 This catalog incorporates every specific structure and upgrade adjustment finalized in **Patch 5.0.14** (November 25, 2024):
 - **Terran / Automaton Directorate:**
-  - **Sensor Tower (`radar_beacon_dome`):** Cost reduced to `100` minerals and `50` gas (from `125/100`), radar sweep radius calibrated to `22.0` world units, and made salvageable.
+  - **Sensor Tower (`radar_beacon_dome`):** Cost reduced to `100` minerals and `50` gas (from `125/100`), and made salvageable. Its radar (22 cells) is not modelled; the dome sees 18 cells far instead.
   - **Planetary Fortress (`planetary_bulwark_dome`):** Base armor reduced from `3` to `2`.
   - **Liberator Advanced Ballistics (`advanced_ballistics`):** Defender Mode radius calibrated to `6.25`.
 - **Protoss / Cosmic Enclave:**
@@ -137,15 +137,15 @@ flowchart TD
 | 6 | **Assembly Bay Dome** | `assembly_bay_dome` | Barracks | 3x3 | 150 / 0 | 1161 (46.4s) | 1000 / 1 | Trains `pulse_bot`, `shock_golem`, `jet_jumper`, `specter_android`. Can lift off. | `foundry_core_dome` |
 | 7 | **Mechanics Lab Dome** | `mechanics_lab_dome` | Engineering Bay | 3x3 | 125 / 0 | 625 (25s) | 850 / 1 | Researches Infantry Weapons 1-3, Infantry Armor 1-3, Neosteel Armor, Hi-Sec Auto Tracking. Can lift. | `foundry_core_dome` |
 | 8 | **Fortress Bunker Dome** | `fortress_bunker_dome` | Bunker | 3x3 | 100 / 0 | 714 (28.6s) | 400 / 1 | Garrisons 4 infantry (+1 range to occupants). Salvageable for 75% mineral refund. | `assembly_bay_dome` |
-| 9 | **Radar Beacon Dome** | `radar_beacon_dome` | Sensor Tower | 2x2 | 100 / 50 *(5.0.14)* | 446 (17.8s) | 200 / 0 | Sight 12 (its radar, which reveals movement blips, is not modelled: bug B-69). Salvageable *(5.0.14)*. | `mechanics_lab_dome` |
+| 9 | **Radar Beacon Dome** | `radar_beacon_dome` | Sensor Tower | 2x2 | 100 / 50 *(5.0.14)* | 446 (17.8s) | 200 / 0 | Sight 18, the farthest of the faction, in place of Sight 12 and a radar that shows movement as blips. Salvageable *(5.0.14)*. | `mechanics_lab_dome` |
 | 10 | **Flak Array Dome** | `flak_array_dome` | Missile Turret | 2x2 | 100 / 0 | 446 (17.8s) | 250 / 0 | Static AA battery: 12x2 AA dmg / range 7.0 / period 15 ticks. Detector (LOS 11.0). | `mechanics_lab_dome` |
 | 11 | **Machining Plant Dome** | `machining_plant_dome` | Factory | 3x3 | 150 / 100 | 1071 (42.8s) | 1250 / 1 | Trains `napalm_wheeler`, `railgun_crawler`, `colossus_mech`. Can lift off. | `assembly_bay_dome` |
 | 12 | **Covert Ops Nexus Dome** | `covert_ops_nexus_dome` | Ghost Academy | 3x3 | 150 / 50 | 714 (28.6s) | 1250 / 1 | Researches Personal Cloaking. Silo builds and stores Tactical Antimatter Warheads. | `assembly_bay_dome` |
 | 13 | **Aerospace Hangar Dome** | `aerospace_hangar_dome` | Starport | 3x3 | 150 / 100 | 893 (35.7s) | 1300 / 1 | Trains `vector_interceptor`, `repair_shuttle`, `sky_bastion`, `cloak_gunship`, `omni_probe_drone`. Can lift. | `machining_plant_dome` |
 | 14 | **Weapons Arsenal Dome** | `weapons_arsenal_dome` | Armory | 3x3 | 150 / 50 | 1161 (46.4s) | 750 / 1 | Researches Vehicle Weapons 1-3, Ship Weapons 1-3, Vehicle & Ship Plating 1-3. Unlocks L2/L3 Infantry upgrades. | `machining_plant_dome` |
 | 15 | **Fusion Reactor Dome** | `fusion_reactor_dome` | Fusion Core | 3x3 | 150 / 150 | 1161 (46.4s) | 750 / 1 | Researches Advanced Ballistics. Unlocks advanced capital ordnance. | `aerospace_hangar_dome` |
-| 16 | **Tech Module Pod** | `tech_module_pod` | Tech Lab | 2x2 | 50 / 25 | 446 (17.8s) | 400 / 1 | Add-on module. Unlocks specialized units (`shock_golem`, `railgun_crawler`, `cloak_gunship`) & tech upgrades. | Dome attachment |
-| 17 | **Duplicator Module Pod** | `duplicator_module_pod` | Reactor | 2x2 | 50 / 50 | 893 (35.7s) | 400 / 1 | Add-on module. Allows the attached production dome to train 2 units in parallel. | Dome attachment |
+| 16 | **Tech Module Pod** | `tech_module_pod` | Tech Lab | 2x2 | 50 / 25 | 446 (17.8s) | 400 / 1 | Stands free; one serves the whole base. Required by Combat Shield, Overclock, Concussive Shells and Cloaking Field. | — |
+| 17 | **Duplicator Module Pod** | `duplicator_module_pod` | Reactor | 2x2 | 50 / 50 | 893 (35.7s) | 400 / 1 | Must touch an Assembly Bay, Machining Plant or Aerospace Hangar without a pod of its own (one cell of edge is enough); that dome then trains 2 units at once (Q0295). | — |
 
 ### 3.3 Scaling Weapon, Armor & Plating Upgrades: Automaton Directorate
 

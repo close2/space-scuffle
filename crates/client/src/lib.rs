@@ -24,6 +24,7 @@
 //! - [`lab_stage`]: Flat stage and lights for the map-less Lab and Swarm scenes.
 //! - [`bubble_shader`]: Custom `BubbleDomeMaterial` and GPU uniform packing for unit spheres and domes.
 //! - [`flipbook_clock`]: The shared flipbook clock, its GPU buffer and the integer frame function.
+//! - [`interface_pointer`]: Mouse clicks on the interface at any frame rate.
 //! - [`indicators`]: Ground selection rings, equatorial facing chevron, attack focal lens, and collar meshes.
 //! - [`glass_shadow`]: The glass shadow decal every bubble casts instead of a shadow-map shadow.
 //! - [`transparent_order`]: One fixed draw order for transparent items at the same sort distance.
@@ -48,6 +49,7 @@ pub mod bubble_optics;
 pub mod bubble_shader;
 pub mod camera;
 pub mod camera_drag;
+pub mod card_memory;
 pub mod command_log;
 pub mod command_replay;
 pub mod content_identity;
@@ -63,6 +65,7 @@ pub mod hud_pictures;
 pub mod indicators;
 pub mod input_bindings;
 pub mod input_policy;
+pub mod interface_pointer;
 pub mod lab_portrait;
 pub mod lab_stage;
 pub mod lab_ui;
@@ -90,6 +93,7 @@ pub mod unit_haze;
 pub mod unit_models;
 pub mod user_folders;
 pub mod vfx;
+pub mod world_pointer;
 
 pub use assets::{try_resolve_assets_dir, AssetsDirError, ResolvedAssetsRoot};
 pub use bubble_shader::{
@@ -535,6 +539,7 @@ impl ClientAppPlugin {
             .init_resource::<runtime_battle::MatchLoad>()
             .init_resource::<input_policy::UiGeometry>()
             .insert_resource(input_policy::InputOwnership::interactive())
+            .init_resource::<world_pointer::WorldPointer>()
             .init_resource::<camera_drag::CameraDragState>()
             .insert_resource(FrameLimit {
                 max_frames: self.max_frames,
@@ -562,6 +567,7 @@ fn add_scene_plugins(app: &mut App) {
 /// materials, then the smog, battle input and battle HUD feature plugins.
 fn add_material_and_feature_plugins(app: &mut App) {
     app.add_plugins(transparent_order::TransparentOrderPlugin)
+        .add_plugins(interface_pointer::InterfacePointerPlugin)
         .add_plugins(bubble_shader::BubbleDomeMaterialPlugin)
         .add_plugins(layered_upload::LayeredImageUploadPlugin)
         .add_plugins(lab_portrait::LabPortraitPlugin)
@@ -928,6 +934,7 @@ fn assemble_graphical_app(
                     }),
                     ..default()
                 })
+                .set(small_memory_blocks())
                 .set(window_backend),
         )
         .add_plugins(FrameTimeDiagnosticsPlugin)
@@ -938,6 +945,24 @@ fn assemble_graphical_app(
             screenshot_out,
         });
     Ok(app)
+}
+
+// PERFORMANCE RATIONALE:
+// Why: by default the renderer rounds every texture below 32 MiB up to a power of two and takes
+//   memory for uploads in blocks of 128 and 256 MiB, which it keeps. A match of two factions so held
+//   0.4 GiB of graphics memory and 0.2 GiB of main memory in which nothing lay.
+// What: textures of 8 MiB and more get exactly their size, and blocks are 8 to 64 MiB.
+// Trade-off: a few dozen more allocations while a match loads; none while it is played.
+/// The renderer's settings for a game that holds many textures of 10 to 30 MiB.
+fn small_memory_blocks() -> bevy::render::RenderPlugin {
+    use bevy::render::settings::{MemoryHints, RenderCreation, WgpuSettings};
+    bevy::render::RenderPlugin {
+        render_creation: RenderCreation::Automatic(WgpuSettings {
+            memory_hints: MemoryHints::MemoryUsage,
+            ..default()
+        }),
+        ..default()
+    }
 }
 
 // PERFORMANCE RATIONALE:
@@ -1084,6 +1109,7 @@ fn insert_headless_resources(app: &mut App) -> Result<(), String> {
     app.init_resource::<SelectionState>();
     app.init_resource::<battle_selection::BattleSelection>();
     app.init_resource::<input_policy::InputOwnership>();
+    app.init_resource::<world_pointer::WorldPointer>();
     app.init_resource::<camera_drag::CameraDragState>();
     app.add_event::<bevy::window::WindowEvent>();
     Ok(())

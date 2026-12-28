@@ -153,6 +153,8 @@ pub struct SetupGeometry {
     pub control_list: Option<egui::Rect>,
     /// The button that plays with the player of the last match again, while that one waits.
     pub again: Option<egui::Rect>,
+    /// The button that shows the offered match again that was put aside.
+    pub offer: Option<egui::Rect>,
 }
 
 /// Whether the list of controls stands in place of what is chosen, or of the sign, `over`.
@@ -344,7 +346,12 @@ impl Screen<'_> {
         } else if let Some(sign) = &sign {
             exits = self.draw_sign(ui, room, sign, ready);
         } else {
+            let choices = self.setup.choices.clone();
             self.draw_choices(ui, room);
+            if self.setup.choices != choices {
+                // The player has read it and goes on.
+                self.setup.failure = None;
+            }
         }
         ui.add_space(forms.points(FOOT_GAP));
         exits | self.draw_buttons(ui)
@@ -396,6 +403,11 @@ impl Screen<'_> {
         match pressed {
             Some(NetButton::Accept) => self.net.answer(true),
             Some(NetButton::Decline) => self.net.answer(false),
+            Some(NetButton::Copy | NetButton::Copied) => {
+                if let Some(address) = self.net.copy_address() {
+                    ui.ctx().copy_text(address);
+                }
+            }
             Some(NetButton::GoBack) => {
                 self.setup.failure = None;
                 self.net.go_back(&self.setup.content);
@@ -407,7 +419,10 @@ impl Screen<'_> {
                 self.setup.failure = None;
                 self.net.give_up();
             }
-            Some(NetButton::Setup) => self.net.put_offer_aside(),
+            Some(NetButton::Setup) => {
+                self.setup.failure = None;
+                self.net.put_offer_aside();
+            }
             Some(NetButton::YesExit) => return true,
             Some(_) => self.net.leave(),
             None => {}
@@ -475,9 +490,21 @@ impl Screen<'_> {
         setup.failure = asked.err().map(|error| error.to_string());
     }
 
-    /// Draws, if the other player of the last match waits for this one, who that is and the button
-    /// that plays with them again.
+    /// Draws, if the player has put an offered match aside, whose it is and the button that shows it
+    /// again. Otherwise, if the other player of the last match waits for this one, who that is and the
+    /// button that plays with them again.
     fn draw_again(&mut self, ui: &mut egui::Ui) {
+        if let Some(note) = self.net.aside_note() {
+            let forms = self.forms;
+            let show = forms.button(ui, "Show it", FOOT_SIZE, Weight::Plain, true);
+            self.geometry.offer = visible(&show, ui.clip_rect());
+            ui.label(forms.strong(note, forms::LINE_SIZE, look::BRIGHT));
+            if show.clicked() {
+                self.setup.failure = None;
+                self.net.show_offer();
+            }
+            return;
+        }
         let Some(note) = self.net.setup_note() else {
             return;
         };

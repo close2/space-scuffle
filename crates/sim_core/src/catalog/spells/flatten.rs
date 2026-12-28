@@ -442,6 +442,7 @@ impl Builder {
             not_warping: filter.not_warping,
             without_air_plane: filter.without_air_plane,
             garrison: filter.garrison,
+            without_hangar_members: filter.without_hangar_members,
         })
     }
 
@@ -646,6 +647,7 @@ impl Builder {
                 extend_by_unit_radius: search.extend_by_unit_radius,
                 filter,
                 max_count: search.max_count,
+                breaks_barriers: search.breaks_barriers,
                 child,
             },
             require,

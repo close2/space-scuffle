@@ -1429,6 +1429,73 @@ fn the_generic_paths_still_refuse_a_mode_switch() -> TestResult {
     Ok(())
 }
 
+/// Playtest 12, F3: a cast that lays a structure the player cannot pay for is refused with what
+/// the player lacks, minerals before gas, in the words of a refused training.
+#[test]
+fn a_cast_that_lays_a_structure_names_the_missing_money() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let (kind, index, minerals, gas) = world
+        .catalog
+        .archetypes()
+        .filter(|a| is_dome(a))
+        .find_map(|a| {
+            let mut abilities = a.abilities.iter().zip(0_u8..);
+            abilities.find_map(|(ability, index)| match &ability.effect {
+                AbilityEffectSpec::PlaceStructure(spec) => {
+                    let laid = world.catalog.get_by_slug(&spec.structure)?;
+                    (laid.gas_cost > 0).then_some((
+                        a.unit_type_id,
+                        index,
+                        laid.mineral_cost,
+                        laid.gas_cost,
+                    ))
+                }
+                _ => None,
+            })
+        })
+        .ok_or("a structure that lays a priced one")?;
+    let caster = world.spawn_structure(kind, ME, 20, 20)?;
+    let cast = CastOrder {
+        key: CastKey {
+            holder: kind,
+            ability_index: index,
+        },
+        target_pos: Some(SimVec2::new(
+            SimScalar::from_i32(27),
+            SimScalar::from_i32(22),
+        )),
+        target_entity: None,
+        queued: false,
+    };
+    let slot = ME.slot().ok_or("slot")?;
+    let mut refusal = |minerals, gas| {
+        world.player_resources[slot].minerals = minerals;
+        world.player_resources[slot].gas = gas;
+        let error = queue.submit_cast(&world, ME, &[caster], cast).err();
+        let mut words = String::new();
+        if let Some(error) = &error {
+            super::super::status::write_submission_rejection(&mut words, error);
+        }
+        words
+    };
+    assert_eq!(
+        refusal(minerals - 1, 0),
+        format!(
+            "Order rejected: not enough minerals (need {minerals}, have {})",
+            minerals - 1
+        )
+    );
+    assert_eq!(
+        refusal(minerals, gas - 1),
+        format!(
+            "Order rejected: not enough gas (need {gas}, have {})",
+            gas - 1
+        )
+    );
+    assert!(!refusal(minerals, gas).contains("not enough"));
+    Ok(())
+}
+
 /// A scratch point cast of `zone`, which hits every unit within 1 of the point.
 fn install_scratch_cast(
     world: &mut SimWorld,
@@ -2703,5 +2770,130 @@ fn a_burrow_sent_to_a_mixed_selection_reaches_only_the_unit_that_admits_it() -> 
         .flat_map(|(_, entities, _)| entities)
         .collect();
     assert_eq!(sent, [free]);
+    Ok(())
+}
+
+/// A healer aimed at an own unit it cannot mend says what it mends, whether or not that unit is
+/// hurt; one it can mend is only told whole while it is.
+#[test]
+fn a_healer_says_which_units_it_mends() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    for (kind, reason) in [
+        (Attribute::Biological, SubmissionError::NotLiving),
+        (Attribute::Mechanical, SubmissionError::NotMachine),
+    ] {
+        let mends = |ability: &AbilitySpec| {
+            let filter = ability.target_filter.as_ref();
+            ability.effect.healer().is_some()
+                && filter.is_some_and(|filter| filter.with_attributes == [kind])
+        };
+        let holder = type_where(&world, |a| a.abilities.iter().any(mends))?;
+        let abilities = &world.catalog.get(holder)?.abilities;
+        let ability_index = u8::try_from(abilities.iter().position(mends).ok_or("a healer")?)?;
+        let of_kind = |a: &UnitArchetype, wanted: bool| {
+            !is_dome(a)
+                && !a.is_immobile_by_default()
+                && a.unit_type_id != holder
+                && a.attributes.contains(kind.flag()) == wanted
+        };
+        let other = type_where(&world, |a| of_kind(a, false))?;
+        let fitting = type_where(&world, |a| of_kind(a, true))?;
+        let caster = world.spawn_unit(holder, ME, SimVec2::from_i32(30, 30))?;
+        world.entities.get_mut(&caster).ok_or("spawned")?.energy = SimScalar::from_i32(50);
+        let mut refusal = |world: &SimWorld, target| {
+            let order = CastOrder {
+                key: CastKey {
+                    holder,
+                    ability_index,
+                },
+                target_pos: None,
+                target_entity: Some(target),
+                queued: false,
+            };
+            queue.submit_cast(world, ME, &[caster], order).err()
+        };
+        let wrong = world.spawn_unit(other, ME, SimVec2::from_i32(32, 30))?;
+        let right = world.spawn_unit(fitting, ME, SimVec2::from_i32(30, 32))?;
+        assert_eq!(refusal(&world, wrong), Some(reason.clone()));
+        world.entities.get_mut(&wrong).ok_or("spawned")?.hp = SimScalar::ONE;
+        assert_eq!(refusal(&world, wrong), Some(reason));
+        assert_eq!(refusal(&world, right), Some(SubmissionError::AlreadyWhole));
+        world.entities.get_mut(&right).ok_or("spawned")?.hp = SimScalar::ONE;
+        assert_eq!(refusal(&world, right), None);
+    }
+    Ok(())
+}
+
+/// A building that restores shields says why it does not: the target has none, they are full, it
+/// is too far away, or the building has no power.
+#[test]
+fn a_refused_recharge_says_why() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let restores_shields = |ability: &AbilitySpec| {
+        ability
+            .effect
+            .healer()
+            .is_some_and(|healer| healer.vital == HealedVital::Shields)
+    };
+    let dome_kind = type_where(&world, |a| a.abilities.iter().any(restores_shields))?;
+    let name = world
+        .catalog
+        .get(dome_kind)?
+        .abilities
+        .iter()
+        .find(|ability| restores_shields(ability))
+        .map(|ability| ability.name.clone())
+        .ok_or("the ability")?;
+    let source = type_where(&world, |a| {
+        a.capabilities.power_sources.len() == 2 && is_dome(a)
+    })?;
+    let shielded = type_where(&world, |a| {
+        !is_dome(a) && !a.is_immobile_by_default() && a.max_shields > SimScalar::ZERO
+    })?;
+    let bare = type_where(&world, |a| {
+        !is_dome(a) && !a.is_immobile_by_default() && a.max_shields == SimScalar::ZERO
+    })?;
+    let dome = world.spawn_structure(dome_kind, ME, 30, 30)?;
+    let near = world.spawn_unit(shielded, ME, SimVec2::from_i32(34, 31))?;
+    let far = world.spawn_unit(shielded, ME, SimVec2::from_i32(50, 31))?;
+    let shieldless = world.spawn_unit(bare, ME, SimVec2::from_i32(31, 35))?;
+    let next = |world: &mut SimWorld| {
+        let tick = Tick(world.current_tick);
+        world.step(&TickBundle { tick, ..bundle() });
+    };
+    let mut refusal = |world: &SimWorld, target| {
+        queue
+            .submit_cast(
+                world,
+                ME,
+                &[dome],
+                CastOrder {
+                    key: CastKey {
+                        holder: dome_kind,
+                        ability_index: 0,
+                    },
+                    target_pos: None,
+                    target_entity: Some(target),
+                    queued: false,
+                },
+            )
+            .err()
+    };
+    next(&mut world);
+    for unit in [near, far] {
+        world.entities.get_mut(&unit).ok_or("spawned")?.shields = SimScalar::ONE;
+    }
+    assert_eq!(refusal(&world, near), Some(SubmissionError::CastUnpowered));
+    world.spawn_structure(source, ME, 27, 30)?;
+    next(&mut world);
+    assert_eq!(refusal(&world, far), Some(SubmissionError::CastTooFar));
+    assert_eq!(
+        refusal(&world, shieldless),
+        Some(SubmissionError::NoShields)
+    );
+    assert_eq!(refusal(&world, near), None, "{name} is taken");
+    let max = world.catalog.get(shielded)?.max_shields;
+    world.entities.get_mut(&near).ok_or("spawned")?.shields = max;
+    assert_eq!(refusal(&world, near), Some(SubmissionError::ShieldsFull));
     Ok(())
 }

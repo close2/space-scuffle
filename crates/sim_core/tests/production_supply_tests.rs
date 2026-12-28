@@ -542,7 +542,7 @@ fn jobs_complete_on_the_same_ticks_when_supply_never_binds() -> TestResult {
     Ok(())
 }
 
-/// D-1: a job behind the front in production, and a waiting job holding supply, are invariant
+/// D-1: a running job that holds no supply, and a waiting job that holds some, are invariant
 /// failures reported as diagnostics, never repaired.
 #[test]
 fn corrupt_queue_states_are_invariant_failures() -> TestResult {
@@ -586,7 +586,7 @@ fn corrupt_queue_states_are_invariant_failures() -> TestResult {
             })
             .collect();
         let expected = if corruption == 0 {
-            "a job behind the front is in production"
+            "queued product is unsupported or differs from reserved supply"
         } else {
             "a job that has not started holds supply"
         };

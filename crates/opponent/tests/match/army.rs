@@ -1,8 +1,8 @@
-//! What must not hold an army up: flyers it cannot hit, and gates without power.
+//! What must not hold an army up: flyers it cannot hit, gates without power, and its own structures.
 //!
 //! # Responsibility
 //! A flyer parked beside the base neither draws the army nor keeps the wave from leaving, a player
-//! whose power is gone makes an army again.
+//! whose power is gone makes an army again, and no base shuts in the tanks it makes.
 //!
 //! # How it fits
 //! A part of `match_tests.rs`. Kinds are chosen by what the catalog says they can do.
@@ -12,10 +12,17 @@
 
 use crate::arena::{assets_root, loadouts, map_with_free_fields, AnyError, Arena};
 use crate::raid::hall_of;
-use crate::{all, army_kinds, muster, places, replay_with, stay_home, TestResult, AWAY, HOME};
+use crate::{
+    all, army_kinds, distinct_loadouts, muster, places, replay_with, stay_home, TestResult, AWAY,
+    HOME,
+};
 use opponent::ScriptLibrary;
 use sim_core::UnitArchetype;
-use sim_types::{MoverType, PlayerSlot, ResourceKind, SimScalar, SimVec2, UnitTypeId};
+use sim_types::{
+    EntityId, MoverType, PlayerCommand, PlayerSlot, ResourceKind, SimScalar, SimVec2, UnitOrder,
+    UnitTypeId,
+};
+use std::collections::BTreeMap;
 
 /// A loadout and a fighter of its army that cannot hit a flyer.
 fn ground_only() -> Result<(String, UnitTypeId), AnyError> {
@@ -124,6 +131,58 @@ fn a_player_without_power_makes_an_army_again() -> TestResult {
         assert!(!works(&arena), "the power is gone");
         arena.play_until(now + 5_000, works)?;
         assert!(works(&arena), "{hall_falls}: {}", arena.census(HOME));
+        Ok(())
+    })
+}
+
+/// Every fighter can walk out of the base it was made in. One that leaves a single cell between its
+/// structures otherwise shuts in the widest units, which then neither attack nor let the workers of
+/// a mined-out player go as its last army.
+#[test]
+fn no_fighter_is_shut_in_by_its_own_base() -> TestResult {
+    const BASE_STANDS: u32 = 12_000;
+    const WAY_OUT_TICKS: u32 = 1_000;
+    let map = map_with_free_fields()?;
+    all(&distinct_loadouts()?, |loadout| {
+        let mut arena = Arena::on(&map, [loadout, loadout], &[0, 1], 800)?;
+        arena.play_until(BASE_STANDS, |_| false)?;
+        assert!(!arena.is_over(), "{loadout}: the base must still stand");
+        arena.opponents.clear();
+        let mut fighters = BTreeMap::<EntityId, SimVec2>::new();
+        for entity in arena.world.entities.values() {
+            let kind = arena.world.catalog.get(entity.unit_type_id)?;
+            let is_fighter = kind.shape.footprint().is_none()
+                && kind.capabilities.harvester.is_none()
+                && kind.stance_armed(None);
+            if is_fighter && entity.owner == HOME && entity.is_alive() {
+                fighters.insert(entity.id, entity.position);
+            }
+        }
+        if fighters.is_empty() {
+            // All fell in the attack, so none was shut in.
+            return Ok(());
+        }
+        let home = hall_of(&arena.world, HOME).ok_or("a hall")?;
+        let away = hall_of(&arena.world, AWAY).ok_or("a hall")?;
+        let target = home + (away - home) / 2;
+        arena.decide();
+        arena.add([PlayerCommand {
+            player_id: HOME,
+            entities: fighters.keys().copied().collect(),
+            order: UnitOrder::Move { target },
+            queue: false,
+        }]);
+        arena.step()?;
+        arena.play_until(BASE_STANDS + WAY_OUT_TICKS, |_| false)?;
+        for (id, start) in fighters {
+            // One that fell on the way was not shut in.
+            let Some(entity) = arena.world.entities.get(&id) else {
+                continue;
+            };
+            let is_away = entity.position.distance(target) < SimScalar::from_i32(12)
+                || entity.position.distance(start) > SimScalar::from_i32(12);
+            assert!(is_away, "{loadout}: {id} is still at {:?}", entity.position);
+        }
         Ok(())
     })
 }

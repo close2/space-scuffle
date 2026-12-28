@@ -34,7 +34,12 @@ use std::collections::{BTreeMap, BTreeSet};
 type TestResult = Result<(), AnyError>;
 
 const ME: PlayerId = PlayerId(0);
-const MAPS: [&str; 3] = ["sunken_quarry", "default_arena", "showcase_canyon"];
+const MAPS: [&str; 4] = [
+    "sunken_quarry",
+    "twin_terraces",
+    "default_arena",
+    "showcase_canyon",
+];
 
 /// Workers added to the start's own: enough that a faction whose builders become their buildings
 /// does not run out, and a crowd round every builder.
@@ -79,7 +84,9 @@ fn leaves_a_lane(arena: &Arena, kind: UnitTypeId, (left, bottom): (u32, u32)) ->
             cell.occupying_structure.is_none() && cell.flags.contains(CellFlags::GROUND_PATHABLE)
         })
     };
+    // An extractor stands on its geyser, and a module touches the building it serves.
     archetype.capabilities.is_gas_extractor
+        || archetype.capabilities.extra_lines.is_some()
         || (left.saturating_sub(1)..=right)
             .all(|x| (bottom.saturating_sub(1)..=top).all(|y| open(x, y)))
 }

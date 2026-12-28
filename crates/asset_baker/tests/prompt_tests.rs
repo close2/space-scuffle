@@ -491,6 +491,8 @@ fn actions_every_unit_prompt_matches_the_golden_list() {
     // Extended on 2026-12-21 by the Repair Shuttle's Attack clip (Q0238 (b), heal plan
     // Amendment 3): 1 new line, `repair_shuttle attack`, because a mobile healer now publishes its
     // Attack state; every other line unchanged.
+    // Re-taken on 2026-12-27 for seven lines of cocoons and eggs, which now call each unit by its
+    // shown name; every other line unchanged.
     let golden = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unit_prompts_golden.txt"),
     )

@@ -4,12 +4,13 @@
 use std::time::Duration;
 
 use lockstep::{
-    Desync, EndReason, GoneHint, Identity, Label, LastGuest, MatchKey, MatchSetup, Phase, Question,
-    Refusal, ReturnStage, RulesDigest, Seat, Slug, Violation, Wait,
+    Desync, EndReason, GoneHint, Identity, Label, LastGuest, MatchKey, MatchSetup, NoWinner,
+    Outcome, Phase, Question, Refusal, ReturnStage, RulesDigest, Seat, Side, Slug, Violation, Wait,
+    WonBy,
 };
 use sim_types::{PlayerSlot, Tick};
 
-use super::addresses::HostAddress;
+use super::addresses::{HostAddress, Reach};
 use super::back::Offer;
 use super::entry::JoinAddress;
 use super::parting::Parting;
@@ -94,7 +95,7 @@ fn hosting() -> Result<NetScreens, Box<dyn std::error::Error>> {
     if let NetView::Hosting { addresses, .. } = &mut net.view {
         *addresses = vec![HostAddress {
             address: ([192, 168, 1, 20], 7250).into(),
-            is_private_network: false,
+            reach: Reach::Home,
         }];
     }
     Ok(net)
@@ -139,6 +140,7 @@ fn a_host_passes_on_an_address_and_reads_what_became_of_the_last_guest() -> Test
         (LastGuest::TurnedAway(Refusal::Loadout), "faction"),
         (LastGuest::Gone(ben.clone()), "Ben does not ask"),
         (LastGuest::Unplayable(ben), "Ben cannot play this match"),
+        (LastGuest::Barred, "did not let the game answer"),
     ] {
         net.observe(&SessionReport {
             last_guest: Some(&last),
@@ -161,13 +163,13 @@ fn a_host_passes_on_an_address_and_reads_what_became_of_the_last_guest() -> Test
 /// Four computers: at home with a VPN on, at home, with nothing but a VPN, without any network.
 #[test]
 fn a_host_reads_the_home_addresses_first_and_a_vpn_marked_as_such() -> TestResult {
-    let known = |ip: [u8; 4], is_private_network| HostAddress {
+    let known = |ip: [u8; 4], reach| HostAddress {
         address: (ip, 8000).into(),
-        is_private_network,
+        reach,
     };
-    let home = known([192, 168, 1, 20], false);
-    let wifi = known([192, 168, 1, 21], false);
-    let vpn = known([10, 8, 0, 2], true);
+    let home = known([192, 168, 1, 20], Reach::Home);
+    let wifi = known([192, 168, 1, 21], Reach::Home);
+    let vpn = known([10, 8, 0, 2], Reach::PrivateNetwork);
     let at_home = "In your home network, the other player joins 192.168.1.20:8000";
     let in_vpn = "Only inside the same VPN or virtual network: 10.8.0.2:8000";
     for (addresses, expected) in [
@@ -184,7 +186,7 @@ fn a_host_reads_the_home_addresses_first_and_a_vpn_marked_as_such() -> TestResul
             ],
         ),
     ] {
-        let sign = hosting_sign(8000, &addresses, None, false);
+        let sign = hosting_sign(8000, &addresses, None, false, false);
         let (first, internet) = sign.lines.split_at_checked(expected.len()).ok_or("lines")?;
         assert_eq!(first, expected);
         assert_eq!(sign.aloud.len(), addresses.len(), "drawn largest");
@@ -192,9 +194,34 @@ fn a_host_reads_the_home_addresses_first_and_a_vpn_marked_as_such() -> TestResul
         assert_eq!(internet.len(), 2, "{internet:?}");
         assert!(internet.iter().all(|line| line.contains("8000")));
     }
-    let alone = hosting_sign(8000, &[], None, true).lines;
+    let alone = hosting_sign(8000, &[], None, true, false).lines;
     assert_eq!(alone.len(), 1, "{alone:?}");
     assert!(alone[0].starts_with("This computer has no address in a network"));
+    Ok(())
+}
+
+/// With a public IPv6 address the host reads both ways in, and can copy the long one.
+#[test]
+fn a_host_copies_the_ipv6_address_for_a_friend_elsewhere() -> TestResult {
+    let mut net = hosting()?;
+    assert_eq!(net.copy_address(), None, "a home address is short");
+    let public = "[2001:db8:1:2:3:4:5:6]:7250";
+    if let NetView::Hosting { addresses, .. } = &mut net.view {
+        addresses.push(HostAddress {
+            address: public.parse()?,
+            reach: Reach::Everywhere,
+        });
+    }
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.buttons, [NetButton::Cancel, NetButton::Copy]);
+    assert!(sign.aloud.iter().any(|it| it == public));
+    let firewall = &sign.lines[1];
+    assert!(firewall.contains("IPv6 firewall") && firewall.contains(public));
+    assert!(sign.lines[2].contains("forward UDP port 7250 over IPv4"));
+    assert_eq!(net.copy_address().as_deref(), Some(public));
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.buttons, [NetButton::Cancel, NetButton::Copied]);
+    assert!(net.is_on(), "the host still waits");
     Ok(())
 }
 
@@ -666,7 +693,28 @@ fn every_end() -> Result<Vec<End>, Box<dyn std::error::Error>> {
             "Ben declined to play",
             "",
         ),
-        (EndReason::NoMatch, "The match is already over", ""),
+        (EndReason::NoMatch(None), "The match is over", ""),
+        (
+            EndReason::NoMatch(Some(Outcome::Won {
+                winner: Side::Own,
+                by: WonBy::Surrender,
+            })),
+            "Victory",
+            "You won the match with Ben. They surrendered.",
+        ),
+        (
+            EndReason::NoMatch(Some(Outcome::Won {
+                winner: Side::Peer,
+                by: WonBy::Destruction,
+            })),
+            "Defeat",
+            "Ben won the match. All your buildings",
+        ),
+        (
+            EndReason::NoMatch(Some(Outcome::Nobody(NoWinner::Stalemate))),
+            "The match is over",
+            "no winner",
+        ),
         (EndReason::NotLoaded, "The match did not start", "loading"),
         (EndReason::TimedOut, "Connection lost", ""),
         (
@@ -736,7 +784,9 @@ fn a_session_that_ends_before_its_match_leads_back_with_the_reason() -> TestResu
         };
         assert!(failure.starts_with(title), "{failure}");
         assert!(failure.contains(part), "{failure}");
-        assert!(!failure.contains("winner"), "{failure}");
+        // What the other side tells of the match is its word; this one knows of no match to be won.
+        let is_told = matches!(reason, EndReason::NoMatch(Some(_)));
+        assert!(is_told || !failure.contains("winner"), "{failure}");
         assert_eq!(net.match_sign(), None);
         assert_eq!(net.lobby_sign(&content()), None);
     }
@@ -766,8 +816,11 @@ fn offered() -> Result<NetScreens, Box<dyn std::error::Error>> {
 fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestResult {
     let mut net = offered()?;
     let sign = net.lobby_sign(&content()).ok_or("an offer")?;
-    assert_eq!(sign.title, "Your match with Ben is still going on");
-    assert_eq!(sign.buttons, [NetButton::GoBack, NetButton::GiveUp]);
+    assert_eq!(sign.title, "Your match with Ben was interrupted");
+    assert_eq!(
+        sign.buttons,
+        [NetButton::GoBack, NetButton::Setup, NetButton::GiveUp]
+    );
     net.go_back(&content());
     assert_eq!(net.take_request(), Some(NetRequest::Return));
     let agreed = setup("pit")?;
@@ -801,6 +854,56 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
 }
 
 #[test]
+fn an_offered_match_is_not_said_to_go_on_before_the_other_game_has_answered() -> TestResult {
+    let mut net = offered()?;
+    let sign = net.lobby_sign(&content()).ok_or("an offer")?;
+    assert!(
+        sign.lines[0].contains("It can go on if Ben's game is still open"),
+        "{sign:?}"
+    );
+    net.go_back(&content());
+    net.observe(&report(Phase::Returning, None));
+    net.observe(&report(Phase::Ended(&EndReason::NoAnswer), None));
+    let failure = net.failure().ok_or("a failure")?;
+    assert!(
+        failure.contains("if Ben's was closed too, it cannot go on and nobody knows how it ended."),
+        "{failure}"
+    );
+    Ok(())
+}
+
+#[test]
+fn another_network_match_begins_only_after_the_offered_one_is_given_up() -> TestResult {
+    let mut net = offered()?;
+    net.entry.name = "Ada".into();
+    net.entry.address = "10.0.0.9:7250".into();
+    net.put_offer_aside();
+    assert_eq!(net.lobby_sign(&content()), None, "the choices are there");
+    assert!(net.aside_note().is_some_and(|note| note.contains("Ben")));
+    let choices = Choices {
+        own: Some("reds".into()),
+        ..Choices::default()
+    };
+    net.join(&choices)?;
+    let sign = net.lobby_sign(&content()).ok_or("a question")?;
+    assert_eq!(sign.title, "Give up the match with Ben?");
+    assert!(net.offers_way_back());
+    net.keep_match();
+    assert!(!net.offers_way_back(), "the choices are there again");
+    // What was to come after the first question does not come after another one.
+    net.show_offer();
+    net.ask_about(Parting::GiveUp);
+    net.keep_match();
+    assert_eq!(net.take_request(), None);
+    net.join(&choices)?;
+    net.give_up();
+    assert_eq!(net.take_request(), Some(NetRequest::GiveUp));
+    assert!(matches!(net.take_request(), Some(NetRequest::Join(_))));
+    assert_eq!(net.aside_note(), None);
+    Ok(())
+}
+
+#[test]
 fn a_way_back_that_ends_early_says_why_and_waits_for_nobody_else() -> TestResult {
     for (reason, _, _) in every_end()? {
         let mut net = offered()?;
@@ -813,6 +916,74 @@ fn a_way_back_that_ends_early_says_why_and_waits_for_nobody_else() -> TestResult
         assert!(failure.contains("Ben"), "{failure}");
         assert!(failure.ends_with(". More."), "{failure}");
         assert!(!net.lost_its_guest());
+    }
+    Ok(())
+}
+
+/// Whoever comes back too late reads who won and why, each case in its own words.
+#[test]
+fn a_way_back_into_an_ended_match_says_how_it_ended() -> TestResult {
+    let won = |winner, by| Outcome::Won { winner, by };
+    let cases = [
+        (won(Side::Own, WonBy::Destruction), "You won", "buildings"),
+        (
+            won(Side::Own, WonBy::Surrender),
+            "You won",
+            "They surrendered",
+        ),
+        (won(Side::Own, WonBy::Leaving), "You won", "They left"),
+        (
+            won(Side::Peer, WonBy::Destruction),
+            "Ben won",
+            "your buildings",
+        ),
+        (
+            won(Side::Peer, WonBy::Surrender),
+            "Ben won",
+            "You surrendered",
+        ),
+        (won(Side::Peer, WonBy::Leaving), "Ben won", "You left"),
+        (
+            Outcome::Nobody(NoWinner::Stalemate),
+            "no winner",
+            "nobody mined",
+        ),
+        (
+            Outcome::Nobody(NoWinner::BothFell),
+            "no winner",
+            "same moment",
+        ),
+        (
+            Outcome::Nobody(NoWinner::GaveUp(Side::Peer)),
+            "no winner",
+            "Ben left",
+        ),
+        (
+            Outcome::Nobody(NoWinner::GaveUp(Side::Own)),
+            "no winner",
+            "You left",
+        ),
+        (Outcome::Nobody(NoWinner::Outage), "no winner", "10 minutes"),
+        (
+            Outcome::Nobody(NoWinner::Apart),
+            "no winner",
+            "no longer agreed",
+        ),
+        (
+            Outcome::Nobody(NoWinner::BothClosed),
+            "no winner",
+            "both closed",
+        ),
+    ];
+    for (outcome, who, why) in cases {
+        let mut net = offered()?;
+        net.go_back(&content());
+        let reason = EndReason::NoMatch(Some(outcome));
+        net.observe(&report(Phase::Ended(&reason), None));
+        let failure = net.failure().ok_or("a failure")?;
+        for part in [who, why, "Ben"] {
+            assert!(failure.contains(part), "{failure}");
+        }
     }
     Ok(())
 }

@@ -949,7 +949,7 @@
             unit_type_id: 11,
             faction: "automaton_directorate",
             display_name: "Shock Golem",
-            lore: "Quad-piston armored assault mech launching concussive kinetic gravity shells that slow enemies.",
+            lore: "Quad-piston armored assault mech launching heavy kinetic gravity shells, which slow enemies once Concussive Shells is researched.",
             sc2_analogue: "Marauder (Armored Assault Infantry)",
             showcase_hero: false,
             showcase_order: None,
@@ -1386,7 +1386,7 @@
             unit_type_id: 15,
             faction: "automaton_directorate",
             display_name: "Titan AA-Walker",
-            lore: "Colossal bipedal heavy dreadnought with dual ground bombardment cannons and 360° overhead anti-air battery.",
+            lore: "Colossal bipedal heavy dreadnought with dual ground bombardment cannons and a heavy anti-air battery that fires straight ahead.",
             sc2_analogue: "Thor (Massive Armored Assault Walker with Dual Ground/Air Weapons)",
             showcase_hero: false,
             showcase_order: None,
@@ -1956,7 +1956,7 @@
                             autocast: Some((
                                 range: 6.0,
                                 min_caster_energy: 5.0,
-                                sorts: [LifeFraction, Distance],
+                                sorts: [VitalFraction, Distance],
                             )),
                         )),
                         // Flags AllowMovement and NoDeceleration.
@@ -2362,7 +2362,7 @@
             unit_type_id: 20,
             faction: "automaton_directorate",
             display_name: "Omni-Probe Drone",
-            lore: "Electronic-warfare dirigible droid whose optics find cloaked and burrowed forces.",
+            lore: "Unarmed dirigible droid whose optics find cloaked and burrowed forces.",
             sc2_analogue: "Raven (Electronic Warfare & Detector Drone)",
             showcase_hero: false,
             showcase_order: None,
@@ -3444,7 +3444,7 @@
                     effect: SwitchMode(
                         mode_name: "surveillance",
                     ),
-                    leave_name: Some("Observer Mode"),
+                    leave_name: Some("Roaming Mode"),
                 ),
             ],
             capabilities: (
@@ -4657,6 +4657,17 @@
                     ),
                     leave_name: Some("Unburrow"),
                 ),
+                (
+                    // RavagerCorrosiveBile, a CAbilEffectTarget without requirement or energy (void
+                    // AbilData:326-336, its only layer): a shell at a point. Not on RavagerBurrowed.
+                    // Neither AllowMovement nor a cast time in any field, so the unit stands to cast.
+                    name: "Bile Mortar",
+                    target_kind: TargetPosition,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 179,                // Cooldown TimeUse 10 Normal s (178.57 ticks), void :331
+                    cast_range: 9.0,                    // Range 9 from the caster's edge, void :333; core AbilData:48
+                    effect: Effect("bile_mortar"),      // Effect RavagerCorrosiveBileLaunchSet, void :329
+                ),
             ],
             capabilities: (
                 autocasts: [(
@@ -4673,6 +4684,7 @@
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [(weapon: Primary, travel: Some("acid_spit"), impact: Some("acid_hit"))],
+                abilities: {"Bile Mortar": "bile_mortar"},
             ),
             veo_prompts: {
                 Idle: "Bile-Artillery Beetle: one large stag beetle of dark brown chitin on long legs, two curved horns at its front, a short thick bark-ringed tube on its back glowing orange at its mouth, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
@@ -5513,7 +5525,7 @@
             unit_type_id: 42,
             faction: "sylvan_swarm",
             display_name: "Armored Stag Behemoth",
-            lore: "Massive apex woodland colossus with enormous scything horns. Cleaves through infantry and pushes friendly units aside.",
+            lore: "Massive apex woodland colossus with enormous scything horns. Cleaves through infantry.",
             sc2_analogue: "Ultralisk (Apex Cleaving Colossus)",
             showcase_hero: false,
             showcase_order: None,
@@ -5807,7 +5819,7 @@
                     // walks to the spot; here range is measured to the site's edge (plan 2026-12-02-creep AB-38).
                     // The footprint CreepTumorQueen does not refuse Fogged (Footprint:1133-1155). Delay 2 not
                     // modelled (plan AB-38, verify).
-                    name: "Spawn Creep Tumor",
+                    name: "Plant Moss Seedpod",
                     target_kind: TargetPosition,
                     energy_cost: 25.0,
                     cooldown_ticks: 0,
@@ -6405,8 +6417,8 @@
             slug: "ravager_cocoon",
             unit_type_id: 49,
             faction: "sylvan_swarm",
-            display_name: "Mortar Stag Cocoon",
-            lore: "A hardened bile-slick husk in which a Bombardier Rhino-Beetle remakes itself into a Mortar Stag.",
+            display_name: "Bile-Artillery Beetle Cocoon",
+            lore: "A hardened bile-slick husk in which a Bombardier Rhino-Beetle remakes itself into a Bile-Artillery Beetle.",
             sc2_analogue: "Ravager Cocoon (Roach-to-Ravager Morph)",
             showcase_hero: false,
             showcase_order: None,
@@ -6469,8 +6481,8 @@
             slug: "lurker_egg",
             unit_type_id: 50,
             faction: "sylvan_swarm",
-            display_name: "Burrow Scorpion Egg",
-            lore: "A leathery egg sunk into the moss in which a Thorn Viper coils itself into a Burrow Scorpion.",
+            display_name: "Subterranean Ambush Scorpion Egg",
+            lore: "A leathery egg sunk into the moss in which a Spine-Spitter Cobra coils itself into a Subterranean Ambush Scorpion.",
             sc2_analogue: "Lurker Egg (Hydralisk-to-Lurker Morph)",
             showcase_hero: false,
             showcase_order: None,
@@ -6532,7 +6544,7 @@
             unit_type_id: 51,
             faction: "sylvan_swarm",
             display_name: "Spore Matriarch Cocoon",
-            lore: "A drifting chitin pod in which an Armoured Leviathan swells into a Spore Matriarch.",
+            lore: "A drifting chitin pod in which a Sky Leviathan swells into a Spore Matriarch.",
             sc2_analogue: "Brood Lord Cocoon (Corruptor-to-Brood Lord Morph)",
             showcase_hero: false,
             showcase_order: None,
@@ -6850,6 +6862,8 @@
             turn_rate_deg_per_tick: 40.32,
             // Radius 0.125, SeparationRadius 0 (liberty UnitData:6946-6947).
             collision_radius: 0.125,
+            // Drawn and clicked larger than the body, which is about 7 pixels wide on a 720-line screen.
+            look_radius: Some(0.32),
             // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.0,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
@@ -7030,6 +7044,8 @@
             turn_rate_deg_per_tick: 40.29,
             // Radius 0.125 (voidmulti UnitData:528); SeparationRadius 0.5 (core CUnit default).
             collision_radius: 0.125,
+            // Drawn and clicked larger than the body, which is about 7 pixels wide on a 720-line screen.
+            look_radius: Some(0.4),
             // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.5,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).

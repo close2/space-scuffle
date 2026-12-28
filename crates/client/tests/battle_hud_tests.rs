@@ -41,6 +41,7 @@ use client::input_policy::{InputOwnership, UiGeometry};
 use client::media::{ClientMediaError, ClientMediaStatus};
 use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
+
 use client::{window_title, ClientMode, FlipbookRegistry, LabState, RtsCamera};
 use sim_core::UnitArchetype;
 use sim_map::ResourceKind;
@@ -56,7 +57,7 @@ use sim_types::{
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
 
-use battle_harness::{Harness, PoweredBase, LOCAL_PLAYER};
+use battle_harness::{Harness, PointerInput, PoweredBase, LOCAL_PLAYER};
 
 const ENEMY: PlayerId = PlayerId(1);
 
@@ -1095,7 +1096,7 @@ fn a_refused_order_appears_in_the_feed() {
     assert_eq!(
         feed_lines(&harness),
         [format!(
-            "Production order rejected: not enough minerals (need {needed}, have 0)"
+            "Order rejected: not enough minerals (need {needed}, have 0)"
         )]
     );
 }
@@ -1272,7 +1273,7 @@ fn refusals_differing_only_in_a_number_merge() {
     assert_eq!(
         feed_lines(&harness),
         [format!(
-            "Production order rejected: not enough minerals (need {needed}, have 3)"
+            "Order rejected: not enough minerals (need {needed}, have 3)"
         )]
     );
 }
@@ -1737,4 +1738,66 @@ fn a_selection_without_power_reuses_its_buffers_on_every_tick() {
     run_ticks(&mut harness, 200);
     let after: Vec<_> = model(&harness).retained_buffers().collect();
     assert_eq!(after, warmed);
+}
+
+/// Each gesture clicks the pause button `clicks` times: it is played at a few pictures a second,
+/// and the pause must flip that often.
+#[test]
+fn a_button_counts_every_click_and_no_drag_however_slow_the_picture_is() {
+    use PointerInput::{Down, To, Up};
+    let mut harness = skirmish();
+    harness.step(2);
+    let at = point(hud(&harness).pause.expect("the pause button"));
+    let near = at + Vec2::new(3.0, 2.0);
+    let off = at + Vec2::new(0.0, 300.0);
+    let gestures: [(&str, u64, u32, &[&[PointerInput]]); 12] = [
+        ("in one frame", 250, 1, &[&[Down, Up]]),
+        ("in two frames", 250, 1, &[&[Down], &[Up]]),
+        (
+            "held for a second",
+            250,
+            1,
+            &[&[Down], &[], &[], &[], &[Up]],
+        ),
+        ("pictures a second apart", 1000, 1, &[&[Down], &[Up]]),
+        ("moving a little", 250, 1, &[&[Down], &[To(near)], &[Up]]),
+        (
+            "gone in the frame of the click",
+            250,
+            1,
+            &[&[Down, Up, To(off)]],
+        ),
+        (
+            "gone in the frame of the release",
+            250,
+            1,
+            &[&[Down], &[Up, To(off)]],
+        ),
+        (
+            "come and gone",
+            250,
+            1,
+            &[&[To(off)], &[To(at), Down], &[Up, To(off)]],
+        ),
+        ("two in one frame", 250, 2, &[&[Down, Up, Down, Up]]),
+        ("dragged off", 250, 0, &[&[Down], &[To(off)], &[Up]]),
+        (
+            "dragged off and back",
+            250,
+            0,
+            &[&[Down], &[To(off)], &[To(at)], &[Up]],
+        ),
+        ("dragged within a frame", 250, 0, &[&[Down, To(off), Up]]),
+    ];
+    let mut wrong = Vec::new();
+    for (name, frame_ms, clicks, frames) in gestures {
+        harness.play_slowly(250, &[&[To(at)]]);
+        let before = harness.app.world().resource::<LabState>().battle_paused;
+        harness.play_slowly(frame_ms, frames);
+        let flipped = harness.app.world().resource::<LabState>().battle_paused != before;
+        if flipped != (clicks % 2 == 1) {
+            wrong.push(name);
+        }
+    }
+    assert_eq!(wrong, Vec::<&str>::new());
 }

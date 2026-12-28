@@ -62,8 +62,12 @@ impl Attribute {
     }
 }
 
-/// Bonus damage per strike against each [`Attribute`], in damage points; 0 for an attribute
-/// the weapon has no bonus against (`StarCraft` II's `AttributeBonus`, whose default is 0).
+/// Bonus damage per strike against each [`Attribute`], in damage points (`StarCraft` II's
+/// `AttributeBonus`).
+///
+/// A weapon *has* a bonus against an attribute when it authors one, even of 0: per-level growth
+/// and researched bonus damage then raise it (the game's `AttributeBonus Light 0`, which only
+/// upgrades fill).
 ///
 /// A strike adds the bonus of every attribute its target has, so a weapon with bonuses against
 /// two attributes deals both to a target with both, as the game's damage effect does.
@@ -72,26 +76,35 @@ impl Attribute {
 // and a list of attribute–bonus pairs would allocate on each clone.
 // What: A fixed array indexed by attribute, `Copy`, at most one value per attribute by
 // construction.
-// Trade-off: Eight scalars per weapon where most weapons use none or one, in exchange for no
+// Trade-off: Eight optional scalars per weapon where most weapons use none or one, in exchange for no
 // allocation and no duplicate-attribute state to guard against.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AttributeBonuses([SimScalar; 8]);
+pub struct AttributeBonuses([Option<SimScalar>; 8]);
 
 impl AttributeBonuses {
     /// No bonus against any attribute.
-    pub const NONE: Self = Self([SimScalar::ZERO; 8]);
+    pub const NONE: Self = Self([None; 8]);
 
-    /// The bonus against `attribute`.
+    /// The bonus against `attribute`, in damage points; 0 when the weapon has none.
     #[must_use]
     pub const fn get(&self, attribute: Attribute) -> SimScalar {
-        self.0[attribute.index()]
+        match self.0[attribute.index()] {
+            Some(bonus) => bonus,
+            None => SimScalar::ZERO,
+        }
     }
 
     /// These bonuses with the bonus against `attribute` set to `bonus`.
     #[must_use]
     pub const fn with(mut self, attribute: Attribute, bonus: SimScalar) -> Self {
-        self.0[attribute.index()] = bonus;
+        self.0[attribute.index()] = Some(bonus);
         self
+    }
+
+    /// Whether the weapon has a bonus against no attribute at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(Option::is_none)
     }
 
     /// Every attribute with its bonus, in [`Attribute::ALL`] order, zeros included.
@@ -101,13 +114,12 @@ impl AttributeBonuses {
             .map(|attribute| (attribute, self.get(attribute)))
     }
 
-    /// The positive bonuses that apply to a target with `attributes`.
+    /// The bonuses that apply to a target with `attributes`, those of 0 included.
     pub fn against(&self, attributes: AttributeFlags) -> impl Iterator<Item = SimScalar> + '_ {
-        self.entries()
-            .filter(move |&(attribute, bonus)| {
-                bonus > SimScalar::ZERO && attributes.contains(attribute.flag())
-            })
-            .map(|(_, bonus)| bonus)
+        Attribute::ALL
+            .into_iter()
+            .filter(move |attribute| attributes.contains(attribute.flag()))
+            .filter_map(|attribute| self.0[attribute.index()])
     }
 }
 

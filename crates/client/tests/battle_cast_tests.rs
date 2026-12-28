@@ -478,9 +478,10 @@ fn a_selected_caster_shows_its_energy_and_the_cost_of_its_spell() {
     assert_eq!(shown(&harness), "");
 }
 
-/// F2 of playtest 8: a structure that holds energy and has nothing to spend it on shows none.
+/// B-385: a structure whose energy pays only for the shields it restores shows its energy. That one
+/// with nothing to spend it on shows none is tested beside the rule (`battle_hud/catalog.rs`).
 #[test]
-fn a_selected_structure_with_no_use_for_energy_shows_none() {
+fn a_selected_structure_that_restores_shields_shows_its_energy() {
     let mut harness = skirmish();
     let structure = harness
         .world()
@@ -489,10 +490,13 @@ fn a_selected_structure_with_no_use_for_energy_shows_none() {
         .find(|archetype| {
             matches!(archetype.shape, ShapeKind::BuildingDome { .. })
                 && archetype.max_energy > SimScalar::ZERO
-                && archetype.abilities.is_empty()
+                && archetype
+                    .abilities
+                    .iter()
+                    .any(|ability| ability.effect.healer().is_some())
                 && presentable(&harness, archetype.unit_type_id)
         })
-        .expect("the catalog ships a structure whose energy nothing spends")
+        .expect("the catalog ships a structure that restores shields")
         .unit_type_id;
     let near = harness.simulated_position(worker(&harness));
     let (cx, cy) = harness
@@ -517,11 +521,13 @@ fn a_selected_structure_with_no_use_for_energy_shows_none() {
     let model = harness.app.world().resource::<HudModel>();
     assert_eq!(harness.selection().ids(), [structure]);
     assert!(model.view.energies.iter().any(|e| e.entity == structure));
-    assert_eq!(model.energy_line, "");
-    assert_eq!(
-        harness.app.world().resource::<HudGeometry>().energy_line,
-        None
-    );
+    assert_eq!(model.energy_line, "Energy 50 / 100");
+    assert!(harness
+        .app
+        .world()
+        .resource::<HudGeometry>()
+        .energy_line
+        .is_some());
 }
 
 #[test]

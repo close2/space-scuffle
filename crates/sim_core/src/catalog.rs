@@ -50,6 +50,7 @@ mod creep_rules;
 mod derivation;
 mod detonation_validation;
 mod effects;
+mod extra_lines;
 mod factions;
 mod foundation;
 mod hangar_validation;
@@ -222,6 +223,10 @@ pub struct UnitArchetype {
     /// the 5.0.14 engine radius, authored as `radius` in `structures.ron` (plan
     /// `2026-11-18-structure-radius`). Its dome is drawn at its footprint instead.
     pub collision_radius: SimScalar,
+    /// The radius a unit's bubble is drawn and clicked at, world units, where its collision
+    /// radius would be too small to see; `None` draws it at [`Self::collision_radius`]. Read
+    /// through [`Self::drawn_radius`] only: no rule of the simulation depends on it.
+    pub look_radius: Option<SimScalar>,
     /// Soft Boid repulsion boundary radius in world units.
     pub separation_radius: SimScalar,
     /// Integer priority mass used to resolve collision pushes (higher pushes lower).
@@ -438,7 +443,8 @@ impl UnitArchetype {
     /// `2026-11-18-structure-radius` D-6): for a structure's dome, its footprint shape's smaller
     /// half-extent (plan `2026-11-18-contour-footprints`; half the footprint's smaller side for
     /// a full box), so the dome stands on the shape units meet (B-134) and not on its engine
-    /// radius, which is a range edge and no drawing size; for a unit, its collision radius.
+    /// radius, which is a range edge and no drawing size; for a unit, its [`Self::look_radius`],
+    /// else its collision radius.
     ///
     /// Presentation only: the render snapshot's radius, a projectile visual's ends, the death
     /// shatter and the client's muzzle read it; no rule does.
@@ -446,7 +452,7 @@ impl UnitArchetype {
     pub fn drawn_radius(&self) -> SimScalar {
         match self.shape {
             ShapeKind::BuildingDome { shape, .. } => shape.inscribed_half_extent(),
-            ShapeKind::UnitSphere => self.collision_radius,
+            ShapeKind::UnitSphere => self.look_radius.unwrap_or(self.collision_radius),
         }
     }
 
@@ -1339,7 +1345,8 @@ impl UnitCatalog {
         self.validate_warp_trains()?;
         self.validate_larva()?;
         self.validate_builders()?;
-        self.validate_placed_structures()
+        self.validate_placed_structures()?;
+        self.validate_extra_lines()
     }
 
     /// Checks every `PlaceStructure` ability against the complete catalog (plan
@@ -1458,6 +1465,7 @@ impl UnitCatalog {
             for effect in &upgrade.effects {
                 self.validate_upgrade_effect(&upgrade.slug, effect)?;
                 self.validate_transport_delta(&upgrade.slug, effect)?;
+                self.validate_bonus_damage_delta(&upgrade.slug, effect)?;
             }
         }
         self.validate_mode_timings(upgrades)?;
@@ -1521,6 +1529,40 @@ impl UnitCatalog {
                 "ModifyTransport",
                 "the deltas must keep the carrier's counts within u32",
             ))
+        }
+    }
+
+    /// Checks `effect` of `upgrade` if it raises bonus damage: the delta belongs to an
+    /// attribute bonus, so the target needs a weapon and each of its weapons, its modes'
+    /// included, an authored bonus. Any other effect passes. Run after
+    /// [`Self::validate_upgrade_effect`] has resolved the target.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] naming `upgrade` and the field.
+    fn validate_bonus_damage_delta(&self, upgrade: &str, effect: &UpgradeEffect) -> SimResult<()> {
+        let UpgradeEffect::ModifyUnitStat {
+            target_slug,
+            bonus_damage_delta,
+            ..
+        } = effect
+        else {
+            return Ok(());
+        };
+        if *bonus_damage_delta == SimScalar::ZERO {
+            return Ok(());
+        }
+        let carried = self.get_by_slug(target_slug).is_some_and(|target| {
+            let mut weapons = range_upgrades::authored_weapons(target).peekable();
+            weapons.peek().is_some() && weapons.all(|weapon| !weapon.attribute_bonuses.is_empty())
+        });
+        if carried {
+            Ok(())
+        } else {
+            Err(SimCoreError::CatalogInvalidValue {
+                definition: upgrade.to_owned(),
+                field: "ModifyUnitStat.bonus_damage_delta".to_owned(),
+                reason: "raises an attribute bonus, so the target needs weapons that each have one",
+            })
         }
     }
 
@@ -2756,6 +2798,7 @@ struct WeaponSpecDef {
     base_damage: f32,
     /// Bonus damage per strike against attributes: `(attribute, bonus)` pairs, at most one per
     /// attribute; required, `[]` for none, so a catalog written before the field fails to load.
+    /// A pair of 0 is a bonus the weapon has, which only upgrades fill.
     attribute_bonuses: Vec<(Attribute, f32)>,
     attacks_count: u8,
     /// Ticks from the release to the first strike (see
@@ -3222,6 +3265,11 @@ struct UnitArchetypeDef {
     #[serde(default)]
     stationary_turn_rate_deg_per_tick: Option<f32>,
     collision_radius: f32,
+    /// Radius the bubble is drawn and clicked at, world units, for a body too small to see at its
+    /// `collision_radius`; omitted means equal to it. Presentation only. Validation requires it
+    /// finite and above `collision_radius`.
+    #[serde(default)]
+    look_radius: Option<f32>,
     /// Radius against terrain and structures in world units (`StarCraft` II `InnerRadius`), for a
     /// ground body whose 5.0.14 value is below its `Radius`; omitted means equal to
     /// `collision_radius`. Validation requires it finite, strictly positive, strictly below
@@ -3598,6 +3646,7 @@ impl UnitArchetypeDef {
             merge: authored.merge,
             power_sources: Vec::new(),
             power_user: None,
+            extra_lines: None,
             warp_train: None,
             larva: None,
             larva_body: authored.larva_body,
@@ -3707,6 +3756,7 @@ impl UnitArchetypeDef {
             shield_regen_delay_ticks: self.shield_regen_delay_ticks,
             energy_regen_per_tick: SimScalar::from_f32_lossy(self.energy_regen_per_tick),
             collision_radius: SimScalar::from_f32_lossy(self.collision_radius),
+            look_radius: self.look_radius.map(SimScalar::from_f32_lossy),
             separation_radius: SimScalar::from_f32_lossy(self.separation_radius),
             push_priority: self.push_priority,
             sight_radius: SimScalar::from_f32_lossy(self.sight_radius),
@@ -4032,6 +4082,9 @@ struct StructureArchetypeDef {
     /// The structure's need for power (D-12); omitted, it works without.
     #[serde(default)]
     pub(crate) power_user: Option<power::PowerUserDef>,
+    /// The production lines the structure adds to the one it touches and serves; omitted, none.
+    #[serde(default)]
+    pub(crate) extra_lines: Option<sim_types::ExtraLinesSpec>,
     /// The structure's warp ability (plan `2026-12-02-morphs-larva-warpin-power` D-13); omitted,
     /// it warps nothing in.
     #[serde(default)]
@@ -4165,6 +4218,7 @@ impl StructureArchetypeDef {
             merge: None,
             power_sources,
             power_user,
+            extra_lines: self.extra_lines.clone(),
             warp_train,
             larva,
             larva_body: None,
@@ -4310,6 +4364,7 @@ impl StructureArchetypeDef {
             shield_regen_delay_ticks: self.shield_regen_delay_ticks,
             energy_regen_per_tick: SimScalar::from_num(self.energy_regen_per_tick),
             collision_radius: radius,
+            look_radius: None,
             separation_radius: radius,
             push_priority: 255,
             sight_radius: SimScalar::from_num(self.sight_radius),
@@ -4762,7 +4817,7 @@ mod tests {
 
     /// R-16, revised by plan `2026-11-18-contour-footprints` D-11: a dome is drawn at its
     /// footprint shape's smaller half-extent whatever its radius (half the footprint's smaller
-    /// side for a full-box shape); a unit at its collision radius.
+    /// side for a full-box shape); a unit at its look radius, else its collision radius.
     #[test]
     fn drawn_radius_is_the_shapes_smaller_half_extent() {
         let catalog = crate::test_support::shipped_catalogs().units;
@@ -4770,6 +4825,7 @@ mod tests {
         for archetype in catalog.archetypes() {
             let mut edited = archetype.clone();
             edited.collision_radius = SimScalar::from_num(7.25);
+            edited.look_radius = None;
             match archetype.shape {
                 ShapeKind::BuildingDome { shape, .. } => {
                     let half = shape.inscribed_half_extent();
@@ -4778,7 +4834,8 @@ mod tests {
                     domes += 1;
                 }
                 ShapeKind::UnitSphere => {
-                    assert_eq!(archetype.drawn_radius(), archetype.collision_radius);
+                    let look = archetype.look_radius.unwrap_or(archetype.collision_radius);
+                    assert_eq!(archetype.drawn_radius(), look, "{}", archetype.slug);
                     assert_eq!(edited.drawn_radius(), SimScalar::from_num(7.25));
                 }
             }

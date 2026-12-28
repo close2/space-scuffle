@@ -56,8 +56,8 @@ const SIGN_WIDTH: f32 = 440.0;
 /// Smallest size of a sign's buttons, in points.
 const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(170.0, 38.0);
 
-/// Size of the one with the longest words, in points.
-const GO_BACK_SIZE: egui::Vec2 = egui::Vec2::new(230.0, 38.0);
+/// Size of those with the longest words, in points.
+const WIDE_SIZE: egui::Vec2 = egui::Vec2::new(230.0, 38.0);
 
 /// Room between the two buttons of a question, in points: whatever button asked stands in it or under
 /// `Keep`, so clicking on at one place never says yes.
@@ -185,7 +185,11 @@ pub(in crate::skirmish) fn draw_guest_fields(
 /// How much `kind` stands out among `buttons`: what most players press next is the main one.
 fn weight(kind: NetButton, buttons: &[NetButton]) -> Weight {
     match kind {
-        NetButton::Setup if buttons.contains(&NetButton::WaitAgain) => Weight::Plain,
+        NetButton::Setup
+            if buttons.contains(&NetButton::WaitAgain) || buttons.contains(&NetButton::GoBack) =>
+        {
+            Weight::Plain
+        }
         NetButton::Accept
         | NetButton::GoBack
         | NetButton::Resume
@@ -193,6 +197,8 @@ fn weight(kind: NetButton, buttons: &[NetButton]) -> Weight {
         | NetButton::Keep
         | NetButton::Setup => Weight::Main,
         NetButton::Cancel
+        | NetButton::Copy
+        | NetButton::Copied
         | NetButton::Decline
         | NetButton::GiveUp
         | NetButton::Leave
@@ -206,7 +212,7 @@ fn weight(kind: NetButton, buttons: &[NetButton]) -> Weight {
 /// Size of the button `kind` of a sign, in points.
 fn button_size(kind: NetButton) -> egui::Vec2 {
     match kind {
-        NetButton::GoBack => GO_BACK_SIZE,
+        NetButton::GoBack | NetButton::Copy | NetButton::Copied => WIDE_SIZE,
         _ => BUTTON_SIZE,
     }
 }

@@ -68,6 +68,14 @@ if-addrs = "0.15.0"
 # already locked through bevy's and egui's dependencies; nothing new is downloaded.
 fontdb = "0.16.2"
 ab_glyph = "0.2.32"
+# The renderer Bevy uses, named only to turn its memory counters on (`src/media/texture_layout.rs`).
+wgpu = { version = "23.0.1", default-features = false, features = ["counters"] }
+
+# The memory of the graphics card, which display drivers record in the registry
+# (`src/card_memory/windows.rs`); the crate has a safe interface. The release whose own dependencies
+# are already locked through bevy's.
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6.1"
 
 # The digest of the simulation's code (`build/simulation_sources.rs`).
 [build-dependencies]

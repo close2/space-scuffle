@@ -14,11 +14,15 @@
 //!
 //! # Invariants
 //! - Without the proof of the match nobody is believed ([`gives_up`]) or answered.
+//! - It answers how the match ended for as long as it is there: also to a partner whose game was closed
+//!   too, of whom it is left as well when both find that out (`session/returning.rs`).
 //! - It ends by itself after [`PATIENCE`]: a partner that is not reached finds out by the clock.
 
 use crate::again::{renewed, MatchKey};
 use crate::farewell::{Reception, GOODBYES};
 use crate::message::{Message, OPEN_KEY};
+use crate::outcome::Outcome;
+use crate::rejoin::comes_back;
 use crate::session::{waiting_proof, HANDSHAKE_REPEAT, REPEAT};
 use std::time::Duration;
 
@@ -45,6 +49,8 @@ pub(crate) struct GivingUp {
     /// The token that keys the partner's answer.
     token: u64,
     key: MatchKey,
+    /// How the match ended.
+    outcome: Outcome,
     /// Times it is still said at the quick pace.
     left: u8,
     since_sent: Duration,
@@ -55,10 +61,11 @@ pub(crate) struct GivingUp {
 }
 
 impl GivingUp {
-    pub(crate) const fn new(token: u64, key: MatchKey) -> Self {
+    pub(crate) const fn new(token: u64, key: MatchKey, outcome: Outcome) -> Self {
         Self {
             token,
             key,
+            outcome,
             left: GOODBYES,
             since_sent: Duration::ZERO,
             passed: Duration::ZERO,
@@ -73,7 +80,7 @@ impl GivingUp {
 
     pub(crate) fn receive(&mut self, datagram: &[u8]) -> Reception {
         match Message::decode(datagram, self.token) {
-            Ok(Message::Over) => {
+            Ok(Message::Over(_)) => {
                 self.is_heard = true;
                 Reception::New
             }
@@ -84,7 +91,7 @@ impl GivingUp {
     }
 
     /// The answer to a partner that is not where it was, but waits, and to one whose game was closed
-    /// as well and who asks for the match. Nobody else gets one.
+    /// as well, who asks for the match or gives it up too. Nobody else gets one.
     pub(crate) fn answer(&self, datagram: &[u8]) -> Option<Vec<u8>> {
         match Message::decode(datagram, OPEN_KEY) {
             Ok(Message::Hello { token, again, .. })
@@ -92,10 +99,13 @@ impl GivingUp {
             {
                 Some(self.words())
             }
-            Ok(Message::Return { token, proof, .. }) if self.key.proof(token) == proof => {
-                Some(Message::Over.encode(token))
+            _ => {
+                let token = match comes_back(self.key, datagram) {
+                    Some((token, _)) => token,
+                    None => gives_up(self.key, datagram)?,
+                };
+                Some(Message::Over(Some(self.outcome)).encode(token))
             }
-            _ => None,
         }
     }
 
@@ -132,6 +142,7 @@ impl GivingUp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::outcome::{NoWinner, Side};
 
     #[test]
     fn only_the_proof_of_the_match_and_the_token_gives_up() {
@@ -148,18 +159,17 @@ mod tests {
     #[test]
     fn it_falls_silent_when_it_is_heard_and_when_nobody_answers() {
         let key = MatchKey::of(1, 2);
-        let mut giving_up = GivingUp::new(7, key);
+        let gave_up = Outcome::Nobody(NoWinner::GaveUp(Side::Own));
+        let over = Message::Over(None);
+        let mut giving_up = GivingUp::new(7, key, gave_up);
         assert!(giving_up.outgoing().is_some() && giving_up.outgoing().is_none());
-        assert_eq!(
-            giving_up.receive(&Message::Over.encode(8)),
-            Reception::Foreign
-        );
+        assert_eq!(giving_up.receive(&over.encode(8)), Reception::Foreign);
         assert_eq!(giving_up.receive(&Message::Busy.encode(7)), Reception::Old);
         assert!(!giving_up.is_over());
-        assert_eq!(giving_up.receive(&Message::Over.encode(7)), Reception::New);
+        assert_eq!(giving_up.receive(&over.encode(7)), Reception::New);
         assert!(giving_up.is_over());
 
-        let mut unheard = GivingUp::new(7, key);
+        let mut unheard = GivingUp::new(7, key, gave_up);
         let mut said = 0;
         while !unheard.is_over() {
             said += usize::from(unheard.outgoing().is_some());

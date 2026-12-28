@@ -25,7 +25,7 @@
 //! - Nothing is opened before the player asked for it.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::Mutex;
@@ -166,7 +166,8 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
                 seed: fresh_seed(),
             };
             let session = after(Lockstep::host(config, fresh_seed())?, request.last_match);
-            let everywhere = SocketAddr::from((Ipv4Addr::UNSPECIFIED, request.port));
+            // In IPv4 too, as `UdpLink::host` says.
+            let everywhere = SocketAddr::from((Ipv6Addr::UNSPECIFIED, request.port));
             let address = trial.host_address.unwrap_or(everywhere);
             Ok(Opened {
                 session,
@@ -257,6 +258,11 @@ impl SessionLink {
     #[must_use]
     pub const fn address(&self) -> Option<SocketAddr> {
         self.address
+    }
+
+    /// The file of the ticket back into the match, as long as there is one.
+    pub(super) fn ticket_path(&self) -> Option<&Path> {
+        self.ticket.held().map(HeldTicket::path)
     }
 
     /// Ends whatever is there, and writes the match down if every match is recorded.
@@ -507,6 +513,7 @@ pub(in crate::skirmish) fn serve_requests(
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
     (mut farewells, mut back): (ResMut<'_, Farewells>, ResMut<'_, WayBack>),
 ) {
+    let mut is_parting = false;
     while let Some(request) = screens.take_request() {
         match request {
             NetRequest::Host(_) | NetRequest::Join(_) => {
@@ -551,8 +558,14 @@ pub(in crate::skirmish) fn serve_requests(
                 // It tells the other side until that has heard it.
                 commands.queue(part_from_match);
                 net = None;
+                is_parting = true;
             }
         }
+    }
+    if is_parting {
+        // The match that was left has its port until this frame's commands are carried out, and the
+        // next session may be for the same one.
+        return;
     }
     if let Some(opened) = link.opened() {
         if let Some(net) = link.connect(opened, &trial, &mut farewells) {

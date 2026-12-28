@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
-use bevy::input::mouse::MouseButtonInput;
+use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::settings::{RenderCreation, WgpuSettings};
@@ -64,6 +64,33 @@ const UPLOAD_FRAMES: usize = 16;
 
 /// Camera distance that fits a starting army on screen, in world units.
 const OVERVIEW_DISTANCE: f32 = 26.0;
+
+/// One input of a frame of [`Harness::play_slowly`]; positions are logical window pixels.
+#[derive(Debug, Clone, Copy)]
+pub enum PointerInput {
+    /// The cursor moves here.
+    To(Vec2),
+    /// The left button goes down.
+    Down,
+    /// The left button goes up.
+    Up,
+    /// The right button goes down.
+    RightDown,
+    /// The right button goes up.
+    RightUp,
+    /// The middle button goes down.
+    MiddleDown,
+    /// The middle button goes up.
+    MiddleUp,
+    /// The wheel turns by this many lines.
+    Wheel(f32),
+    /// A key goes down.
+    KeyDown(KeyCode),
+    /// A key goes up.
+    KeyUp(KeyCode),
+    /// A key goes down and up.
+    Tap(KeyCode),
+}
 
 /// A production client with no window or renderer, driven by real input events.
 pub struct Harness {
@@ -490,7 +517,7 @@ impl Harness {
 
     /// Queues a cursor move for the next frame as winit delivers it: the event and its
     /// `WindowEvent` copy.
-    fn queue_cursor(&mut self, window: Entity, position: Vec2) {
+    pub fn queue_cursor(&mut self, window: Entity, position: Vec2) {
         let moved = CursorMoved {
             window,
             position,
@@ -504,7 +531,7 @@ impl Harness {
 
     /// Queues a button change for the next frame as winit delivers it: the event and its
     /// `WindowEvent` copy.
-    fn queue_mouse(&mut self, button: MouseButton, state: ButtonState) {
+    pub fn queue_mouse(&mut self, button: MouseButton, state: ButtonState) {
         let window = self.window();
         let input = MouseButtonInput {
             button,
@@ -540,6 +567,54 @@ impl Harness {
                 .set_cursor_position(Some(last));
         }
         self.step(1);
+    }
+
+    /// Plays `frames`, each a rendered frame `frame_ms` long holding its inputs in order, then
+    /// lets the interface catch up. The window's cursor ends each frame at its last position, as
+    /// winit leaves it.
+    pub fn play_slowly(&mut self, frame_ms: u64, frames: &[&[PointerInput]]) {
+        self.app
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                frame_ms,
+            )));
+        let window = self.window();
+        for frame in frames {
+            for &input in *frame {
+                match input {
+                    PointerInput::To(position) => {
+                        self.app
+                            .world_mut()
+                            .query::<&mut Window>()
+                            .single_mut(self.app.world_mut())
+                            .set_cursor_position(Some(position));
+                        self.queue_cursor(window, position);
+                    }
+                    PointerInput::Down => self.queue_mouse(MouseButton::Left, ButtonState::Pressed),
+                    PointerInput::Up => self.queue_mouse(MouseButton::Left, ButtonState::Released),
+                    PointerInput::RightDown => {
+                        self.queue_mouse(MouseButton::Right, ButtonState::Pressed);
+                    }
+                    PointerInput::RightUp => {
+                        self.queue_mouse(MouseButton::Right, ButtonState::Released);
+                    }
+                    PointerInput::MiddleDown => {
+                        self.queue_mouse(MouseButton::Middle, ButtonState::Pressed);
+                    }
+                    PointerInput::MiddleUp => {
+                        self.queue_mouse(MouseButton::Middle, ButtonState::Released);
+                    }
+                    PointerInput::Wheel(lines) => self.queue_wheel(lines),
+                    PointerInput::KeyDown(key) => self.queue_key(key, ButtonState::Pressed),
+                    PointerInput::KeyUp(key) => self.queue_key(key, ButtonState::Released),
+                    PointerInput::Tap(key) => {
+                        self.queue_key(key, ButtonState::Pressed);
+                        self.queue_key(key, ButtonState::Released);
+                    }
+                }
+            }
+            self.step(1);
+        }
+        self.step(8);
     }
 
     pub fn click(&mut self, button: MouseButton, position: Vec2) {
@@ -690,15 +765,44 @@ impl Harness {
         self.send_mouse(MouseButton::Left, ButtonState::Released);
     }
 
-    pub fn send_key(&mut self, key_code: KeyCode, state: ButtonState) {
-        let window = self.window();
-        self.app.world_mut().send_event(KeyboardInput {
+    /// Queues a key change for the next frame as winit delivers it: the event and its
+    /// `WindowEvent` copy.
+    pub fn queue_key(&mut self, key_code: KeyCode, state: ButtonState) {
+        self.queue_typed(key_code, Key::Unidentified(NativeKey::Unidentified), state);
+    }
+
+    /// [`Self::queue_key`] for a key that means `logical_key` in a text field.
+    pub fn queue_typed(&mut self, key_code: KeyCode, logical_key: Key, state: ButtonState) {
+        let input = KeyboardInput {
             key_code,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            logical_key,
             state,
             repeat: false,
-            window,
-        });
+            window: self.window(),
+        };
+        self.app.world_mut().send_event(input.clone());
+        self.app
+            .world_mut()
+            .send_event(WindowEvent::KeyboardInput(input));
+    }
+
+    /// Queues a turn of the wheel by `lines` as winit delivers it: the event and its
+    /// `WindowEvent` copy.
+    pub fn queue_wheel(&mut self, lines: f32) {
+        let wheel = MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: lines,
+            window: self.window(),
+        };
+        self.app.world_mut().send_event(wheel);
+        self.app
+            .world_mut()
+            .send_event(WindowEvent::MouseWheel(wheel));
+    }
+
+    pub fn send_key(&mut self, key_code: KeyCode, state: ButtonState) {
+        self.queue_key(key_code, state);
         self.step(1);
     }
 

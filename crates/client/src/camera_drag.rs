@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::window::WindowEvent;
 
 use crate::input_policy::ViewportCoordinates;
+use crate::world_pointer::{PointerStep, WorldPointer};
 
 /// Reason the camera stopped owning a middle-button gesture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -89,9 +90,12 @@ pub struct CameraDragInput<'w, 's> {
 
 impl CameraDragInput<'_, '_> {
     pub(crate) fn cancel_missing(&mut self) {
-        let result = self
-            .state
-            .advance(None, false, self.events.read(), |_, _| None);
+        let result = self.state.advance(
+            None,
+            false,
+            self.events.read().map(|event| (event, false)),
+            |_, _| None,
+        );
         self.geometry_events.clear();
         self.report(result);
     }
@@ -113,7 +117,7 @@ impl CameraDragInput<'_, '_> {
         controller: &mut crate::RtsCamera,
         lens: &Camera,
         window: Option<(Entity, &Window)>,
-        ownership: &crate::input_policy::InputOwnership,
+        (ownership, pointer): (&crate::input_policy::InputOwnership, &WorldPointer),
     ) {
         let coordinates = ViewportCoordinates::from_camera(lens);
         let context = window.map(|(entity, window)| DragContext {
@@ -130,12 +134,22 @@ impl CameraDragInput<'_, '_> {
         let geometry_changed = self.geometry_events.read().fold(false, |changed, event| {
             changed | context.is_some_and(|c| geometry_event(event, c.window))
         });
+        // Both read the frame's window events, so the presses come in the same order.
+        let mut presses = pointer.steps().iter().filter_map(|step| match step.change {
+            PointerStep::Pressed {
+                button: MouseButton::Middle,
+                on_world,
+            } => Some(on_world.is_some()),
+            _ => None,
+        });
+        let events = self.events.read().map(|event| {
+            let press = context.is_some_and(|context| is_grab(event, context.window));
+            (event, press && presses.next().unwrap_or(false))
+        });
         let pose = GlobalTransform::from(controller.compute_transform());
-        let result = self.state.advance(
-            context,
-            geometry_changed,
-            self.events.read(),
-            |previous, current| {
+        let result = self
+            .state
+            .advance(context, geometry_changed, events, |previous, current| {
                 let coordinates = coordinates?;
                 crate::camera::focus_plane_drag(
                     lens.viewport_to_world(&pose, coordinates.viewport_from_window(previous)?)
@@ -144,8 +158,7 @@ impl CameraDragInput<'_, '_> {
                         .ok()?,
                     controller.look_at_y,
                 )
-            },
-        );
+            });
         controller.target += self.report(result);
     }
 }
@@ -184,11 +197,13 @@ impl CameraDragState {
         Ok(())
     }
 
+    /// Carries the gesture through `events`, each with whether it is a press on the world. Returns
+    /// how far the camera moves, in world units.
     pub(crate) fn advance<'a>(
         &mut self,
         context: Option<DragContext>,
         geometry_changed: bool,
-        mut events: impl Iterator<Item = &'a WindowEvent>,
+        mut events: impl Iterator<Item = (&'a WindowEvent, bool)>,
         mut displacement: impl FnMut(Vec2, Vec2) -> Option<Vec2>,
     ) -> Result<Vec2, DragCounterOverflow> {
         let result = self.advance_inner(context, geometry_changed, &mut events, &mut displacement);
@@ -235,7 +250,7 @@ impl CameraDragState {
         &mut self,
         context: Option<DragContext>,
         geometry_changed: bool,
-        events: &mut impl Iterator<Item = &'a WindowEvent>,
+        events: &mut impl Iterator<Item = (&'a WindowEvent, bool)>,
         displacement: &mut impl FnMut(Vec2, Vec2) -> Option<Vec2>,
     ) -> Result<Vec2, DragCounterOverflow> {
         if self.failed {
@@ -250,12 +265,17 @@ impl CameraDragState {
         };
         let mut geometry_transition = self.prepare(context)? || geometry_changed;
         let mut movement = Vec2::ZERO;
-        for event in events {
+        for (event, on_world) in events {
             if geometry_event(event, context.window) {
                 geometry_transition = true;
                 self.cursor = None;
             }
-            movement += self.event(context, event, geometry_transition, displacement)?;
+            movement += self.event(
+                context,
+                (event, on_world),
+                geometry_transition,
+                displacement,
+            )?;
             if !movement.is_finite() {
                 self.cancel(DragCancellation::InvalidRay)?;
                 movement = Vec2::ZERO;
@@ -273,7 +293,7 @@ impl CameraDragState {
     fn event(
         &mut self,
         context: DragContext,
-        event: &WindowEvent,
+        (event, on_world): (&WindowEvent, bool),
         geometry_transition: bool,
         displacement: &mut impl FnMut(Vec2, Vec2) -> Option<Vec2>,
     ) -> Result<Vec2, DragCounterOverflow> {
@@ -293,11 +313,7 @@ impl CameraDragState {
             {
                 if e.state == ButtonState::Released {
                     self.cancel(DragCancellation::Release)?;
-                } else if self.focused
-                    && context.focused
-                    && context.pointer_owned
-                    && !geometry_transition
-                {
+                } else if self.focused && context.focused && on_world && !geometry_transition {
                     self.press(context)?;
                 }
             }
@@ -352,6 +368,14 @@ impl CameraDragState {
         }
         Ok(Vec2::ZERO)
     }
+}
+
+/// Whether `event` is a middle press on `window`.
+fn is_grab(event: &WindowEvent, window: Entity) -> bool {
+    matches!(event, WindowEvent::MouseButtonInput(input)
+        if input.window == window
+            && input.button == MouseButton::Middle
+            && input.state == ButtonState::Pressed)
 }
 
 fn inside(context: DragContext, position: Vec2) -> bool {

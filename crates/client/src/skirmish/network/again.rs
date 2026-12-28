@@ -7,7 +7,9 @@
 //!
 //! # How it fits
 //! ```text
-//! verdict shown         note_decided; from now on both sides tell each other where they are
+//! verdict shown         the session is told the outcome, which the other player hears if their game was
+//!                       closed and they come back too late (`lockstep::Outcome`)
+//!                       note_decided; from now on both sides tell each other where they are
 //! Play again pressed    play_again, on the result window or the setup screen: the setup screen
 //!                       opens and resume_again asks for the same session, host or guest
 //! both have pressed     the guest shows that it is the one of the last match, and the match loads
@@ -22,12 +24,14 @@
 //!   `Host` is asked about everybody.
 
 use bevy::prelude::*;
-use lockstep::{MatchKey, Whereabouts};
+use lockstep::{MatchKey, NoWinner, Outcome, Side, Whereabouts, WonBy};
+use sim_types::{MatchResult, PlayerId};
 
 use super::names::Players;
 use super::view::{NetButton, NetView, Role, Sign, Stand};
 use super::{NetRequest, NetScreens};
 use crate::battle_hud::result::ResultScreen;
+use crate::battle_pipeline::session::BattleSession;
 use crate::net_match::farewells::Farewells;
 use crate::net_match::NetMatch;
 use crate::skirmish::{SetupPhase, SkirmishSetup};
@@ -273,6 +277,60 @@ impl NetScreens {
     }
 }
 
+/// How a match of `own` and `peer` with this `result` ended for `own`, once it has. `defeated` and
+/// `has_surrendered` say so of a player.
+fn outcome(
+    result: MatchResult,
+    [own, peer]: [PlayerId; 2],
+    defeated: impl Fn(PlayerId) -> bool,
+    has_surrendered: impl Fn(PlayerId) -> bool,
+) -> Option<Outcome> {
+    Some(match result {
+        MatchResult::InProgress => return None,
+        MatchResult::Victory { winner, .. } => {
+            let (winner, loser) = if winner == own {
+                (Side::Own, peer)
+            } else {
+                (Side::Peer, own)
+            };
+            let by = if has_surrendered(loser) {
+                WonBy::Surrender
+            } else {
+                WonBy::Destruction
+            };
+            Outcome::Won { winner, by }
+        }
+        // A stalemate defeats nobody.
+        MatchResult::Draw { .. } if defeated(own) => Outcome::Nobody(NoWinner::BothFell),
+        MatchResult::Draw { .. } => Outcome::Nobody(NoWinner::Stalemate),
+    })
+}
+
+/// Tells the session of `net` how its match ended, once the player reads it in `result`.
+fn tell_outcome(net: &mut NetMatch, battle: &BattleSession, result: &ResultScreen) {
+    // The battle of an earlier match may still show its own result.
+    if result.verdict().is_none() || !net.drives(battle.commands.generation()) {
+        return;
+    }
+    let Some((own, peer)) = net.local_seat().zip(net.peer_seat()) else {
+        return;
+    };
+    let presented = battle.frames.presented();
+    let defeated = |player: PlayerId| {
+        let slot = player.slot();
+        slot.is_some_and(|slot| presented.players[slot.index()].defeated)
+    };
+    let outcome = outcome(
+        presented.match_result,
+        [own.slot.id(), peer.slot.id()],
+        defeated,
+        |player| result.has_surrendered(player),
+    );
+    if let Some(outcome) = outcome {
+        net.set_outcome(outcome);
+    }
+}
+
 /// Keeps the two players of a decided match in touch. Allocates nothing but once for each match.
 #[expect(
     clippy::needless_pass_by_value,
@@ -284,7 +342,11 @@ pub(in crate::skirmish) fn follow_last_match(
     mut farewells: ResMut<'_, Farewells>,
     setup: Res<'_, SkirmishSetup>,
     result: Res<'_, ResultScreen>,
+    battle: Res<'_, BattleSession>,
 ) {
+    if let Some(net) = &mut net {
+        tell_outcome(net, &battle, &result);
+    }
     let key = net.as_ref().and_then(|net| net.match_key());
     if let Some(key) = key.filter(|_| result.verdict().is_some()) {
         screens.note_decided(key);
@@ -305,4 +367,38 @@ pub(in crate::skirmish) fn follow_last_match(
         return;
     }
     screens.note_peer(peer.or_else(|| farewells.peer_whereabouts(key)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim_types::Tick;
+
+    #[test]
+    fn what_the_other_player_is_told_is_what_this_one_reads() {
+        let players @ [own, peer] = [PlayerId(1), PlayerId(0)];
+        let nobody = |_: PlayerId| false;
+        let tick = Tick(9);
+        let won = |winner| MatchResult::Victory { winner, tick };
+        let told = |winner, by| Some(Outcome::Won { winner, by });
+        for (winner, loser, side) in [(own, peer, Side::Own), (peer, own, Side::Peer)] {
+            assert_eq!(
+                outcome(won(winner), players, |it| it == loser, nobody),
+                told(side, WonBy::Destruction)
+            );
+            assert_eq!(
+                outcome(won(winner), players, |it| it == loser, |it| it == loser),
+                told(side, WonBy::Surrender)
+            );
+        }
+        let draw = MatchResult::Draw { tick };
+        let stalemate = Some(Outcome::Nobody(NoWinner::Stalemate));
+        assert_eq!(outcome(draw, players, nobody, nobody), stalemate);
+        let both_fell = Some(Outcome::Nobody(NoWinner::BothFell));
+        assert_eq!(outcome(draw, players, |_| true, nobody), both_fell);
+        assert_eq!(
+            outcome(MatchResult::InProgress, players, nobody, nobody),
+            None
+        );
+    }
 }

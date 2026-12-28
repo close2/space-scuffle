@@ -69,9 +69,11 @@ impl SimWorld {
             && entity.energy >= ability.energy_cost
             && self.effect_target_admitted(entity, &ability.effect, target_pos)
             && self.cast_target_admitted(entity, ability, ability_index, targets)
-            // A caster that cannot walk casts from where it stands or not at all.
+            // A caster that cannot walk casts now, from where it stands and with its power, or
+            // not at all.
             && (!arch.is_immobile_by_default()
-                || self.cast_in_range(entity, ability, targets) == Some(true))
+                || (self.cast_in_range(entity, ability, targets) == Some(true)
+                    && !self.is_unpowered(entity_id)))
     }
 
     /// The effect's own part of an order's admission: an effect tree's root exists; a placed

@@ -1181,6 +1181,7 @@ impl References for UnitArchetypeDef {
             turn_before_move: _,
             stationary_turn_rate_deg_per_tick: _,
             collision_radius: _,
+            look_radius: _,
             terrain_radius: _,
             lateral_acceleration: _,
             separation_radius: _,
@@ -1312,6 +1313,7 @@ impl References for StructureArchetypeDef {
             // Power network names are keys shared by every row on the network.
             power_sources: _,
             power_user: _,
+            extra_lines,
             warp_train,
             larva,
             transport,
@@ -1342,6 +1344,7 @@ impl References for StructureArchetypeDef {
         death_spawn.walk(visitor)?;
         morphs.walk(visitor)?;
         autocasts.walk(visitor)?;
+        extra_lines.walk(visitor)?;
         warp_train.walk(visitor)?;
         larva.walk(visitor)?;
         transport.walk(visitor)

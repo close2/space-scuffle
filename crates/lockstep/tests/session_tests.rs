@@ -666,6 +666,36 @@ fn two_versions_of_the_protocol_tell_each_other_apart() -> TestResult {
     Ok(())
 }
 
+/// Version 7 did not know how to tell the end of a match. Its first bytes are written out here, since
+/// they must never change.
+#[test]
+fn version_seven_and_this_one_read_each_others_version() -> TestResult {
+    assert_eq!(PROTOCOL_VERSION, 8);
+    let mut host = Lockstep::host(host_config(["a", "b"], 5)?, 1)?;
+    // This version cannot read the rest of the hello and need not.
+    host.receive(machine(1), &[b'S', b'L', 7, 0, 1, 99, 99]);
+    assert_eq!(host.outgoing().as_deref(), Some(&b"SL\x08\x00\x02"[..]));
+    assert!(matches!(host.last_guest(), Some(LastGuest::TurnedAway(_))));
+    let mut guest = Lockstep::join(guest_config("b")?, 2);
+    guest.receive(machine(0), b"SL\x07\x00\x02");
+    assert_eq!(end(&guest), Some(&EndReason::Version(7)));
+    Ok(())
+}
+
+/// One flipped bit in the version of a host's answer does not make it another version's.
+#[test]
+fn a_damaged_answer_does_not_end_a_guests_question() -> TestResult {
+    let mut host = Lockstep::host(host_config(["a", "b"], 5)?, 1)?;
+    let mut guest = Lockstep::join(guest_config("b")?, 2);
+    host.receive(machine(1), &guest.outgoing().ok_or("a hello")?);
+    let mut answer = host.outgoing().ok_or("a pass")?;
+    answer[3] ^= 0x40;
+    guest.receive(machine(0), &answer);
+    assert_eq!(guest.phase(), Phase::Joining);
+    assert_eq!(guest.dropped(), 1);
+    Ok(())
+}
+
 #[test]
 fn calls_out_of_turn_are_refused() -> TestResult {
     let mut shared = host_config(["a", "b"], 5)?;

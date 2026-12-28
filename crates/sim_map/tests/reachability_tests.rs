@@ -168,8 +168,10 @@ fn structure_wall() -> Result<GameMap, Box<dyn std::error::Error>> {
     Ok(map)
 }
 
+/// A route is searched with every structure known, and a request that carries player knowledge
+/// is refused; the segment predicate still reads that knowledge.
 #[test]
-fn mesh_walks_through_unknown_structures_and_not_known_ones() -> TestResult {
+fn mesh_routes_know_every_structure_and_the_predicate_reads_knowledge() -> TestResult {
     let map = structure_wall()?;
     let mut pathfinder = Pathfinder::new(&map);
     let (start, goal) = (at(4.5, 9.5), at(15.5, 9.5));
@@ -179,67 +181,40 @@ fn mesh_walks_through_unknown_structures_and_not_known_ones() -> TestResult {
         pathfinder.find_route_mesh(&map, &known_all),
         Err(MapError::NoPathFound { .. })
     ));
+    assert!(!pathfinder.segment_is_passable(&map, &known_all, start, goal));
     let unknown = vec![false; 400];
-    let request = sim_map::PathRequestWithVision {
-        known_structures: Some(&unknown),
-        ..known_all
-    };
-    let route = pathfinder.find_route_mesh(&map, &request)?;
-    assert_eq!(
-        route.waypoints,
-        vec![start, goal],
-        "an unknown structure does not bend the route"
-    );
+    let unseen = PlayerVisionMap::new(20, 20);
+    // An unexplored map knows no structure, as an empty mask does.
+    for request in [
+        sim_map::PathRequestWithVision {
+            known_structures: Some(&unknown),
+            ..known_all
+        },
+        sim_map::PathRequestWithVision {
+            vision: Some(&unseen),
+            ..known_all
+        },
+    ] {
+        assert!(
+            pathfinder.segment_is_passable(&map, &request, start, goal),
+            "an unknown structure does not stop the segment"
+        );
+        assert!(matches!(
+            pathfinder.find_route_mesh(&map, &request),
+            Err(MapError::RouteWithPlayerKnowledge)
+        ));
+    }
     let mut known_cells = vec![false; 400];
     known_cells[9 * 20 + 10] = true;
     let request = sim_map::PathRequestWithVision {
         known_structures: Some(&known_cells),
         ..known_all
     };
-    let route = pathfinder.find_route_mesh(&map, &request)?;
     assert!(
-        route.waypoints.len() > 2,
-        "a known structure cell is walked around: {route:?}"
+        !pathfinder.segment_is_passable(&map, &request, start, goal),
+        "a known structure cell stops the segment"
     );
-    for pair in route.waypoints.windows(2) {
-        assert!(pathfinder.segment_is_passable(&map, &request, pair[0], pair[1]));
-    }
-    // Vision: an unexplored map knows no structure; a fully visible one knows them all.
-    let unseen = PlayerVisionMap::new(20, 20);
-    let request = sim_map::PathRequestWithVision {
-        vision: Some(&unseen),
-        ..known_all
-    };
-    assert!(pathfinder.find_route_mesh(&map, &request).is_ok());
     Ok(())
-}
-
-#[test]
-fn mesh_refuses_unexplored_ramps_when_asked_like_the_grid() {
-    let map = arena::default_arena();
-    let mut pathfinder = Pathfinder::new(&map);
-    let unexplored = PlayerVisionMap::new(map.width(), map.height());
-    let request = sim_map::PathRequestWithVision {
-        vision: Some(&unexplored),
-        block_unexplored_ramps: true,
-        ..mesh_request(at(31.5, 20.5), at(31.5, 31.5), SimScalar::from_num(0.375))
-    };
-    assert!(
-        pathfinder.find_route_mesh(&map, &request).is_err(),
-        "goal on an unexplored ramp"
-    );
-    assert!(
-        pathfinder.find_path_with_vision(&map, &request).is_err(),
-        "the grid agrees"
-    );
-    let mut explored = PlayerVisionMap::new(map.width(), map.height());
-    explored.set_all_fogged();
-    let request = sim_map::PathRequestWithVision {
-        vision: Some(&explored),
-        ..request
-    };
-    assert!(pathfinder.find_route_mesh(&map, &request).is_ok());
-    assert!(pathfinder.find_path_with_vision(&map, &request).is_ok());
 }
 
 /// The mesh segment predicate never admits a segment that crosses terrain the physical-motion

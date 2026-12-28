@@ -11,7 +11,7 @@
 // the army answers an enemy that comes into sight, `first_wave_tick` before any wave leaves (25
 // ticks a second). `army_supply` and `bases` are the most it trains and holds at once. With `casts`
 // false the army leaves its abilities alone; only with `quickens` true is energy spent on faster
-// production.
+// production, and only with `keeps_exits` true are structures kept from shutting in tanks and the like.
 (
     format_version: 2,
     default: "normal",
@@ -76,6 +76,7 @@
             army_supply: 200,
             bases: 4,
             quickens: true,
+            keeps_exits: true,
         ),
     ],
 )

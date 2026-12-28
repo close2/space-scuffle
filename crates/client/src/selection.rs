@@ -17,6 +17,7 @@
 //!   [`SelectionState`] on the next frame.
 
 use crate::bubble_shader::BubbleInstance;
+use crate::world_pointer::{PointerStep, WorldPointer};
 use bevy::prelude::*;
 use sim_types::ids::EntityId;
 
@@ -124,25 +125,28 @@ type LabActorQuery<'w, 's> = Query<
     reason = "Bevy passes system parameters by value"
 )]
 pub fn selection_system(
-    mouse_buttons: Res<'_, ButtonInput<MouseButton>>,
-    windows: Query<'_, '_, &Window, With<bevy::window::PrimaryWindow>>,
+    pointer: Res<'_, WorldPointer>,
     camera_query: Query<'_, '_, (&Camera, &GlobalTransform), With<crate::RtsCamera>>,
-    ownership: Res<'_, crate::input_policy::InputOwnership>,
     lab: Res<'_, crate::LabState>,
     mut selection_state: ResMut<'_, SelectionState>,
     actors: LabActorQuery<'_, '_>,
 ) {
-    if lab.current_tab != crate::LabTab::VisualLab
-        || !ownership.pointer
-        || !mouse_buttons.just_pressed(MouseButton::Left)
-    {
+    if lab.current_tab != crate::LabTab::VisualLab {
         return;
     }
-
-    let Ok(window) = windows.get_single() else {
-        return;
-    };
-    let Some(cursor_pos) = window.cursor_position() else {
+    // One actor is selected at a time, so the frame's last press decides.
+    let pressed = pointer
+        .steps()
+        .iter()
+        .rev()
+        .find_map(|step| match step.change {
+            PointerStep::Pressed {
+                button: MouseButton::Left,
+                on_world,
+            } => on_world,
+            _ => None,
+        });
+    let Some(cursor_pos) = pressed else {
         return;
     };
 

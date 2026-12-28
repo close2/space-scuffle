@@ -77,6 +77,10 @@ pub struct Level {
     /// Whether it spends energy on faster production; it does not when left out.
     #[serde(default)]
     pub quickens: bool,
+    /// Whether it raises no structure where that would shut in the widest units of a producer; it
+    /// does not look when left out.
+    #[serde(default)]
+    pub keeps_exits: bool,
 }
 
 const fn yes() -> bool {
@@ -180,6 +184,7 @@ impl Level {
         strategy.army_supply = Supply::checked_whole(self.army_supply).unwrap_or(Supply::MAX);
         strategy.casting = strategy.casting.filter(|_| self.casts);
         strategy.quickens &= self.quickens;
+        strategy.keeps_exits &= self.keeps_exits;
         for goal in &mut strategy.goals {
             if goal.new_base {
                 goal.count = goal.count.min(self.bases);
@@ -222,6 +227,7 @@ mod tests {
             bases: 1,
             casts: true,
             quickens: false,
+            keeps_exits: false,
         }
     }
 

@@ -257,6 +257,7 @@ impl SimWorld {
                     },
                     remaining_ticks: job.remaining_ticks,
                     total_ticks: job.total_ticks,
+                    running: job.in_production,
                 }));
             out.queues.push(StructureQueueView {
                 entity: entity.id,
@@ -272,6 +273,7 @@ impl SimWorld {
                 }),
             });
         }
+        out.module_links.extend(self.module_link(entity));
         if entity.cargo.is_some() {
             out.laden.push(entity.id);
         }
@@ -528,14 +530,31 @@ impl SimWorld {
         }
         if let (Some(state), Some(spec)) = (entity.larva(), arch.capabilities.larva.as_ref()) {
             let front = state.injects.first();
+            let standing = self.standing_count(entity.id);
+            // At a production rate above 1 the same work takes fewer ticks (`LarvaState::advance`).
+            let rate = entity.status_modifiers().production_rate_factor;
+            let at_rate = |work: SimScalar| {
+                if rate > SimScalar::ZERO {
+                    whole_ticks(work / rate)
+                } else {
+                    0
+                }
+            };
+            let spawns = entity.is_completed && standing < usize::from(spec.natural_cap);
             out.larva_spawners.push(LarvaSpawnerView {
                 entity: entity.id,
-                larva: u8::try_from(self.standing_count(entity.id)).unwrap_or(u8::MAX),
+                larva: u8::try_from(standing).unwrap_or(u8::MAX),
                 natural_cap: spec.natural_cap,
                 injects: u8::try_from(state.injects.len()).unwrap_or(u8::MAX),
                 inject_larva: front.map_or(0, |inject| inject.count),
                 inject_remaining_ticks: front.map_or(0, |inject| whole_ticks(inject.remaining)),
                 releasing: u8::try_from(state.pending_release).unwrap_or(u8::MAX),
+                spawn_remaining_ticks: if spawns {
+                    at_rate(spec.period_ticks - state.spawn_progress)
+                } else {
+                    0
+                },
+                spawn_total_ticks: at_rate(spec.period_ticks),
             });
         }
         if entity.is_completed && arch.capabilities.warp_train.is_some() {
@@ -1086,6 +1105,7 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
         }
         BuildRejection::ExtractorNeedsGas => SiteRefusal::ExtractorNeedsGas,
         BuildRejection::Unpowered => SiteRefusal::Unpowered,
+        BuildRejection::NothingToServe => SiteRefusal::NothingToServe,
         BuildRejection::FlaggedSite { flag, .. } => match flag {
             PlacementFlag::NearResources => SiteRefusal::NearResources,
             PlacementFlag::Fogged => SiteRefusal::NotVisible,

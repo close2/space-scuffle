@@ -946,3 +946,34 @@ fn the_baneling_nest_trains_nothing() -> TestResult {
     assert!(f.world.entities[&nest].production_queue.is_empty());
     Ok(())
 }
+
+/// Playtest 12 F4: every side's cocoon or egg that becomes one thing only is called after it, so a
+/// player reads on it what comes out. A larva's egg becomes many things and is left out.
+#[test]
+fn an_egg_or_cocoon_names_the_unit_it_becomes() -> TestResult {
+    let (catalog, _) = load()?;
+    let mut becomes = std::collections::BTreeMap::<&str, std::collections::BTreeSet<&str>>::new();
+    for morph in catalog.archetypes().flat_map(|a| &a.capabilities.morphs) {
+        if let Some(via) = &morph.via {
+            becomes.entry(via).or_default().insert(&morph.into);
+        }
+    }
+    let named = |slug: &str| {
+        catalog
+            .archetypes()
+            .find(|a| a.slug == slug)
+            .map(|a| a.display_name.as_str())
+            .ok_or_else(|| format!("an archetype {slug}"))
+    };
+    let mut checked = 0;
+    for (via, into) in becomes {
+        let mut into = into.into_iter();
+        if let (Some(only), None) = (into.next(), into.next()) {
+            let (form, result) = (named(via)?, named(only)?);
+            assert!(form.contains(result), "{form:?} becomes {result:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "the shipped catalog has cocoons");
+    Ok(())
+}

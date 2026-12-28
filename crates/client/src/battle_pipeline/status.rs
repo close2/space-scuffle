@@ -32,6 +32,10 @@ use super::{commands::SubmissionError, driver::AdmissionOutcome};
 /// simulation's refusal, and that of the card's locked entry, so that the feed holds one line.
 pub const GATE_RECHARGING_REASON: &str = "the gate is still recharging";
 
+/// Why nothing hatches while no larva stands: the simulation's refusal, and that of the card's
+/// locked entry, so that the feed holds one line.
+pub const NO_LARVA_REASON: &str = "no larva is left";
+
 /// Appends a pluralized queued/submitted count; callers clear cached output first.
 pub(super) fn write_order_count(output: &mut String, count: usize, action: &str) {
     let suffix = if count == 1 { "" } else { "s" };
@@ -40,11 +44,14 @@ pub(super) fn write_order_count(output: &mut String, count: usize, action: &str)
 
 /// Appends the sentence for an order the client refused, whether at once or on its tick.
 pub fn write_submission_rejection(output: &mut String, error: &SubmissionError) {
-    let reason = match error {
-        SubmissionError::CardLocked(reason) => reason.as_str(),
-        other => submission_reason(other),
+    let _ = match error {
+        SubmissionError::CardLocked(reason) => write!(output, "Order rejected: {reason}"),
+        // Their own words, which name the two numbers as a refused training does.
+        SubmissionError::CastMinerals { .. } | SubmissionError::CastGas { .. } => {
+            write!(output, "Order rejected: {error}")
+        }
+        other => write!(output, "Order rejected: {}", submission_reason(other)),
     };
-    let _ = write!(output, "Order rejected: {reason}");
 }
 
 /// Returns a player-facing cause without exposing retained diagnostic identities.
@@ -76,7 +83,15 @@ pub(super) fn submission_reason(error: &SubmissionError) -> &'static str {
         SubmissionError::CastRefused => "no selected unit can cast that there",
         SubmissionError::Undeliverable(_) => "it could not be sent to the other player",
         SubmissionError::AlreadyWhole => "already at full health",
+        SubmissionError::ShieldsFull => "its shields are already full",
+        SubmissionError::NoShields => "it has no shields",
+        SubmissionError::NotLiving => "it heals only living crews, not vehicles or ships",
+        SubmissionError::NotMachine => "it repairs only machines and buildings",
+        SubmissionError::CastTooFar => "too far away",
+        SubmissionError::CastUnpowered => "no power",
         SubmissionError::CastEnergy => "not enough energy",
+        SubmissionError::CastMinerals { .. } => "not enough minerals",
+        SubmissionError::CastGas { .. } => "not enough gas",
         SubmissionError::CastNotOwn => "that works on your own units and buildings only",
         SubmissionError::CastUnfinished => "that is not finished yet",
         SubmissionError::CastOnIdleKind => "that trains and researches nothing",
@@ -99,6 +114,10 @@ const NEEDS_CREEP_REASON: &str = "must be built on creep";
 /// power field"; plan `2026-12-02-morphs-larva-warpin-power` D-12).
 const UNPOWERED_SITE_REASON: &str = "must be placed in a power field";
 
+/// The reason for a module's site that touches no structure it could serve.
+const NOTHING_TO_SERVE_REASON: &str =
+    "it must touch a building it works for that has no such module yet";
+
 /// Says why a site cannot be ordered, in the words of the matching [`BuildRejection`].
 #[must_use]
 pub const fn site_reason(refusal: SiteRefusal) -> &'static str {
@@ -114,12 +133,13 @@ pub const fn site_reason(refusal: SiteRefusal) -> &'static str {
         SiteRefusal::OverlapsRamp => placement_reason(PlacementFailureReason::OverlapsRamp),
         SiteRefusal::KnownStructure => "a structure is in the way",
         SiteRefusal::CoversResource => "the site covers a resource node",
-        SiteRefusal::ExtractorNeedsGas => "an extractor needs a gas node under it",
+        SiteRefusal::ExtractorNeedsGas => "it must be built on a gas node",
         SiteRefusal::NearResources => NEAR_RESOURCES_REASON,
         SiteRefusal::NotVisible => NOT_VISIBLE_REASON,
         SiteRefusal::OnCreep => ON_CREEP_REASON,
         SiteRefusal::NeedsCreep => NEEDS_CREEP_REASON,
         SiteRefusal::Unpowered => UNPOWERED_SITE_REASON,
+        SiteRefusal::NothingToServe => NOTHING_TO_SERVE_REASON,
     }
 }
 
@@ -199,7 +219,7 @@ fn write_production_reason(output: &mut String, error: &ProductionAdmissionError
         ProductionAdmissionError::UpgradeTierLocked(_) => {
             "the previous tier must be researched first"
         }
-        ProductionAdmissionError::NoLarva(_) => "no larva is waiting",
+        ProductionAdmissionError::NoLarva(_) => NO_LARVA_REASON,
         ProductionAdmissionError::Larva(refusal) => morph_reason(*refusal),
         ProductionAdmissionError::Invariant(_) => "the battle cannot process this order",
     };
@@ -247,9 +267,10 @@ pub fn write_build_rejection(output: &mut String, rejection: &BuildRejection) {
         BuildRejection::Blocked(reason) => placement_reason(*reason),
         BuildRejection::RememberedStructure => "a structure was last seen on this site",
         BuildRejection::CoversResource => "the site covers a resource node",
-        BuildRejection::ExtractorNeedsGas => "an extractor needs a gas node under it",
+        BuildRejection::ExtractorNeedsGas => "it must be built on a gas node",
         BuildRejection::Obstructed => "a unit stands on the site",
         BuildRejection::Unpowered => UNPOWERED_SITE_REASON,
+        BuildRejection::NothingToServe => NOTHING_TO_SERVE_REASON,
         BuildRejection::FlaggedSite { flag, .. } => match flag {
             PlacementFlag::NearResources => NEAR_RESOURCES_REASON,
             PlacementFlag::Fogged => NOT_VISIBLE_REASON,
@@ -355,7 +376,7 @@ const fn morph_reason(rejection: MorphAdmissionError) -> &'static str {
         }
         MorphAdmissionError::AlreadyMorphing(_) => "the selection is already morphing",
         MorphAdmissionError::CarriesPassengers(_) => "unload the passengers before morphing",
-        MorphAdmissionError::InMode(_) => "leave the current mode before morphing",
+        MorphAdmissionError::InMode(_) => "leave the current stance before morphing",
         MorphAdmissionError::ActionLocked(_) => "the selection cannot act right now",
         MorphAdmissionError::MissingPrerequisite(_) => "a required structure is missing",
         MorphAdmissionError::Minerals { .. } => "not enough minerals",
@@ -400,7 +421,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::ForeignRecipient(_) => "a selected unit belongs to another player",
         GameCommandError::DeadRecipient(_) => "a selected unit was destroyed",
         GameCommandError::LoadedRecipient(_) => "a selected unit is being transported",
-        GameCommandError::HousedRecipient(_) => "a selected unit is inside an extractor",
+        GameCommandError::HousedRecipient(_) => "a selected unit is inside the building on the gas",
         GameCommandError::UnselectableRecipient(_) => "that unit cannot be selected",
         GameCommandError::UntargetableTarget(_) => "that unit cannot be targeted by an order",
         GameCommandError::Build(rejection) => {
@@ -413,7 +434,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::NoCapableHarvester => "no selected unit can harvest",
         GameCommandError::UnknownResourceNode(_) => "that resource node is unavailable",
         GameCommandError::ResourceExhausted(_) => "that resource node is exhausted",
-        GameCommandError::ExtractorRequired(_) => "this gas node needs your extractor",
+        GameCommandError::ExtractorRequired(_) => "this gas node needs a building of yours on it",
         GameCommandError::NoCargo => "no selected unit carries cargo",
         GameCommandError::SingleRecipientRequired => {
             "select exactly one structure to cancel a queued job"
@@ -525,7 +546,8 @@ pub fn task_place_name(place: TaskPlace, name: Option<&str>) -> &str {
 }
 
 /// Appends how a unit's task ended, or which milestone it reached. `unit` and `place` name the unit
-/// and, without its article, where its task was, for the report that it could not get there.
+/// and, without its article, where its task was, for the report that it could not get there or
+/// that the building it gathered from was lost.
 pub fn write_task_event(output: &mut String, kind: &TaskEventKind, (unit, place): (&str, &str)) {
     let text = match kind {
         TaskEventKind::NotCapable => "a unit cannot carry out its order",
@@ -535,8 +557,11 @@ pub fn write_task_event(output: &mut String, kind: &TaskEventKind, (unit, place)
         }
         TaskEventKind::ResourceExhausted => "the resources here have run out",
         TaskEventKind::UnknownResourceNode => "that resource node is unavailable",
-        TaskEventKind::ExtractorLost => "the extractor was lost",
-        TaskEventKind::NoDepot => "no completed depot remains for the cargo",
+        TaskEventKind::ExtractorLost => {
+            let _ = write!(output, "the {place} was lost");
+            return;
+        }
+        TaskEventKind::NoDepot => "there is no finished building left to take the load to",
         TaskEventKind::BuildAbandoned(rejection) => {
             output.push_str("construction abandoned: ");
             write_build_rejection(output, rejection);
@@ -605,7 +630,7 @@ pub fn write_outcome(output: &mut String, outcome: &AdmissionOutcome) {
         AdmissionOutcome::Production(outcome) => match &outcome.result {
             Ok(_) => output.push_str("Production order accepted"),
             Err(error) => {
-                output.push_str("Production order rejected: ");
+                output.push_str("Order rejected: ");
                 write_production_reason(output, error);
             }
         },

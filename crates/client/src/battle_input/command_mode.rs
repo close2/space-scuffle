@@ -17,7 +17,7 @@
 //! sends it through
 //! [`BattleCommandQueue::submit_cast`](crate::battle_pipeline::commands::BattleCommandQueue::submit_cast)
 //! rather than [`CommandMode::order_at`]. [`CommandMode::targeting_radius`] gives the radius the
-//! targeting ring will show; drawing that ring waits on Q0080 (D-11).
+//! targeting ring shows ([`aim_rings`](crate::battle_hud::zone_rings::aim_rings)).
 //!
 //! The warp-in mode (plan `2026-12-02-morphs-larva-warpin-power` WP8) aims a gate's warp-in at a
 //! ground point; the HUD rings the viewer's power fields meanwhile
@@ -33,7 +33,8 @@
 //! - Nothing here allocates, so reconciling on every frame costs no heap.
 
 use bevy::math::Vec3;
-use bevy::prelude::{ButtonInput, KeyCode, Res, ResMut, Resource};
+use bevy::prelude::{ButtonInput, EventReader, KeyCode, Res, ResMut, Resource};
+use bevy::window::WindowEvent;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_types::{
     AbilityEffectSpec, EntityId, PlayerId, RallyTarget, ResourceKind, ShapeKind, SimScalar,
@@ -58,7 +59,7 @@ pub struct ShiftKept(pub(super) Option<CommandMode>);
 
 impl ShiftKept {
     /// Ends `mode` if it is the one kept and Shift is no longer `held`.
-    fn release(&mut self, held: bool, mode: &mut CommandMode) {
+    pub(super) fn release(&mut self, held: bool, mode: &mut CommandMode) {
         if *mode == CommandMode::Normal {
             self.0 = None;
         } else if !held && self.0.take() == Some(*mode) {
@@ -67,18 +68,29 @@ impl ShiftKept {
     }
 }
 
-/// Disarms the mode that only Shift kept, on the frame Shift is released and before anything reads
-/// that frame's clicks.
+/// Disarms the mode that only Shift kept, before the interface reads a frame in which Shift is no
+/// longer held. When a button was pressed in the frame before Shift went up, the press still meets
+/// the mode, and [`collect_pointer_intent`](super::collect_pointer_intent) disarms it in its turn.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
 pub fn release_shift_kept_mode(
+    mut events: EventReader<'_, '_, WindowEvent>,
     keyboard: Res<'_, ButtonInput<KeyCode>>,
     mut kept: ResMut<'_, ShiftKept>,
     mut mode: ResMut<'_, CommandMode>,
 ) {
-    if kept.0.is_some() {
+    // Read on every frame, so that no press of an earlier frame is left to count.
+    let first = events.read().find_map(|event| match event {
+        WindowEvent::MouseButtonInput(input) if input.state.is_pressed() => Some(true),
+        WindowEvent::KeyboardInput(input) if SHIFT_MODIFIERS.contains(&input.key_code) => {
+            (!input.state.is_pressed()).then_some(false)
+        }
+        _ => None,
+    });
+    events.clear();
+    if kept.0.is_some() && first != Some(true) {
         kept.release(any_pressed(&keyboard, &SHIFT_MODIFIERS), &mut mode);
     }
 }
@@ -122,7 +134,7 @@ pub enum CommandMode {
     /// giving the ground under it, unloads at that point (`UnitOrder::UnloadAt`). Shift queues the
     /// order and keeps the mode; the minimap takes the ground point.
     UnloadAt,
-    /// Load, armed by a garrison carrier's card entry (5.0.14's Bunker `Load`, the transport's
+    /// Load, armed by a carrier's card entry (5.0.14's Bunker `Load`, the transport's
     /// load on a unit target; plan `2026-12-09-bunker-garrison` D-7, D-12): the next left click
     /// on a unit orders the selected carriers to take it aboard (`UnitOrder::LoadUnit`), and the
     /// unit walks in. Whether it may board and fits is the simulation's typed answer. A click on
@@ -219,7 +231,8 @@ impl CommandMode {
     /// `targeting_radius` the loaded effect catalog computed for the ability's root (plan D-19).
     ///
     /// `None` for a mode that casts nothing, an ability outside the catalog, and a tree with no
-    /// area. The targeting ring that shows it is drawn once Q0080 rules on spell art (D-11).
+    /// area. A cast at a point shows it as a ring under the cursor
+    /// ([`aim_rings`](crate::battle_hud::zone_rings::aim_rings)).
     #[must_use]
     pub fn targeting_radius(self, world: &SimWorld) -> Option<SimScalar> {
         let (ability, _) = self.cast_key()?.ability(world)?;

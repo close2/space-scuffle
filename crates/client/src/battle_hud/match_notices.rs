@@ -6,7 +6,7 @@
 //! then a draw, and that a player without a town hall is, or is about to be, revealed
 //! (`sim_core::match_state`), and draws them. A network match whose connection was interrupted has
 //! a line above them that says for how long. Below them stands the line that tells a newcomer how
-//! to mine, while [`first_hint`](super::first_hint) finds it due.
+//! to mine or what brings more larvae, while [`first_hint`](super::first_hint) finds it due.
 //!
 //! # How it fits
 //! ```text
@@ -23,6 +23,9 @@
 //! - The notices follow the presented snapshot, so they agree with the clock and the result window.
 //! - Of another player they say only that a structure owner is revealed, which every opponent is
 //!   told by the rule itself.
+//! - In a match over a network they call the other player by name.
+//! - The advice to start a town hall stands only where the viewer has a unit that can
+//!   ([`HudModel::can_found_hall`]).
 //! - A frame on which no line changes rewrites nothing and allocates nothing. A running countdown
 //!   rewrites its line in place once a second.
 
@@ -33,6 +36,7 @@ use bevy_egui::{egui, EguiContexts};
 use lockstep::Wait;
 use sim_types::{MatchResult, PlayerId, RenderSnapshot};
 
+use super::catalog::CommandCatalog;
 use super::first_hint::{FirstHint, Hint};
 use super::look::{HudArt, HudFonts};
 use super::model::{write_clock, HudModel};
@@ -41,6 +45,7 @@ use super::HudGeometry;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::session::BattleSession;
 use crate::net_match::{Interruption, NetMatch};
+use crate::skirmish::network::NetScreens;
 
 /// Gap between the top of the world and the notices, in egui points. It leaves room above for the
 /// note on a refused site.
@@ -75,26 +80,28 @@ enum Notice {
     StalemateIn(u64),
     /// The match was a draw because nobody made progress.
     Stalemate,
-    /// The viewer's structures are revealed in this many seconds.
-    RevealIn(u64),
-    /// The viewer's structures are revealed.
-    Revealed,
+    /// The viewer's structures are revealed in `seconds`; `can_found` while they can prevent it.
+    RevealIn { seconds: u64, can_found: bool },
+    /// The viewer's structures are revealed; `can_found` while they can end it.
+    Revealed { can_found: bool },
     /// Another player's structures are revealed.
     OpponentRevealed,
-    /// How to send the first workers to mine.
+    /// What a newcomer needs next.
     Hint(Hint),
 }
 
 impl Notice {
-    /// Appends the notice's words to `line`.
-    fn write(self, line: &mut String) {
+    /// Appends the notice's words to `line`, with names of things from `catalog`. `peer` is the
+    /// other player of a match over a network.
+    fn write(self, line: &mut String, catalog: &CommandCatalog, peer: Option<&str>) {
         match self {
             Self::Interrupted(seconds) => {
                 line.push_str("The connection was interrupted for ");
                 line.push_str(&length_words(seconds));
             }
             Self::OpponentBack(seconds) => {
-                line.push_str("Your opponent is back. The match stood still for ");
+                line.push_str(peer.unwrap_or("Your opponent"));
+                line.push_str(" is back. The match stood still for ");
                 line.push_str(&length_words(seconds));
             }
             Self::StalemateIn(seconds) => {
@@ -105,18 +112,24 @@ impl Notice {
             Self::Stalemate => {
                 line.push_str("Stalemate: nobody mined, built or destroyed a structure");
             }
-            Self::RevealIn(seconds) => {
+            Self::RevealIn { seconds, can_found } => {
                 line.push_str("No town hall: your buildings are revealed in ");
                 write_clock(line, seconds);
-                line.push_str(" unless you start one");
+                if can_found {
+                    line.push_str(" unless you start one");
+                }
             }
-            Self::Revealed => {
-                line.push_str("Your buildings are revealed until you start a town hall");
+            Self::Revealed { can_found } => {
+                line.push_str("Your buildings are revealed");
+                if can_found {
+                    line.push_str(" until you start a town hall");
+                }
             }
             Self::OpponentRevealed => {
-                line.push_str("An opponent has no town hall: their buildings are revealed");
+                line.push_str(peer.unwrap_or("An opponent"));
+                line.push_str(" has no town hall: their buildings are revealed");
             }
-            Self::Hint(hint) => hint.write(line),
+            Self::Hint(hint) => hint.write(line, catalog),
         }
     }
 }
@@ -152,13 +165,14 @@ fn seconds_left(ticks: u32) -> u64 {
     (u64::from(ticks) * period).div_ceil(1_000)
 }
 
-/// What `frame` has to tell `viewer`: behind the place of an interruption's notice the stalemate
-/// rule's, the reveal rule's, then `hint`.
+/// What `frame` has to tell `viewer`, who can raise a town hall if `can_found`: behind the place
+/// of an interruption's notice the stalemate rule's, the reveal rule's, then `hint`.
 ///
 /// A viewer who is out of the match is told of none of them.
 fn notices(
     frame: &RenderSnapshot,
     viewer: PlayerId,
+    can_found: bool,
     hint: Option<Hint>,
 ) -> [Option<Notice>; NOTICES] {
     let own = viewer.slot().map(|slot| frame.players[slot.index()]);
@@ -175,9 +189,10 @@ fn notices(
         .stalemate_ticks_left
         .map(|ticks| Notice::StalemateIn(seconds_left(ticks)));
     let reveal = if own.revealed {
-        Some(Notice::Revealed)
+        Some(Notice::Revealed { can_found })
     } else if let Some(ticks) = own.reveal_ticks_left {
-        Some(Notice::RevealIn(seconds_left(ticks)))
+        let seconds = seconds_left(ticks);
+        Some(Notice::RevealIn { seconds, can_found })
     } else {
         // The viewer is not revealed, so whoever is, is another player.
         let revealed = frame.players.iter().any(|player| player.revealed);
@@ -203,6 +218,8 @@ pub struct MatchNotices {
     shown: [Option<Notice>; NOTICES],
     /// The words of `shown`, index by index; empty where nothing is shown.
     lines: [String; NOTICES],
+    /// The other player's name in the lines; empty against the computer.
+    peer: String,
     /// The other players revealed at the latest refresh, one bit per player slot.
     revealed: u64,
     /// When the line about a revealed opponent goes, in seconds since the app started.
@@ -219,22 +236,39 @@ impl MatchNotices {
             .filter(|line| !line.is_empty())
     }
 
-    /// Shows what `frame` has to tell `viewer` at `now`, seconds since the app started, below
-    /// `interruption` while the match is not decided, and `hint`; no viewer is told nothing.
+    /// Takes `name` as what the lines call the other player, and writes them anew if it is
+    /// another than before.
+    fn call(&mut self, name: Option<&str>) {
+        let name = name.unwrap_or_default();
+        if self.peer == name {
+            return;
+        }
+        self.peer.clear();
+        self.peer.push_str(name);
+        self.shown = [None; NOTICES];
+        self.lines.iter_mut().for_each(String::clear);
+    }
+
+    /// Shows what `frame` has to tell `viewer`, who can raise a town hall if `can_found`, at
+    /// `now`, seconds since the app started, below `interruption` while the match is not decided,
+    /// and `hint`; no viewer is told nothing.
     fn follow(
         &mut self,
         frame: &RenderSnapshot,
-        viewer: Option<PlayerId>,
+        (viewer, can_found): (Option<PlayerId>, bool),
         interruption: Option<Notice>,
         hint: Option<Hint>,
         now: f32,
+        catalog: &CommandCatalog,
     ) {
         let revealed = viewer.map_or(0, |viewer| revealed_opponents(frame, viewer));
         if revealed & !self.revealed != 0 {
             self.revealed_until = now + OPPONENT_REVEALED_SECONDS;
         }
         self.revealed = revealed;
-        let mut wanted = viewer.map_or([None; NOTICES], |viewer| notices(frame, viewer, hint));
+        let mut wanted = viewer.map_or([None; NOTICES], |viewer| {
+            notices(frame, viewer, can_found, hint)
+        });
         if viewer.is_some() && frame.match_result == MatchResult::InProgress {
             wanted[0] = interruption;
         }
@@ -243,11 +277,12 @@ impl MatchNotices {
                 notice.take_if(|notice| *notice == Notice::OpponentRevealed);
             }
         }
-        self.show(wanted);
+        self.show(wanted, catalog);
     }
 
-    /// Shows `wanted`, rewriting only the lines that changed.
-    fn show(&mut self, wanted: [Option<Notice>; NOTICES]) {
+    /// Shows `wanted`, with names from `catalog`, rewriting only the lines that changed.
+    fn show(&mut self, wanted: [Option<Notice>; NOTICES], catalog: &CommandCatalog) {
+        let peer = Some(self.peer.as_str()).filter(|name| !name.is_empty());
         for ((shown, line), wanted) in self.shown.iter_mut().zip(&mut self.lines).zip(wanted) {
             if *shown == wanted {
                 continue;
@@ -255,7 +290,7 @@ impl MatchNotices {
             *shown = wanted;
             line.clear();
             if let Some(notice) = wanted {
-                notice.write(line);
+                notice.write(line, catalog, peer);
             }
         }
     }
@@ -271,6 +306,7 @@ pub fn refresh_match_notices(
     model: Res<'_, HudModel>,
     time: Res<'_, Time>,
     net: Option<Res<'_, NetMatch>>,
+    screens: Option<Res<'_, NetScreens>>,
     mut shown: ResMut<'_, MatchNotices>,
 ) {
     let frame = session.frames.presented();
@@ -281,10 +317,14 @@ pub fn refresh_match_notices(
     } else {
         shown
             .first_hint
-            .follow(generation, &model, &frame.resource_nodes)
+            .follow(generation, &model, frame, time.elapsed_secs())
     };
     let interruption = net.and_then(|net| interruption(net.interruption(), net.wait()));
-    shown.follow(frame, model.viewer, interruption, hint, time.elapsed_secs());
+    let now = time.elapsed_secs();
+    let players = screens.as_deref().and_then(NetScreens::players);
+    shown.call(players.map(|players| players.peer.shown()));
+    let viewer = (model.viewer, model.can_found_hall);
+    shown.follow(frame, viewer, interruption, hint, now, &model.catalog);
 }
 
 /// Draws the notices at the top of the world, on an area that takes no input.
@@ -339,7 +379,10 @@ mod tests {
 
     fn shown(frame: &RenderSnapshot) -> Vec<String> {
         let mut screen = MatchNotices::default();
-        screen.show(notices(frame, VIEWER, None));
+        screen.show(
+            notices(frame, VIEWER, true, None),
+            &CommandCatalog::default(),
+        );
         screen.lines().map(str::to_owned).collect()
     }
 
@@ -388,7 +431,14 @@ mod tests {
         let mut screen = MatchNotices::default();
         let mut frame = RenderSnapshot::default();
         let mut at = |frame: &RenderSnapshot, now: f32| {
-            screen.follow(frame, Some(VIEWER), None, None, now);
+            screen.follow(
+                frame,
+                (Some(VIEWER), true),
+                None,
+                None,
+                now,
+                &CommandCatalog::default(),
+            );
             screen.lines().map(str::to_owned).collect::<Vec<_>>()
         };
         assert_eq!(at(&frame, 100.0), [""; 0]);
@@ -431,7 +481,7 @@ mod tests {
         ] {
             let mut line = String::new();
             if let Some(told) = interruption(after(5, returned), runs) {
-                told.write(&mut line);
+                told.write(&mut line, &CommandCatalog::default(), None);
             }
             assert_eq!(line, words);
         }
@@ -447,10 +497,11 @@ mod tests {
         for (seconds, words) in [(4, "4 s"), (58, "58 s"), (120, "2 min"), (90, "1 min 30 s")] {
             screen.follow(
                 &frame,
-                Some(VIEWER),
+                (Some(VIEWER), true),
                 Some(Notice::Interrupted(seconds)),
                 None,
                 0.0,
+                &CommandCatalog::default(),
             );
             let lines: Vec<&str> = screen.lines().collect();
             assert_eq!(lines.len(), 2);
@@ -465,12 +516,66 @@ mod tests {
         };
         screen.follow(
             &frame,
-            Some(VIEWER),
+            (Some(VIEWER), true),
             Some(Notice::Interrupted(4)),
             None,
             0.0,
+            &CommandCatalog::default(),
         );
         assert_eq!(screen.lines().next(), None);
+    }
+
+    #[test]
+    fn a_viewer_who_can_start_no_town_hall_is_not_told_to() {
+        let mut frame = RenderSnapshot::default();
+        let mut screen = MatchNotices::default();
+        let own = usize::from(VIEWER.0);
+        let mut told = |frame: &RenderSnapshot, can_found| {
+            let wanted = notices(frame, VIEWER, can_found, None);
+            screen.show(wanted, &CommandCatalog::default());
+            screen.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+        frame.players[own].reveal_ticks_left = Some(250);
+        assert_eq!(
+            told(&frame, false),
+            ["No town hall: your buildings are revealed in 0:10"]
+        );
+        frame.players[own].reveal_ticks_left = None;
+        frame.players[own].revealed = true;
+        assert_eq!(told(&frame, false), ["Your buildings are revealed"]);
+        assert_eq!(
+            told(&frame, true),
+            ["Your buildings are revealed until you start a town hall"]
+        );
+    }
+
+    #[test]
+    fn a_match_over_a_network_names_the_other_player() {
+        let mut screen = MatchNotices::default();
+        let mut frame = RenderSnapshot::default();
+        frame.players[OTHER].revealed = true;
+        let mut at = |name, now| {
+            screen.call(name);
+            screen.follow(
+                &frame,
+                (Some(VIEWER), true),
+                Some(Notice::OpponentBack(79)),
+                None,
+                now,
+                &CommandCatalog::default(),
+            );
+            screen.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            at(Some("Ben"), 0.0),
+            [
+                "Ben is back. The match stood still for 1 min 19 s",
+                "Ben has no town hall: their buildings are revealed"
+            ]
+        );
+        // A name that changes, as when a letter can be drawn only later, is written anew.
+        assert!(at(Some("Bén"), 1.0)[0].starts_with("Bén is back."));
+        assert!(at(None, 2.0)[0].starts_with("Your opponent is back."));
     }
 
     #[test]

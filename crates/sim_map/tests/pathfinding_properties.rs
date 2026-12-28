@@ -41,13 +41,6 @@ use draw::draw_index;
 #[path = "support/radii.rs"]
 mod radii;
 
-#[allow(
-    dead_code,
-    reason = "the corpus's four kinds are named; this binary routes a subset"
-)]
-#[path = "support/layouts.rs"]
-mod layouts;
-use layouts::LayoutKind;
 use radii::{required_clearance, LARGE_RADIUS, MEDIUM_RADIUS, SMALL_RADIUS};
 
 use proptest::collection::vec;
@@ -66,7 +59,14 @@ const CELLS: usize = (SIDE as usize) * (SIDE as usize);
 /// `pathfinding_properties.proptest-regressions` beside this file. Proptest's default,
 /// `SourceParallel`, looks for the crate's `lib.rs` above the source file, which an integration
 /// test under `tests/` never has, and warns on every failure before falling back to this file.
+///
+/// `SIM_MAP_PROPERTY_CASES=<n>` in the environment replaces `cases`, for a long soak of one
+/// property by hand (`with_cases` would otherwise override proptest's own `PROPTEST_CASES`).
 fn config(cases: u32) -> ProptestConfig {
+    let cases = std::env::var("SIM_MAP_PROPERTY_CASES")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(cases);
     ProptestConfig {
         failure_persistence: Some(Box::new(FileFailurePersistence::WithSource(
             "proptest-regressions",
@@ -255,37 +255,25 @@ proptest! {
     /// A start where the disc does not fit may always be left (plan D-3), so its first leg is
     /// held to the predicate only when the disc fits at the start. A counted fallback to portal
     /// midpoints is exempt only from a wedged start (plan `2026-11-19-funnel-fallbacks` §9), and
-    /// each exempted case is counted in the test's output. Half the requests know only some of the
-    /// map's seeded structures, each known or not as a whole (plan
-    /// `2026-11-19-partial-knowledge-funnel` WP4: free portal vertices are pulled as points, so
-    /// partial knowledge needs no exemption).
+    /// each exempted case is counted in the test's output. The maps carry seeded structures,
+    /// every one known: the mesh search takes no player knowledge
+    /// (`a_route_request_with_player_knowledge_is_refused`).
     #[test]
     fn funnel_paths_are_legal_and_no_shorter_than_a_straight_line(
         blocked in obstacle_mask(8),
-        structures in vec((0..SIDE - 3, 0..SIDE - 3, 1_u8..4, proptest::bool::ANY), 0..5),
-        partial in proptest::bool::ANY,
+        structures in vec((0..SIDE - 3, 0..SIDE - 3, 1_u8..4), 0..5),
         start in (0..SIDE, 0..SIDE),
         goal in (0..SIDE, 0..SIDE),
         tier_index in 0_u8..3,
     ) {
         let mut map = build_map(&blocked)?;
-        let mut known = vec![false; CELLS];
-        for (id, &(x, y, size, is_known)) in (60_000_u32..).zip(&structures) {
+        for (id, &(x, y, size)) in (60_000_u32..).zip(&structures) {
             let footprint = sim_map::StructureFootprint::square(size, size);
             // A refused placement leaves the map as it was.
-            if map.place_structure(sim_types::EntityId(id), (x, y), footprint).is_ok() && is_known {
-                for cy in y..y + u32::from(size) {
-                    for cx in x..x + u32::from(size) {
-                        known[(cy * SIDE + cx) as usize] = true;
-                    }
-                }
-            }
+            let _refused = map.place_structure(sim_types::EntityId(id), (x, y), footprint);
         }
         let mut pathfinder = Pathfinder::new(&map);
-        let request = PathRequestWithVision {
-            known_structures: partial.then_some(known.as_slice()),
-            ..mesh_request(centre(start.0, start.1), centre(goal.0, goal.1), tier(tier_index))
-        };
+        let request = mesh_request(centre(start.0, start.1), centre(goal.0, goal.1), tier(tier_index));
         let fallbacks = pathfinder.mesh_funnel_fallbacks();
         let found = pathfinder.find_path_with_vision(&map, &request);
         // A counted fallback through portal midpoints (plan D-6, R-2) is exempt from legality.
@@ -835,463 +823,6 @@ fn a_straight_pass_round_collinear_corners_sweeps_no_circle() -> Result<(), Test
     Ok(())
 }
 
-/// The legality law of `funnel_paths_are_legal_and_no_shorter_than_a_straight_line`, for one
-/// route: legs from a wedged start are held to the predicate for the centre only (D-3).
-fn route_is_legal(
-    pathfinder: &mut Pathfinder,
-    map: &GameMap,
-    request: &PathRequestWithVision<'_>,
-    waypoints: &[SimVec2],
-) -> bool {
-    let centre_only = PathRequestWithVision {
-        radius: SimScalar::ZERO,
-        ..*request
-    };
-    let mut wedged = true;
-    waypoints.windows(2).all(|pair| {
-        wedged = wedged && !pathfinder.segment_is_passable(map, request, pair[0], pair[0]);
-        let leg_request = if wedged { &centre_only } else { request };
-        pathfinder.segment_is_passable(map, leg_request, pair[0], pair[1])
-    })
-}
-
-/// Side of the maps of `free_vertices_carry_no_circle`, in cells.
-const KNOWLEDGE_SIDE: u32 = 24;
-
-/// A flat `KNOWLEDGE_SIDE`² map with the full-square structures `structures` (`(x, y, size,
-/// known)`) placed where they fit, and the known-structure mask that knows the cells of the
-/// placed structures marked known.
-fn knowledge_map(
-    structures: &[(u32, u32, u8, bool)],
-) -> Result<(GameMap, Vec<bool>), TestCaseError> {
-    let side = KNOWLEDGE_SIDE;
-    let mut map = GameMap::new(side, side, MapCell::default_ground(CliffLevel(1)))
-        .map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let mut known = vec![false; (side * side) as usize];
-    for (id, &(x, y, size, is_known)) in (50_000_u32..).zip(structures) {
-        let footprint = sim_map::StructureFootprint::square(size, size);
-        // A refused placement leaves the map as it was.
-        if map
-            .place_structure(sim_types::EntityId(id), (x, y), footprint)
-            .is_ok()
-            && is_known
-        {
-            for cy in y..y + u32::from(size) {
-                for cx in x..x + u32::from(size) {
-                    known[(cy * side + cx) as usize] = true;
-                }
-            }
-        }
-    }
-    Ok((map, known))
-}
-
-/// Whether the cell corner `(x, y)` lies at least `rho` from every obstacle of the request: the
-/// map border and every cell of a known structure. Such a corner of an unknown structure is a
-/// free vertex that no clamp or kept circle concerns (plan `2026-11-19-partial-knowledge-funnel`
-/// D-2, D-3): it bounds nothing within the disc's clearance.
-fn clear_of_obstacles(known: &[bool], (x, y): (i32, i32), rho: f64) -> bool {
-    let side = f64::from(KNOWLEDGE_SIDE);
-    let (px, py) = (f64::from(x), f64::from(y));
-    let border = px.min(py).min(side - px).min(side - py);
-    border >= rho
-        && (0..KNOWLEDGE_SIDE * KNOWLEDGE_SIDE)
-            .filter(|&i| known[i as usize])
-            .all(|i| {
-                let (cx, cy) = (f64::from(i % KNOWLEDGE_SIDE), f64::from(i / KNOWLEDGE_SIDE));
-                let dx = (cx - px).max(0.0).max(px - (cx + 1.0));
-                let dy = (cy - py).max(0.0).max(py - (cy + 1.0));
-                dx.hypot(dy) >= rho
-            })
-}
-
-proptest! {
-    #![proptest_config(config(64))]
-
-    /// Plan `2026-11-19-partial-knowledge-funnel` D-1: under partial knowledge (half the
-    /// structures unknown) every route is legal or a counted fallback, and a turn at a free
-    /// vertex that lies at least `rho` from every obstacle is a point bend: the vertex itself is
-    /// a waypoint, once, where a rounded vertex's waypoints all lie on its circle.
-    #[test]
-    fn free_vertices_carry_no_circle(
-        structures in vec((0_u32..KNOWLEDGE_SIDE - 4, 0_u32..KNOWLEDGE_SIDE - 4, 1_u8..5, proptest::bool::ANY), 2..10),
-        start in (0..KNOWLEDGE_SIDE, 0..KNOWLEDGE_SIDE),
-        goal in (0..KNOWLEDGE_SIDE, 0..KNOWLEDGE_SIDE),
-        tier_index in 0_u8..3,
-    ) {
-        let (map, known) = knowledge_map(&structures)?;
-        let mut pathfinder = Pathfinder::new(&map);
-        let request = PathRequestWithVision {
-            known_structures: Some(&known),
-            ..mesh_request(centre(start.0, start.1), centre(goal.0, goal.1), tier(tier_index))
-        };
-        let Ok(route) = pathfinder.find_route_mesh(&map, &request) else {
-            return Ok(());
-        };
-        prop_assert!(
-            route.fallback || route_is_legal(&mut pathfinder, &map, &request, &route.waypoints),
-            "illegal route {:?}", route
-        );
-        if route.fallback {
-            return Ok(());
-        }
-        let rho = f64::from((request.radius + CORNER_SAFETY_MARGIN).to_f32());
-        for &(corner, _) in &route.turns {
-            let (x, y) = (corner.x, corner.y);
-            if x % 4 != 0 || y % 4 != 0 || !clear_of_obstacles(&known, (x / 4, y / 4), rho) {
-                continue;
-            }
-            let vertex = corner.to_sim();
-            prop_assert_eq!(
-                route.waypoints.iter().filter(|&&w| w == vertex).count(),
-                1,
-                "the free turn {:?} is not a point bend: {:?}", vertex, route
-            );
-        }
-    }
-}
-
-/// Plan `2026-11-19-partial-knowledge-funnel` WP4 (§4.4's corpus at a test's scale): 40 seeded
-/// layouts of the default arena with 2 to 13 full-square structures, each known or not as a
-/// whole, and 16 requests each between cells where the disc fits. The oracle runs on a map that
-/// holds only the known structures, which is the free space of the request. Every route from a
-/// fitting start is legal with no fallback, none is shorter than the oracle's by more than 10⁻³,
-/// at least 95 % are within 1 % of it, and none is beyond [`MESH_RATIO_BOUND`] (plan
-/// `2026-11-20-tastar-budget` WP1: before its D-1, layout 25 reached 1.1343, B-149).
-///
-/// The oracle runs at `r - 10⁻⁵`, not at `r`: its float tolerance misses a passage exactly `2r`
-/// wide (plan `2026-11-19-funnel-fallbacks` §4.3), and a hair less finds it. Routes keep the
-/// corner margin, so they are compared with this margin-free oracle from below and by share.
-///
-/// No pull of any route ends at the refinement's round bound (plan
-/// `2026-12-16-refine-cycle-closure` P-2, B-289).
-#[test]
-fn partial_knowledge_routes_agree_with_the_oracle() {
-    let (mut within, mut total, mut worst) = (0u32, 0u32, 1.0f64);
-    let mut bound_hits = 0_u64;
-    for number in 0..40_u64 {
-        let layout = layouts::layout(number, LayoutKind::WHOLE_SQUARES);
-        let map = &layout.map;
-        let mut pathfinder = Pathfinder::new(map);
-        for drawn in &layout.requests {
-            let request = layout_request(&layout, drawn);
-            let fits = |p: SimVec2, pathfinder: &mut Pathfinder| {
-                pathfinder.segment_is_passable(map, &request, p, p)
-            };
-            if !fits(drawn.start, &mut pathfinder) || !fits(drawn.goal, &mut pathfinder) {
-                continue;
-            }
-            let Ok(route) = pathfinder.find_route_mesh(map, &request) else {
-                continue;
-            };
-            assert!(!route.fallback, "layout {number}: fallback {request:?}");
-            assert!(route_is_legal(
-                &mut pathfinder,
-                map,
-                &request,
-                &route.waypoints
-            ));
-            let radius = f64::from(request.radius.to_f32());
-            let oracle = oracle::Oracle::new(oracle::walls_of(&layout.known_map), radius - 1e-5);
-            let Some(reference) = oracle.shortest(to_f64(drawn.start), to_f64(drawn.goal)) else {
-                continue;
-            };
-            if reference <= 0.0 {
-                continue;
-            }
-            let length = f64::from(route.total_length.to_f32());
-            assert!(
-                length >= reference - 1e-3,
-                "layout {number}: {length} shorter than the oracle's {reference}: {request:?}"
-            );
-            let ratio = length / reference;
-            total += 1;
-            within += u32::from(ratio <= 1.01);
-            worst = worst.max(ratio);
-        }
-        bound_hits += pathfinder.mesh_refine_bound_hits();
-    }
-    eprintln!(
-        "partial knowledge against the oracle: {within}/{total} within 1 %, worst {worst:.4}, \
-         {bound_hits} pulls at the refinement's round bound"
-    );
-    assert_eq!(
-        bound_hits, 0,
-        "pulls at the refinement's round bound (P-2, B-289)"
-    );
-    assert!(total >= 300, "only {total} routes compared");
-    assert!(
-        f64::from(within) >= 0.95 * f64::from(total),
-        "only {within}/{total} within 1 %"
-    );
-    assert!(
-        worst <= MESH_RATIO_BOUND,
-        "worst ratio {worst:.4} beyond {MESH_RATIO_BOUND}"
-    );
-}
-
-/// Plan `2026-11-20-tastar-budget` WP5: the per-cell half of
-/// `partial_knowledge_routes_agree_with_the_oracle`. The same 40 layouts of full squares, each
-/// cell known or not, and their requests between cells where the disc fits. The oracle runs on
-/// the arena with every known cell as a one-cell structure. The plan does not hold this oracle
-/// exact under per-cell knowledge (it was never validated there; worst ratio 1.0309 on this
-/// corpus), so the test holds only what a lower bound can: no route is shorter than it by more
-/// than 10⁻³, and no route from a fitting start falls back, except per-cell layout 8 q 2, the
-/// partial-knowledge funnel's class N (a free anchor beside a known face with no room for the
-/// disc; no channel has a legal pull, plan `2026-11-20-tastar-budget` §9).
-///
-/// No pull of any route ends at the refinement's round bound (plan
-/// `2026-12-16-refine-cycle-closure` P-2, B-289).
-#[test]
-fn partial_knowledge_routes_agree_with_the_oracle_per_cell() {
-    let (mut total, mut worst, mut fallbacks) = (0u32, 1.0f64, Vec::new());
-    let mut bound_hits = 0_u64;
-    for number in 0..40_u64 {
-        let layout = layouts::layout(number, LayoutKind::PER_CELL_SQUARES);
-        let map = &layout.map;
-        let mut known_cells = arena::default_arena();
-        for (index, &known) in (0_u32..).zip(&layout.known) {
-            let cell = (index % map.width(), index / map.width());
-            let id = sim_types::EntityId(60_000 + index);
-            assert!(
-                !known
-                    || known_cells
-                        .place_structure(id, cell, sim_map::StructureFootprint::square(1, 1))
-                        .is_ok(),
-                "layout {number}: known cell {cell:?} is not open ground"
-            );
-        }
-        let mut pathfinder = Pathfinder::new(map);
-        for (q, drawn) in layout.requests.iter().enumerate() {
-            let request = layout_request(&layout, drawn);
-            let fits = |p: SimVec2, pathfinder: &mut Pathfinder| {
-                pathfinder.segment_is_passable(map, &request, p, p)
-            };
-            if !fits(drawn.start, &mut pathfinder) || !fits(drawn.goal, &mut pathfinder) {
-                continue;
-            }
-            let Ok(route) = pathfinder.find_route_mesh(map, &request) else {
-                continue;
-            };
-            if route.fallback {
-                fallbacks.push((number, q));
-                continue;
-            }
-            assert!(route_is_legal(
-                &mut pathfinder,
-                map,
-                &request,
-                &route.waypoints
-            ));
-            let radius = f64::from(request.radius.to_f32());
-            let oracle = oracle::Oracle::new(oracle::walls_of(&known_cells), radius - 1e-5);
-            let Some(reference) = oracle.shortest(to_f64(drawn.start), to_f64(drawn.goal)) else {
-                continue;
-            };
-            if reference <= 0.0 {
-                continue;
-            }
-            let length = f64::from(route.total_length.to_f32());
-            assert!(
-                length >= reference - 1e-3,
-                "layout {number} q {q}: {length} shorter than the oracle's {reference}: {request:?}"
-            );
-            total += 1;
-            worst = worst.max(length / reference);
-        }
-        bound_hits += pathfinder.mesh_refine_bound_hits();
-    }
-    eprintln!("per-cell knowledge against the oracle: {total} routes, worst ratio {worst:.4}, fallbacks {fallbacks:?}, {bound_hits} pulls at the refinement's round bound");
-    assert_eq!(
-        bound_hits, 0,
-        "pulls at the refinement's round bound (P-2, B-289)"
-    );
-    assert!(total >= 300, "only {total} routes compared");
-    assert!(
-        fallbacks.iter().all(|&case| case == (8, 2)),
-        "fallbacks from fitting starts: {fallbacks:?}"
-    );
-}
-
-/// The mesh request of a drawn layout request, under the layout's knowledge.
-fn layout_request<'a>(
-    layout: &'a layouts::Layout,
-    drawn: &layouts::LayoutRequest,
-) -> PathRequestWithVision<'a> {
-    PathRequestWithVision {
-        known_structures: Some(&layout.known),
-        ..mesh_request(drawn.start, drawn.goal, drawn.radius)
-    }
-}
-
-/// One B-149 case of plan `2026-11-20-tastar-budget` §3.3: layout `number`, request `q`, of
-/// kind `kind`, checked against the endpoints and radius the plan names. Returns the layout and
-/// the route, whose legs pass the segment predicate unless it fell back.
-///
-/// # Errors
-/// The route's error, when the mesh finds none.
-fn b149_case(
-    (number, q, kind): (u64, usize, LayoutKind),
-    (start, goal, radius): ((f32, f32), (f32, f32), f32),
-) -> Result<(layouts::Layout, sim_map::MeshRoute), MapError> {
-    let layout = layouts::layout(number, kind);
-    let drawn = layout.requests[q];
-    assert_eq!(
-        (
-            (drawn.start.x.to_f32(), drawn.start.y.to_f32()),
-            (drawn.goal.x.to_f32(), drawn.goal.y.to_f32()),
-            drawn.radius.to_f32()
-        ),
-        (start, goal, radius),
-        "layout {number} q {q} is not the plan's request"
-    );
-    let request = layout_request(&layout, &drawn);
-    let mut pathfinder = Pathfinder::new(&layout.map);
-    let route = pathfinder.find_route_mesh(&layout.map, &request)?;
-    assert!(
-        route.fallback || route_is_legal(&mut pathfinder, &layout.map, &request, &route.waypoints),
-        "layout {number} q {q}: an illegal leg: {route:?}"
-    );
-    Ok((layout, route))
-}
-
-/// Whether `length` is within a factor of 1.001 of `expected`, either way.
-fn within_a_thousandth(length: SimScalar, expected: f64) -> bool {
-    let length = f64::from(length.to_f32());
-    length <= expected * 1.001 && length >= expected / 1.001
-}
-
-/// T1 of plan `2026-11-20-tastar-budget` (B-149): across an unknown 5 × 5 the straight channel is
-/// found. On `main` the route turns at the free corners (48, 38), (49, 41) and (49, 43) at
-/// 57.104 (1.1343 of the oracle): the anytime budget ran out 1,136 pops before the straight
-/// channel. Every turn of the route is on a wall of the known structures or the terrain.
-#[test]
-fn the_straight_channel_across_an_unknown_footprint_is_found() -> Result<(), MapError> {
-    let (layout, route) = b149_case(
-        (25, 11, LayoutKind::WHOLE_SQUARES),
-        ((39.5, 11.5), (48.5, 56.5), 0.3125),
-    )?;
-    assert!(!route.fallback, "{route:?}");
-    assert!(
-        within_a_thousandth(route.total_length, 50.382),
-        "length {} is not 50.382: {route:?}",
-        route.total_length.to_f32()
-    );
-    let walls = oracle::walls_of(&layout.known_map);
-    for &(corner, _) in &route.turns {
-        let p = to_f64(corner.to_sim());
-        assert!(
-            walls
-                .iter()
-                .any(|&(a, b)| oracle::point_segment(p, a, b) < 1e-9),
-            "the route turns at the free vertex {p:?}: {route:?}"
-        );
-    }
-    Ok(())
-}
-
-/// T2 of plan `2026-11-20-tastar-budget` (B-149): the visit cap keeps the straight channel at
-/// its state once the channel bound orders the open list. On `main` 50.904, a point bend at the
-/// free (44, 19); the budget is not the cause (unbounded, the open list empties at 50.904).
-#[test]
-fn a_capped_state_keeps_the_straight_channel() -> Result<(), MapError> {
-    let (_, route) = b149_case(
-        (92, 13, LayoutKind::WHOLE_SQUARES),
-        ((28.5, 49.5), (49.5, 4.5), 0.5),
-    )?;
-    assert!(!route.fallback, "{route:?}");
-    assert!(
-        within_a_thousandth(route.total_length, 50.263),
-        "length {} is not 50.263: {route:?}",
-        route.total_length.to_f32()
-    );
-    Ok(())
-}
-
-/// T3 of plan `2026-11-20-tastar-budget` (B-149): per-cell squares layout 19 q 8, a wedged
-/// start of radius 1.0 beside unknown cells, takes the channel south of a structure. On `main`
-/// 26.195 (19.951 before B-146's fix, the partial-knowledge funnel's 31 % observation). Restated
-/// with plan `2026-11-19-partial-knowledge-funnel` Amendments 2 and 3 (B-255), test-only: 19.463,
-/// a zero-room route turning at (30, 22) and (27, 21) on the left.
-#[test]
-fn a_wedged_start_beside_unknown_cells_takes_the_short_channel() -> Result<(), MapError> {
-    let layout = layouts::layout(19, LayoutKind::PER_CELL_SQUARES);
-    let drawn = layout.requests[8];
-    assert_eq!(drawn.radius.to_f32(), 1.0);
-    let request = layout_request(&layout, &drawn);
-    let mut pathfinder = Pathfinder::new(&layout.map);
-    assert!(
-        !pathfinder.segment_is_passable(&layout.map, &request, drawn.start, drawn.start),
-        "the start is not wedged"
-    );
-    let route = pathfinder.find_route_mesh(&layout.map, &request)?;
-    assert!(
-        within_a_thousandth(route.total_length, 19.463),
-        "length {} is not 19.463: {route:?}",
-        route.total_length.to_f32()
-    );
-    Ok(())
-}
-
-/// T7 of plan `2026-11-20-tastar-budget` (B-149): the anytime loop runs until no open channel's
-/// bound is below the incumbent (S11's rule). On `main` 76.571, a point bend at the free
-/// (45, 12): the first route comes after 97 expansions, and the better channel needs 1,041 more
-/// pops than the budget's 256, with the channel bound or without it.
-#[test]
-fn the_anytime_loop_runs_to_the_incumbent() -> Result<(), MapError> {
-    let (_, route) = b149_case(
-        (113, 1, LayoutKind::WHOLE_SQUARES),
-        ((13.5, 61.5), (59.5, 2.5), 1.0),
-    )?;
-    assert!(!route.fallback, "{route:?}");
-    assert!(
-        within_a_thousandth(route.total_length, 75.372),
-        "length {} is not 75.372: {route:?}",
-        route.total_length.to_f32()
-    );
-    Ok(())
-}
-
-/// Plan `2026-11-20-tastar-budget` D-3: per-cell contours layout 58 q 13 (the partial-knowledge
-/// funnel's accepted residual) has a channel with a legal pull, so it does not fall back to the
-/// portal midpoints. On `main` no pull of the channel TA* returns is legal, and it falls back.
-/// Restated with plan `2026-11-19-partial-knowledge-funnel` Amendment 3, test-only: 50.403 →
-/// 48.591, a shorter legal route (a clamped point no longer kinks the arc it lies on).
-#[test]
-fn a_legal_channel_is_sought_before_the_midpoints() -> Result<(), MapError> {
-    let (_, route) = b149_case(
-        (58, 13, LayoutKind::PER_CELL_CONTOURS),
-        ((42.5, 44.5), (52.5, 7.5), 0.9375),
-    )?;
-    assert!(!route.fallback, "{route:?}");
-    assert!(
-        within_a_thousandth(route.total_length, 48.591),
-        "length {} is not 48.591: {route:?}",
-        route.total_length.to_f32()
-    );
-    Ok(())
-}
-
-/// Plan `2026-11-20-tastar-budget` D-3: per-cell contours layout 92 q 12. With the channel bound
-/// the first channel's pull is illegal and shorter than every other channel's bound, so it ends
-/// the search, the retries fail and the request would fall back; the legal-only search finds a
-/// legal channel of 70.863. On `main` the route is 69.905, so the length is held from above
-/// only: no fallback, and no longer than the legal-only search's route.
-#[test]
-fn an_illegal_first_pull_does_not_end_the_search() -> Result<(), MapError> {
-    let (_, route) = b149_case(
-        (92, 12, LayoutKind::PER_CELL_CONTOURS),
-        ((60.5, 13.5), (60.5, 52.5), 1.0),
-    )?;
-    assert!(!route.fallback, "{route:?}");
-    assert!(
-        f64::from(route.total_length.to_f32()) <= 70.863 * 1.001,
-        "length {} is beyond 70.863: {route:?}",
-        route.total_length.to_f32()
-    );
-    Ok(())
-}
-
 /// The flat map of rows `rows`, north row first, `#` a blocked cell and `.` open ground.
 fn map_of_rows(rows: &[&str; SIDE as usize]) -> Result<GameMap, TestCaseError> {
     let blocked: Vec<bool> = rows
@@ -1300,123 +831,6 @@ fn map_of_rows(rows: &[&str; SIDE as usize]) -> Result<GameMap, TestCaseError> {
         .flat_map(|row| row.bytes().map(|cell| cell == b'#'))
         .collect();
     build_map(&blocked)
-}
-
-/// B-255, `funnel_paths_are_legal_and_no_shorter_than_a_straight_line`'s shrunk case of CI run
-/// 46190767125 (present since plan `2026-11-19-partial-knowledge-funnel` WP3, `619b5eb2`): a
-/// disc of radius 1.0 starts in a three-wide corridor on an unknown 3 x 3 structure at (12, 1)
-/// and must pass the exact-fit corridor x 13..15 (rows 5 to 10). D-3 keeps a circle of `rho` at
-/// the free interior vertex (14, 3), 1.0 from (15, 3), the structure's interior cell line where
-/// it meets the corridor's straight east wall; that phantom corner blocks the exact fit, every
-/// retry fails and the route falls back to portal midpoints from a fitting start. With D-3 off
-/// the route is the structure-free map's: zero-room, 11.125, no fallback. Green since the plan's
-/// Amendment 2 (WP6): a free vertex keeps its circle only under an obstacle corner's arc.
-#[test]
-fn an_unknown_footprint_beside_a_straight_wall_does_not_force_a_fallback(
-) -> Result<(), TestCaseError> {
-    let mut map = map_of_rows(&[
-        "################",
-        "################",
-        "############...#",
-        "############...#",
-        "############...#",
-        "#############..#",
-        "#############..#",
-        "#############...",
-        "#############...",
-        "#############..#",
-        "###########.#...",
-        "###########....#",
-        "###########....#",
-        "############...#",
-        "############...#",
-        "############...#",
-    ])?;
-    map.place_structure(
-        sim_types::EntityId(60_000),
-        (12, 1),
-        sim_map::StructureFootprint::square(3, 3),
-    )
-    .map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let known = vec![false; CELLS];
-    let request = PathRequestWithVision {
-        known_structures: Some(known.as_slice()),
-        ..mesh_request(centre(13, 1), centre(13, 12), LARGE_RADIUS)
-    };
-    let mut pathfinder = Pathfinder::new(&map);
-    prop_assert!(pathfinder.segment_is_passable(&map, &request, request.start, request.start));
-    let route = pathfinder
-        .find_route_mesh(&map, &request)
-        .map_err(|error| TestCaseError::fail(error.to_string()))?;
-    prop_assert!(
-        !route.fallback,
-        "fallback from a fitting start: {:?}",
-        route
-    );
-    prop_assert!(
-        route_is_legal(&mut pathfinder, &map, &request, &route.waypoints),
-        "an illegal leg: {:?}",
-        route
-    );
-    Ok(())
-}
-
-/// Sweep case 11816 of plan `2026-11-19-partial-knowledge-funnel` Amendment 3 (A3.4 item 2), kind
-/// A of A3.1: a disc of radius 1.0 leaves (6.5, 10.5) for (6.5, 1.5) on an unknown 2 x 2 at
-/// (6, 0), through the exact two-wide gap between the map's border and the blocked cell (8, 2).
-/// Amendment 2 leaves the free vertices beside that gap points, and D-2 clamps a free end onto
-/// the circle of (8, 2), which the route rounds on the same side: the clamped point turned that
-/// arc into a chord, every pull failed and the route fell back from a fitting start. Since
-/// Amendment 3 the clamped point gives way to the circle it lies on.
-#[test]
-fn an_exact_pinch_beside_an_unknown_footprint_does_not_fall_back() -> Result<(), TestCaseError> {
-    let mut map = map_of_rows(&[
-        ".#.##........#..",
-        "#.....##.#....#.",
-        ".#..........#...",
-        ".##..#..##.....#",
-        "...........#....",
-        "................",
-        "...##.........#.",
-        "...........#.##.",
-        "................",
-        "..........#.....",
-        ".#..#.#.......#.",
-        "..#.............",
-        "..#....#........",
-        "........#......#",
-        "................",
-        "...#............",
-    ])?;
-    for (id, cell, size) in [(60_000, (6, 0), 2), (60_001, (0, 6), 1)] {
-        map.place_structure(
-            sim_types::EntityId(id),
-            cell,
-            sim_map::StructureFootprint::square(size, size),
-        )
-        .map_err(|error| TestCaseError::fail(error.to_string()))?;
-    }
-    let unknown = vec![false; CELLS];
-    let request = PathRequestWithVision {
-        known_structures: Some(unknown.as_slice()),
-        ..mesh_request(centre(6, 10), centre(6, 1), LARGE_RADIUS)
-    };
-    let mut pathfinder = Pathfinder::new(&map);
-    prop_assert!(pathfinder.segment_is_passable(&map, &request, request.start, request.start));
-    let route = pathfinder
-        .find_route_mesh(&map, &request)
-        .map_err(|error| TestCaseError::fail(error.to_string()))?;
-    prop_assert!(
-        !route.fallback,
-        "fallback from a fitting start: {:?}",
-        route
-    );
-    prop_assert!(
-        route_is_legal(&mut pathfinder, &map, &request, &route.waypoints),
-        "an illegal leg: {:?}",
-        route
-    );
-    Ok(())
 }
 
 /// Routes `start -> goal` for a disc of `radius` on `map`, knowing every structure, and fails on
@@ -1512,4 +926,73 @@ fn a_one_triangle_leg_past_a_corner_is_held_to_the_segment_predicate() -> Result
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
     }
     assert_route_legal(&map, (centre(5, 2), centre(10, 1)), MEDIUM_RADIUS)
+}
+
+/// The map of the case macOS CI drew on 2026-12-28 (run 52209164759, commit e3b421c21), south row
+/// first: a pocket (cells x 2 to 4, rows 1 to 3) whose only way out is the slot one cell high
+/// under the wall cell (4, 1), along the map's south border.
+const LOW_SLOT_ROWS: [&str; SIDE as usize] = [
+    "##.............#",
+    "##..#.......####",
+    "##...#####...###",
+    "###.#######..###",
+    "###########..###",
+    "###########..###",
+    "########........",
+    ".....#..........",
+    ".....#..........",
+    ".#..#..#......#.",
+    "................",
+    "...#....#.......",
+    "...##....#......",
+    ".#.....#.......#",
+    "........#......#",
+    "....#.......#..#",
+];
+
+/// The mesh search takes no player knowledge (B-258's family). CI's request, a medium body
+/// (diameter 1.25) leaving the pocket of [`LOW_SLOT_ROWS`] while a one-cell structure it does not
+/// know stands at (11, 1), was answered with portal midpoints from a fitting start: the
+/// structure's corner is the apex of the triangle on the border edge, the width test calls such
+/// a corner unbounded, and so nothing compared the wall above the slot with the border below it.
+/// There is no route. Asked with the structure unknown the search now refuses; asked plainly it
+/// finds none, with the structure and without it.
+#[test]
+fn a_route_request_with_player_knowledge_is_refused() -> Result<(), TestCaseError> {
+    let blocked: Vec<bool> = LOW_SLOT_ROWS
+        .iter()
+        .flat_map(|row| row.bytes().map(|cell| cell == b'#'))
+        .collect();
+    let bare = build_map(&blocked)?;
+    let mut map = build_map(&blocked)?;
+    map.place_structure(
+        sim_types::EntityId(60_000),
+        (11, 1),
+        sim_map::StructureFootprint::square(1, 1),
+    )
+    .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let plain = mesh_request(centre(3, 2), centre(11, 11), MEDIUM_RADIUS);
+    let unknown = vec![false; CELLS];
+    let believing = PathRequestWithVision {
+        known_structures: Some(unknown.as_slice()),
+        ..plain
+    };
+    let mut pathfinder = Pathfinder::new(&map);
+    assert!(
+        pathfinder.segment_is_passable(&map, &believing, plain.start, plain.start),
+        "the disc fits at the start"
+    );
+    let refused = pathfinder.find_path_with_vision(&map, &believing);
+    assert!(
+        matches!(refused, Err(MapError::RouteWithPlayerKnowledge)),
+        "{refused:?}"
+    );
+    let found = pathfinder.find_path_with_vision(&map, &plain);
+    assert!(is_no_path(&found), "{found:?}");
+    assert_eq!(pathfinder.mesh_funnel_fallbacks(), 0);
+    let mut on_bare = Pathfinder::new(&bare);
+    let found = on_bare.find_path_with_vision(&bare, &plain);
+    assert!(is_no_path(&found), "{found:?}");
+    assert_eq!(on_bare.mesh_funnel_fallbacks(), 0);
+    Ok(())
 }

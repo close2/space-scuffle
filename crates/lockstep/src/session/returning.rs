@@ -12,10 +12,18 @@
 //! - Whoever comes back speaks to the address the partner had. A partner that has moved shows with its
 //!   hello that it waits ([`waiting_proof`]) and is answered where it is now. It is written to there
 //!   once its offer or a newer update came from there, both of which need this session's token.
+//! - A returning side that hears nothing for [`PLACE_NOTICE`] says its [`Message::Return`] again beside
+//!   the rest, because it may have moved and nothing else shows the partner where it is before it
+//!   plays. The partner believes it only once the address it knows has been silent for
+//!   [`PLACE_SILENCE`]: while the player is heard there, a late copy from elsewhere changes nothing.
+//! - Of two players who both come back neither has the match. Each answers the other's
+//!   [`Message::Return`], and the answer, not the question, ends a way back: only an answer is keyed to
+//!   the session that runs now, so a late copy of an earlier question ends nothing.
 //! - Another [`Message::Return`] of a new session is always heard, so a second crash on the way
-//!   back is no worse than the first.
+//!   back is no worse than the first. A way back that ends before any of the record has come says no
+//!   goodbye, so that there can be another.
 
-use super::{EndReason, Lockstep, Phase, Role, Stage, JOIN_LIMIT, OUTAGE_LIMIT};
+use super::{EndReason, Lockstep, Phase, Role, Stage, JOIN_LIMIT, MAX_REPLIES, OUTAGE_LIMIT};
 use crate::again::{renewed, MatchKey};
 use crate::door::QUESTION_SILENCE;
 use crate::farewell::Farewell;
@@ -24,11 +32,26 @@ use crate::gone::Suspicion;
 use crate::identity::MatchSetup;
 use crate::link::Link;
 use crate::message::{Coming, Goodbye, Message, Piece, OPEN_KEY};
+use crate::outcome::{NoWinner, Outcome, Side};
 use crate::play::{Play, Standing, Turn, Violation};
-use crate::rejoin::{read_package, write_package, History, RejoinError, ReturnStage};
+use crate::rejoin::{comes_back, read_package, write_package, History, RejoinError, ReturnStage};
 use crate::transfer::{Arrivals, Shipment};
 use sim_types::Tick;
 use std::time::Duration;
+
+/// How long a returning side hears nothing before it shows again where it is. The parts of a record
+/// that do not arrive are sent twice a second.
+const PLACE_NOTICE: Duration = Duration::from_secs(3);
+
+/// How long the returning side must be silent at the address the partner knows before the partner looks
+/// for it elsewhere. It speaks five times a second.
+const PLACE_SILENCE: Duration = Duration::from_secs(1);
+
+/// How the match of two players ended who both want back into it.
+const BOTH_CLOSED: Outcome = Outcome::Nobody(NoWinner::BothClosed);
+
+/// How the match of a player ended who does not come back into it.
+const GAVE_UP: Outcome = Outcome::Nobody(NoWinner::GaveUp(Side::Own));
 
 /// The session of a player who comes back.
 #[derive(Debug)]
@@ -66,14 +89,16 @@ impl Returning {
         self.stage() != ReturnStage::Asks
     }
 
-    /// Why the way back ends once the partner has been silent for `silence`, if it does.
-    pub(super) fn ending(&self, silence: Duration) -> Option<(EndReason, Goodbye)> {
-        let (limit, reason) = if self.is_heard() {
-            (OUTAGE_LIMIT, EndReason::TimedOut)
+    /// Why the way back ends once the partner has been silent for `silence`, if it does, and what the
+    /// partner is told. Before any of the record has come it is told nothing: it may have let this
+    /// session in all the same, and a goodbye would end the match that the player may ask for again.
+    pub(super) fn ending(&self, silence: Duration) -> Option<(EndReason, Option<Goodbye>)> {
+        let (limit, reason, goodbye) = if self.is_heard() {
+            (OUTAGE_LIMIT, EndReason::TimedOut, Some(Goodbye::TimedOut))
         } else {
-            (JOIN_LIMIT, EndReason::NoAnswer)
+            (JOIN_LIMIT, EndReason::NoAnswer, None)
         };
-        (silence >= limit).then_some((reason, Goodbye::TimedOut))
+        (silence >= limit).then_some((reason, goodbye))
     }
 
     /// What this session, whose token is `token`, says again and again.
@@ -84,15 +109,24 @@ impl Returning {
                 let replayed = replay.map_or(Tick(0), |(_, history)| history.progress().0);
                 Message::Coming(self.arrivals.coming(replayed)).encode(link.peer_token)
             }
-            link => {
-                let message = Message::Return {
-                    token,
-                    proof: self.key.proof(token),
-                    pass: link.as_ref().map_or(0, |link| link.peer_token),
-                };
-                message.encode(OPEN_KEY)
-            }
+            _ => self.ask(token),
         }
+    }
+
+    /// The request for the record, with the pass of the partner's offer once there is one.
+    fn ask(&self, token: u64) -> Vec<u8> {
+        let message = Message::Return {
+            token,
+            proof: self.key.proof(token),
+            pass: self.link.as_ref().map_or(0, |link| link.peer_token),
+        };
+        message.encode(OPEN_KEY)
+    }
+
+    /// What shows a partner who has not been heard for `silence` where this session is, whose token is
+    /// `token`, if [`Self::speak`] does not do so already.
+    pub(super) fn show_place(&self, token: u64, silence: Duration) -> Option<Vec<u8>> {
+        (self.is_heard() && silence >= PLACE_NOTICE).then(|| self.ask(token))
     }
 
     /// Whether `datagram` is the partner's first offer or an update newer than every one before, so
@@ -103,6 +137,15 @@ impl Returning {
             (Ok(Message::Update(update)), Some(link)) => update.sequence > link.newest,
             _ => false,
         }
+    }
+
+    /// The answer to the other player of the match, whose game was closed too and who asks this one,
+    /// whose token is `token`, to be let in. A partner that has let this session in has the match, so
+    /// nobody else is answered then.
+    fn answer_return(&self, datagram: &[u8], token: u64) -> Option<Vec<u8>> {
+        let (theirs, _) = comes_back(self.key, datagram)?;
+        (theirs != token && !self.is_heard())
+            .then(|| Message::Over(Some(BOTH_CLOSED)).encode(theirs))
     }
 
     /// The answer to a hello from an unknown address, if it is the partner's: what this session,
@@ -211,6 +254,15 @@ impl Lockstep {
         Ok(())
     }
 
+    /// Returning side: answers the other player at the address it knows if their game was closed too.
+    pub(super) fn answer_other_return(&mut self, datagram: &[u8]) -> bool {
+        let answer = self.answer_return(datagram);
+        let is_answered = answer.is_some();
+        self.outbox
+            .extend(answer.filter(|_| self.outbox.len() < MAX_REPLIES));
+        is_answered
+    }
+
     /// Returning side: what the partner says.
     pub(super) fn receive_record(&mut self, datagram: &[u8]) -> bool {
         let Ok(message) = Message::decode(datagram, self.token) else {
@@ -220,8 +272,16 @@ impl Lockstep {
             return false;
         };
         match (message, &mut back.link) {
-            (Message::Over, link) if link.as_ref().is_none_or(|link| !link.answered) => {
-                self.end(EndReason::NoMatch, None);
+            (Message::Over(outcome), link) if link.as_ref().is_none_or(|link| !link.answered) => {
+                let (token, key) = (self.token, back.key);
+                let outcome = outcome.map(Outcome::from_peer);
+                self.end(EndReason::NoMatch(outcome), None);
+                // The other player may still ask, and this side is the only one who can tell them.
+                if let (Some(BOTH_CLOSED), Stage::Ended { farewell, .. }) =
+                    (outcome, &mut self.stage)
+                {
+                    *farewell = Some(Farewell::giving_up(token, key, BOTH_CLOSED));
+                }
             }
             (Message::Offer { token, setup }, None) => self.take_offer(token, setup),
             // A late one, perhaps from before the partner was lost and found.
@@ -231,11 +291,13 @@ impl Lockstep {
                 self.silence = Duration::ZERO;
                 self.take_piece(piece);
             }
-            // The partner has everything confirmed, and tells how it is.
+            // The partner tells how it is. While the record is missing, that does not help this side:
+            // a line that takes these and not the parts, which are longer, is no better than none.
             (Message::Update(update), Some(link)) => {
-                link.answered = true;
                 link.newest = link.newest.max(update.sequence);
-                self.silence = Duration::ZERO;
+                if back.replay.is_some() {
+                    self.silence = Duration::ZERO;
+                }
                 if let Some(reason) = update.goodbye.and_then(super::reason_of) {
                     self.end(reason, Some(Goodbye::Heard));
                 }
@@ -307,7 +369,7 @@ impl Lockstep {
         }
         self.stage = Stage::Ended {
             reason: EndReason::Left,
-            farewell: Some(Farewell::giving_up(self.token, back.key)),
+            farewell: Some(Farewell::giving_up(self.token, back.key, GAVE_UP)),
         };
         self.outbox.clear();
         true
@@ -319,23 +381,24 @@ impl Lockstep {
         let link = match &mut self.stage {
             Stage::Linked(link) => link,
             Stage::Ended { farewell, .. } => return farewell.as_ref()?.answer_return(datagram),
-            Stage::Open | Stage::Returning(_) => return None,
+            Stage::Returning(back) => return back.answer_return(datagram, self.token),
+            Stage::Open => return None,
         };
-        if let Some(token) = gives_up(link.key, datagram) {
+        if gives_up(link.key, datagram).is_some() {
             // The turn handed out is finished first. It is said again.
             if link.play.is_unfinished() {
                 return None;
             }
             self.end(EndReason::PeerGaveUp, Some(Goodbye::Heard));
-            return Some(Message::Over.encode(token));
+            return self.answer_return(datagram);
         }
-        let (token, _) = proven_return(link, datagram)?;
+        let (token, _) = comes_back(link.key, datagram)?;
         // A repeat of what the record answers.
         if token == link.peer_token || link.play.is_unfinished() {
             return None;
         }
         if !can_return(link) {
-            return Some(Message::Over.encode(token));
+            return Some(Message::Over(link.outcome).encode(token));
         }
         link.asked_at = Some(self.silence);
         let offer = Message::Offer {
@@ -352,7 +415,7 @@ impl Lockstep {
         let Stage::Linked(link) = &mut self.stage else {
             return false;
         };
-        let Some((peer_token, pass)) = proven_return(link, datagram) else {
+        let Some((peer_token, pass)) = comes_back(link.key, datagram) else {
             return false;
         };
         let token = renewed(self.token, peer_token);
@@ -371,6 +434,36 @@ impl Lockstep {
         true
     }
 
+    /// Partner: whether `datagram` is the request of the session that gets the record, said again.
+    fn repeats_return(&self, datagram: &[u8]) -> bool {
+        let Stage::Linked(link) = &self.stage else {
+            return false;
+        };
+        link.shipment.is_some()
+            && comes_back(link.key, datagram) == Some((link.peer_token, self.token))
+    }
+
+    /// Partner: whether `datagram`, which came from an unknown address, shows that the player who gets
+    /// the record is there now.
+    pub(super) fn follow_return(&mut self, datagram: &[u8]) -> bool {
+        let is_there = self.silence >= PLACE_SILENCE && self.repeats_return(datagram);
+        if is_there {
+            self.silence = Duration::ZERO;
+            self.due = true;
+        }
+        is_there
+    }
+
+    /// Partner: whether `datagram`, which came from the address it knows, is a sign of life of the
+    /// player who gets the record and has nothing of it yet.
+    pub(super) fn hear_return_again(&mut self, datagram: &[u8]) -> bool {
+        let is_heard = self.repeats_return(datagram);
+        if is_heard {
+            self.silence = Duration::ZERO;
+        }
+        is_heard
+    }
+
     /// Partner: how far the returning side is, and that it is there.
     pub(super) fn receive_coming(&mut self, coming: Coming) -> bool {
         if let Stage::Linked(link) = &mut self.stage {
@@ -385,21 +478,15 @@ impl Lockstep {
     }
 }
 
-/// The token and the pass of a [`Message::Return`] with the proof of the match of `link`.
-fn proven_return(link: &Link, datagram: &[u8]) -> Option<(u64, u64)> {
-    match Message::decode(datagram, OPEN_KEY) {
-        Ok(Message::Return { token, proof, pass }) if link.key.proof(token) == proof => {
-            Some((token, pass))
-        }
-        _ => None,
-    }
-}
-
-/// Whether the match of `link` can be entered again: it is past its first tick, no turn is handed
-/// out, the other player has not left and the record is whole.
+/// Whether the match of `link` can be entered again: it is past its first tick and not decided, no
+/// turn is handed out, the other player has not left and the record is whole.
 fn can_return(link: &Link) -> bool {
     let play = &link.play;
-    play.tick() > 0 && !play.is_unfinished() && !link.peer_left && play.log().is_some()
+    play.tick() > 0
+        && !play.is_unfinished()
+        && !link.peer_left
+        && link.outcome.is_none()
+        && play.log().is_some()
 }
 
 #[cfg(test)]

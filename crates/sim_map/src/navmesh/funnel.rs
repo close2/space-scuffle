@@ -46,7 +46,8 @@
 //!   inserts it. TA*'s width test already treats such a corner as unbounded (`width_at`).
 //! - **Except inside an obstacle's clearance** (D-2, D-3): a free portal end closer than `rho` to
 //!   an obstacle vertex is clamped along its portal's line to the nearest point at least `rho`
-//!   from every such vertex, an [`Anchor::Pass`], which gives way to the circle it lies on (a
+//!   from every such vertex and from every obstacle vertex round that point (with no such point
+//!   the end stays free), an [`Anchor::Pass`], which gives way to the circle it lies on (a
 //!   clamped point next to a vertex the route rounds on the same side, and on that vertex's
 //!   circle, is implied by that circle and is dropped, Amendment 3); and a free vertex closer than
 //!   `rho` to an
@@ -624,8 +625,12 @@ pub const CLAMP_PAD: SimScalar = SimScalar::from_raw(1 << 8);
 
 /// The point a free portal end `f` is clamped to (D-2): on the line through `f` along the unit
 /// direction `u`, at the candidate offset `t` of least `|t|` such that the point is at least
-/// `rho` from every point of `discs`. `None` when no candidate clears them, or when `discs` is
-/// empty.
+/// `rho` from every point of `discs` and `elsewhere_clear` holds for it. `None` when no candidate
+/// passes both, or when `discs` is empty.
+///
+/// `discs` are the obstacle vertices whose clearance holds `f`; `elsewhere_clear` answers for
+/// the obstacle vertices round the candidate itself, which `discs` need not list: an exit lies up
+/// to `2 rho` from `f`, beyond a pinch when `f` sits between two discs.
 ///
 /// The candidates are the two exits of each disc, `t₀ ± (√(rho² − d²) + CLAMP_PAD)` with `t₀` the
 /// offset of the disc's centre along the line and `d` its distance from the line. Zero is no
@@ -638,6 +643,7 @@ fn clamp(
     u: SimVec2,
     rho: SimScalar,
     (discs, exits): (&[SimVec2], &mut Vec<SimScalar>),
+    mut elsewhere_clear: impl FnMut(SimVec2) -> bool,
 ) -> Option<SimVec2> {
     let rho_sq = rho * rho;
     exits.clear();
@@ -656,13 +662,20 @@ fn clamp(
     exits
         .iter()
         .map(|&t| f + u * t)
-        .find(|&p| discs.iter().all(|&q| q.distance_sq(p) >= rho_sq))
+        .find(|&p| discs.iter().all(|&q| q.distance_sq(p) >= rho_sq) && elsewhere_clear(p))
 }
 
 /// The point the free end `f` of a portal whose other end is `other` is clamped to (D-2): `None`
 /// when no obstacle vertex lies closer than `rho` to `f`, else [`clamp`] along the portal's line,
 /// away from `other`, against those obstacle vertices (the segment predicate's flood round the
 /// point `f`, `obstacle_vertices_near`).
+///
+/// The clamped point is out of every obstacle vertex's clearance, not only of those that hold
+/// `f`: a candidate is refused when it lies in a triangle the request may not enter, or closer
+/// than `rho` to an obstacle vertex the flood round the candidate finds. So an `f` in a pinch
+/// narrower than `2 rho` is not carried across the pinch into the clearance of the corner
+/// behind it, a point the disc cannot stand on; with no candidate left the end stays the free
+/// point `f`, and the pull's legality is the segment predicate's to decide.
 fn clamp_free_end(
     mesh: &NavMesh,
     (f, other): (SimVec2, SimVec2),
@@ -670,14 +683,8 @@ fn clamp_free_end(
     obstacles: &mut Obstacles<'_, '_>,
 ) -> Option<SimVec2> {
     let scratch = &mut *obstacles.scratch;
-    obstacle_vertices_near(
-        mesh,
-        obstacles.access,
-        obstacles.segment,
-        (f, f),
-        rho,
-        &mut scratch.near,
-    );
+    let (access, segment) = (obstacles.access, &mut *obstacles.segment);
+    obstacle_vertices_near(mesh, access, segment, (f, f), rho, &mut scratch.near);
     let rho_sq = rho * rho;
     scratch.discs.clear();
     scratch.discs.extend(
@@ -691,7 +698,15 @@ fn clamp_free_end(
     if scratch.discs.is_empty() || u == SimVec2::ZERO {
         return None;
     }
-    clamp(f, u, rho, (&scratch.discs, &mut scratch.exits))
+    let near = &mut scratch.near;
+    clamp(f, u, rho, (&scratch.discs, &mut scratch.exits), |p| {
+        if !mesh.locate(p).is_some_and(|t| access.open(t)) {
+            return false;
+        }
+        obstacle_vertices_near(mesh, access, segment, (p, p), rho, near);
+        near.iter()
+            .all(|&v| mesh.vertex(v).to_sim().distance_sq(p) >= rho_sq)
+    })
 }
 
 /// Moves the obstacle ends of a portal inwards by `rho` (`rounded`: whether each end is rounded
@@ -2259,114 +2274,6 @@ mod tests {
         assert!((raw - ZERO_ROOM_ARC_STEP_COS.raw() as f64).abs() < 0.5);
     }
 
-    /// The N1 layout of plan `2026-11-19-partial-knowledge-funnel` §3.4 on a flat 24 × 24 map: a
-    /// known 2×8 at cell (6, 2) and an unknown 4×4 at (9, 9); returns the map and its mask.
-    fn n1_map() -> (crate::grid::GameMap, Vec<bool>) {
-        use crate::footprint::StructureFootprint;
-        use crate::grid::{CliffLevel, GameMap, MapCell};
-        use sim_types::EntityId;
-        let mut map = GameMap::new(24, 24, MapCell::default_ground(CliffLevel(1)))
-            .expect("invariant: 24 × 24 is a valid map size");
-        map.place_structure(EntityId(1), (6, 2), StructureFootprint::square(2, 8))
-            .expect("invariant: the 2×8 fits the empty map");
-        map.place_structure(EntityId(2), (9, 9), StructureFootprint::square(4, 4))
-            .expect("invariant: the 4×4 fits beside the 2×8");
-        let mut known = vec![false; 24 * 24];
-        for y in 2..10 {
-            for x in 6..8 {
-                known[y * 24 + x] = true;
-            }
-        }
-        (map, known)
-    }
-
-    /// D-1: a free vertex has no circle. A tangent touches it, a portal's free end is not
-    /// shrunk, and a pull through a channel that bends at a free vertex shared by two portals
-    /// emits that vertex itself, once, with no waypoint of an arc round it.
-    #[test]
-    fn free_vertices_are_points() {
-        use crate::navmesh::search::{find_route, MeshSearch};
-        use crate::pathfinding::PathRequestWithVision;
-        let (map, known) = n1_map();
-        let mesh = NavMesh::build(&map).expect("invariant: a valid map builds a mesh");
-        let radius = SimScalar::from_num(0.75);
-        let request = PathRequestWithVision {
-            start: SimVec2::new(SimScalar::from_num(3.5), SimScalar::from_num(4.5)),
-            goal: SimVec2::new(SimScalar::from_num(15.5), SimScalar::from_num(14.5)),
-            radius,
-            vision: None,
-            block_unexplored_ramps: false,
-            known_structures: Some(&known),
-            class: crate::TerrainClass::GROUND,
-        };
-        let mut search = MeshSearch::default();
-        find_route(&mesh, &mut search, &map, &request).expect("a route exists");
-        let portals = search.channel().to_vec();
-        let access = Access::new(&mesh, &map, &request);
-        let mut segment = SegmentScratch::default();
-        let mut scratch = FunnelScratch::default();
-        let rho = radius + CORNER_SAFETY_MARGIN;
-        let route = radius_funnel(
-            &mesh,
-            (request.start, request.goal),
-            &portals,
-            &[],
-            (
-                rho,
-                Emission::Inscribed { dip: ARC_CHORD_DIP },
-                PullStrategy::Shrunk,
-            ),
-            &mut Obstacles {
-                access: &access,
-                segment: &mut segment,
-                scratch: &mut scratch,
-            },
-        );
-        let open = |t: u32| access.open(t);
-        let bends: Vec<u32> = route
-            .anchors
-            .iter()
-            .filter_map(|&a| match a {
-                Anchor::Vertex(v, _) if !mesh.vertex_blocks(v, open) => Some(v),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            !bends.is_empty(),
-            "the route bends at no free vertex: {route:?}"
-        );
-        for v in bends {
-            let shared = portals.windows(2).any(|pair| {
-                [pair[0].0, pair[0].1].contains(&v) && [pair[1].0, pair[1].1].contains(&v)
-            });
-            assert!(shared, "vertex {v} is in no two consecutive portals");
-            let c = mesh.vertex(v).to_sim();
-            assert_eq!(
-                route.waypoints.iter().filter(|&&w| w == c).count(),
-                1,
-                "the free vertex {c:?} is not emitted once: {route:?}"
-            );
-            assert!(
-                route
-                    .waypoints
-                    .iter()
-                    .all(|&w| w == c || w.distance(c) >= rho),
-                "a waypoint on a circle round the free vertex {c:?}: {route:?}"
-            );
-            let free = [v];
-            let left = Anchor::Vertex(v, Side::Left);
-            let tangent = tangent(&mesh, (Anchor::Point(request.start), left), rho, &free);
-            assert_eq!(tangent.to, c, "a tangent touches the free vertex itself");
-        }
-        let (a, b) = (
-            SimVec2::ZERO,
-            SimVec2::new(SimScalar::from_num(2), SimScalar::ZERO),
-        );
-        assert_eq!(shrink(a, b, rho, (false, false)), (a, b));
-        let (_, far) = shrink(a, b, rho, (true, false));
-        assert_eq!(far, b, "a free end is not shrunk");
-    }
-
     /// The pull's free list after D-3 (as amended) for the channel `portals`, with `extra` as the
     /// end-triangle vertices, all given by lattice position, for a disc of radius 1.0 under the
     /// knowledge `known`. Asserts first that each vertex in `free` is free and each in `obstacle`
@@ -2531,165 +2438,6 @@ mod tests {
         );
     }
 
-    /// Amendment 3 (A3.4 item 1): the constructed map of `free_vertices_beside_a_wall_stay_points`
-    /// in its canonical orientation (symmetry 0, r 0.625, side 3, row 6). A wall fills x >= 12;
-    /// north of row 9 a known 2 x 7 contour at (9, 9) of half-width 0.75 has its south-east
-    /// corner `O` = (10.75, 9), 1.25 from the wall, an exact fit; an unknown 3 x 3 stands at
-    /// (9, 6). D-2 clamps the free end (11, 9) onto `O`'s circle, and the zero-room pull rounds `O`
-    /// on the left: the clamped point beside `L(O)` gives way to `O`'s circle, and the pull's route
-    /// is legal. Before the amendment the pull was
-    /// `[start, L(O), Pass(11.2991, 8.7009), Pass(11.3752, 9.0), …]` and its chords cut `O`'s
-    /// clearance.
-    #[test]
-    fn a_clamped_point_gives_way_to_the_circle_it_lies_on() {
-        use crate::navmesh::search::{find_route, MeshSearch};
-        use crate::navmesh::segment::segment_clear;
-        use crate::pathfinding::PathRequestWithVision;
-        let (map, known) = exact_fit_map();
-        let mesh = NavMesh::build(&map).expect("invariant: a valid map builds a mesh");
-        let radius = SimScalar::from_raw(5 << 29);
-        let request = PathRequestWithVision {
-            start: SimVec2::new(SimScalar::from_num(10.5), SimScalar::from_num(7.5)),
-            goal: SimVec2::new(SimScalar::from_num(11.375), SimScalar::from_num(15)),
-            radius,
-            vision: None,
-            block_unexplored_ramps: false,
-            known_structures: Some(&known),
-            class: crate::TerrainClass::GROUND,
-        };
-        let mut search = MeshSearch::default();
-        find_route(&mesh, &mut search, &map, &request).expect("a route exists");
-        let portals = search.channel().to_vec();
-        let access = Access::new(&mesh, &map, &request);
-        let ends = [request.start, request.goal]
-            .map(|p| mesh.triangle_vertices(mesh.locate(p).expect("invariant: on the mesh")));
-        let extra = [ends[0], ends[1]].concat();
-        let mut segment = SegmentScratch::default();
-        let mut scratch = FunnelScratch::default();
-        let route = radius_funnel(
-            &mesh,
-            (request.start, request.goal),
-            &portals,
-            &extra,
-            (
-                radius + ZERO_ROOM_SLACK,
-                Emission::ZeroRoom { radius },
-                PullStrategy::Shrunk,
-            ),
-            &mut Obstacles {
-                access: &access,
-                segment: &mut segment,
-                scratch: &mut scratch,
-            },
-        );
-        let corner = LatticePoint::new(43, 36);
-        let o = u32::try_from(
-            mesh.vertices()
-                .iter()
-                .position(|&w| w == corner)
-                .expect("invariant: the corner is a mesh vertex"),
-        )
-        .expect("invariant: a vertex index fits u32");
-        let rounds = |a: Anchor| matches!(a, Anchor::Vertex(v, Side::Left) if v == o);
-        let pass = |a: Anchor| matches!(a, Anchor::Pass(..));
-        let beside_corner = route
-            .anchors
-            .windows(2)
-            .any(|pair| (rounds(pair[0]) && pass(pair[1])) || (pass(pair[0]) && rounds(pair[1])));
-        assert!(
-            !beside_corner,
-            "a clamped point beside L(10.75, 9): {:?}",
-            route.anchors
-        );
-        for leg in route.waypoints.windows(2) {
-            assert!(
-                segment_clear(&mesh, &access, &mut segment, leg[0], leg[1], radius),
-                "illegal leg {leg:?} of {route:?}"
-            );
-        }
-        assert_implied_passes(&mesh, o, radius + ZERO_ROOM_SLACK);
-    }
-
-    /// The constructed map of [`a_clamped_point_gives_way_to_the_circle_it_lies_on`] and the mask
-    /// that knows its contour.
-    fn exact_fit_map() -> (crate::grid::GameMap, Vec<bool>) {
-        use crate::footprint::StructureFootprint;
-        use crate::grid::{CellFlags, CliffLevel, GameMap, MapCell};
-        use sim_types::{EntityId, FootprintShape};
-        let mut map = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(1)))
-            .expect("invariant: 16 × 16 is a valid map size");
-        for y in 0..16 {
-            for x in 0..16 {
-                if x >= 12 || (x < 9 && y >= 9) {
-                    map.cell_mut(x, y).expect("invariant: on the map").flags = CellFlags::empty();
-                }
-            }
-        }
-        let contour = StructureFootprint {
-            width: 2,
-            height: 7,
-            shape: FootprintShape::Box {
-                half_width_q: 3,
-                half_height_q: 14,
-                chamfer_q: 0,
-            },
-        };
-        map.place_structure(EntityId(1), (9, 9), contour)
-            .expect("invariant: open ground");
-        map.place_structure(EntityId(2), (9, 6), StructureFootprint::square(3, 3))
-            .expect("invariant: open ground");
-        let mut known = vec![false; 16 * 16];
-        for y in 9..16 {
-            for x in 9..11 {
-                known[y * 16 + x] = true;
-            }
-        }
-        (map, known)
-    }
-
-    /// Hand-built anchors round the vertex `o`: a clamped point on `o`'s circle next to `L(o)`
-    /// gives way ([`implied_pass`]); beside a vertex rounded on the other side, beyond
-    /// `rho + 2 CLAMP_PAD`, or next to a free vertex, it stays.
-    fn assert_implied_passes(mesh: &NavMesh, o: u32, rho: SimScalar) {
-        let below =
-            |offset: SimScalar| mesh.vertex(o).to_sim() - SimVec2::new(SimScalar::ZERO, offset);
-        let end = Anchor::Point(SimVec2::ZERO);
-        let pull = |pass: SimVec2, pass_side: Side| {
-            [
-                end,
-                Anchor::Vertex(o, Side::Left),
-                Anchor::Pass(pass, pass_side),
-                end,
-            ]
-        };
-        let on_circle = below(rho + CLAMP_PAD);
-        assert_eq!(
-            implied_pass(mesh, &pull(on_circle, Side::Left), rho, &[]),
-            Some(2),
-            "a clamped point on the circle of L(O) gives way"
-        );
-        assert_eq!(
-            implied_pass(mesh, &pull(on_circle, Side::Right), rho, &[]),
-            None,
-            "a clamped point beside a vertex rounded on the other side stays"
-        );
-        assert_eq!(
-            implied_pass(
-                mesh,
-                &pull(below(rho + CLAMP_PAD * 3), Side::Left),
-                rho,
-                &[]
-            ),
-            None,
-            "a clamped point beyond rho + 2 CLAMP_PAD stays"
-        );
-        assert_eq!(
-            implied_pass(mesh, &pull(on_circle, Side::Left), rho, &[o]),
-            None,
-            "a free vertex implies nothing"
-        );
-    }
-
     /// D-2: for seeded free ends with one to three obstacle points closer than `rho`, at every
     /// shipped terrain radius, the clamped point lies on the portal's line at least `rho` from
     /// every obstacle point, and no point of the line nearer the free end (by more than the pad)
@@ -2724,7 +2472,8 @@ mod tests {
                         discs.push(f + offset);
                     }
                 }
-                let p = clamp(f, u, rho, (&discs, &mut exits)).expect("the farthest exit clears");
+                let p = clamp(f, u, rho, (&discs, &mut exits), |_| true)
+                    .expect("invariant: the farthest exit clears");
                 let t = (p - f).dot(u);
                 assert!(
                     (f + u * t).distance(p) <= SimScalar::from_raw(1 << 4),

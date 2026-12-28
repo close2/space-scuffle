@@ -554,11 +554,14 @@ impl Play {
         Ok(())
     }
 
-    /// Lets time pass.
-    pub(crate) fn advance(&mut self, elapsed: Duration) {
+    /// Lets time pass. The peer's pause does not run out while nothing `is_heard` of them: that time
+    /// belongs to the interruption, and their game may have been closed.
+    pub(crate) fn advance(&mut self, elapsed: Duration, is_heard: bool) {
         let paused = self.own_pause.holds() || self.peer_pause.holds();
         self.own_pause.pass(elapsed);
-        self.peer_pause.pass(elapsed);
+        if is_heard {
+            self.peer_pause.pass(elapsed);
+        }
         let stands = paused || self.countdown.left().is_some();
         self.countdown.pass(elapsed);
         let arrived = self.arrived.take();
@@ -719,7 +722,7 @@ mod tests {
 
     /// Runs the next tick, whose time has come, as far as it can.
     fn step(play: &mut Play) -> Step {
-        play.advance(TICK_PERIOD);
+        play.advance(TICK_PERIOD, true);
         play.next()
     }
 
@@ -791,7 +794,7 @@ mod tests {
         stream.push_checksum(7);
         stream.push_turn(&[]);
         let mut behind = play();
-        behind.advance(TICK_PERIOD);
+        behind.advance(TICK_PERIOD, true);
         assert_eq!(behind.next(), Step::Wait(Wait::Loading));
         stream.push_checksum(2);
         assert_eq!(deliver(&mut behind, &stream), Ok(()));
@@ -924,7 +927,9 @@ mod tests {
         }
         assert_eq!(deliver(&mut partner, &lost), Ok(()));
         partner.observe(true, None);
-        partner.advance(Duration::from_secs(9));
+        partner.advance(Duration::from_secs(9), true);
+        // Whoever is not heard may have lost the pause with their game.
+        partner.advance(Duration::from_secs(60), false);
         let standing = partner.readmit();
         let mut back = Play::new(PEER, PlayerSlot::ALL[1]).resume(standing, Log::default());
         assert_eq!(back.pause_left(), Duration::from_secs(171));

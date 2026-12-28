@@ -6,6 +6,7 @@
 // they cannot go stale; where that is not possible the sentence says it without a number.
 //
 //   {range} {seconds} {refund} {structure}      of the ability itself: its reach, its time, its refund in percent, what it raises
+//   {targets}                                   the units of the healer's own side that it can heal
 //   {count:EFFECT} {seconds:EFFECT} {damage:EFFECT}     of a row of ability_effects.ron
 //   {lasts:STATUS}                              the seconds of a row of statuses.ron
 //   {units} {ability} {health} {armor} {range} {damage} {speed} {rate}  of a research: whom it helps, the ability it unlocks,
@@ -17,7 +18,8 @@
     // By the ability's or autocast's `name` in units.ron and structures.ron.
     abilities: {
         "Repair": "Restores the health of a building or a mechanical unit, for a small part of its price.",
-        "Heal": "Restores the health of a living unit; every point costs energy.",
+        "Heal": "Restores the health of {targets}; every point costs energy. It mends no other unit and no building.",
+        "Recharge": "Restores the shields of a friend up to {range} away, never its health; every point costs energy.",
         "Graviton Beam": "Lifts a ground unit that is not massive into the air for up to {seconds:graviton_beam} s: it is helpless, and only weapons that reach the air can hit it.",
         "Blink": "Teleports up to {range} away.",
         "Shadow Stride": "Teleports up to {range} away; it cannot attack in the first {lasts:shadow_stride_attack_delay} s after.",
@@ -26,19 +28,20 @@
         "Psionic Storm": "Hurts every unit in a small circle, your own too; leaving the circle saves them.",
         "Explode": "Bursts at once, where it stands.",
         "Lunge": "Doubles the walking speed for {lasts:lunge} s.",
-        "Spawn Creep Tumor": "Places a {structure} on creep; it spreads more creep around it.",
+        "Plant Moss Seedpod": "Places a {structure} on creep; it spreads more creep around it.",
         "Inject Larva": "Adds {count:inject_larva} larvae to one of your halls after {seconds:inject_larva} s; more larvae mean more units at a time.",
         "Fungal Growth": "Hurts the enemy units in a circle and slows them to a crawl for {lasts:fungal_growth_slow} s.",
         "Neural Parasite": "Takes control of an enemy unit for up to {seconds:neural_parasite_hold} s, while the caster keeps casting.",
         "Microbial Shroud": "A cloud for {seconds:microbial_shroud} s: weapons of flying units do half damage to ground units under it.",
         "Abduct": "Pulls a unit, friend or enemy, to the caster.",
         "Blinding Cloud": "For {seconds:blinding_cloud} s, ground units and buildings in the cloud can hit only what stands next to them.",
+        "Bile Mortar": "Its shell lands after {seconds:bile_mortar} s and does {damage:bile_mortar_damage} damage to everything it hits, your own units too; it breaks force fields.",
         "Singularity Cannon": "Charges up, then does {damage:singularity_cannon_damage} damage to one target.",
         "Fold Jump": "Vanishes and comes out a few seconds later at any place on the map.",
         "Scanner Sweep": "Shows any place on the map for {seconds:scanner_sweep} s, hidden and burrowed units included.",
         "Salvage": "Takes the building down in {seconds} s and gives back {refund}% of its price.",
         "Time Surge": "One of your buildings trains and researches faster for {lasts:time_surge} s.",
-        "Summon Nydus Worm": "Opens a {structure} at any place you can see: units that went into the tunnels can come out there.",
+        "Summon Tunnel Maw": "Opens a {structure} at any place you can see: units that went into the tunnels can come out there.",
         "Charge": "Rushes at the enemy by itself when it is sent to attack.",
         "Building Attack": "Chooses whether it also attacks enemy buildings without an order.",
     },
@@ -133,7 +136,7 @@
         (slugs: ["combat_shield"], says: "Gives the {units} {health} more health."),
         (slugs: ["overclock_stim"], says: "Lets the {units} walk and attack faster for a short time, for some of their own health."),
         (slugs: ["concussive_shells"], says: "Hits of the {units} slow the target for {lasts:concussive_shells_slow} s, unless it is massive."),
-        (slugs: ["infernal_preigniter"], says: "Raises the attack damage of the {units}."),
+        (slugs: ["infernal_preigniter"], says: "Raises the damage of the {units} against light units."),
         (slugs: ["smart_servos"], says: "The {units} change from one mode to the other faster."),
         (
             slugs: ["personal_cloaking", "cloaking_field"],
@@ -191,13 +194,14 @@
     // source, but its spells belong to its own lore. `Inject Larva`, `Burrow`, `Lunge` and `Explode` fit it as they are.
     names: {
         "nocturne_coven": {
-            "Spawn Creep Tumor": "Raise Grave Cairn",
+            "Plant Moss Seedpod": "Raise Grave Cairn",
             "Fungal Growth": "Grasping Dead",
             "Neural Parasite": "Puppet Hex",
             "Microbial Shroud": "Funeral Smoke",
             "Abduct": "Spectral Chain",
             "Blinding Cloud": "Grave Mist",
-            "Summon Nydus Worm": "Open Shadow Maw",
+            "Bile Mortar": "Plague Bomb",
+            "Summon Tunnel Maw": "Open Shadow Maw",
         },
     },
 )

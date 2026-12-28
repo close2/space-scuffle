@@ -14,7 +14,12 @@
 //!                        the battle has run the match's past again (`battle_pipeline::driver`)
 //! Phase::Playing         as in any match over a network
 //! nobody answers         the ticket stays, and the match is offered again with the reason
-//! any other end          the ticket goes
+//! any other end          the ticket goes. If the match ended meanwhile, the other player's game says how,
+//!                        for as long as it runs ([`outcome_words`])
+//! Match setup            the ticket stays, and the setup screen shows its choices and the way to the offer. A
+//!                        match against the computer leaves it alone. Host and Join ask first and then
+//!                        give it up: a player is in one match over a network at a time
+//! the time runs out      the ticket goes, and the setup screen says so
 //! another version        the ticket stays as it is; the sign says which version can go on with it
 //! Leave, Give it up      asked about first ([`super::parting`]); then the ticket goes, and the other player is told in the background, while this
 //!                        one is on the setup screen (`net_match::farewells`)
@@ -23,6 +28,7 @@
 //! # Invariants
 //! - Without a ticket nothing on the setup screen changes.
 //! - A ticket is offered only as long as the other player's game may still wait.
+//! - This game does not know whether the other one's still runs, so no words say that it does.
 //! - A ticket this game can go back with belongs to it while it is offered, so a second game on this
 //!   computer does not offer it as well. One of another version belongs to nobody.
 
@@ -31,10 +37,11 @@ use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::Mutex;
 
 use bevy::prelude::*;
-use lockstep::{EndReason, ReturnStage, Slug};
+use lockstep::{EndReason, NoWinner, Outcome, ReturnStage, Side, Slug, WonBy, OUTAGE_LIMIT};
 
-use super::entry::{HostRequest, JoinAddress, JoinRequest};
+use super::entry::{HostRequest, JoinRequest};
 use super::names::Players;
+use super::parting::Parting;
 use super::ticket::{HeldTicket, OtherVersion, ReturnTicket, TicketFolder};
 use super::view::{find_map, NetButton, NetView, Role, Sign};
 use super::{NetRequest, NetScreens};
@@ -96,12 +103,14 @@ impl WayBack {
     }
 }
 
-/// A match of this player that still goes on.
+/// A match of this player that may still go on.
 #[derive(Debug)]
 pub(super) struct Offer {
     place: Place,
     /// Who plays, unless the ticket cannot be read here.
     pub(super) players: Option<Players>,
+    /// Whether the player looks at the choices of the setup screen instead.
+    is_aside: bool,
 }
 
 /// Where an offered match can go on.
@@ -122,7 +131,7 @@ enum Place {
 pub(in crate::skirmish) fn look_for_ticket(
     mut back: ResMut<'_, WayBack>,
     mut screens: ResMut<'_, NetScreens>,
-    setup: Res<'_, SkirmishSetup>,
+    mut setup: ResMut<'_, SkirmishSetup>,
     folder: Option<Res<'_, TicketFolder>>,
     root: Res<'_, ResolvedAssetsRoot>,
     mut was_open: Local<'_, bool>,
@@ -145,11 +154,15 @@ pub(in crate::skirmish) fn look_for_ticket(
             back.held = held;
             screens.offer = None;
         }
+        // Every opening of the screen finds it again, also after the player has put it aside.
+        Some(Err(other)) if screens.offers_other(&other) => {}
         Some(Err(other)) => screens.offer = Some(Box::new(Offer::of_other_version(other))),
         None => {}
     }
+    let mut has_run_out = false;
     if let Some(late) = back.held.take_if(|held| !held.is_useful()) {
         late.discard();
+        has_run_out = true;
     }
     let is_over = match (&back.held, screens.offer.as_deref()) {
         (Some(held), None) => {
@@ -162,13 +175,16 @@ pub(in crate::skirmish) fn look_for_ticket(
                 let is_late = !other.is_useful();
                 // The next look removes it.
                 back.is_due |= is_late;
+                has_run_out |= is_late && other.is_untouched();
                 is_late
             }
         },
         (None, None) => false,
     };
     if is_over {
-        screens.offer = None;
+        if let Some(offer) = screens.offer.take().filter(|_| has_run_out) {
+            setup.failure = Some(offer.run_out_words());
+        }
         screens.keep_match();
     }
 }
@@ -178,6 +194,7 @@ impl Offer {
         Self {
             players: Some(Players::of(&ticket.setup, ticket.role)),
             place: Place::Here(Box::new(ticket.clone())),
+            is_aside: false,
         }
     }
 
@@ -187,7 +204,22 @@ impl Offer {
         Self {
             players: ticket.map(|ticket| Players::of(&ticket.setup, ticket.role)),
             place: Place::OtherVersion(other),
+            is_aside: false,
         }
+    }
+
+    /// What the player reads when the other one's game has stopped waiting.
+    fn run_out_words(&self) -> String {
+        let peer = self.peer();
+        format!(
+            "The time to go back into your match with {peer} has run out. The match is over and has no \
+             winner."
+        )
+    }
+
+    /// What is offered, in a few words.
+    fn title(&self) -> String {
+        format!("Your match with {} was interrupted", self.peer())
     }
 
     /// The other player's name.
@@ -223,10 +255,7 @@ impl ReturnTicket {
         let guest = &self.setup.guest;
         JoinRequest {
             name: guest.name.clone(),
-            address: JoinAddress {
-                host: self.peer.ip().to_string(),
-                port: self.peer.port(),
-            },
+            address: self.peer.into(),
             loadout: guest.loadout.clone(),
             last_match: None,
         }
@@ -235,10 +264,17 @@ impl ReturnTicket {
 
 impl NetScreens {
     /// Whether the setup screen shows a match of this player that still goes on, in place of the
-    /// choices.
+    /// choices, or asks whether to give it up.
     #[must_use]
-    pub const fn offers_way_back(&self) -> bool {
-        self.role.is_none() && self.offer.is_some()
+    pub fn offers_way_back(&self) -> bool {
+        let offer = self.offer.as_ref().filter(|_| !self.is_on());
+        offer.is_some_and(|offer| !offer.is_aside || self.parting.is_some())
+    }
+
+    /// Whether the offer is the one of the ticket `other`.
+    fn offers_other(&self, other: &OtherVersion) -> bool {
+        let offer = self.offer.as_ref();
+        offer.is_some_and(|offer| matches!(&offer.place, Place::OtherVersion(it) if it == other))
     }
 
     /// Whether this side is on the way back into its match.
@@ -256,6 +292,7 @@ impl NetScreens {
         let Some(Offer {
             place: Place::Here(ticket),
             players,
+            ..
         }) = self.offer.take_if(is_here).map(|offer| *offer)
         else {
             return;
@@ -275,7 +312,8 @@ impl NetScreens {
         self.coming_back = true;
     }
 
-    /// Gives the offered match up, which nobody then wins.
+    /// Gives the offered match up, which nobody then wins, and goes on to the one that was asked for
+    /// in its place.
     pub fn give_up(&mut self) {
         if self.is_on() {
             return;
@@ -287,13 +325,41 @@ impl NetScreens {
                 Place::OtherVersion(other) => NetRequest::GiveUpOther(Box::new(other)),
             });
         }
+        if let Some(next) = self.next.take() {
+            self.arrange(next);
+        }
     }
 
-    /// Shows the choices in place of a match that cannot go on in this version of the game. Its
-    /// ticket stays.
+    /// Begins to host or join as `request` says, or asks first if the player gives up the offered
+    /// match for it.
+    pub(super) fn arrange_or_ask(&mut self, request: NetRequest) {
+        if self.offer.is_some() {
+            self.ask_about(Parting::GiveUp);
+            self.next = Some(request);
+        } else {
+            self.arrange(request);
+        }
+    }
+
+    /// Shows the choices in place of the offered match, whose ticket stays.
     pub fn put_offer_aside(&mut self) {
-        let is_other = |offer: &mut Box<Offer>| matches!(offer.place, Place::OtherVersion(_));
-        self.offer.take_if(is_other);
+        if let Some(offer) = &mut self.offer {
+            offer.is_aside = true;
+        }
+    }
+
+    /// Shows the offered match again in place of the choices.
+    pub fn show_offer(&mut self) {
+        if let Some(offer) = &mut self.offer {
+            offer.is_aside = false;
+        }
+    }
+
+    /// What the setup screen says beside its choices of the match that was put aside.
+    #[must_use]
+    pub fn aside_note(&self) -> Option<String> {
+        let offer = self.offer.as_ref().filter(|_| !self.is_on())?;
+        offer.is_aside.then(|| offer.title())
     }
 
     /// The name of the other player of the offered match.
@@ -311,10 +377,11 @@ impl NetScreens {
         let peer = offer.peer();
         Some(match other.ticket() {
             Some(_) => format!(
-                "{peer}'s game is told, but may not understand this version. Then it waits until \
-                 its ten minutes are over."
+                "If {peer}'s game is still open, it is told, but may not understand this version. \
+                 Then it waits until its ten minutes are over."
             ),
-            None => "The other player's game is not told: it waits until its ten minutes are over."
+            None => "The other player's game is not told: if it is still open, it waits until its \
+                     ten minutes are over."
                 .into(),
         })
     }
@@ -322,8 +389,10 @@ impl NetScreens {
     /// What the setup screen shows in place of the choices while it offers a match to go back into.
     pub(super) fn offer_sign(&self, content: &SkirmishContent) -> Option<Sign> {
         let offer = self.offer.as_ref().filter(|_| !self.is_on())?;
-        let peer = offer.peer();
-        let title = format!("Your match with {peer} is still going on");
+        if offer.is_aside {
+            return None;
+        }
+        let (peer, title) = (offer.peer(), offer.title());
         let ticket = match &offer.place {
             Place::Here(ticket) => ticket,
             Place::OtherVersion(other) => return Some(other_version_sign(title, other, peer)),
@@ -331,15 +400,19 @@ impl NetScreens {
         let setup = &ticket.setup;
         let map = find_map(setup, content).map(|map| format!("Map: {}", map.title));
         let mut lines = vec![format!(
-            "Your game was closed before the match was over. {peer}'s game waits for you, but not \
-             longer than ten minutes."
+            "Your game was closed before the match was over. It can go on if {peer}'s game is \
+             still open: that one waits for you, but not longer than ten minutes."
         )];
         lines.extend(map);
-        lines.push("If you give it up, the match has no winner.".into());
+        lines.push(
+            "Meanwhile you can play against the computer: \"Match setup\" leaves this match as it is. If \
+             you give it up, it has no winner."
+                .into(),
+        );
         Some(Sign {
             title,
             lines,
-            buttons: &[NetButton::GoBack, NetButton::GiveUp],
+            buttons: &[NetButton::GoBack, NetButton::Setup, NetButton::GiveUp],
             ..Sign::default()
         })
     }
@@ -366,8 +439,8 @@ fn other_version_sign(title: String, other: &OtherVersion, peer: &str) -> Sign {
         ));
     }
     lines.push(format!(
-        "Start the version you played it with to go back into it: {peer}'s game waits for you, but not \
-         longer than ten minutes."
+        "Start the version you played it with to go back into it. It can go on if {peer}'s game is \
+         still open: that one waits for you, but not longer than ten minutes."
     ));
     Sign {
         title,
@@ -398,14 +471,80 @@ pub(super) fn returning_sign(stage: ReturnStage, peer: &str) -> Sign {
     }
 }
 
+/// The title and the lines over a match with `peer` that is over for them and not yet here, with how it
+/// ended if their game has told.
+pub(super) fn outcome_sign(outcome: Option<Outcome>, peer: &str) -> (&'static str, Vec<String>) {
+    let title = match outcome {
+        Some(Outcome::Won { winner, .. }) => match winner {
+            Side::Own => "Victory",
+            Side::Peer => "Defeat",
+        },
+        Some(Outcome::Nobody(_)) | None => "The match is over",
+    };
+    let words = outcome.map(|outcome| outcome_words(outcome, peer));
+    (title, words.into_iter().collect())
+}
+
+/// How the match with `peer` ended, as their game tells it to a player who was not there.
+fn outcome_words(outcome: Outcome, peer: &str) -> String {
+    let won = |winner, by| match (winner, by) {
+        (Side::Own, WonBy::Destruction) => {
+            format!("You won the match with {peer}. All their buildings were destroyed.")
+        }
+        (Side::Own, WonBy::Surrender) => {
+            format!("You won the match with {peer}. They surrendered.")
+        }
+        (Side::Own, WonBy::Leaving) => format!("You won the match with {peer}. They left it."),
+        (Side::Peer, WonBy::Destruction) => {
+            format!("{peer} won the match. All your buildings were destroyed.")
+        }
+        (Side::Peer, WonBy::Surrender) => format!("{peer} won the match. You surrendered."),
+        (Side::Peer, WonBy::Leaving) => format!("{peer} won the match. You left it."),
+    };
+    let minutes = OUTAGE_LIMIT.as_secs() / 60;
+    match outcome {
+        Outcome::Won { winner, by } => won(winner, by),
+        Outcome::Nobody(why) => match why {
+            NoWinner::Stalemate => format!(
+                "The match with {peer} has no winner. For too long nobody mined, built or destroyed \
+                 a structure."
+            ),
+            NoWinner::BothFell => format!(
+                "The match with {peer} has no winner. You both lost your last building at the same \
+                 moment."
+            ),
+            NoWinner::GaveUp(Side::Peer) => {
+                format!("{peer} left the match before you were back. It has no winner.")
+            }
+            NoWinner::GaveUp(Side::Own) => {
+                format!("You left the match with {peer} while it was interrupted. It has no winner.")
+            }
+            NoWinner::Outage => format!(
+                "The match with {peer} is over and has no winner. It was interrupted for more than \
+                 {minutes} minutes."
+            ),
+            NoWinner::Apart => format!(
+                "The match with {peer} is over and has no winner. The two games no longer agreed."
+            ),
+            NoWinner::BothClosed => format!(
+                "Your game and {peer}'s were both closed. The match cannot go on and has no winner."
+            ),
+        },
+    }
+}
+
 /// Why a player did not get back into the match with `peer`, with whatever else is known.
 fn way_back_words(reason: &EndReason, peer: &str, detail: Option<&str>) -> String {
     let what = match reason {
         EndReason::NoAnswer => format!(
             "{peer}'s game does not answer. The line may be down, or {peer} has closed the game. \
-             You can try again."
+             You can try again. A match lives only while one of the two games stays open: if {peer}'s \
+             was closed too, it cannot go on and nobody knows how it ended. \"Give it up\" ends it."
         ),
-        EndReason::NoMatch => format!("The match with {peer} is already over."),
+        EndReason::NoMatch(Some(outcome)) => outcome_words(*outcome, peer),
+        EndReason::NoMatch(None) => format!(
+            "You cannot go back into the match with {peer}. Their game does not know how it ended."
+        ),
         EndReason::PeerLeft | EndReason::PeerGaveUp => {
             format!("{peer} left the match before you were back. It has no winner.")
         }

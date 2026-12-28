@@ -1,9 +1,10 @@
-//! A session's datagrams over a UDP socket.
+//! A session's datagrams over a UDP port.
 //!
 //! # Responsibility
-//! [`UdpLink`] owns a non-blocking socket and moves datagrams between it and a [`Lockstep`]. It
-//! adds nothing to them. It outlives a session: the [`Farewell`]s of earlier ones go on over the
-//! same socket, alone or beside the next session, because their peers know no other address.
+//! [`UdpLink`] owns a port, open in IPv4, IPv6 or both ([`Sockets`]), and moves datagrams between it
+//! and a [`Lockstep`]. It adds nothing to them. It outlives a session: the [`Farewell`]s of earlier
+//! ones go on over the same port, alone or beside the next session, because their peers know no
+//! other address.
 //!
 //! # Why UDP
 //! TCP resends a lost segment after a round trip or more and holds back everything behind it, so
@@ -15,6 +16,8 @@
 //!   writes to one address only. It changes when a datagram from another one proves to be the
 //!   peer's ([`Lockstep::receive_from_elsewhere`]). No other sender is believed, and none is
 //!   answered but a guest that asks for a match ([`Lockstep::answer_elsewhere`]).
+//! - A guest that knows its host by an address of each family asks at both until one answers, and
+//!   writes to that one alone from then on.
 //! - A session on the way back into a match takes nobody for its partner who has not proved it,
 //!   whether it knows the partner's address or not ([`UdpLink::reopen`]).
 //! - A port is never shared with another program on purpose: no socket here asks to reuse an address.
@@ -28,11 +31,24 @@
 //! - No call blocks, and each reads a bounded number of datagrams.
 //! - UDP may lose any datagram, so an error of the socket is one more loss unless the socket can
 //!   never work again ([`is_final`]). The session's limits on silence judge the rest.
+//! - A missing permission is final only until the peer was heard ([`is_barred`]): a player who may
+//!   not use the network at all reads so at once, and a firewall or a VPN that loads its rules anew
+//!   in the middle of a match is an interruption like any other.
+//! - A host that waits goes on waiting whatever becomes of an answer. That the system kept one back is
+//!   what its player reads of that guest ([`LastGuest::Barred`](crate::LastGuest::Barred)).
+//!
+//! # The first time a host listens on Windows
+//! Windows asks the player whether the game may use the network. Until they have answered, the port is
+//! open and Windows drops what strangers send to it without a word, so nothing fails here and the host
+//! waits. A guest repeats its hello for [`JOIN_LIMIT`](crate::JOIN_LIMIT), and one of those
+//! that arrive after a yes is answered. After a no nobody ever gets through, which looks from here as if
+//! nobody asked: the client's advice to a host that has waited for a while names the firewall.
 
 use crate::again::{MatchKey, Whereabouts};
 use crate::farewell::{Farewell, Reception};
 use crate::message::{Message, MAX_DATAGRAM, OPEN_KEY};
 use crate::session::{Lockstep, Phase};
+use crate::sockets::{is_barred, is_final, settled, Sockets, System};
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
@@ -68,12 +84,16 @@ pub enum ReopenError {
     Failed(io::Error),
 }
 
-/// A UDP socket that carries one session at a time.
+/// A UDP port that carries one session at a time.
 #[derive(Debug)]
 pub struct UdpLink {
-    socket: UdpSocket,
+    sockets: Sockets,
     /// Where the peer was last heard, once there is one: the only address written to.
     peer: Option<SocketAddr>,
+    /// Whether anything has come from `peer`.
+    is_heard: bool,
+    /// The host's IPv6 address beside the IPv4 one in `peer`, until one of them answers.
+    other: Option<SocketAddr>,
     /// What earlier sessions still say, and where their peers were last heard.
     farewells: Vec<(SocketAddr, Farewell)>,
     /// Asks the silent peer's computer about its port.
@@ -155,31 +175,52 @@ const fn unspecified_for(peer: SocketAddr) -> IpAddr {
 }
 
 impl UdpLink {
-    /// Opens `address` for a guest to join, such as `0.0.0.0:7250`.
+    /// Opens `address` for a guest to join. `[::]:7250` is the port in both families, or in IPv4
+    /// alone on a computer without IPv6; `0.0.0.0:7250` is IPv4 alone.
     ///
     /// # Errors
-    /// Propagates the operating system's refusal, for example of a port in use.
+    /// Propagates the operating system's refusal, for example of a port in use, be it in one family
+    /// only.
     pub fn host(address: impl ToSocketAddrs) -> io::Result<Self> {
-        Self::open(UdpSocket::bind(address)?, None)
+        let mut refusal = no_host();
+        for address in address.to_socket_addrs()? {
+            match Sockets::open(address) {
+                Ok(sockets) => return Ok(Self::over(sockets, None)),
+                Err(error) => refusal = error,
+            }
+        }
+        Err(refusal)
     }
 
-    /// Opens a socket to the host at `address`. Of a name with several addresses an IPv4 one is
-    /// taken: a match is hosted on IPv4, and Windows and macOS often name an IPv6 address first.
+    /// Opens a socket to the host at `address`. A name may have addresses of both families, and
+    /// nobody knows which one leads to the host: its IPv4 router may forward nothing, or this side
+    /// may have no IPv6. The first of each is asked then, and the one that answers is kept.
     ///
     /// # Errors
     /// Fails when `address` names no host, or propagates the operating system's refusal.
     pub fn join(address: impl ToSocketAddrs) -> io::Result<Self> {
-        let peer = address
-            .to_socket_addrs()?
-            .min_by_key(SocketAddr::is_ipv6)
-            .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "the address names no host"))?;
-        Self::open(UdpSocket::bind((unspecified_for(peer), 0))?, Some(peer))
+        let known: Vec<_> = address.to_socket_addrs()?.map(settled).collect();
+        let first = |in_ipv6| known.iter().copied().find(|it| it.is_ipv6() == in_ipv6);
+        let (peer, other) = match (first(false), first(true)) {
+            (Some(peer), other) => (peer, other),
+            (None, Some(peer)) => (peer, None),
+            (None, None) => return Err(no_host()),
+        };
+        let sockets = if other.is_some() {
+            Sockets::open((Ipv6Addr::UNSPECIFIED, 0).into())?
+        } else {
+            Sockets::open_towards((unspecified_for(peer), 0).into(), peer)?
+        };
+        Ok(Self {
+            other,
+            ..Self::over(sockets, Some(peer))
+        })
     }
 
     /// Opens `own`, the [`Self::local_address`] this player had in a match, to come back into it
     /// ([`Lockstep::coming_back`]). `peer` is where the partner was last heard
     /// ([`Self::peer_address`]). Either side may do so: what the partner still sends to the old port
-    /// arrives, and this side speaks first.
+    /// arrives, and this side speaks first. Only the partner's family is opened.
     ///
     /// `waited` is the time since the first try. No system tells whose a port in use is, but a
     /// closed game soon lets go of it, so the time tells [`ReopenError::Held`] from
@@ -200,32 +241,68 @@ impl UdpLink {
         peer: SocketAddr,
         waited: Duration,
     ) -> Result<Self, ReopenError> {
-        let socket = UdpSocket::bind(own).map_err(|error| match error.kind() {
+        let peer = settled(peer);
+        let sockets = Sockets::open_towards(own, peer).map_err(|error| match error.kind() {
             ErrorKind::AddrInUse if waited < PORT_GRACE => ReopenError::Held(own),
             ErrorKind::AddrInUse => ReopenError::Taken(own),
             ErrorKind::PermissionDenied => ReopenError::Barred(own),
             ErrorKind::AddrNotAvailable => ReopenError::Moved(own),
             _ => ReopenError::Failed(error),
         })?;
-        Self::open(socket, Some(peer)).map_err(ReopenError::Failed)
+        Ok(Self::over(sockets, Some(peer)))
     }
 
-    fn open(socket: UdpSocket, peer: Option<SocketAddr>) -> io::Result<Self> {
-        socket.set_nonblocking(true)?;
-        Ok(Self {
-            socket,
+    const fn over(sockets: Sockets, peer: Option<SocketAddr>) -> Self {
+        Self {
+            sockets,
             peer,
+            is_heard: false,
+            other: None,
             farewells: Vec::new(),
             knock: None,
-        })
+        }
     }
 
-    /// The local address, whose port the operating system may have chosen.
+    /// Opens what is still closed of `address` for the next guest: a player who came back into a
+    /// match has the port in the partner's family only.
+    ///
+    /// # Errors
+    /// As [`Self::host`]. What was open stays open.
+    pub fn open_rest(&mut self, address: SocketAddr) -> io::Result<()> {
+        self.sockets.open_rest(address)
+    }
+
+    /// Takes over the farewells of `other`, and its socket in a family this one has not open.
+    #[must_use]
+    pub fn joined_with(mut self, other: Self) -> Self {
+        self.sockets.absorb(other.sockets);
+        for (peer, farewell) in other.farewells {
+            self.carry(peer, farewell);
+        }
+        self
+    }
+
+    /// Whether any part of `address`, which may stand for both families, is open here.
+    #[must_use]
+    pub fn is_at(&self, address: SocketAddr) -> bool {
+        [false, true]
+            .into_iter()
+            .any(|in_ipv6| self.sockets.has_half(address, in_ipv6))
+    }
+
+    /// Whether what goes to `peer` from here comes from `own`.
+    #[must_use]
+    pub fn speaks_from(&self, own: SocketAddr, peer: SocketAddr) -> bool {
+        self.sockets.has_half(own, peer.is_ipv6())
+    }
+
+    /// The local address, whose port the operating system may have chosen. `[::]` is every address
+    /// of this computer, in both families if both are open.
     ///
     /// # Errors
     /// Propagates the operating system's failure.
     pub fn local_address(&self) -> io::Result<SocketAddr> {
-        self.socket.local_addr()
+        self.sockets.local_address()
     }
 
     /// Where the peer was last heard, once there is one.
@@ -238,13 +315,18 @@ impl UdpLink {
     /// [`Self::send`] after the frame's ticks.
     ///
     /// # Errors
-    /// Propagates a failure that no later attempt can undo, such as a missing permission. An
-    /// unreachable peer or a full queue is none: the session notices the silence.
+    /// Propagates a failure that no later attempt can undo, such as a permission that is missing
+    /// from the start. An unreachable peer or a full queue is none, nor is a permission that goes once the
+    /// peer was heard: the session notices the silence.
     pub fn receive(&mut self, session: &mut Lockstep, elapsed: Duration) -> io::Result<()> {
         // One byte more than allowed, so that an overlong datagram is not mistaken for a whole one.
         let mut buffer = [0; MAX_DATAGRAM + 1];
         let mut reads = 0;
         while let Some((length, sender)) = self.read(&mut buffer, &mut reads)? {
+            if self.other.is_some() && (self.other == Some(sender) || self.peer == Some(sender)) {
+                self.peer = Some(sender);
+                self.other = None;
+            }
             let is_elsewhere = self.peer.map_or_else(
                 || matches!(session.phase(), Phase::Returning),
                 |peer| peer != sender,
@@ -252,16 +334,20 @@ impl UdpLink {
             if is_elsewhere {
                 if session.receive_from_elsewhere(&buffer[..length]) {
                     self.peer = Some(sender);
+                    self.is_heard = true;
                 } else if let Some(answer) = session.answer_elsewhere(&buffer[..length]) {
                     // That a stranger cannot be answered is no fault of this session's socket.
-                    send_to(&self.socket, &answer, sender).ok();
+                    self.sockets.send(&answer, sender).ok();
                 }
                 continue;
             }
             session.receive(sender.ip(), &buffer[..length]);
+            self.is_heard = true;
             if self.peer.is_none() {
                 while let Some(datagram) = session.outgoing() {
-                    send_to(&self.socket, &datagram, sender)?;
+                    // The next guest may be answered, so this ends nothing.
+                    let sent = self.sockets.send(&datagram, sender);
+                    session.note_answer(sent.is_ok());
                 }
                 if !matches!(session.phase(), Phase::Waiting) {
                     self.peer = Some(sender);
@@ -305,9 +391,10 @@ impl UdpLink {
     ) -> io::Result<Option<(usize, SocketAddr)>> {
         while *reads < MAX_READS {
             *reads += 1;
-            let (length, sender) = match self.socket.recv_from(buffer) {
+            let (length, sender) = match self.sockets.receive(buffer) {
                 Ok(received) => received,
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if self.is_heard && is_barred(&error) => continue,
                 Err(error) if is_final(System::HERE, error.raw_os_error()) => return Err(error),
                 Err(_) => continue,
             };
@@ -332,19 +419,20 @@ impl UdpLink {
             };
             // Whoever wants back into an earlier match, or gives it up, hears that it is over, if UDP
             // allows. Whoever waits in one that this side gives up hears that.
-            send_to(&self.socket, &answer, sender).ok();
+            self.sockets.send(&answer, sender).ok();
         }
         Ok(None)
     }
 
     /// Lets `elapsed` time pass for the farewells and sends what they say. One that is over goes,
-    /// and so does one that cannot be sent, since the current session has nothing to do with it.
+    /// and so does one that can never be sent, since the current session has nothing to do with it.
     fn tend_farewells(&mut self, elapsed: Duration) {
-        let socket = &self.socket;
+        let sockets = &self.sockets;
         self.farewells.retain_mut(|(address, farewell)| {
             farewell.advance(elapsed);
             while let Some(datagram) = farewell.outgoing() {
-                if send_to(socket, &datagram, *address).is_err() {
+                let sent = sockets.send(&datagram, *address);
+                if sent.is_err_and(|error| !is_barred(&error)) {
                     return false;
                 }
             }
@@ -355,6 +443,8 @@ impl UdpLink {
     /// Parts from the current session, whose `farewell` goes on from here if there is one. The
     /// socket is then free for a host's next session.
     pub fn part(&mut self, farewell: Option<Farewell>) {
+        self.other = None;
+        self.is_heard = false;
         if let Some((peer, farewell)) = self.peer.take().zip(farewell) {
             self.carry(peer, farewell);
         }
@@ -386,7 +476,7 @@ impl UdpLink {
         let mut reads = 0;
         while let Some((length, sender)) = self.read(&mut buffer, &mut reads)? {
             if let Some(answer) = self.answer_last_guest(&buffer[..length]) {
-                send_to(&self.socket, &answer, sender).ok();
+                self.sockets.send(&answer, sender).ok();
             }
         }
         self.tend_farewells(elapsed);
@@ -462,119 +552,23 @@ impl UdpLink {
     /// # Errors
     /// As [`Self::receive`].
     pub fn send_datagram(&self, datagram: &[u8]) -> io::Result<()> {
-        self.peer
-            .map_or(Ok(()), |peer| send_to(&self.socket, datagram, peer))
-    }
-}
-
-/// Sends one datagram. One that the system cannot take now is lost like any other.
-fn send_to(socket: &UdpSocket, datagram: &[u8], address: SocketAddr) -> io::Result<()> {
-    match socket.send_to(datagram, address) {
-        Err(error) if is_final(System::HERE, error.raw_os_error()) => Err(error),
-        _ => Ok(()),
-    }
-}
-
-/// A family of operating systems with the same numbers for the errors of a socket.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum System {
-    Linux,
-    /// macOS, and the BSDs it has its numbers from.
-    Bsd,
-    Windows,
-}
-
-impl System {
-    /// The system this is built for.
-    const HERE: Self = if cfg!(windows) {
-        Self::Windows
-    } else if cfg!(any(target_os = "linux", target_os = "android")) {
-        Self::Linux
-    } else {
-        Self::Bsd
-    };
-}
-
-/// Whether the error `code` of `system` says that this socket, used this way, can never work:
-/// - no permission: `EPERM` (a firewall on this machine), `EACCES`;
-/// - an address of the wrong kind: `EINVAL`, `EDESTADDRREQ`, `EPROTONOSUPPORT`, `EOPNOTSUPP`,
-///   `EPFNOSUPPORT`, `EAFNOSUPPORT`;
-/// - no usable socket or memory: `EBADF`, `EFAULT`, `EPIPE`, `ENOTSOCK`, `ENOTCONN`, `ESHUTDOWN`,
-///   `WSANOTINITIALISED`.
-///
-/// Everything else may pass: a peer asleep, a cable pulled, an address lost for a moment, a full
-/// queue, a datagram too long. An error without a code is the standard library's own refusal of
-/// the arguments, and final.
-fn is_final(system: System, code: Option<i32>) -> bool {
-    let Some(code) = code else {
-        return true;
-    };
-    match system {
-        System::Linux => matches!(
-            code,
-            1 | 9 | 13 | 14 | 22 | 32 | 88 | 89 | 93 | 95 | 96 | 97 | 107 | 108
-        ),
-        System::Bsd => matches!(
-            code,
-            1 | 9 | 13 | 14 | 22 | 32 | 38 | 39 | 43 | 45 | 46 | 47 | 57 | 58 | 102
-        ),
-        System::Windows => matches!(
-            code,
-            10009
-                | 10013
-                | 10014
-                | 10022
-                | 10038
-                | 10039
-                | 10043
-                | 10045
-                | 10046
-                | 10047
-                | 10057
-                | 10058
-                | 10093
-        ),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_lost_datagram_ends_no_match_and_a_useless_socket_does() {
-        // In this order: would block, message too long, address not available, network down,
-        // network unreachable, reset by the network, connection reset, no buffer space,
-        // connection refused, host down, host unreachable.
-        let passing = [
-            (
-                System::Linux,
-                [11, 90, 99, 100, 101, 102, 104, 105, 111, 112, 113],
-            ),
-            (System::Bsd, [35, 40, 49, 50, 51, 52, 54, 55, 61, 64, 65]),
-            (
-                System::Windows,
-                [
-                    10035, 10040, 10049, 10050, 10051, 10052, 10054, 10055, 10061, 10064, 10065,
-                ],
-            ),
-        ];
-        for (system, codes) in passing {
-            for code in codes {
-                assert!(!is_final(system, Some(code)), "{system:?} {code}");
-            }
+        let Some(peer) = self.peer else {
+            return Ok(());
+        };
+        let sent = self.sockets.send(datagram, peer);
+        let sent = match self.other {
+            // One way may be barred and the other open.
+            Some(other) => self.sockets.send(datagram, other).or(sent),
+            None => sent,
+        };
+        match sent {
+            Err(error) if self.is_heard && is_barred(&error) => Ok(()),
+            sent => sent,
         }
-        // No permission, bad socket, invalid argument, not a socket, address family.
-        let last = [
-            (System::Linux, [13, 9, 22, 88, 97]),
-            (System::Bsd, [13, 9, 22, 38, 47]),
-            (System::Windows, [10013, 10009, 10022, 10038, 10047]),
-        ];
-        for (system, codes) in last {
-            for code in codes {
-                assert!(is_final(system, Some(code)), "{system:?} {code}");
-            }
-        }
-        assert!(is_final(System::HERE, None));
     }
+}
+
+/// The error of an address that stands for nothing.
+fn no_host() -> io::Error {
+    io::Error::new(ErrorKind::NotFound, "the address names no host")
 }

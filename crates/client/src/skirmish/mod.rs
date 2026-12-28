@@ -320,7 +320,7 @@ impl Plugin for SkirmishPlugin {
                         .before(crate::lab_ui_system)
                         .in_set(BattleSet::CollectIntent),
                     screen::close_match_menu
-                        .after(crate::battle_hud::actions::collect_card_keys)
+                        .after(crate::battle_input::turns::take_turns)
                         .in_set(BattleSet::CollectIntent),
                     (
                         loading_screen::match_loading_screen,
@@ -352,6 +352,10 @@ impl Plugin for SkirmishPlugin {
                             .after(crate::battle_hud::result::refresh_result_screen),
                     )
                         .chain()
+                        .in_set(BattleSet::PreparePresentation),
+                    network::kept_view::keep_view
+                        .after(network::link::report_session)
+                        .after(crate::sync_live_battle_system)
                         .in_set(BattleSet::PreparePresentation),
                     preload_textures
                         .run_if(|setup: Res<'_, SkirmishSetup>, load: Res<'_, MatchLoad>| {

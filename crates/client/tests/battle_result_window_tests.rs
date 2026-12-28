@@ -40,7 +40,7 @@ mod gpu_run;
 use bevy::input::mouse::MouseButtonInput;
 use bevy::input::ButtonState;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
+use bevy::window::{PrimaryWindow, WindowEvent};
 use bevy_egui::egui::Rect;
 use client::battle_hud::result::ResultScreen;
 use client::battle_hud::HudGeometry;
@@ -168,16 +168,11 @@ fn drive_to_exit(
     mut windows: Query<'_, '_, (Entity, &mut Window), With<PrimaryWindow>>,
     mut cursor: EventWriter<'_, CursorMoved>,
     mut buttons: EventWriter<'_, MouseButtonInput>,
+    // Winit delivers each input a second time as a `WindowEvent`, which is what reaches egui.
+    mut window_events: EventWriter<'_, WindowEvent>,
 ) {
     let Ok((entity, mut window)) = windows.get_single_mut() else {
         return;
-    };
-    let mut send = |state| {
-        buttons.send(MouseButtonInput {
-            button: MouseButton::Left,
-            state,
-            window: entity,
-        });
     };
     match *stage {
         Stage::Waiting => {
@@ -209,18 +204,26 @@ fn drive_to_exit(
             write_report(&screen, &hud, &ui);
             let position = Vec2::new(exit.center().x, exit.center().y);
             window.set_cursor_position(Some(position));
-            cursor.send(CursorMoved {
+            let moved = CursorMoved {
                 window: entity,
                 position,
                 delta: None,
-            });
+            };
+            cursor.send(moved.clone());
+            window_events.send(WindowEvent::CursorMoved(moved));
             *stage = Stage::Hovering;
         }
         Stage::Hovering => {
-            // egui refuses a click held for over 0.8 s, which a lavapipe frame can exceed, so both
-            // halves of the click go in one frame on every driver.
-            send(ButtonState::Pressed);
-            send(ButtonState::Released);
+            // Both halves of the click in one frame, as a slow driver can deliver them.
+            for state in [ButtonState::Pressed, ButtonState::Released] {
+                let input = MouseButtonInput {
+                    button: MouseButton::Left,
+                    state,
+                    window: entity,
+                };
+                buttons.send(input);
+                window_events.send(WindowEvent::MouseButtonInput(input));
+            }
             *stage = Stage::Released;
         }
         Stage::Released => {}

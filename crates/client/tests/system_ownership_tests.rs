@@ -114,9 +114,9 @@ const CONCERNS: &[Concern] = &[
             "Update: client::minimap::collect_alerts",
             // The command commit systems: each queues the player's orders on the session.
             "Update: client::battle_hud::actions::apply_hud_intent",
-            "Update: client::battle_hud::actions::collect_card_keys",
-            "Update: client::battle_input::collect_key_intent",
-            "Update: client::battle_input::collect_pointer_intent",
+            "InputTurn: client::battle_hud::actions::collect_card_keys",
+            "InputTurn: client::battle_input::collect_key_intent",
+            "InputTurn: client::battle_input::collect_pointer_intent",
             // Orders given on the minimap (plan 2026-12-01-minimap D-7).
             "Update: client::battle_input::minimap_orders::collect_minimap_orders",
             // Queues the player's confirmed surrender.
@@ -137,10 +137,12 @@ const CONCERNS: &[Concern] = &[
             // A click on a unit's square of the command panel's grid.
             "Update: client::battle_hud::actions::apply_hud_intent",
             // The idle worker button and key.
-            "Update: client::battle_hud::idle_workers::select_idle_worker",
+            "InputTurn: client::battle_hud::idle_workers::select_idle_worker",
             // The battle input systems that select.
-            "Update: client::battle_input::collect_key_intent",
-            "Update: client::battle_input::collect_pointer_intent",
+            "InputTurn: client::battle_input::collect_key_intent",
+            "InputTurn: client::battle_input::collect_pointer_intent",
+            // Gives a player who is back after a crash their control groups.
+            "Update: client::skirmish::network::kept_view::keep_view",
             // Reconciles units that have left the battle.
             "Update: client::scene_controller::sync_live_battle_system",
         ],
@@ -221,7 +223,7 @@ const CONCERNS: &[Concern] = &[
         store: Store::Resource(Components::resource_id::<HudModel>),
         writers: &[
             // The card's keys move the card page held in the model.
-            "Update: client::battle_hud::actions::collect_card_keys",
+            "InputTurn: client::battle_hud::actions::collect_card_keys",
             "Update: client::battle_hud::model::refresh_hud_focus",
             "Update: client::battle_hud::model::refresh_hud_model",
         ],
@@ -244,11 +246,13 @@ const CONCERNS: &[Concern] = &[
             // A minimap press centres the camera (plan 2026-12-01-minimap D-7).
             "Update: client::minimap::apply_minimap_intent",
             // A control group's key or the army key pressed twice centres on those units.
-            "Update: client::battle_input::collect_key_intent",
+            "InputTurn: client::battle_input::collect_key_intent",
             // The idle worker button and key centre on the worker they select.
-            "Update: client::battle_hud::idle_workers::select_idle_worker",
+            "InputTurn: client::battle_hud::idle_workers::select_idle_worker",
             // Space jumps to the latest alert (plan 2026-12-01-minimap D-13).
             "Update: client::minimap::collect_minimap_keys",
+            // Points the camera of a player who is back after a crash where it was.
+            "Update: client::skirmish::network::kept_view::keep_view",
             // Frames a newly committed battle.
             "Update: client::runtime_battle::scene::manage_battle_scene",
             "Update: client::runtime_battle::loading::finish_match_load",
@@ -274,9 +278,10 @@ const CONCERNS: &[Concern] = &[
 /// These record no access, so [`CONCERNS`] cannot attribute their writes; pinning the list makes
 /// a new exclusive system as visible as a new writer.
 ///
-/// All of them are Bevy's: the schedule runners, event and asset bookkeeping, the scene spawner and
-/// the `apply_deferred` sync points that apply `Commands`. The client registers no exclusive system
-/// of its own; its explicit `apply_deferred` calls appear here under Bevy's path.
+/// All but one are Bevy's: the schedule runners, event and asset bookkeeping, the scene spawner and
+/// the `apply_deferred` sync points that apply `Commands`; the client's explicit `apply_deferred`
+/// calls appear here under Bevy's path. The client's own is `take_turns`, which runs the schedule
+/// `InputTurn` whose systems [`CONCERNS`] lists.
 const EXCLUSIVE_SYSTEMS: &[&str] = &[
     "First: bevy_ecs::event::update::event_update_system",
     "FixedMain: bevy_app::main_schedule::FixedMain::run_fixed_main",
@@ -290,6 +295,7 @@ const EXCLUSIVE_SYSTEMS: &[&str] = &[
     "SpawnScene: bevy_scene::scene_spawner::scene_spawner_system",
     "Startup: bevy_ecs::schedule::executor::apply_deferred",
     "Update: bevy_ecs::schedule::executor::apply_deferred",
+    "Update: client::battle_input::turns::take_turns",
 ];
 
 /// The systems of every main-world schedule, by `"<schedule>: <full system path>"`, with their

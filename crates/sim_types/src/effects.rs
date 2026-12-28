@@ -173,6 +173,10 @@ pub struct TargetFilter {
     /// `IsBunker`; plan `2026-12-09-bunker-garrison` D-8). Omitted, `Include`.
     #[serde(default)]
     pub garrison: GarrisonRule,
+    /// Whether a launched member of a hangar is refused (5.0.14 validator `NotInterceptor`, read
+    /// by capability, never by name); omitted, `false`.
+    #[serde(default)]
+    pub without_hangar_members: bool,
 }
 
 impl Default for TargetFilter {
@@ -188,6 +192,7 @@ impl Default for TargetFilter {
             spawns_larva: false,
             produces: false,
             without_cargo: false,
+            without_hangar_members: false,
             not_warping: false,
             without_air_plane: false,
             garrison: GarrisonRule::Include,
@@ -275,6 +280,11 @@ pub struct SearchDef {
     /// Greatest number of units the child runs on, nearest first; all when omitted.
     #[serde(default)]
     pub max_count: Option<u16>,
+    /// Whether it also ends every barrier ([`BarrierDef`]) whose disc its own disc touches, whoever
+    /// raised it (5.0.14 `RavagerCorrosiveBileForceFieldKill`). Omitted, `false`. Catalog data,
+    /// not hashed.
+    #[serde(default)]
+    pub breaks_barriers: bool,
     /// The node run for each unit found.
     pub child: Box<EffectNodeDef>,
     /// Unit validator checked before the node runs.

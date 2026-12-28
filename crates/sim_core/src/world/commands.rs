@@ -645,7 +645,8 @@ impl SimWorld {
 
     /// Gives `ent_id` the order to cast a targeted ability, an effect tree or a placed structure
     /// (plan `2026-11-10-spellcaster-mechanics` D-7): nothing happens unless the unit would
-    /// accept the order; a caster that cannot walk casts at once and takes no order; a queued
+    /// accept the order; a caster that cannot walk casts at once and takes no order, except
+    /// that a healer keeps the cast as its order while it restores; a queued
     /// command joins a busy unit's queue; otherwise the order replaces the unit's orders and
     /// the cast runs at once if the unit stands in range and is free to act. Else movement
     /// walks it into range and casts there (`cast_approach_goal`).
@@ -665,7 +666,18 @@ impl SimWorld {
         {
             return;
         }
-        if self.is_immobile_caster(ent_id) {
+        let immobile = self.is_immobile_caster(ent_id);
+        // The target of a healer that cannot walk: its cast stays its order while it restores
+        // (`world/healing.rs`), and replaces the one before, queued or not.
+        let healed_in_place = target_entity.filter(|_| {
+            immobile
+                && self
+                    .entities
+                    .get(&ent_id)
+                    .and_then(|ent| self.cast_ability(ent, ability_index))
+                    .is_some_and(|ability| ability.effect.healer().is_some())
+        });
+        if immobile && healed_in_place.is_none() {
             // A caster that cannot walk takes no order: it casts now, in range by its admission
             // (plan `2026-12-02-creep` D-10: the Creep Tumor's spawn), or not at all.
             if !self.execute_ability_prevalidated(ent_id, ability_index, target_pos, target_entity)
@@ -677,7 +689,7 @@ impl SimWorld {
         let Some(ent) = self.entities.get_mut(&ent_id) else {
             return;
         };
-        let queued = cmd.queue && ent.queues_behind();
+        let queued = cmd.queue && ent.queues_behind() && healed_in_place.is_none();
         if let Err(source) = ent.issue_order(cmd.order.clone(), queued) {
             self.tick_diagnostics
                 .push(SimulationDiagnostic::MovementInvariant {
@@ -687,6 +699,10 @@ impl SimWorld {
                         source,
                     },
                 });
+            return;
+        }
+        if let Some(target) = healed_in_place {
+            self.heal_in_place(ent_id, ability_index, target);
             return;
         }
         if queued {

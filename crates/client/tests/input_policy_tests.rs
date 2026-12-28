@@ -4,7 +4,7 @@
 use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
-use bevy::window::PrimaryWindow;
+use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent};
 use bevy_egui::{egui, EguiContext, EguiUserTextures};
 use client::input_policy::{InputOwnership, UiGeometry, ViewportCoordinates};
 use std::time::Duration;
@@ -20,12 +20,12 @@ fn camera_app() -> (App, Entity, Entity) {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .add_event::<MouseMotion>()
-        .add_event::<bevy::window::WindowEvent>()
+        .add_event::<WindowEvent>()
         .add_event::<AppExit>()
         .init_resource::<client::camera_drag::CameraDragState>()
-        .add_event::<MouseWheel>()
         .init_resource::<EguiUserTextures>()
         .init_resource::<UiGeometry>()
+        .init_resource::<client::world_pointer::WorldPointer>()
         .insert_resource(InputOwnership::interactive());
     let mut window = Window {
         focused: true,
@@ -134,12 +134,13 @@ fn wheel_requires_the_primary_window_and_unobscured_pointer() -> TestResult {
         .get::<client::RtsCamera>(camera)
         .ok_or("camera missing")?
         .distance;
-    app.world_mut().send_event(MouseWheel {
-        unit: MouseScrollUnit::Line,
-        x: 0.0,
-        y: 1.0,
-        window: other,
-    });
+    app.world_mut()
+        .send_event(WindowEvent::MouseWheel(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: 1.0,
+            window: other,
+        }));
     app.update();
     assert_eq!(
         app.world()
@@ -148,12 +149,13 @@ fn wheel_requires_the_primary_window_and_unobscured_pointer() -> TestResult {
             .distance,
         before
     );
-    app.world_mut().send_event(MouseWheel {
-        unit: MouseScrollUnit::Line,
-        x: 0.0,
-        y: 1.0,
-        window: primary,
-    });
+    app.world_mut()
+        .send_event(WindowEvent::MouseWheel(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: 1.0,
+            window: primary,
+        }));
     app.update();
     let zoomed = app
         .world()
@@ -165,12 +167,19 @@ fn wheel_requires_the_primary_window_and_unobscured_pointer() -> TestResult {
         .get_mut::<Window>(primary)
         .ok_or("window missing")?
         .set_cursor_position(Some(Vec2::new(100.0, 200.0)));
-    app.world_mut().send_event(MouseWheel {
-        unit: MouseScrollUnit::Line,
-        x: 0.0,
-        y: 1.0,
-        window: primary,
-    });
+    app.world_mut()
+        .send_event(WindowEvent::CursorMoved(CursorMoved {
+            window: primary,
+            position: Vec2::new(100.0, 200.0),
+            delta: None,
+        }));
+    app.world_mut()
+        .send_event(WindowEvent::MouseWheel(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: 1.0,
+            window: primary,
+        }));
     app.update();
     assert!(!app.world().resource::<InputOwnership>().pointer);
     assert_eq!(
@@ -198,12 +207,13 @@ fn a_match_never_zooms_out_past_its_opening_distance() -> TestResult {
             .ok_or("camera missing")
     };
     let scroll = |app: &mut App, lines: f32| {
-        app.world_mut().send_event(MouseWheel {
-            unit: MouseScrollUnit::Line,
-            x: 0.0,
-            y: lines,
-            window: primary,
-        });
+        app.world_mut()
+            .send_event(WindowEvent::MouseWheel(MouseWheel {
+                unit: MouseScrollUnit::Line,
+                x: 0.0,
+                y: lines,
+                window: primary,
+            }));
         app.update();
     };
     let show = |app: &mut App, tab| {
