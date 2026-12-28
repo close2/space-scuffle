@@ -75,7 +75,7 @@ def click(s, x, y):
     w = wins[s]; back.focus(w); w.move(640, 300); W(.3); w.move(x, y); W(.3); w.button(1, 1); W(.12); w.button(1, 0); W(.3)
 def gold_at(s, x, y):
     for g in golds(wins[s].shot()):
-        if abs(g[0] - x) <= g[2] // 2 and abs(g[1] - y) <= g[3] // 2 + 3: return g
+        if g[2] > 150 and abs(g[0] - x) <= g[2] // 2 and abs(g[1] - y) <= g[3] // 2 + 3: return g
 def step(s, x, y, test, what, wait=8, tries=6):
     "clicks until test() holds"
     for n in range(1, tries + 1):
@@ -124,16 +124,19 @@ def phase(name, secs, t):
     n1 = m[-1]; d = n1['t'] - n0['t']
     say('PHASE', name, '%.0f s: ticks per second h %.1f j %.1f; datagrams per second h %.1f j %.1f; countdowns %d; unread %d' % (d, (n1['h'] - n0['h']) / d, (n1['j'] - n0['j']) / d, (n1['gh'] - n0['gh']) / d, (n1['gj'] - n0['gj']) / d, n1['c'] - n0['c'], n1['x'] - n0['x']),
         '| each 10 s:', ' '.join('%.0f' % ((y['h'] - x['h']) / (y['t'] - x['t'])) for x, y in zip([n0] + m, m)))
-def surrender(kill=False):
+def surrender(kill=None):
     "Ben gives the match up; `kill`: his program is ended as soon as the click has been taken"
     rest('h'); draw('j'); W(2)
     step('j', 1245, 12, lambda: gold_at('j', 640, 170) or gold_at('j', 640, 208), 'menu', wait=12); shot('menu', 'j')
     g = golds(wins['j'].shot()); say('golden in the menu', g)
     step('j', 640, 170, lambda: gold_at('j', 640, 170) and not gold_at('j', 640, 208), 'Surrender', wait=12); shot('sure', 'j')
     if kill:
-        w = wins['j']; back.focus(w); w.move(640, 300); W(.5); w.move(640, 208); W(1); w.button(1, 1); time.sleep(.15); w.button(1, 0); e = time.time() + 60
-        while time.time() < e and gold_at('j', 640, 170): pass
-        im = w.shot(); procs['j'].kill(); say('KILLED j right after the surrender'); im.save(OUT / 'killed-j.png'); return
+        n = kill.j.other; w = wins['j']; back.focus(w); w.move(640, 300); W(.5); w.move(640, 208); W(1)
+        for tries in range(8):
+            w.button(1, 1); time.sleep(.15); w.button(1, 0); e = time.time() + 15
+            while time.time() < e and kill.j.other == n: time.sleep(.001)
+            if kill.j.other != n: break
+        procs['j'].kill(); say('KILLED j as its surrender went out' if kill.j.other != n else 'KILLED j, NO SURRENDER SEEN', 'clicks', tries + 1); return
     step('j', 640, 208, lambda: 'recorded in' in fresh('j') or not gold_at('j', 640, 170), 'Yes, surrender', wait=15)
 def results():
     until('the result of the guest', lambda: back.focus(wins['j']) and any(250 < g[1] < 530 for g in golds(wins['j'].shot())), 90); W(1); shot('result', 'j'); rest('j')
@@ -160,19 +163,26 @@ def leave():
         except sp.TimeoutExpired: say(s, 'still runs after Exit')
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC)
 threading.Thread(target=sample, daemon=True).start()
-first = f'127.0.0.1:{a.port + 1}' if 'f2' in SC else '192.168.1.20:7250'
+first = f'127.0.0.1:{a.port + 1}' if set(SC) & {'f2', 'late'} else '192.168.1.20:7250'
 client('h'); client('j', first); desktop('d-start'); shot('setup')
 if wins['h'].size()[0] < 1280: say('the window does not fit this screen'); finish(2)
+if set(SC) & {'f2', 'late'}: t = tap.Tap(('127.0.0.1', a.port + 1), ('127.0.0.1', a.port), OUT / 'ticks.csv')
 if 'f2' in SC:
-    t = tap.Tap(('127.0.0.1', a.port + 1), ('127.0.0.1', a.port), OUT / 'ticks.csv'); play(); W(3)
+    play(); W(3)
     phase('both drawn, right after loading', 40, t); shot('start')
     rest('h'); rest('j'); phase('BOTH MINIMISED', 180, t); hidden_times()
     draw('h'); phase('HOST DRAWN, GUEST MINIMISED', 90, t); say('clock h', clock('h'))
     rest('h'); draw('j'); phase('GUEST DRAWN, HOST MINIMISED', 90, t); say('clock j', clock('j'))
     rest('j'); phase('BOTH MINIMISED AGAIN', 120, t)
     draw('j'); say('clock j', clock('j')); hidden_times()
-    surrender(); results(); to_setup(); shot('setup-again'); t.stop = True
-if set(SC) & {'ipv6', 'crash', 'late'}:
+    surrender(); results(); to_setup(); shot('setup-again')
+if 'late' in SC:
+    t.j.__init__(); t.h.__init__(); play(); shot('late-start'); rest('h'); rest('j'); time.sleep(20); surrender(kill=t); procs['j'].wait(); del procs['j']; draw('h'); until('the result of the host', lambda: any(250 < g[1] < 530 for g in golds(wins['h'].shot())), 60); W(1); shot('host-result', 'h')
+    client('j'); until('the offer', lambda: any(250 < g[1] < 530 and g[2] > 150 for g in golds(wins['j'].shot())), 60); W(2); shot('late-offer', 'j')
+    g = [x for x in golds(wins['j'].shot()) if 250 < x[1] < 530]
+    if g: step('j', g[0][0], g[0][1], lambda: not gold_at('j', g[0][0], g[0][1]), 'Back into the ended match'); W(12); shot('late-answer', 'j')
+    if set(SC) & {'ipv6', 'crash'}: procs.pop('j').kill(); W(2); client('j', first); wins['j'].minimise(); back.focus(wins['h']); W(1); step('h', 640, 360, lambda: gold_at('h', *GO), 'Match setup', wait=12)
+if set(SC) & {'ipv6', 'crash'}:
     draw('j'); type_address('j', f'[::1]:{a.port}'); shot('typed', 'j'); play(f'[::1]:{a.port}'); t1 = time.time(); shot('ipv6-start')
     c0 = clock('j'); rest('h'); rest('j'); time.sleep(25 if a.quick else 80); draw('j'); c1 = clock('j'); shot('ipv6-minute'); say('IPV6 clock from', c0, 'to', c1, 'in', round(time.time() - t1), 's')
 if 'crash' in SC:
@@ -183,11 +193,6 @@ if 'crash' in SC:
     if g:
         x = g[0]; t1 = time.time(); step('j', x[0], x[1], lambda: not gold_at('j', x[0], x[1]), 'Back into the match'); shot('coming-back', 'j'); shot('partner-coming', 'h'); rest('h'); rest('j')
         until('the guest plays again', lambda: 'Orders take' in log('j'), 240); say('back after', round(time.time() - t1), 's'); shot('back', 'j')
-        c0 = until('a clock', lambda: clock('j'), 60); rest('h'); rest('j'); time.sleep(20 if a.quick else 50); draw('j'); say('AFTER THE CRASH clock j from', c0, 'to', clock('j')); shot('back-later')
-if 'late' in SC:
-    surrender(kill=True); procs['j'].wait(); del procs['j']; draw('h'); until('the result of the host', lambda: any(250 < g[1] < 530 for g in golds(wins['h'].shot())), 60); W(1); shot('host-result', 'h')
-    client('j'); until('the offer', lambda: any(250 < g[1] < 530 and g[2] > 150 for g in golds(wins['j'].shot())), 60); W(2); shot('late-offer', 'j')
-    g = [x for x in golds(wins['j'].shot()) if 250 < x[1] < 530]
-    if g: step('j', g[0][0], g[0][1], lambda: not gold_at('j', g[0][0], g[0][1]), 'Back into the ended match'); W(12); shot('late-answer', 'j')
+        c0 = until('a clock', lambda: clock('j'), 60); rest('h'); rest('j'); time.sleep(20 if a.quick else 50); draw('j'); say('AFTER THE CRASH clock j from', c0, 'to', clock('j')); shot('back-later'); surrender(); results()
 hidden_times(); say('records', {s: [f.name for f in (OUT / f'rec-{s}').glob('*')] for s in 'hj'})
 finish(0)
