@@ -51,12 +51,18 @@
 //!   first claimant: most ticks waited, then the lowest `EntityId`. So arrival order decides,
 //!   never iteration order, and `wait_ticks` is hashed state every peer checks.
 //! - **Moving on.** A claimant not granted, of a kind its harvester acquires, moves to the
-//!   nearest free, unclaimed node of the same kind within its acquire radius that has at least
-//!   two fewer workers assigned than its own; it then keeps that node. Gas workers wait.
-//! - An exhausted node sends its worker to the nearest live node of the same kind within its
-//!   harvester's `acquire_radius`, if the harvester acquires that kind (`AcquireRadius` and
-//!   `ResourceAcquire`, plan `2026-11-23-harvest-occupancy` D-4). With none, or a kind it does
-//!   not acquire, the order ends with an event.
+//!   nearest free, unclaimed node of the same kind in its reach that has at least two fewer
+//!   workers assigned than its own; it then keeps that node. Gas workers wait.
+//! - An exhausted node sends its worker to the nearest live node of the same kind in its reach,
+//!   if the harvester acquires that kind (`AcquireRadius` and `ResourceAcquire`, plan
+//!   `2026-11-23-harvest-occupancy` D-4). With none, or a kind it does not acquire, the order
+//!   ends with an event.
+//! - **Reach: one field round one hall.** In reach is a node within the harvester's
+//!   `acquire_radius` of the worker, and, when there is none, one that shares a hall with the
+//!   worker's node: both within that radius of one completed depot of its player. A field can be
+//!   wider than the radius, so a worker at one end would otherwise not find the other end. A
+//!   neighbouring base's field stays out of reach: no node farther than twice the radius from
+//!   the worker's node is ever taken by way of a hall.
 //! - What a distant node holds is private until the player sees it. An order to an exhausted
 //!   node out of sight is taken, and the worker walks there to find out, so neither admission
 //!   nor an event reveals it early.
@@ -94,7 +100,7 @@
 
 use super::{Approach, Footprint, GameCommandError, GameCommandReceipt, TaskEventKind, TaskPlace};
 use crate::entity::Cargo;
-use crate::movement::math::squared_distance;
+use crate::movement::math::{squared_distance, within_distance};
 use crate::production::ProductionInvariant;
 use crate::SimWorld;
 use sim_map::PlacedFootprint;
@@ -407,7 +413,7 @@ impl SimWorld {
             return;
         };
         if node.remaining == 0 {
-            let (kind, cell) = (node.kind, node.cell);
+            let (kind, cell, centre) = (node.kind, node.cell, node.pos);
             if !self.sees_cell(owner, cell) {
                 match self.approach_footprint(id, Footprint::cell(cell), Self::approach_cell) {
                     Approach::Walking => return,
@@ -421,7 +427,7 @@ impl SimWorld {
                     Approach::Arrived => {}
                 }
             }
-            match self.next_node(owner, &spec, kind, position) {
+            match self.next_node(owner, &spec, kind, position, centre) {
                 Some(next) => self.replace_task_order(id, UnitOrder::Harvest { target: next }),
                 None => self.end_task(id, Some(TaskEventKind::ResourceExhausted)),
             }
@@ -562,33 +568,72 @@ impl SimWorld {
         }
     }
 
-    /// The nearest node of `kind` within the harvester's acquire radius of `from` that `player`
-    /// can gather from now; none if the harvester does not acquire `kind` (plan
-    /// `2026-11-23-harvest-occupancy` D-4).
+    /// The node of `kind` a harvester of `player` at `from` goes on to when its node, centred at
+    /// `left`, is empty: the nearest in reach ([`Self::nearest_in_reach`]).
     fn next_node(
         &self,
         player: PlayerId,
         spec: &HarvesterSpec,
         kind: ResourceKind,
         from: SimVec2,
+        left: SimVec2,
+    ) -> Option<ResourceNodeId> {
+        self.nearest_in_reach(player, spec, kind, (from, left), |_| true)
+    }
+
+    /// The node of `kind` nearest `from` that `player` can gather from now, that `open` accepts
+    /// (by its index on the map) and that is in reach of a harvester at `from` whose node is
+    /// centred at `left`; the lowest id wins a tie. None if the harvester does not acquire `kind`
+    /// (plan `2026-11-23-harvest-occupancy` D-4).
+    ///
+    /// In reach is a node within the acquire radius of `from`; with none there, one that shares
+    /// a hall with `left` ([`Self::share_a_hall`]).
+    fn nearest_in_reach(
+        &self,
+        player: PlayerId,
+        spec: &HarvesterSpec,
+        kind: ResourceKind,
+        (from, left): (SimVec2, SimVec2),
+        open: impl Fn(usize) -> bool,
     ) -> Option<ResourceNodeId> {
         if !spec.acquires.contains(kind) {
             return None;
         }
         let reach = i128::from(spec.acquire_radius.raw());
-        self.map
-            .resources()
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| node.kind == kind && node.remaining > 0)
-            .filter(|(_, node)| crate::movement::math::within_distance(from, node.pos, reach))
-            .filter_map(|(index, node)| {
-                let id = ResourceNodeId(u32::try_from(index).ok()?);
-                self.gather_site(player, id)?;
-                Some((squared_distance(from, node.pos), id))
+        let nearest = |in_reach: &dyn Fn(SimVec2) -> bool| {
+            self.map
+                .resources()
+                .iter()
+                .enumerate()
+                .filter(|(index, node)| node.kind == kind && node.remaining > 0 && open(*index))
+                .filter(|(_, node)| in_reach(node.pos))
+                .filter_map(|(index, node)| {
+                    let id = ResourceNodeId(u32::try_from(index).ok()?);
+                    self.gather_site(player, id)?;
+                    Some((squared_distance(from, node.pos), id))
+                })
+                .min()
+                .map(|(_, id)| id)
+        };
+        nearest(&|pos| within_distance(from, pos, reach))
+            .or_else(|| nearest(&|pos| self.share_a_hall(player, left, pos, reach)))
+    }
+
+    /// Whether `a` and `b` both lie within `reach` (raw fixed point) of the centre of one
+    /// completed depot of `player`: then they belong to the same field.
+    // PERFORMANCE RATIONALE:
+    // Why: A waiting worker may ask this of every open node of the map on every tick.
+    // What: Points farther apart than twice the reach cannot share a hall, so they are refused
+    //       before the structures are scanned; that leaves the nodes of the worker's own field.
+    // Trade-off: None for the result; one more comparison to read.
+    fn share_a_hall(&self, player: PlayerId, a: SimVec2, b: SimVec2, reach: i128) -> bool {
+        within_distance(a, b, reach * 2)
+            && self.map.structures().keys().any(|&id| {
+                self.entities.get(&id).is_some_and(|hall| {
+                    within_distance(hall.position, a, reach)
+                        && within_distance(hall.position, b, reach)
+                }) && self.is_depot(id, player)
             })
-            .min()
-            .map(|(_, id)| id)
     }
 
     /// The node the harvester `id` goes on to in place of `node`, when its owner sees that `node`
@@ -606,7 +651,7 @@ impl SimWorld {
         if empty.remaining > 0 || !self.sees_cell(owner, empty.cell) {
             return None;
         }
-        self.next_node(owner, &spec, empty.kind, empty.pos)
+        self.next_node(owner, &spec, empty.kind, empty.pos, empty.pos)
     }
 
     /// Whether `player` sees the resource `node` at this moment; `false` for one not on the map.
@@ -726,42 +771,22 @@ impl SimWorld {
             return;
         };
         let (owner, from) = (actor.owner, actor.position);
-        let Some(kind) = self
+        let Some((kind, left)) = self
             .map
             .resources()
             .get(claim.node.0 as usize)
-            .map(|node| node.kind)
+            .map(|node| (node.kind, node.pos))
         else {
             return;
         };
-        if !spec.acquires.contains(kind) {
-            return;
-        }
         let own = tally
             .get(claim.node.0 as usize)
             .map_or(0, |node| node.assigned);
-        let reach = i128::from(spec.acquire_radius.raw());
-        let best = self
-            .map
-            .resources()
-            .iter()
-            .zip(tally.iter())
-            .enumerate()
-            .filter(|(_, (node, count))| {
-                node.kind == kind
-                    && node.remaining > 0
-                    && !count.occupied
-                    && !count.claimed
-                    && count.assigned.saturating_add(2) <= own
+        let best = self.nearest_in_reach(owner, &spec, kind, (from, left), |index| {
+            tally.get(index).is_some_and(|count| {
+                !count.occupied && !count.claimed && count.assigned.saturating_add(2) <= own
             })
-            .filter(|(_, (node, _))| crate::movement::math::within_distance(from, node.pos, reach))
-            .filter_map(|(index, (node, _))| {
-                let id = ResourceNodeId(u32::try_from(index).ok()?);
-                self.gather_site(owner, id)?;
-                Some((squared_distance(from, node.pos), id))
-            })
-            .min()
-            .map(|(_, id)| id);
+        });
         let Some(target) = best else {
             return;
         };
@@ -909,8 +934,10 @@ impl SimWorld {
     /// One tick of a `ReturnCargo` order at the front of `id`'s queue.
     ///
     /// Once delivered, the order ends if an order is queued behind it, which then runs (plan
-    /// `2026-12-03-harvest-yields-to-queued-orders` D-2); otherwise the unit goes back to the
-    /// node it last gathered from, if that still has anything, and with none the order ends.
+    /// `2026-12-03-harvest-yields-to-queued-orders` D-2); otherwise the unit harvests the node it
+    /// last gathered from again. If that is empty, the harvest goes on to the next node of the
+    /// field or ends with its event, as for a worker that never left. A unit that has not
+    /// gathered yet has no node, and its order ends.
     pub(crate) fn step_return_cargo(&mut self, id: EntityId) {
         let Some(actor) = self.entities.get_mut(&id) else {
             return;
@@ -932,13 +959,7 @@ impl SimWorld {
         let resume = self
             .entities
             .get(&id)
-            .and_then(|actor| actor.task.last_node)
-            .filter(|node| {
-                self.map
-                    .resources()
-                    .get(node.0 as usize)
-                    .is_some_and(|node| node.remaining > 0)
-            });
+            .and_then(|actor| actor.task.last_node);
         match resume {
             Some(target) => self.replace_task_order(id, UnitOrder::Harvest { target }),
             None => self.end_task(id, None),

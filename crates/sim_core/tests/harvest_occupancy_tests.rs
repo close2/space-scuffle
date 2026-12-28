@@ -7,7 +7,8 @@
 //! units were made in; that a rival's worker occupies a field too; that gas workers wait and
 //! never move on; that workers sent to one field spread over the line while a balanced line stays
 //! put; that a worker moves on only to a field with at least two fewer workers assigned, and only
-//! within its acquire radius. When the next worker in line starts after a take is proved by
+//! in its reach; and that a field wider than the acquire radius is one field to the workers of its
+//! hall, while a neighbouring base's field is not theirs. When the next worker in line starts after a take is proved by
 //! `harvest_handoff_tests` (plan `2026-11-23-harvest-handoff`).
 //!
 //! # How it fits
@@ -600,6 +601,130 @@ fn moving_on_respects_the_acquire_radius() -> TestResult {
         }
     }
     assert!(waited, "the workers waited in line instead");
+    Ok(())
+}
+
+/// The two ends of a field round `ME`'s hall (centred near (4.5, 4.5)): each within the acquire
+/// radius of the hall, farther than it from each other.
+const ENDS: [(u32, u32); 2] = [(4, 12), (12, 3)];
+/// A field of another base: out of the hall's reach, though the nearer end's only neighbour.
+const NEIGHBOUR: (u32, u32) = (24, 3);
+
+/// `flat_world` with a field at each of `cells`, the first one nearly empty, and a crew of three
+/// sent to it; the world and the crew once that field is gone and every load is home.
+fn after_the_first_runs_dry(
+    cells: &[(u32, u32)],
+) -> Result<(SimWorld, Vec<EntityId>, bool), Box<dyn Error>> {
+    let load = harvest_of(&flat_world(Vec::new())?, ResourceKind::Mineral)?.amount;
+    let nodes = cells.iter().enumerate().map(|(index, &cell)| {
+        let amount = if index == 0 { load } else { 5_000 };
+        node(ResourceKind::Mineral, cell, amount)
+    });
+    let mut world = flat_world(nodes.collect())?;
+    let (x, y) = cells[0];
+    let crew = workers(&mut world, ME, centre((x + 2, y + 1)), 3)?;
+    harvest(&mut world, crew.clone(), ResourceNodeId(0));
+    let mut told = false;
+    for _ in 0..1_500 {
+        step(&mut world, Vec::new());
+        told |= world
+            .task_events()
+            .iter()
+            .any(|event| event.kind == sim_core::economy::TaskEventKind::ResourceExhausted);
+        let home = crew.iter().all(|id| {
+            world.entities[id].cargo.is_none() && target_of(&world, *id) != Some(ResourceNodeId(0))
+        });
+        if home && world.map.resources()[0].remaining == 0 {
+            return Ok((world, crew, told));
+        }
+    }
+    Err("the first field never ran dry".into())
+}
+
+/// A field wider than the acquire radius with only its ends left is still one field: when one end
+/// runs dry its whole line goes to the other, and nobody is told that the resources ran out.
+#[test]
+fn a_line_goes_on_to_the_far_end_of_its_field() -> TestResult {
+    let radius = spec(&flat_world(Vec::new())?)?.acquire_radius;
+    let ends = flat_world(
+        ENDS.map(|cell| node(ResourceKind::Mineral, cell, 1))
+            .to_vec(),
+    )?;
+    let [a, b] = [0, 1].map(|index| ends.map.resources()[index].pos);
+    let (dx, dy) = (a.x - b.x, a.y - b.y);
+    assert!(dx * dx + dy * dy > radius * radius, "wider than the radius");
+    let (world, crew, told) = after_the_first_runs_dry(&ENDS)?;
+    for worker in crew {
+        assert_eq!(target_of(&world, worker), Some(ResourceNodeId(1)));
+    }
+    assert!(!told, "told that the field is empty");
+    Ok(())
+}
+
+/// A field that is wholly empty leaves its workers idle and says so: a neighbouring base's field
+/// is the player's decision.
+#[test]
+fn an_empty_field_sends_nobody_to_the_neighbouring_one() -> TestResult {
+    let (world, crew, told) = after_the_first_runs_dry(&[ENDS[1], NEIGHBOUR])?;
+    for worker in crew {
+        assert_eq!(target_of(&world, worker), None);
+    }
+    assert!(told);
+    Ok(())
+}
+
+/// D-3 over the whole field: a waiting worker moves on to the free far end too.
+#[test]
+fn a_waiting_worker_moves_on_to_the_far_end_of_its_field() -> TestResult {
+    let mut world = flat_world(
+        ENDS.map(|cell| node(ResourceKind::Mineral, cell, 5_000))
+            .to_vec(),
+    )?;
+    let crew = workers(&mut world, ME, centre((6, 13)), 4)?;
+    harvest(&mut world, crew.clone(), ResourceNodeId(0));
+    for _ in 0..600 {
+        step(&mut world, Vec::new());
+    }
+    let far = crew
+        .iter()
+        .filter(|&&worker| target_of(&world, worker) == Some(ResourceNodeId(1)))
+        .count();
+    assert_eq!(far, 2);
+    Ok(())
+}
+
+/// A worker told to return its cargo after its field node ran dry goes on in the field.
+#[test]
+fn return_cargo_goes_on_past_an_empty_field() -> TestResult {
+    let load = harvest_of(&flat_world(Vec::new())?, ResourceKind::Mineral)?.amount;
+    let mut world = flat_world(vec![
+        node(ResourceKind::Mineral, ENDS[0], load),
+        node(ResourceKind::Mineral, ENDS[1], 5_000),
+    ])?;
+    let worker = workers(&mut world, ME, centre((6, 13)), 1)?[0];
+    harvest(&mut world, vec![worker], ResourceNodeId(0));
+    for _ in 0..600 {
+        step(&mut world, Vec::new());
+        if world.entities[&worker].cargo.is_some() {
+            break;
+        }
+    }
+    assert!(world.entities[&worker].cargo.is_some());
+    let back = PlayerCommand {
+        player_id: ME,
+        entities: vec![worker],
+        order: UnitOrder::ReturnCargo,
+        queue: false,
+    };
+    step(&mut world, vec![back]);
+    for _ in 0..600 {
+        step(&mut world, Vec::new());
+        if world.entities[&worker].cargo.is_none() {
+            break;
+        }
+    }
+    step(&mut world, Vec::new());
+    assert_eq!(target_of(&world, worker), Some(ResourceNodeId(1)));
     Ok(())
 }
 
