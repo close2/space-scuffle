@@ -175,6 +175,10 @@ pub struct MorphFocus {
 
 /// What the HUD draws, as of the latest refresh.
 #[derive(Resource, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact that a panel or a notice reads"
+)]
 pub struct HudModel {
     /// What the viewer may know.
     pub view: PlayerView,
