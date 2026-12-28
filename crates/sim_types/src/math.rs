@@ -672,7 +672,7 @@ impl SimVec2 {
 
     /// Computes the 2D cross product (perp-dot product): `x1 * y2 - y1 * x2`.
     ///
-    /// Essential for funnel string-pulling, triangle orientation, and turn steering.
+    /// Essential for string-pulling, triangle orientation, and turn steering.
     #[must_use]
     pub fn cross_2d(self, rhs: Self) -> SimScalar {
         self.x * rhs.y - self.y * rhs.x

@@ -8,9 +8,9 @@
 //! removed, and a pinned digest of the showcase mesh.
 //!
 //! # How it fits
-//! The mesh is latent (plan `docs/plans/2026-11-09-sc2-pathfinding.md`, WP5): the search and the
-//! segment predicate are tested in `funnel_tests.rs`, `pathfinding_properties.rs` and
-//! `reachability_tests.rs`.
+//! The mesh's queries (the segment predicate, wall contact, the nearest reachable point and
+//! whether a way exists) are tested in `reachability_tests.rs`, `wall_contact_tests.rs` and
+//! `pathfinding_properties.rs`.
 //!
 //! # Invariants
 //! The digest test embeds the shipped map bytes so it also runs under `wasm32-wasip1`, where the
@@ -365,11 +365,12 @@ fn a_smaller_disc_routes_wherever_a_larger_one_does() {
                         goal,
                         radius: SimScalar::from_num(radius),
                     };
-                    if pathfinder.find_path(&map, &request(large)).is_ok() {
-                        assert!(
-                            pathfinder.find_path(&map, &request(small)).is_ok(),
+                    if pathfinder.reaches(&map, &request(large).into()) == Ok(true) {
+                        assert_eq!(
+                            pathfinder.reaches(&map, &request(small).into()),
+                            Ok(true),
                             "{file} (structures: {with_structures}): {start:?} to {goal:?} \
-                             routes at {large} but not at {small}"
+                             has a way at {large} but not at {small}"
                         );
                         both += 1;
                     }
@@ -377,7 +378,7 @@ fn a_smaller_disc_routes_wherever_a_larger_one_does() {
             }
         }
     }
-    assert!(both > 250, "only {both} searches found a route");
+    assert!(both > 250, "only {both} requests have a way");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -800,98 +801,6 @@ proptest! {
         check_contour_labels(&map, &mesh).map_err(TestCaseError::fail)?;
         check_run_geometry(&map, &mesh).map_err(TestCaseError::fail)?;
     }
-}
-
-/// Funnel fallbacks to portal midpoints among seeded structures on the default arena: routes at
-/// the shipped terrain radii between seeded points where the disc fits, as `(routed, fallbacks,
-/// exact fits)`. An exact fit is a fallback a disc 1/4096 smaller avoids: a disc exactly as wide
-/// as a bent channel, which TA* admits (`(2r)² ≤ w²`) and no polyline rounds under the strict
-/// segment predicate.
-fn fallback_counts(layouts: u64, square: bool) -> (u32, u32, u32) {
-    let (mut routed, mut fallbacks, mut exact) = (0, 0, 0);
-    for layout in 0..layouts {
-        let mut state = layout.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        let mut map = arena::default_arena();
-        let count = 1 + (layout % 12) as u32;
-        let mut placed = 0;
-        for attempt in 0..count * 6 {
-            if placed == count {
-                break;
-            }
-            let shape = draw_below(&mut state, SHAPES.len() as u64) as usize;
-            let cell = (
-                draw_below(&mut state, u64::from(map.width() - 5)) as u32,
-                draw_below(&mut state, u64::from(map.height() - 5)) as u32,
-            );
-            if map
-                .place_structure(EntityId(40_000 + attempt), cell, footprint(shape, square))
-                .is_ok()
-            {
-                placed += 1;
-            }
-        }
-        let mut pathfinder = sim_map::Pathfinder::new(&map);
-        for _ in 0..16 {
-            let mut cell = || {
-                let x = draw_below(&mut state, u64::from(map.width())) as u32;
-                let y = draw_below(&mut state, u64::from(map.height())) as u32;
-                map.cell_to_world_center(x, y).ok()
-            };
-            let (Some(start), Some(goal)) = (cell(), cell()) else {
-                continue;
-            };
-            let radius = SHIPPED_TERRAIN_RADII
-                [draw_below(&mut state, SHIPPED_TERRAIN_RADII.len() as u64) as usize];
-            let request = sim_map::PathRequest {
-                start,
-                goal,
-                radius: SimScalar::from_raw(radius << 28),
-            };
-            let fits = |p: SimVec2, pathfinder: &mut sim_map::Pathfinder| {
-                pathfinder.segment_is_passable(&map, &request.into(), p, p)
-            };
-            if !fits(start, &mut pathfinder) || !fits(goal, &mut pathfinder) {
-                continue;
-            }
-            let Ok(route) = pathfinder.find_route_mesh(&map, &request.into()) else {
-                continue;
-            };
-            routed += 1;
-            if route.fallback {
-                fallbacks += 1;
-                let smaller = sim_map::PathRequest {
-                    radius: request.radius - SimScalar::from_raw(1 << 20),
-                    ..request
-                };
-                exact += u32::from(
-                    pathfinder
-                        .find_route_mesh(&map, &smaller.into())
-                        .is_ok_and(|route| !route.fallback),
-                );
-            }
-        }
-    }
-    (routed, fallbacks, exact)
-}
-
-/// The shipped terrain radii, in sixteenths of a world unit: 0.3125 to 1.0.
-const SHIPPED_TERRAIN_RADII: [i64; 9] = [5, 6, 8, 9, 10, 12, 14, 15, 16];
-
-/// Plan `2026-11-18-contour-footprints` Amendment 1, as plan `2026-11-19-funnel-fallbacks`
-/// completes it (B-141): on 150 seeded layouts of the §2.3 shapes, with contours and with full
-/// squares, no route between points where the disc fits falls back to the portal midpoints.
-/// Before the zero-room retry (D-2) and the obstacle vertices near a leg (D-3), 11 of 1,729
-/// contour routes and 14 of 1,722 square routes did, all of them zero-room pinches.
-#[test]
-fn contours_add_no_funnel_fallbacks() {
-    let (contour_routed, contour_fallbacks, contour_exact) = fallback_counts(150, false);
-    let (square_routed, square_fallbacks, square_exact) = fallback_counts(150, true);
-    eprintln!(
-        "contour: {contour_fallbacks} of {contour_routed} ({contour_exact} exact fits); \
-         square: {square_fallbacks} of {square_routed} ({square_exact} exact fits)"
-    );
-    assert!(contour_routed > 1_000 && square_routed > 1_000);
-    assert_eq!((contour_fallbacks, square_fallbacks), (0, 0));
 }
 
 // ---- Plan `2026-11-20-resource-footprints` WP1: outline shapes. ----

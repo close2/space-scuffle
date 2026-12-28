@@ -231,11 +231,12 @@ fn flight_ticks(launch: SimVec2, land: SimVec2, speed: SimScalar) -> u32 {
     u32::try_from(((gap + speed - 1) / speed).max(1)).unwrap_or(u32::MAX)
 }
 
-/// P-3: a ground unit ordered across the one-level cliff takes the ramp, by the route the ground
-/// mesh alone gives (a pathfinder of the ground class only, as before the plan), waypoint for
-/// waypoint, and never stands across the cliff.
+/// P-3: a ground unit ordered across the one-level cliff takes the ramp and never stands across
+/// the cliff. On the ground mesh there is a way and the straight line is none, with the cliff
+/// classes' meshes beside it as with the ground mesh alone (a pathfinder of the ground class
+/// only, as before the plan).
 #[test]
-fn a_ground_unit_takes_the_ramp_by_its_old_route() -> TestResult {
+fn a_ground_unit_takes_the_ramp() -> TestResult {
     let map = cliff_map(1, true)?;
     let mut f = Fixture::new(map.clone(), false)?;
     let start = point(20.5, 12.5);
@@ -252,9 +253,12 @@ fn a_ground_unit_takes_the_ramp_by_its_old_route() -> TestResult {
         class: TerrainClass::GROUND,
     };
     let mut ground_only = sim_map::Pathfinder::new(&map);
-    let before = ground_only.find_path_with_vision(&map, &request)?;
-    let now = f.world.pathfinder.find_path_with_vision(&map, &request)?;
-    assert_eq!(now.waypoints, before.waypoints);
+    assert_eq!(ground_only.reaches(&map, &request), Ok(true));
+    assert_eq!(f.world.pathfinder.reaches(&map, &request), Ok(true));
+    assert!(!f
+        .world
+        .pathfinder
+        .segment_is_passable(&map, &request, start, goal));
     f.order(vec![id], UnitOrder::Move { target: goal });
     assert_eq!(f.world.route_class(id), Some(TerrainClass::GROUND));
     assert_eq!(f.world.step_class(id), Some(TerrainClass::GROUND));

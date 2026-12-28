@@ -1,9 +1,10 @@
-//! The pathfinder: routes on the navigation mesh, and the hashed clearance field.
+//! The pathfinder: the mesh queries of movement, and the hashed clearance field.
 //!
-//! [`Pathfinder`] owns the map's triangle navigation mesh ([`crate::navmesh`]) and answers every
-//! route question of the simulation from it (plan `2026-11-09-sc2-pathfinding`, D-4 to D-7,
-//! `StarCraft` II's reported design): triangle A* with each triangle's width for the unit's own
-//! radius, the radius funnel, and one segment predicate shared by routes and movement. It
+//! [`Pathfinder`] owns the map's triangle navigation mesh ([`crate::navmesh`]) and answers the
+//! simulation's straight-line and contact questions from it (plan `2026-11-09-sc2-pathfinding`,
+//! D-4 and D-7): the segment predicate, the wall contact of a disc, and the nearest point a disc
+//! can reach. It finds no routes: units walk by the route layer of `sim_core` (plan
+//! `2026-12-20-cleanroom-movement`), and the triangle A* with its radius funnel is removed. It
 //! rebuilds the mesh whenever structures change, together with the clearance field.
 //!
 //! # Clearance model
@@ -49,39 +50,38 @@ use crate::error::{MapError, Result};
 use crate::fields::edt::EdtScratch;
 use crate::fields::lattice::{for_each_footprint_wall_point, for_each_terrain_wall_point};
 use crate::grid::{GameMap, PlacedStructure};
-use crate::navmesh::search::{MeshRoute, MeshSearch};
+use crate::navmesh::search::MeshSearch;
 use crate::navmesh::segment::WallContact;
 use crate::navmesh::{self, NavMesh};
 use crate::traversal::TerrainClass;
 use crate::vision::PlayerVisionMap;
 use sim_types::{SimScalar, SimVec2};
 
-/// Safety margin added to unit radius when rounding obstacle corners.
+/// Safety margin added to a unit's radius where a way rounds an obstacle corner, in world units.
 pub const CORNER_SAFETY_MARGIN: SimScalar = SimScalar::from_raw(214_748_365); // ~0.05 in Q32.32 (0.05 * 2^32)
 
-/// Request parameters for a pathfinding query.
+/// A mesh query with every structure known, for a ground mover: the short form of
+/// [`PathRequestWithVision`], which it converts into.
 #[derive(Debug, Clone, Copy)]
 pub struct PathRequest {
-    /// Starting position in continuous world space.
+    /// Starting position in continuous world space; its cell decides the mover's level.
     pub start: SimVec2,
     /// Goal position in continuous world space.
     pub goal: SimVec2,
-    /// The unit's own collision radius in world units: the route keeps the whole disc clear of
-    /// walls, and corner waypoints lie at this radius plus [`CORNER_SAFETY_MARGIN`] from the
-    /// vertex they round.
+    /// The unit's own collision radius in world units: the query keeps the whole disc clear of
+    /// walls.
     pub radius: SimScalar,
 }
 
-/// Extended pathfinding request supporting optional player fog-of-war perception.
+/// A mesh query's request: the disc, where it stands, and optionally what its player knows.
 #[derive(Debug, Clone, Copy)]
 pub struct PathRequestWithVision<'a> {
     /// Starting continuous world position.
     pub start: SimVec2,
     /// Destination continuous world position.
     pub goal: SimVec2,
-    /// The unit's own collision radius in world units: the route keeps the whole disc clear of
-    /// walls, and corner waypoints lie at this radius plus [`CORNER_SAFETY_MARGIN`] from the
-    /// vertex they round.
+    /// The unit's own collision radius in world units: the query keeps the whole disc clear of
+    /// walls.
     pub radius: SimScalar,
     /// Optional player vision map. If `Some`, unexplored ramps and fogged obstacles
     /// are evaluated through the player's knowledge.
@@ -107,19 +107,6 @@ impl From<PathRequest> for PathRequestWithVision<'_> {
             class: TerrainClass::GROUND,
         }
     }
-}
-
-/// Resulting path consisting of smooth, corner-rounded waypoints.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PathResult {
-    /// Ordered Euclidean waypoints from start to goal.
-    pub waypoints: Vec<SimVec2>,
-    /// Total Euclidean length of the string-pulled path.
-    pub total_length: SimScalar,
-    /// Whether the first leg departs from inside the rounding circle of the first corner the
-    /// path rounds ([`MeshRoute::departed`], plan `2026-12-03-movement-work-on-solver` D-A3). A
-    /// diagnostic; it never changes the waypoints.
-    pub departed: bool,
 }
 
 /// Reusable storage for the clearance distance transform.
@@ -280,7 +267,7 @@ struct ClassMesh {
     /// The class the mesh describes.
     class: TerrainClass,
     /// The class's mesh of the current map state; `None` for a map beyond the mesh's size limit,
-    /// which has no routes.
+    /// which answers no query.
     mesh: Option<NavMesh>,
 }
 
@@ -308,9 +295,6 @@ pub struct Pathfinder {
     /// (plan `2026-12-10-cliff-walkers-and-jumpers` D-3).
     meshes: Vec<ClassMesh>,
     mesh_search: MeshSearch,
-    /// The class of the mesh whose triangles the search's channel holds: the class of the last
-    /// route returned ([`Self::last_channel_midpoints`]).
-    channel_class: TerrainClass,
     /// The map's diagonal cuts in row-major order (plan `2026-12-02-diagonal-cliff-walkability`
     /// D-1): terrain only, so built once.
     diagonal_cuts: Vec<DiagonalCut>,
@@ -355,7 +339,6 @@ impl Pathfinder {
                 .map(|class| ClassMesh { class, mesh: None })
                 .collect(),
             mesh_search: MeshSearch::default(),
-            channel_class: TerrainClass::GROUND,
             diagonal_cuts: (0..height)
                 .flat_map(|y| (0..width).map(move |x| (x, y)))
                 .filter_map(|(x, y)| map.diagonal_cut(x, y))
@@ -469,114 +452,7 @@ impl Pathfinder {
         self.meshes.iter().map(|entry| entry.class)
     }
 
-    /// Funnel routes that failed the segment predicate and fell back to portal midpoints since
-    /// this pathfinder was built (plan D-6 diagnostic).
-    #[must_use]
-    pub fn mesh_funnel_fallbacks(&self) -> u64 {
-        self.mesh_search.fallbacks
-    }
-
-    /// Funnel pulls whose refinement stopped at its round bound rather than on a converged
-    /// anchor list since this pathfinder was built (plan `2026-12-16-refine-cycle-closure` D-3).
-    /// A diagnostic that no route reads, as [`Self::mesh_funnel_fallbacks`].
-    #[must_use]
-    pub fn mesh_refine_bound_hits(&self) -> u64 {
-        self.mesh_search.refine_bound_hits()
-    }
-
-    /// Cycles the funnel refinement closed since this pathfinder was built (plan
-    /// `2026-12-16-refine-cycle-closure` D-1, D-3): pulls that repeated a well-turned anchor
-    /// list and went on from the cycle's list with the shortest emitted route. A diagnostic that
-    /// no route reads, as [`Self::mesh_funnel_fallbacks`].
-    #[must_use]
-    pub fn mesh_refine_closures(&self) -> u64 {
-        self.mesh_search.refine_closures()
-    }
-
-    /// Finds a route on the navigation mesh for a disc of `request.radius` (plan D-4 to D-7):
-    /// triangle A* with Demyen widths, the radius funnel, and the mesh segment predicate; the
-    /// details of the route are in [`MeshRoute`].
-    ///
-    /// # Errors
-    /// [`MapError::RouteWithPlayerKnowledge`], [`MapError::InvalidStart`],
-    /// [`MapError::InvalidGoal`] or [`MapError::NoPathFound`], as
-    /// [`navmesh::search::find_route`] documents; [`MapError::NoPathFound`] also when the map has
-    /// no mesh (a side above [`navmesh::NAV_MESH_MAX_DIMENSION`] cells);
-    /// [`MapError::UnknownTerrainClass`] when the pathfinder holds no mesh for `request.class`.
-    pub fn find_route_mesh(
-        &mut self,
-        map: &GameMap,
-        request: &PathRequestWithVision<'_>,
-    ) -> Result<MeshRoute> {
-        let mesh = class_mesh(&self.meshes, request.class)?
-            .mesh
-            .as_ref()
-            .ok_or(MapError::NoPathFound {
-                start: request.start,
-                goal: request.goal,
-            })?;
-        self.channel_class = request.class;
-        navmesh::search::find_route(mesh, &mut self.mesh_search, map, request)
-    }
-
-    /// The portal-midpoint polyline of the channel of the last route this pathfinder returned
-    /// (`start`, the midpoint of every portal crossed, `goal`), for a route from `start` to
-    /// `goal`: `[start, goal]` after a straight route. A diagnostic.
-    #[must_use]
-    pub fn last_channel_midpoints(&self, start: SimVec2, goal: SimVec2) -> Vec<SimVec2> {
-        let mesh = class_mesh(&self.meshes, self.channel_class)
-            .ok()
-            .and_then(|entry| entry.mesh.as_ref());
-        mesh.map_or_else(
-            || vec![start, goal],
-            |mesh| navmesh::funnel::portal_midpoints(mesh, start, goal, self.mesh_search.channel()),
-        )
-    }
-
-    /// Finds a route for a disc of `request.radius` from `request.start` to `request.goal`,
-    /// seeing every structure (no player knowledge). See [`Self::find_path_with_vision`].
-    ///
-    /// # Errors
-    /// As [`Self::find_path_with_vision`].
-    pub fn find_path(&mut self, map: &GameMap, request: &PathRequest) -> Result<PathResult> {
-        self.find_path_with_vision(map, &(*request).into())
-    }
-
-    /// Finds the route a unit of radius `request.radius` walks, on the navigation mesh (plan
-    /// D-4 to D-7, `StarCraft` II's reported design): the waypoints are the start, points on the
-    /// circles of radius `radius + CORNER_SAFETY_MARGIN` round the vertices the route turns
-    /// around, and the goal, in world units. Every leg passes [`Self::segment_is_passable`].
-    ///
-    /// A unit standing where its body does not fit may always leave (D-3): the start triangle
-    /// is entered whatever its width. The goal must fit the whole disc, as in `StarCraft` II
-    /// (plan Amendment 2); a goal that does not is reported as invalid, and the caller walks to
-    /// [`Self::nearest_reachable_point`] instead.
-    ///
-    /// The route is searched with every structure known. A request that carries player knowledge
-    /// (`vision`, `known_structures` or `block_unexplored_ramps`) is refused: the search's width
-    /// test is complete only where every mesh vertex is an obstacle point, which a corner of a
-    /// structure the request does not know is not (B-258). No unit walks these routes; the
-    /// route layer of `sim_core` routes on a player's belief. [`Self::segment_is_passable`] and
-    /// the contact queries read a request's knowledge as before.
-    ///
-    /// # Errors
-    /// [`MapError::RouteWithPlayerKnowledge`] when the request carries player knowledge;
-    /// [`MapError::InvalidStart`] when the start is off the map or in a triangle the request may
-    /// not enter; [`MapError::InvalidGoal`] likewise, or when the disc does not fit at the goal;
-    /// [`MapError::NoPathFound`] when no channel admits the disc, or the map has no mesh.
-    pub fn find_path_with_vision(
-        &mut self,
-        map: &GameMap,
-        request: &PathRequestWithVision<'_>,
-    ) -> Result<PathResult> {
-        self.find_route_mesh(map, request).map(|route| PathResult {
-            waypoints: route.waypoints,
-            total_length: route.total_length,
-            departed: route.departed,
-        })
-    }
-
-    /// The segment predicate of routes and movement (plan D-7): whether a disc of
+    /// The segment predicate of movement (plan D-7): whether a disc of
     /// `request.radius` may sweep from `start` to `goal` through triangles the request may enter,
     /// keeping `radius` from every edge that blocks it, on `request.class`'s mesh. `false` when
     /// the map has no mesh, or the pathfinder none for `request.class`: an unknown class is
@@ -627,7 +503,7 @@ impl Pathfinder {
     /// map's border, structures and closed triangles) within `request.radius` world units of
     /// `point`, with its exact squared distance and the edge's open-side normal. `None` when no
     /// such edge lies within the radius, when `point` is off the mesh or in a closed triangle,
-    /// or when the map has no mesh. Which triangles are open follows `request` as for routes
+    /// or when the map has no mesh. Which triangles are open follows `request` as for the segment predicate
     /// (its `start` decides the level), on `request.class`'s mesh; a class the pathfinder holds
     /// no mesh for has no mesh, so `None` (callers name the class from the pathfinder's own list,
     /// [`Self::classes`]). Exact on the fixed-point grid.
@@ -733,6 +609,27 @@ impl Pathfinder {
             .as_ref()
             .ok_or(MapError::InvalidStart(request.start))?;
         navmesh::search::nearest_reachable_point(mesh, &mut self.mesh_search, map, request)
+    }
+    /// Whether a disc of `request.radius` standing at `request.start` can come to
+    /// `request.goal` on `request.class`'s mesh: the reachability the flood of
+    /// [`Self::nearest_reachable_point`] decides, with the width of every triangle passed
+    /// through, and the disc must fit at the goal. A unit standing where its body does not fit
+    /// may leave its own triangle whatever its width. `Ok(false)` when no passage admits the
+    /// disc, or the map has no mesh.
+    ///
+    /// It says that a way exists, not which: units walk by the route layer of `sim_core`. Map
+    /// tools and tests ask it; O(triangles) per call, into reused buffers.
+    ///
+    /// # Errors
+    /// [`MapError::InvalidStart`] if the start is off the map or in a triangle the request may
+    /// not enter; [`MapError::InvalidGoal`] likewise for the goal, or when the disc does not fit
+    /// there; [`MapError::UnknownTerrainClass`] when the pathfinder holds no mesh for
+    /// `request.class`.
+    pub fn reaches(&mut self, map: &GameMap, request: &PathRequestWithVision<'_>) -> Result<bool> {
+        match class_mesh(&self.meshes, request.class)?.mesh.as_ref() {
+            Some(mesh) => navmesh::search::reaches(mesh, &mut self.mesh_search, map, request),
+            None => Ok(false),
+        }
     }
 }
 
