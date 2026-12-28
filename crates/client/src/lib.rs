@@ -24,6 +24,7 @@
 //! - [`lab_stage`]: Flat stage and lights for the map-less Lab and Swarm scenes.
 //! - [`bubble_shader`]: Custom `BubbleDomeMaterial` and GPU uniform packing for unit spheres and domes.
 //! - [`flipbook_clock`]: The shared flipbook clock, its GPU buffer and the integer frame function.
+//! - [`interface_pointer`]: Mouse clicks on the interface at any frame rate.
 //! - [`indicators`]: Ground selection rings, equatorial facing chevron, attack focal lens, and collar meshes.
 //! - [`glass_shadow`]: The glass shadow decal every bubble casts instead of a shadow-map shadow.
 //! - [`transparent_order`]: One fixed draw order for transparent items at the same sort distance.
@@ -63,6 +64,7 @@ pub mod hud_pictures;
 pub mod indicators;
 pub mod input_bindings;
 pub mod input_policy;
+pub mod interface_pointer;
 pub mod lab_portrait;
 pub mod lab_stage;
 pub mod lab_ui;
@@ -562,6 +564,7 @@ fn add_scene_plugins(app: &mut App) {
 /// materials, then the smog, battle input and battle HUD feature plugins.
 fn add_material_and_feature_plugins(app: &mut App) {
     app.add_plugins(transparent_order::TransparentOrderPlugin)
+        .add_plugins(interface_pointer::InterfacePointerPlugin)
         .add_plugins(bubble_shader::BubbleDomeMaterialPlugin)
         .add_plugins(layered_upload::LayeredImageUploadPlugin)
         .add_plugins(lab_portrait::LabPortraitPlugin)

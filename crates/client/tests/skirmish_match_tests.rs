@@ -83,7 +83,7 @@ use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::time::TimeUpdateStrategy;
-use bevy::window::PrimaryWindow;
+use bevy::window::{PrimaryWindow, WindowEvent};
 use child_heartbeat::Heartbeat;
 use client::battle_hud::card::{CardAction, CommandCard};
 use client::battle_hud::feed::BattleFeed;
@@ -332,8 +332,17 @@ fn a_resume_click_that_never_starts_the_clock_is_lost_within_the_bound() {
 
 /// Drops every mouse button event before any system reads it: the clicks a slow frame used to
 /// lose, all of them.
-fn lose_mouse_buttons(mut buttons: ResMut<'_, Events<MouseButtonInput>>) {
+fn lose_mouse_buttons(
+    mut buttons: ResMut<'_, Events<MouseButtonInput>>,
+    mut window_events: ResMut<'_, Events<WindowEvent>>,
+) {
     buttons.clear();
+    // Their copies too: the interface reads those.
+    let kept: Vec<WindowEvent> = window_events
+        .drain()
+        .filter(|event| !matches!(event, WindowEvent::MouseButtonInput(_)))
+        .collect();
+    window_events.send_batch(kept);
 }
 
 /// B-262 (small fixes Amendment 4): a pilot whose `Resume` click never reaches the HUD fails at
