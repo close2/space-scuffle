@@ -910,7 +910,7 @@ pub(super) fn end_words(
         ),
         EndReason::Desync(desync) => {
             let mut lines = no_winner();
-            lines.push(format!("They differ since tick {}.", desync.tick.0));
+            lines.push(format!("The difference was found at tick {}.", desync.tick.0));
             ("The two games no longer agree", lines)
         }
         EndReason::Violation(_) => (

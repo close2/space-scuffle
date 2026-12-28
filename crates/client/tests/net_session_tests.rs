@@ -47,7 +47,7 @@ use client::skirmish::network::view::{
 };
 use client::skirmish::network::{NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
-use client::skirmish::{SetupPhase, SkirmishSetup};
+use client::skirmish::{Notice, SetupPhase, SkirmishSetup, Tone};
 use lockstep::{
     EndReason, GuestConfig, HostConfig, Identity, Label, LastGuest, Lockstep, Phase, Refusal,
     RulesDigest, Seat, Slug, Step, UdpLink,
@@ -99,7 +99,7 @@ fn setup(harness: &Harness) -> &SkirmishSetup {
 }
 
 fn failure(harness: &Harness) -> &str {
-    setup(harness).failure.as_deref().unwrap_or_default()
+    setup(harness).notice.as_deref().unwrap_or_default()
 }
 
 fn address(harness: &Harness) -> Option<SocketAddr> {
@@ -314,6 +314,13 @@ fn two_clients_play_from_the_setup_to_a_goodbye() {
     assert_closed(&ada, place);
 }
 
+/// Makes the world of `harness` differ from the one it should be.
+fn shift_a_unit(harness: &mut Harness) {
+    let unit = harness.world().entities.keys().next().copied().unwrap();
+    let entities = &mut harness.world_mut().entities;
+    entities.get_mut(&unit).unwrap().position.x += SimScalar::from_i32(1);
+}
+
 #[test]
 fn a_match_that_comes_apart_ends_on_both_sides_and_is_written_down() {
     let records = tempfile::tempdir().unwrap();
@@ -324,9 +331,7 @@ fn a_match_that_comes_apart_ends_on_both_sides_and_is_written_down() {
     let place = host(&mut ada);
     agree(&mut ada, &mut ben, place);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
-    let unit = ada.world().entities.keys().next().copied().unwrap();
-    let position = &mut ada.world_mut().entities.get_mut(&unit).unwrap().position;
-    position.x += SimScalar::from_i32(1);
+    shift_a_unit(&mut ada);
     until(&mut [&mut ada, &mut ben], "the difference", |all| {
         all.iter().all(|client| net(client).is_over())
     });
@@ -686,7 +691,7 @@ fn a_match_is_not_asked_for_without_its_map_and_the_host_waits_on() {
     let text = std::fs::read_to_string(assets().join(&map)).unwrap();
     std::fs::write(&copy, format!("{text}\n// changed\n")).unwrap();
     let mut screen = ben.app.world_mut().resource_mut::<SkirmishSetup>();
-    screen.failure = None;
+    screen.notice = None;
     screen.content = client::skirmish::content::SkirmishContent::discover(
         root.path(),
         &BattleDefinition::load(
@@ -716,7 +721,7 @@ fn a_guest_that_is_declined_reads_it_and_may_ask_again() {
     assert_eq!(net(&ada).question(), None);
     assert!(net(&ada).is_on());
 
-    ben.app.world_mut().resource_mut::<SkirmishSetup>().failure = None;
+    ben.app.world_mut().resource_mut::<SkirmishSetup>().notice = None;
     agree(&mut ada, &mut ben, place);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
 }
@@ -896,7 +901,7 @@ fn a_host_that_stops_waiting_is_gone_and_a_port_in_use_is_named() {
     let taken = UdpSocket::bind(LOCAL).unwrap();
     let occupied = taken.local_addr().unwrap();
     ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some(occupied);
-    ada.app.world_mut().resource_mut::<SkirmishSetup>().failure = None;
+    ada.app.world_mut().resource_mut::<SkirmishSetup>().notice = None;
     ask(&mut ada, Pane::Host, "Ada", "");
     until(&mut [&mut ada], "the reason", |all| !net(all[0]).is_on());
     let words = failure(&ada);
@@ -1481,6 +1486,7 @@ fn a_partner_who_does_not_answer_can_be_asked_again() {
         !net(all[0]).is_on()
     });
     assert!(failure(&ben).starts_with("Ada's game does not answer."));
+    assert_eq!(tone(&ben), Some(Tone::Fault));
     until(&mut [&mut ben], "another offer", |all| {
         net(all[0]).offers_way_back() && all[0].app.world().resource::<NetGeometry>().ready
     });
@@ -1513,6 +1519,11 @@ fn a_match_that_is_over_or_given_up_is_not_offered_again() {
     assert_eq!(tickets(home.path()), 0);
 }
 
+/// The tone of what `harness`'s setup screen says.
+fn tone(harness: &Harness) -> Option<Tone> {
+    setup(harness).notice.as_ref().map(Notice::tone)
+}
+
 /// Has `back`, whose game was closed, ask for its match, and returns what it reads in place of it.
 fn reads_on_the_way_back(partner: &mut Harness, back: &mut Harness) -> String {
     press(back, NetButton::GoBack);
@@ -1520,6 +1531,74 @@ fn reads_on_the_way_back(partner: &mut Harness, back: &mut Harness) -> String {
         is_on_choices(all[1])
     });
     failure(back).to_owned()
+}
+
+/// Ada's world goes wrong in a tick that Ben's game does not live to compare. The world that Ben's next
+/// game rebuilds shows it, and both sides read and write down what they would have in a running match.
+#[test]
+fn a_rebuilt_world_that_differs_is_written_down_on_both_sides() {
+    let records = tempfile::tempdir().unwrap();
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [mut ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let is_recorded = |client: &mut Harness| {
+        client.app.world_mut().resource_mut::<NetTrial>().record_to = Some(records.path().into());
+    };
+    is_recorded(&mut ada);
+    let (mut ada, mut ben) = playing_from(ada, ben);
+    // Ada already has the turn for the next tick, and Ben's game has not run it.
+    until(&mut [&mut ada, &mut ben], "equal ticks", |all| {
+        all[0].world().current_tick == all[1].world().current_tick
+    });
+    let healthy = ada.world().current_tick;
+    shift_a_unit(&mut ada);
+    until(&mut [&mut ada], "a tick without Ben", |all| {
+        all[0].world().current_tick > healthy
+    });
+    assert!(!net(&ada).is_over());
+    crash(ben);
+
+    let mut ben = restart(&mut ada, homes[1].path());
+    is_recorded(&mut ben);
+    let bens_words = reads_on_the_way_back(&mut ada, &mut ben);
+    until(&mut [&mut ada, &mut ben], "the news", |all| {
+        net(all[0]).is_over()
+    });
+    let adas = net(&ada).match_sign().unwrap();
+    let files = std::fs::read_dir(records.path()).unwrap().count();
+    assert_eq!(adas.title, "The two games no longer agree");
+    assert!(
+        bens_words.starts_with("The two games no longer agree. The match with Ada has no winner."),
+        "{bens_words}"
+    );
+    assert_eq!(files, 2);
+    for home in &homes {
+        assert_eq!(tickets(home.path()), 0);
+    }
+    let read = |words: &str| {
+        let (_, path) = words.split_once("The match is recorded in ").unwrap();
+        MatchRecord::read(Path::new(path)).unwrap()
+    };
+    let records = [read(adas.lines.last().unwrap()), read(&bens_words)];
+    let [ours, theirs] = records.each_ref().map(|record| record.desync.unwrap());
+    assert_eq!(
+        (ours.tick, ours.ours, ours.theirs),
+        (theirs.tick, theirs.theirs, theirs.ours)
+    );
+    assert_eq!(records[1].ticks.len(), theirs.tick.0 as usize);
+
+    // The file of the one who stayed holds the tick in which it began.
+    let [adas_run, bens_run] = records
+        .each_ref()
+        .map(|record| replay(record, &assets()).unwrap());
+    let ticks = theirs.tick.0;
+    assert_eq!(bens_run.outcome, Outcome::Matches { ticks });
+    assert_eq!(bens_run.parts, Some(Vec::new()));
+    let first = sim_types::Tick(healthy + 1);
+    assert!(matches!(adas_run.outcome, Outcome::Differs { tick, .. } if tick == first));
+    let parts = adas_run.parts.unwrap();
+    assert!(parts
+        .iter()
+        .any(|part| part.as_str() == "units and structures"));
 }
 
 /// Ben's game crashes when Ada's already has the turn with their surrender, so that the match ends
@@ -1558,6 +1637,7 @@ fn a_player_whose_match_ended_without_them_reads_who_won() {
             reads_on_the_way_back(&mut ada, &mut ben),
             "Ada won the match. You surrendered."
         );
+        assert_eq!(tone(&ben), Some(Tone::Result));
         assert_eq!(tickets(homes[1].path()), 0);
     }
 }
@@ -1581,6 +1661,7 @@ fn two_players_who_both_come_back_read_that_the_match_is_lost() {
             failure(client),
             format!("Your game and {peer}'s were both closed. The match cannot go on and has no winner.")
         );
+        assert_eq!(tone(client), Some(Tone::Result));
     }
     for home in homes {
         assert_eq!(tickets(home.path()), 0);
@@ -1630,6 +1711,7 @@ fn a_match_against_the_computer_leaves_the_offer_until_its_time_is_over() {
     ben.step(3);
     assert!(is_on_choices(&ben));
     assert!(failure(&ben).contains("match with Ada has run out"));
+    assert_eq!(tone(&ben), Some(Tone::Result));
     assert_eq!(tickets(home.path()), 0);
     // It is said once, and goes when the player picks something.
     let other = places(&ben).2;

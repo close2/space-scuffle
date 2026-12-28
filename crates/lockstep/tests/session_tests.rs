@@ -520,6 +520,25 @@ fn a_side_that_vanishes_while_it_loads_is_missed() -> TestResult {
     Ok(())
 }
 
+/// A computer without a graphics card stood still for 52 s over the first picture.
+#[test]
+fn a_side_that_stands_still_while_it_loads_is_waited_for() -> TestResult {
+    for side in 0..2 {
+        let mut pair = pair(Weather::ROUGH)?;
+        let mut ledgers = <[Ledger; 2]>::default();
+        pair.run(3 * SECOND, |_, _| Ok(()))?;
+        assert!(pair.sides.iter().all(|side| offered(side).is_some()));
+        pair.asleep[side] = true;
+        play(&mut pair, &mut ledgers, 60 * SECOND)?;
+        let waiting = pair.sides[1 - side].next_tick();
+        assert_eq!(waiting, Step::Wait(Wait::Loading));
+        pair.asleep[side] = false;
+        play(&mut pair, &mut ledgers, 10 * SECOND)?;
+        assert_goes_on(&mut pair, &mut ledgers)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn a_pause_stops_both_and_its_time_is_limited() -> TestResult {
     let mut pair = pair(Weather::ROUGH)?;

@@ -52,7 +52,8 @@ pub const PAUSE_ALLOWANCE: Duration = Duration::from_secs(180);
 /// Real time a slow frame may leave to catch up. More is given up, and the match falls behind.
 const MAX_DEBT: Duration = Duration::from_millis(250);
 
-/// The first tick after which the two worlds differed.
+/// Where the two worlds were found to differ: at the first such tick of a running match, or at the tick
+/// a player comes back at, whose rebuilt world may differ since an earlier one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Desync {
     /// The differing world's tick; 0 is the starting world.

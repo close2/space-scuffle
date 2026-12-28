@@ -38,7 +38,7 @@ use sim_types::{
 };
 
 use super::card_names::CardNames;
-use super::card_words::{healed_units, listed, CardWords, CommandWords};
+use super::card_words::{healed_units, listed, CardWords, CommandWords, TowerWords};
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::{
     cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget, ZoneKey,
@@ -323,6 +323,8 @@ pub struct CommandCatalog {
     unit_morphs: BTreeMap<UnitTypeId, usize>,
     /// What the commands that are no authored ability do.
     commands: CommandWords,
+    /// What a watchtower is called and does.
+    tower: TowerWords,
 }
 
 /// The card's words for one autocast (plan `2026-12-07-autocast-toggle` D-8, Amendment 1 D-A3).
@@ -388,6 +390,7 @@ impl CommandCatalog {
             autocasts: intern_autocasts(units),
             unit_morphs: unit_morphs(units),
             commands: CommandWords::default(),
+            tower: TowerWords::default(),
         }
     }
 
@@ -532,6 +535,13 @@ impl CommandCatalog {
             }
         }
         self.commands.clone_from(&words.commands);
+        self.tower.clone_from(&words.watchtower);
+    }
+
+    /// What a watchtower is called and does.
+    #[must_use]
+    pub const fn tower_words(&self) -> &TowerWords {
+        &self.tower
     }
 
     /// What the commands that are no authored ability do, in one sentence each.

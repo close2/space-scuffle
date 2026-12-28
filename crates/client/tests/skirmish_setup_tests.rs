@@ -51,7 +51,7 @@ use client::scene_controller::LiveBattleBubble;
 use client::skirmish::faces::FactionFaces;
 use client::skirmish::loading_screen::LoadingGeometry;
 use client::skirmish::screen::SetupGeometry;
-use client::skirmish::{SetupPhase, SkirmishSetup};
+use client::skirmish::{Notice, SetupPhase, SkirmishSetup};
 use client::terrain::{KeptTextures, TerrainMaterial, TerrainMaterialHandle, TerrainState};
 use client::{ClientMode, LabState, RtsCamera};
 use opponent::LevelSet;
@@ -193,7 +193,7 @@ fn assert_in_setup(harness: &mut Harness) {
 /// the client shows of it belongs to it.
 fn assert_plays_the_choices(harness: &mut Harness) {
     let setup = setup(harness);
-    assert_eq!(setup.failure, None);
+    assert_eq!(setup.notice, None);
     assert_eq!(setup.phase(), SetupPhase::Closed);
     let choices = setup.choices.clone();
     let scenario = definition(harness).scenario.clone();
@@ -1020,7 +1020,9 @@ fn the_setup_screen_fits_a_small_window_and_folds_its_controls_away() {
     let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
     window.resolution.set(1280.0, 720.0);
     let mut setup_state = harness.app.world_mut().resource_mut::<SkirmishSetup>();
-    setup_state.failure = Some("A long reason with an address in it. ".repeat(7));
+    setup_state.notice = Some(Notice::fault(
+        "A long reason with an address in it. ".repeat(7),
+    ));
     setup_state.content.problems = vec!["a map: why it is not offered".into(); 2];
     let halls: Vec<_> = setup(&harness)
         .content
@@ -1048,7 +1050,7 @@ fn the_setup_screen_fits_a_small_window_and_folds_its_controls_away() {
         drawn.start,
         drawn.exit,
         drawn.controls,
-        drawn.failure,
+        drawn.notice,
         drawn.problems,
         drawn.map_picture,
         drawn.sheet,
@@ -1268,12 +1270,12 @@ impl HeldFile {
 /// Asserts that the last start failed because of a file whose name contains one of `files`.
 #[cfg(unix)]
 fn assert_blames(harness: &Harness, files: &[String]) {
-    let failure = setup(harness).failure.clone().expect("a reason");
+    let failure = setup(harness).notice.clone().expect("a reason");
     assert!(
         files.iter().any(|file| failure.contains(file)),
         "{failure} names one of {files:?}"
     );
-    assert!(controls(harness).failure.is_some(), "and shown");
+    assert!(controls(harness).notice.is_some(), "and shown");
     assert_eq!(hud(harness).failure, None, "no banner of a dead match");
 }
 
@@ -1377,7 +1379,7 @@ fn an_undecodable_map_picture_ends_the_load() {
         load.progress().map(|now| now.fraction)
     };
     while progress(&harness).is_none_or(|fraction| fraction <= 0.0) {
-        assert_eq!(setup(&harness).failure, None);
+        assert_eq!(setup(&harness).notice, None);
         harness.app.update();
     }
     let path = root.path().join(&sprite);
@@ -1508,14 +1510,14 @@ fn invalid_maps_are_explained_and_the_next_match_can_be_on_a_larger_map() {
     choose(&mut harness, 0, 1, 2);
     start(&mut harness);
     assert_in_setup(&mut harness);
-    let failure = setup(&harness).failure.clone().expect("a reason");
+    let failure = setup(&harness).notice.clone().expect("a reason");
     assert!(failure.contains("no_such_theme"), "{failure}");
-    assert!(controls(&harness).failure.is_some(), "and shown");
+    assert!(controls(&harness).notice.is_some(), "and shown");
 
     choose(&mut harness, 0, 1, 0);
     start(&mut harness);
     assert_plays_the_choices(&mut harness);
-    assert_eq!(setup(&harness).failure, None);
+    assert_eq!(setup(&harness).notice, None);
     let small = harness.world().map.width();
 
     let button = hud(&harness).menu;
