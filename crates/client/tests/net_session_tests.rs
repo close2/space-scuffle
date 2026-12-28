@@ -47,7 +47,7 @@ use client::skirmish::network::view::{
 };
 use client::skirmish::network::{NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
-use client::skirmish::{SetupPhase, SkirmishSetup};
+use client::skirmish::{Notice, SetupPhase, SkirmishSetup, Tone};
 use lockstep::{
     EndReason, GuestConfig, HostConfig, Identity, Label, LastGuest, Lockstep, Phase, Refusal,
     RulesDigest, Seat, Slug, Step, UdpLink,
@@ -99,7 +99,7 @@ fn setup(harness: &Harness) -> &SkirmishSetup {
 }
 
 fn failure(harness: &Harness) -> &str {
-    setup(harness).failure.as_deref().unwrap_or_default()
+    setup(harness).notice.as_deref().unwrap_or_default()
 }
 
 fn address(harness: &Harness) -> Option<SocketAddr> {
@@ -686,7 +686,7 @@ fn a_match_is_not_asked_for_without_its_map_and_the_host_waits_on() {
     let text = std::fs::read_to_string(assets().join(&map)).unwrap();
     std::fs::write(&copy, format!("{text}\n// changed\n")).unwrap();
     let mut screen = ben.app.world_mut().resource_mut::<SkirmishSetup>();
-    screen.failure = None;
+    screen.notice = None;
     screen.content = client::skirmish::content::SkirmishContent::discover(
         root.path(),
         &BattleDefinition::load(
@@ -716,7 +716,7 @@ fn a_guest_that_is_declined_reads_it_and_may_ask_again() {
     assert_eq!(net(&ada).question(), None);
     assert!(net(&ada).is_on());
 
-    ben.app.world_mut().resource_mut::<SkirmishSetup>().failure = None;
+    ben.app.world_mut().resource_mut::<SkirmishSetup>().notice = None;
     agree(&mut ada, &mut ben, place);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
 }
@@ -896,7 +896,7 @@ fn a_host_that_stops_waiting_is_gone_and_a_port_in_use_is_named() {
     let taken = UdpSocket::bind(LOCAL).unwrap();
     let occupied = taken.local_addr().unwrap();
     ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some(occupied);
-    ada.app.world_mut().resource_mut::<SkirmishSetup>().failure = None;
+    ada.app.world_mut().resource_mut::<SkirmishSetup>().notice = None;
     ask(&mut ada, Pane::Host, "Ada", "");
     until(&mut [&mut ada], "the reason", |all| !net(all[0]).is_on());
     let words = failure(&ada);
@@ -1481,6 +1481,7 @@ fn a_partner_who_does_not_answer_can_be_asked_again() {
         !net(all[0]).is_on()
     });
     assert!(failure(&ben).starts_with("Ada's game does not answer."));
+    assert_eq!(tone(&ben), Some(Tone::Fault));
     until(&mut [&mut ben], "another offer", |all| {
         net(all[0]).offers_way_back() && all[0].app.world().resource::<NetGeometry>().ready
     });
@@ -1511,6 +1512,11 @@ fn a_match_that_is_over_or_given_up_is_not_offered_again() {
         "Ada left the match before you were back. It has no winner."
     );
     assert_eq!(tickets(home.path()), 0);
+}
+
+/// The tone of what `harness`'s setup screen says.
+fn tone(harness: &Harness) -> Option<Tone> {
+    setup(harness).notice.as_ref().map(Notice::tone)
 }
 
 /// Has `back`, whose game was closed, ask for its match, and returns what it reads in place of it.
@@ -1558,6 +1564,7 @@ fn a_player_whose_match_ended_without_them_reads_who_won() {
             reads_on_the_way_back(&mut ada, &mut ben),
             "Ada won the match. You surrendered."
         );
+        assert_eq!(tone(&ben), Some(Tone::Result));
         assert_eq!(tickets(homes[1].path()), 0);
     }
 }
@@ -1581,6 +1588,7 @@ fn two_players_who_both_come_back_read_that_the_match_is_lost() {
             failure(client),
             format!("Your game and {peer}'s were both closed. The match cannot go on and has no winner.")
         );
+        assert_eq!(tone(client), Some(Tone::Result));
     }
     for home in homes {
         assert_eq!(tickets(home.path()), 0);
@@ -1630,6 +1638,7 @@ fn a_match_against_the_computer_leaves_the_offer_until_its_time_is_over() {
     ben.step(3);
     assert!(is_on_choices(&ben));
     assert!(failure(&ben).contains("match with Ada has run out"));
+    assert_eq!(tone(&ben), Some(Tone::Result));
     assert_eq!(tickets(home.path()), 0);
     // It is said once, and goes when the player picks something.
     let other = places(&ben).2;

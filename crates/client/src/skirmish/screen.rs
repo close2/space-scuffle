@@ -37,7 +37,7 @@ use super::network::draw::{
 use super::network::parting::Parting;
 use super::network::view::{find_map, Leaving, NetButton, NetView, Sign};
 use super::network::{NetScreens, Pane};
-use super::{MenuQuestion, SetupPhase, SkirmishSetup};
+use super::{MenuQuestion, Notice, SetupPhase, SkirmishSetup, Tone};
 use crate::battle_hud::forms::{self, Forms, ScreenDress};
 use crate::battle_hud::look::{self, Weight};
 use crate::battle_hud::model::HudModel;
@@ -141,8 +141,8 @@ pub struct SetupGeometry {
     pub map_picture: Option<egui::Rect>,
     /// The list of content problems, if there are any.
     pub problems: Option<egui::Rect>,
-    /// The reason the last start failed.
-    pub failure: Option<egui::Rect>,
+    /// The strip with why the last start failed, or how a match ended.
+    pub notice: Option<egui::Rect>,
     /// The button that starts the match, or hosts or joins one.
     pub start: Option<egui::Rect>,
     /// The button that leaves the game.
@@ -322,7 +322,7 @@ impl Screen<'_> {
             draw_panes(ui, &forms, &mut self.net.pane, self.net_geometry);
             if self.net.pane != pane {
                 // What was wrong with one kind of match says nothing about another.
-                self.setup.failure = None;
+                self.setup.notice = None;
                 self.controls.shown = false;
             }
         }
@@ -350,7 +350,7 @@ impl Screen<'_> {
             self.draw_choices(ui, room);
             if self.setup.choices != choices {
                 // The player has read it and goes on.
-                self.setup.failure = None;
+                self.setup.notice = None;
             }
         }
         ui.add_space(forms.points(FOOT_GAP));
@@ -409,18 +409,18 @@ impl Screen<'_> {
                 }
             }
             Some(NetButton::GoBack) => {
-                self.setup.failure = None;
+                self.setup.notice = None;
                 self.net.go_back(&self.setup.content);
             }
             Some(NetButton::GiveUp) => self.net.ask_about(Parting::GiveUp),
             Some(NetButton::Leave) => self.net.ask_about(Parting::Leave),
             Some(NetButton::Keep) => self.net.keep_match(),
             Some(NetButton::YesGiveUp) => {
-                self.setup.failure = None;
+                self.setup.notice = None;
                 self.net.give_up();
             }
             Some(NetButton::Setup) => {
-                self.setup.failure = None;
+                self.setup.notice = None;
                 self.net.put_offer_aside();
             }
             Some(NetButton::YesExit) => return true,
@@ -487,7 +487,7 @@ impl Screen<'_> {
             Pane::Host => net.host(&setup.choices, &setup.content),
             Pane::Join => net.join(&setup.choices),
         };
-        setup.failure = asked.err().map(|error| error.to_string());
+        setup.notice = asked.err().map(|error| Notice::fault(error.to_string()));
     }
 
     /// Draws, if the player has put an offered match aside, whose it is and the button that shows it
@@ -500,7 +500,7 @@ impl Screen<'_> {
             self.geometry.offer = visible(&show, ui.clip_rect());
             ui.label(forms.strong(note, forms::LINE_SIZE, look::BRIGHT));
             if show.clicked() {
-                self.setup.failure = None;
+                self.setup.notice = None;
                 self.net.show_offer();
             }
             return;
@@ -513,7 +513,7 @@ impl Screen<'_> {
         self.geometry.again = visible(&again, ui.clip_rect());
         ui.label(forms.strong(note, forms::LINE_SIZE, look::BRIGHT));
         if again.clicked() {
-            self.setup.failure = None;
+            self.setup.notice = None;
             self.net.play_again();
         }
     }
@@ -577,12 +577,15 @@ impl Screen<'_> {
     /// there is anything to say.
     fn draw_messages(&mut self, ui: &mut egui::Ui) {
         let forms = self.forms;
-        if self.setup.failure.is_some() || !self.setup.content.problems.is_empty() {
+        if self.setup.notice.is_some() || !self.setup.content.problems.is_empty() {
             ui.add_space(forms.points(MESSAGE_GAP));
         }
-        if let Some(failure) = &self.setup.failure {
-            let line = forms.strip(ui, failure, look::REFUSAL);
-            self.geometry.failure = visible(&line, ui.clip_rect());
+        if let Some(notice) = &self.setup.notice {
+            let line = match notice.tone() {
+                Tone::Fault => forms.strip(ui, notice, look::REFUSAL),
+                Tone::Result => forms.news(ui, notice),
+            };
+            self.geometry.notice = visible(&line, ui.clip_rect());
         }
         if self.setup.content.problems.is_empty() {
             return;

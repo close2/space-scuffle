@@ -195,6 +195,8 @@ pub struct HudModel {
     pub focus: Option<FocusedUnit>,
     /// The unit the panel leads with, if anything is selected or inspected.
     pub lead: Option<SelectionLead>,
+    /// Who holds the watchtower looked at, if one is.
+    pub tower: Option<TowerHolder>,
     /// Cached "120 / 150" of the focused unit's health in whole points; empty without a focus.
     pub health_line: String,
     /// Cached "40 / 80" of the focused unit's shield; empty when it shows none.
@@ -294,6 +296,38 @@ pub struct HudModel {
     shown_status: Option<PlayerStatusView>,
     shown_seconds: Option<u64>,
     refills: u64,
+}
+
+/// Who holds a watchtower, to the player of the HUD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TowerHolder {
+    /// No player: nobody stands beside it, or more than one does.
+    Nobody,
+    /// The player of the HUD.
+    You,
+    /// Another player.
+    Enemy,
+}
+
+impl TowerHolder {
+    /// The holder `controlling` is to `viewer`.
+    fn of(controlling: Option<PlayerId>, viewer: PlayerId) -> Self {
+        match controlling {
+            None => Self::Nobody,
+            Some(player) if player == viewer => Self::You,
+            Some(_) => Self::Enemy,
+        }
+    }
+
+    /// What the panel says of it.
+    #[must_use]
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Nobody => "Nobody holds it",
+            Self::You => "You hold it",
+            Self::Enemy => "The enemy holds it",
+        }
+    }
 }
 
 /// What the module line of one structure says ([`HudModel::module_line`]).
@@ -1264,6 +1298,11 @@ pub fn refresh_hud_focus(
         model.focus = None;
         model.lead = None;
     }
+    let looked_at = selection.tower().zip(session.world()).zip(model.viewer);
+    model.tower = looked_at.and_then(|((index, world), viewer)| {
+        let tower = world.map.watchtowers().get(index)?;
+        Some(TowerHolder::of(tower.controlling_player, viewer))
+    });
 }
 
 #[cfg(test)]

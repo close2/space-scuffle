@@ -104,8 +104,9 @@ const CARD_MOST_SHARE: f32 = 0.54;
 /// Most of the room left of the card that the portrait takes.
 const PORTRAIT_SHARE: f32 = 0.42;
 
-/// Gap between the top of the world and the note on a refused site, in egui points.
-const SITE_NOTE_MARGIN: f32 = 12.0;
+/// How far below the pointer the note on a refused site begins, in egui points: under the ghost of
+/// an ordinary footprint.
+const SITE_NOTE_DROP: f32 = 44.0;
 
 /// Text size of the bank and the clock, in egui points.
 const RESOURCE_TEXT_SIZE: f32 = 16.0;
@@ -366,8 +367,8 @@ fn press_modifiers(
     }
 }
 
-/// Draws what floats over the world: the feed, the sign of a paused match and the note on a refused
-/// site.
+/// Draws what floats over the world: the feed, the sign of a paused match and the note at the pointer
+/// on a refused site.
 fn draw_messages(
     ctx: &egui::Context,
     feed: &BattleFeed,
@@ -834,12 +835,18 @@ pub(crate) fn message_frame() -> egui::Frame {
         .inner_margin(egui::Margin::symmetric(8, 4))
 }
 
-/// Says why the site under the pointer is refused, on an area that takes no input.
+/// Says why the site under the pointer is refused, below the pointer, on an area that takes no
+/// input. Over a panel the pointer has no site, and there is no note.
 fn draw_site_note(ctx: &egui::Context, reason: &str, art: &HudArt<'_>, geometry: &mut HudGeometry) {
     let world = ctx.available_rect();
+    let pointer = ctx.input(|input| input.pointer.latest_pos());
+    let Some(pointer) = pointer.filter(|pointer| world.contains(*pointer)) else {
+        return;
+    };
     let area = egui::Area::new(egui::Id::new("battle_site_note"))
         .pivot(egui::Align2::CENTER_TOP)
-        .fixed_pos(world.center_top() + egui::vec2(0.0, SITE_NOTE_MARGIN))
+        .fixed_pos(pointer + egui::vec2(0.0, SITE_NOTE_DROP))
+        .constrain_to(world)
         .interactable(false)
         .show(ctx, |ui| {
             // Never wrapped: an area offers its content the width it had on the frame before,
@@ -946,20 +953,54 @@ mod tests {
         }
     }
 
-    /// The rectangle `draw_site_note` gives `reason` on the next frame of `context`.
-    fn note(context: &egui::Context, reason: &str) -> egui::Rect {
+    /// The rectangle `draw_site_note` gives `reason` on the next frame of `context`, with the
+    /// pointer at `pointer`.
+    fn note_at(context: &egui::Context, reason: &str, pointer: egui::Pos2) -> Option<egui::Rect> {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
                 egui::vec2(1280.0, 720.0),
             )),
+            events: vec![egui::Event::PointerMoved(pointer)],
             ..egui::RawInput::default()
         };
         let mut geometry = HudGeometry::default();
         let _ = context.run(input, |context| {
             draw_site_note(context, reason, &art(), &mut geometry);
         });
-        geometry.site_note.expect("invariant: the note was drawn")
+        geometry.site_note
+    }
+
+    /// The note with the pointer in the middle of the window.
+    fn note(context: &egui::Context, reason: &str) -> egui::Rect {
+        let middle = egui::pos2(640.0, 360.0);
+        note_at(context, reason, middle).expect("invariant: the note was drawn")
+    }
+
+    /// The note stands under the pointer and stays in the window at its edges.
+    #[test]
+    fn a_refusal_is_said_at_the_pointer() {
+        let reason = "a structure is in the way";
+        for pointer in [
+            (300.0, 200.0),
+            (900.0, 500.0),
+            (8.0, 100.0),
+            (1275.0, 715.0),
+        ] {
+            let context = egui::Context::default();
+            let pointer = egui::pos2(pointer.0, pointer.1);
+            note_at(&context, reason, pointer);
+            let shown = note_at(&context, reason, pointer).expect("the note");
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+            assert!(screen.contains_rect(shown), "{shown:?}");
+            if pointer.x > 200.0 && pointer.x < 1000.0 {
+                assert!((shown.center().x - pointer.x).abs() < 1.0, "{shown:?}");
+                assert!(
+                    (shown.top() - pointer.y - SITE_NOTE_DROP).abs() < 1.0,
+                    "{shown:?}"
+                );
+            }
+        }
     }
 
     /// Between the longest bank with idle workers and the buttons of a 1280 points wide window.

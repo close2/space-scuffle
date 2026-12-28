@@ -3,7 +3,7 @@
 //! # Responsibility
 //! Reads one authored sentence per ability, mode, shared command and research, and the names under
 //! which a faction shows an ability it shares with another; fills the numbers of a sentence in from
-//! the catalogs' own rows.
+//! the catalogs' own rows. Also holds what the panel says of a watchtower ([`TowerWords`]).
 //!
 //! # How it fits
 //! Read once at the start, as [`CardNames`](super::card_names::CardNames) is.
@@ -53,6 +53,18 @@ pub struct CardWords {
     pub upgrades: Vec<UpgradeWords>,
     /// Shown names by the ability's catalog name, by faction slug.
     pub names: BTreeMap<String, BTreeMap<String, String>>,
+    /// What a left click on a watchtower of the map says about it.
+    pub watchtower: TowerWords,
+}
+
+/// What a watchtower is called and does.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TowerWords {
+    /// Its name.
+    pub name: String,
+    /// What it does, in one sentence.
+    pub says: String,
 }
 
 /// The sentences of one mode.
