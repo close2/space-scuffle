@@ -2014,6 +2014,34 @@ fn a_worker_rallied_to_an_empty_field_harvests_the_next() -> TestResult {
     Ok(())
 }
 
+/// A rally on the dry end of a field wider than a worker's reach goes on to its other end, since
+/// both lie round the hall.
+#[test]
+fn a_worker_rallied_to_an_empty_field_harvests_the_far_end() -> TestResult {
+    let mut b = Base::with_more_fields(&[(3, 13)])?;
+    let field = ResourceNodeId(0);
+    let (from, to) = (
+        b.world.map.resources()[0].pos,
+        b.world.map.resources()[2].pos,
+    );
+    let reach = b
+        .world
+        .catalog
+        .get(b.worker)?
+        .capabilities
+        .harvester
+        .ok_or("a harvester")?
+        .acquire_radius;
+    let reach = i128::from(reach.raw());
+    assert!(squared(from, to) > reach * reach);
+    b.set_rally(b.hall, RallyTarget::Node(field))?;
+    mine_out(&mut b, field)?;
+    let (child, _) = b.train(b.hall, b.worker)?;
+    assert_eq!(b.orders(child), [UnitOrder::Harvest { target: NEAREST }]);
+    assert_eq!(b.waypoints(b.hall), [RallyTarget::Node(NEAREST)]);
+    Ok(())
+}
+
 /// With no other field in reach the worker walks to the empty place and the rally stays.
 #[test]
 fn a_worker_rallied_to_the_last_field_walks_to_its_place() -> TestResult {
