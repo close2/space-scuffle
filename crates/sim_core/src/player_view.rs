@@ -257,6 +257,7 @@ impl SimWorld {
                     },
                     remaining_ticks: job.remaining_ticks,
                     total_ticks: job.total_ticks,
+                    running: job.in_production,
                 }));
             out.queues.push(StructureQueueView {
                 entity: entity.id,
@@ -272,6 +273,7 @@ impl SimWorld {
                 }),
             });
         }
+        out.module_links.extend(self.module_link(entity));
         if entity.cargo.is_some() {
             out.laden.push(entity.id);
         }
@@ -1103,6 +1105,7 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
         }
         BuildRejection::ExtractorNeedsGas => SiteRefusal::ExtractorNeedsGas,
         BuildRejection::Unpowered => SiteRefusal::Unpowered,
+        BuildRejection::NothingToServe => SiteRefusal::NothingToServe,
         BuildRejection::FlaggedSite { flag, .. } => match flag {
             PlacementFlag::NearResources => SiteRefusal::NearResources,
             PlacementFlag::Fogged => SiteRefusal::NotVisible,

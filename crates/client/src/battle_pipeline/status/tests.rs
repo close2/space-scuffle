@@ -467,6 +467,7 @@ fn every_build_rejection_has_a_presentable_message() {
             cell: (60_000, 1),
         },
         BuildRejection::Unpowered,
+        BuildRejection::NothingToServe,
         BuildRejection::Invariant(INVARIANT),
     ] {
         let mut text = String::new();
@@ -769,6 +770,7 @@ fn a_refused_site_reads_like_the_same_rejection_on_arrival() {
             },
         ),
         (SiteRefusal::Unpowered, BuildRejection::Unpowered),
+        (SiteRefusal::NothingToServe, BuildRejection::NothingToServe),
         (
             SiteRefusal::InvalidRequest,
             BuildRejection::UnknownStructure(UnitTypeId(1)),

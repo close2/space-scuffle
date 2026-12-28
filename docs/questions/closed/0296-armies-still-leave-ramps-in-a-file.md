@@ -36,3 +36,9 @@ Pictures on the development server: `~/scratch/ramp-step-back/canyon-before-afte
 
 (c) Keep looking (group-level route finding, after the network milestone; `ramp-file` does not land meanwhile) (2026-12-28).
 
+## Resolution
+
+Nothing lands now. Group-level route finding is looked at after the network milestone (`docs/milestone.md`, "Later"), and
+the branch `ramp-file` stays unlanded.
+
+Closed 2026-12-28.

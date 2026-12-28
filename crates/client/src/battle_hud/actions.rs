@@ -90,7 +90,9 @@ impl CardContext<'_> {
         derive_card(self.model, self.model.selected_facts(), self.card);
     }
 
-    /// The selected finished structure `capable` accepts with the shortest queue, lowest ID first.
+    /// The selected finished structure `capable` accepts that comes to a new job soonest: the one
+    /// with the shortest queue for each unit it trains at once, then the shortest queue, then the
+    /// lowest ID.
     ///
     /// Jobs still waiting for their tick count, so two presses in one frame spread out.
     fn shortest_queue(&self, capable: impl Fn(&ArchetypeCommands) -> bool) -> Option<EntityId> {
@@ -104,7 +106,12 @@ impl CardContext<'_> {
                     .archetype(fact.unit_type)
                     .is_some_and(&capable)
             })
-            .min_by_key(|fact| (self.jobs_of(fact.id), fact.id))
+            .min_by_key(|fact| {
+                let jobs = self.jobs_of(fact.id);
+                let module = self.model.view.module_serving(fact.id);
+                let lines = 1 + module.map_or(0, |link| usize::from(link.extra_lines));
+                (jobs / lines, jobs, fact.id)
+            })
             .map(|fact| fact.id)
     }
 

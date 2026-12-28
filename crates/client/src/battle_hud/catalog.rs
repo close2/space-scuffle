@@ -599,6 +599,19 @@ fn summary_of(
     if !commands.researches.is_empty() {
         lines.push("Researches upgrades.".into());
     }
+    if let Some(spec) = &capabilities.extra_lines {
+        let served: Vec<&str> = spec
+            .serves
+            .iter()
+            .filter_map(|slug| units.get_by_slug(slug))
+            .map(|structure| structure.display_name.as_str())
+            .collect();
+        lines.push(format!(
+            "Build it against one of these, and that building trains {} units at once: {}. Each takes one.",
+            1 + u16::from(spec.lines),
+            served.join(", ")
+        ));
+    }
     if is_structure(archetype) && sees_farthest(archetype, units) {
         lines.push(format!(
             "Sees {} cells far, farther than any other unit or building of yours.",

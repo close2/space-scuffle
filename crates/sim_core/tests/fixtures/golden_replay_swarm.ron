@@ -17,6 +17,8 @@
 // step off its corridor follows it on, the wall field ends at 4 units, and a unit that steering stops glides.
 // Re-recorded for checksum schema 109 (108 -> 109): each entity's `production_credit` is hashed. No behaviour changed:
 // with the field left out under schema 108 the previous list is reproduced at every checkpoint.
+// Re-recorded for checksum schema 110 (109 -> 110): each entity's `serves`, the structure a module adds production lines
+// to, is hashed. No behaviour changed: with that field left out and the old number, every checkpoint stays as recorded.
 (
     // Re-recorded for plan 2026-12-15-hellbat-archon-battlecruiser WP8 (checksum schema 93 -> 94:
     // each entity's merge and cast holds, each effect context's cast point and the merge
@@ -34,7 +36,7 @@
     // Re-recorded for checksum schema 102 (WP-C10): the state only the deleted movement code wrote is no
     // longer hashed. Every checkpoint changed by the format only: positions, health, views and results equal
     // those of the tree before.
-    checksum_schema: 109,
+    checksum_schema: 110,
     start: Some("swarm_skirmish"),
     seed: 2026121501,
     total_ticks: 1000,
@@ -51,25 +53,25 @@
         (tick: 460, squads: ["pack"], order: AttackMove(55, 55)),
     ],
     checksums: [
-        0xe62f6d2d969acbeb,
-        0x1292bb24a20c751e,
-        0xfaf0b1ad26d71e17,
-        0x4cda5c9914d5c00a,
-        0x30403aacb9bae6a2,
-        0xad1a5d0933c10ff8,
-        0xf95266cf6b955512,
-        0x16e4c7b76597071a,
-        0x46c41697266263ac,
-        0x5396f5e0cb57dc84,
-        0x0b3d292556f1020b,
-        0x576999fe00cd69e7,
-        0x1be8a24499a32922,
-        0xad8e3246a2948153,
-        0xc0f45c0b5eec661d,
-        0x81a22a72eb7bbd9e,
-        0x385517927f9acd15,
-        0x5247a089298bd650,
-        0x045c22ebd4ced4f4,
-        0xc9e015fb3d4ef66f,
+        0x3459d340d8a7fa58,
+        0x046a9ac8d3b00164,
+        0xd0a5d4bd08071b0d,
+        0x5b60d5abc0567617,
+        0x4f3d44cab913ce2d,
+        0x0bc2753f8996d11c,
+        0x0f929f38fd31023c,
+        0x966708ff3e62a126,
+        0xf0a0a7daffb8907a,
+        0x9936e799d8b93d53,
+        0x8aea4eb3c8303e78,
+        0x0706fc2a8bfbefd7,
+        0xf87dbeb07083ef46,
+        0x236c69d1031af7da,
+        0xcde7f9c45f6daa6f,
+        0xa987063c3fc77e88,
+        0x85bbbb6dc781e759,
+        0x2f10ee2bc219ff76,
+        0xb6ed322268c0625c,
+        0xbbdb07935f2e425f,
     ],
 )

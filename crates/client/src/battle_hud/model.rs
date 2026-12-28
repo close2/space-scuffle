@@ -261,6 +261,13 @@ pub struct HudModel {
     pub power_line: String,
     /// The selected without power, and selected in all, that `power_line` was written for.
     shown_power: (usize, usize),
+    /// Cached line of the single selected module, saying which structure it serves or that it
+    /// serves none, or of the single selected structure a module serves; empty for any other.
+    pub module_line: String,
+    /// Whether that line is about a module that serves nothing.
+    pub module_idles: bool,
+    /// What `module_line` was written for.
+    shown_module: Option<ModuleLineFacts>,
     generation: Option<SessionGeneration>,
     /// Viewer and tick `view` was written for.
     written: Option<(PlayerId, u32)>,
@@ -283,6 +290,19 @@ pub struct HudModel {
     shown_status: Option<PlayerStatusView>,
     shown_seconds: Option<u64>,
     refills: u64,
+}
+
+/// What the module line of one structure says ([`HudModel::module_line`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModuleLineFacts {
+    /// A module that serves nothing.
+    Idle,
+    /// A module that serves a finished structure of this type, which trains `units` at once.
+    Serves { structure: UnitTypeId, units: u16 },
+    /// A module whose structure, of this type, is still being built.
+    Waits { structure: UnitTypeId },
+    /// A structure that trains `units` at once by a module of this type.
+    ServedBy { module: UnitTypeId, units: u16 },
 }
 
 impl HudModel {
@@ -365,11 +385,13 @@ impl HudModel {
             buffer!("hud.larva_next", self.larva_next),
             buffer!("hud.cargo_line", self.cargo_line),
             buffer!("hud.power_line", self.power_line),
+            buffer!("hud.module_line", self.module_line),
             buffer!("hud.unpowered", self.unpowered),
             buffer!("hud.arriving", self.arriving),
             buffer!("hud.view.visibility", view.visibility),
             buffer!("hud.view.queues", view.queues),
             buffer!("hud.view.jobs", view.jobs),
+            buffer!("hud.view.module_links", view.module_links),
             buffer!("hud.view.carriers", view.carriers),
             buffer!("hud.view.hangars", view.hangars),
             buffer!("hud.view.energies", view.energies),
@@ -489,6 +511,7 @@ impl HudModel {
             })
         }));
         self.rewrite_power_line();
+        self.rewrite_module_line(bubbles);
         let moment = Moment {
             choice: self.seen_choices,
             tick: world.map_or(self.view.tick.0, |world| world.current_tick),
@@ -571,6 +594,69 @@ impl HudModel {
             (_, 1) => write!(self.power_line, "No power"),
             (lost, all) => write!(self.power_line, "No power: {lost} of {all} selected"),
         };
+    }
+
+    /// Rewrites `module_line` when what it says about the single selected structure changed.
+    fn rewrite_module_line(&mut self, bubbles: &[BubbleRenderInstance]) {
+        let about = match self.facts.as_slice() {
+            [fact] => self.module_facts(fact.id, bubbles),
+            _ => None,
+        };
+        if about == self.shown_module {
+            return;
+        }
+        self.shown_module = about;
+        self.module_line.clear();
+        self.module_idles = matches!(about, Some(ModuleLineFacts::Idle));
+        let line = &mut self.module_line;
+        let catalog = &self.catalog;
+        let _ = match about {
+            None => Ok(()),
+            Some(ModuleLineFacts::Idle) => {
+                write!(line, "Idle: touches no building that needs it")
+            }
+            Some(ModuleLineFacts::Serves { structure, units }) => write!(
+                line,
+                "{} beside it: {units} units at once",
+                catalog.label(structure)
+            ),
+            Some(ModuleLineFacts::Waits { structure }) => {
+                write!(line, "Waits for the {}", catalog.label(structure))
+            }
+            Some(ModuleLineFacts::ServedBy { module, units }) => {
+                write!(line, "{}: {units} units at once", catalog.label(module))
+            }
+        };
+    }
+
+    /// What there is to say of the viewer's structure `id` and the module that ties it to another.
+    fn module_facts(
+        &self,
+        id: EntityId,
+        bubbles: &[BubbleRenderInstance],
+    ) -> Option<ModuleLineFacts> {
+        let finished = |id| bubble_of(bubbles, id).map(|b| b.anim_state != AnimState::Constructing);
+        let kind = |id| bubble_of(bubbles, id).map(|bubble| bubble.unit_type);
+        if let Some(link) = self.view.module_link(id) {
+            let units = 1 + u16::from(link.extra_lines);
+            let Some(served) = link.serves else {
+                return Some(ModuleLineFacts::Idle);
+            };
+            let structure = kind(served)?;
+            return Some(if finished(served)? {
+                ModuleLineFacts::Serves { structure, units }
+            } else {
+                ModuleLineFacts::Waits { structure }
+            });
+        }
+        let link = self
+            .view
+            .module_serving(id)
+            .filter(|_| finished(id) == Some(true))?;
+        Some(ModuleLineFacts::ServedBy {
+            module: kind(link.module)?,
+            units: 1 + u16::from(link.extra_lines),
+        })
     }
 
     /// Points `focus` at the single selected or inspected unit, from `bubbles`, and `lead` at it or
