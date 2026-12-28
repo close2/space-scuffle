@@ -13,8 +13,10 @@
 //!   footprints, as building the world demands, and has a start position for each of the
 //!   [`SKIRMISH_PLAYERS`] sides.
 //! - A **strength** is a level of the computer opponent, with the levels file's default.
-//! - `maps/skirmish.ron` names the offered map to preselect. A root without the file preselects
-//!   none, and the screen takes the first map.
+//!   `maps/skirmish.ron` can leave a map out: it stays loadable by its path (tests, scenarios,
+//!   the editor), but nobody is offered it.
+//! - `maps/skirmish.ron` also names the offered map to preselect. A root without the file
+//!   preselects none, and the screen takes the first map.
 //!
 //! # Invariants
 //! - Nothing here names a faction, a level or a map (charter §3.3); the lists follow the files.
@@ -48,7 +50,7 @@ pub(crate) const MAP_SUFFIX: &str = ".scmap.ron";
 /// The start loadouts, relative to the assets root.
 pub(crate) const LOADOUTS_FILE: &str = "catalog/start_loadouts.ron";
 
-/// Which map the screen preselects, relative to the assets root.
+/// Which map the screen preselects and which it leaves out, relative to the assets root.
 const PREFERENCE_FILE: &str = "maps/skirmish.ron";
 
 /// One faction a side can play.
@@ -124,11 +126,14 @@ enum MapProblem {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MapPreference {
-    /// Map path relative to the assets root.
+    /// The map to preselect: its path relative to the assets root.
     default_map: PathBuf,
+    /// Maps no skirmish is offered on, each a path relative to the assets root.
+    #[serde(default)]
+    not_offered: BTreeSet<PathBuf>,
 }
 
-/// Why no map is preselected although [`PREFERENCE_FILE`] exists.
+/// What is wrong with [`PREFERENCE_FILE`].
 #[derive(Debug, thiserror::Error)]
 enum PreferenceProblem {
     #[error(transparent)]
@@ -137,6 +142,8 @@ enum PreferenceProblem {
     Ron(#[from] ron::error::SpannedError),
     #[error("the preselected map {} is not offered", .0.display())]
     NotOffered(PathBuf),
+    #[error("the map {} to leave out does not exist", .0.display())]
+    NothingToLeaveOut(PathBuf),
 }
 
 impl SkirmishContent {
@@ -149,13 +156,19 @@ impl SkirmishContent {
         let mut content = Self::default();
         content.discover_factions(assets_root, catalog);
         content.discover_levels(assets_root);
-        content.discover_maps(assets_root, catalog);
-        match content.preselected_map(assets_root) {
-            Ok(map) => content.default_map = map,
-            Err(problem) => content
-                .problems
-                .push(format!("{PREFERENCE_FILE}: {problem}")),
-        }
+        let (preference, unreadable) = match read_preference(assets_root) {
+            Ok(preference) => (preference, None),
+            Err(problem) => (None, Some(problem)),
+        };
+        let left_out = preference
+            .as_ref()
+            .map(|preference| &preference.not_offered);
+        content.discover_maps(assets_root, catalog, left_out.unwrap_or(&BTreeSet::new()));
+        let wrong = unreadable
+            .into_iter()
+            .chain(preference.and_then(|preference| content.preselect(preference.default_map)));
+        let lines: Vec<String> = wrong.map(|problem| preference_line(&problem)).collect();
+        content.problems.extend(lines);
         content
     }
 
@@ -232,21 +245,22 @@ impl SkirmishContent {
         }
     }
 
-    /// The map [`PREFERENCE_FILE`] names, if it is among [`Self::maps`]; `None` without the file.
-    fn preselected_map(&self, assets_root: &Path) -> Result<Option<PathBuf>, PreferenceProblem> {
-        let text = match std::fs::read_to_string(assets_root.join(PREFERENCE_FILE)) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let MapPreference { default_map } = ron::from_str(&text)?;
-        if !self.maps.iter().any(|map| map.path == default_map) {
-            return Err(PreferenceProblem::NotOffered(default_map));
+    /// Preselects `map` if it is among [`Self::maps`], and otherwise says that it is not.
+    fn preselect(&mut self, map: PathBuf) -> Option<PreferenceProblem> {
+        if !self.maps.iter().any(|offered| offered.path == map) {
+            return Some(PreferenceProblem::NotOffered(map));
         }
-        Ok(Some(default_map))
+        self.default_map = Some(map);
+        None
     }
 
-    fn discover_maps(&mut self, assets_root: &Path, catalog: &UnitCatalog) {
+    /// Lists the usable maps but those in `left_out`, whose paths are relative to the root.
+    fn discover_maps(
+        &mut self,
+        assets_root: &Path,
+        catalog: &UnitCatalog,
+        left_out: &BTreeSet<PathBuf>,
+    ) {
         let names = match map_file_names(&assets_root.join(MAPS_DIRECTORY)) {
             Ok(names) => names,
             Err(error) => {
@@ -254,14 +268,36 @@ impl SkirmishContent {
                 return;
             }
         };
-        for name in names {
-            let path = Path::new(MAPS_DIRECTORY).join(name);
+        let paths: Vec<PathBuf> = names
+            .into_iter()
+            .map(|name| Path::new(MAPS_DIRECTORY).join(name))
+            .collect();
+        for path in left_out.iter().filter(|path| !paths.contains(path)) {
+            let problem = PreferenceProblem::NothingToLeaveOut(path.clone());
+            self.problems.push(preference_line(&problem));
+        }
+        for path in paths.into_iter().filter(|path| !left_out.contains(path)) {
             match read_map(assets_root, &path, catalog) {
                 Ok(map) => self.maps.push(map),
                 Err(problem) => self.problems.push(format!("{}: {problem}", path.display())),
             }
         }
     }
+}
+
+/// The line of [`SkirmishContent::problems`] for `problem`.
+fn preference_line(problem: &PreferenceProblem) -> String {
+    format!("{PREFERENCE_FILE}: {problem}")
+}
+
+/// Reads [`PREFERENCE_FILE`]; `None` without the file.
+fn read_preference(assets_root: &Path) -> Result<Option<MapPreference>, PreferenceProblem> {
+    let text = match std::fs::read_to_string(assets_root.join(PREFERENCE_FILE)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(Some(ron::from_str(&text)?))
 }
 
 /// The map files directly in `directory`, sorted by name.
@@ -380,8 +416,11 @@ mod tests {
                 "{label} is a faction's name"
             );
         }
+        let left_out = read_preference(&shipped_root())?
+            .ok_or("a shipped preference file")?
+            .not_offered;
         assert_eq!(
-            content.maps.len(),
+            content.maps.len() + left_out.len(),
             map_file_names(&shipped_root().join(MAPS_DIRECTORY))?.len()
         );
         assert!(content.maps.iter().all(|map| map.start_slots == [0, 1]));
@@ -428,6 +467,25 @@ mod tests {
         let broken = discover(Some("("))?;
         assert_eq!((broken.default_map, broken.problems.len()), (None, 1));
         assert_eq!(broken.maps.len(), 2, "it is no map");
+
+        let left_out = discover(Some(
+            r#"(default_map: "maps/b_named.scmap.ron", not_offered: ["maps/a_first.scmap.ron"])"#,
+        ))?;
+        assert_eq!(left_out.problems, Vec::<String>::new());
+        assert_eq!(left_out.maps.len(), 1);
+        assert_eq!(left_out.maps[0].path, Path::new("maps/b_named.scmap.ron"));
+        let both = discover(Some(
+            r#"(default_map: "maps/a_first.scmap.ron",
+                not_offered: ["maps/a_first.scmap.ron", "maps/gone.scmap.ron"])"#,
+        ))?;
+        assert_eq!(both.default_map, None);
+        assert_eq!(
+            both.problems,
+            [
+                "maps/skirmish.ron: the map maps/gone.scmap.ron to leave out does not exist",
+                "maps/skirmish.ron: the preselected map maps/a_first.scmap.ron is not offered"
+            ]
+        );
         Ok(())
     }
 

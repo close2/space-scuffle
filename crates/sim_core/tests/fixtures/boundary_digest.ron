@@ -1776,5 +1776,13 @@
                 "sweep": "554f833db595f0ba301597a372832954422ed50fc7421779d45baa9cfdb3683e",
             },
         ),
+        (
+            section: "map",
+            name: "twin_terraces",
+            tick: 0,
+            digests: {
+                "sweep": "1115ed9df00b3d2fdf10da39a6dc5298a11d93ae1a9bfcfbe0aca7ef3af8b262",
+            },
+        ),
     ],
 )

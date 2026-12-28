@@ -34,7 +34,12 @@ use std::collections::{BTreeMap, BTreeSet};
 type TestResult = Result<(), AnyError>;
 
 const ME: PlayerId = PlayerId(0);
-const MAPS: [&str; 3] = ["sunken_quarry", "default_arena", "showcase_canyon"];
+const MAPS: [&str; 4] = [
+    "sunken_quarry",
+    "twin_terraces",
+    "default_arena",
+    "showcase_canyon",
+];
 
 /// Workers added to the start's own: enough that a faction whose builders become their buildings
 /// does not run out, and a crowd round every builder.

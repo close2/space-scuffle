@@ -1,5 +1,12 @@
-// What the skirmish setup screen preselects. `default_map` is one of the maps beside this file,
-// as a scenario names it, relative to the assets root; the other maps stay selectable.
+// What the skirmish setup screen offers. Every map beside this file is offered but those listed in
+// `not_offered`; `default_map` is preselected. Both name maps as a scenario does, relative to the
+// assets root.
 (
     default_map: "maps/sunken_quarry.scmap.ron",
+    // Maps whose two starts are not alike, so that one of two equal players has the better place.
+    // Scenarios, tests and the editor still load them.
+    not_offered: [
+        "maps/default_arena.scmap.ron",
+        "maps/showcase_canyon.scmap.ron",
+    ],
 )

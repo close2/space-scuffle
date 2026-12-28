@@ -298,11 +298,7 @@ fn the_picked_strength_is_played_and_kept_by_a_rematch() {
     assert_eq!(controls(&harness).levels.len(), offered.levels.len());
     let choices = &setup(&harness).choices;
     assert_eq!(choices.map, offered.default_map);
-    assert_ne!(
-        offered.default_map.as_ref(),
-        offered.maps.first().map(|map| &map.path),
-        "the preselection is not just the first row"
-    );
+    assert!(choices.map.is_some());
     assert_eq!(choices.level, offered.first_level);
     let usual = LevelSet::load(&assets())
         .unwrap()
