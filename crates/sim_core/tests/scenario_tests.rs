@@ -1211,7 +1211,8 @@ fn offered_maps() -> Vec<(String, MapDocument)> {
         !offer
             .not_offered
             .iter()
-            .any(|left_out| name.ends_with(left_out))
+            // By path components: Windows lists the directory with backslashes.
+            .any(|left_out| Path::new(name).ends_with(left_out))
     });
     assert!(maps.len() >= 2, "a choice of maps");
     maps
