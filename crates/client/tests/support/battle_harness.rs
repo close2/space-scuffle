@@ -490,7 +490,7 @@ impl Harness {
 
     /// Queues a cursor move for the next frame as winit delivers it: the event and its
     /// `WindowEvent` copy.
-    fn queue_cursor(&mut self, window: Entity, position: Vec2) {
+    pub fn queue_cursor(&mut self, window: Entity, position: Vec2) {
         let moved = CursorMoved {
             window,
             position,
@@ -504,7 +504,7 @@ impl Harness {
 
     /// Queues a button change for the next frame as winit delivers it: the event and its
     /// `WindowEvent` copy.
-    fn queue_mouse(&mut self, button: MouseButton, state: ButtonState) {
+    pub fn queue_mouse(&mut self, button: MouseButton, state: ButtonState) {
         let window = self.window();
         let input = MouseButtonInput {
             button,
