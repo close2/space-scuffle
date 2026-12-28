@@ -97,3 +97,6 @@ block for block the ones on the sheet you looked at, except `twin_soul_avatar`, 
 after the sheet and was compressed by the same code. The concept atlas (not a unit) stays uncompressed for now.
 Details: plan `2026-12-16-flipbook-media-memory`, "As built: WP1b", evidence §8. (b) and (c) are carried out as
 recorded above, in later rounds (the history rewrite after the PNG move; the budget autodetect).
+
+(c) is built (2026-12-28): without `--media-budget` the game picks the budget by the memory of the card in use, where the
+system tells it (`crates/client/src/card_memory.rs`; the steps are `cards` in `assets/catalog/media_budget.ron`).

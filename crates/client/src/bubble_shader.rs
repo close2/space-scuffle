@@ -1012,6 +1012,7 @@ pub fn setup_bubble_assets_system(
     render_device: Option<Res<'_, bevy::render::renderer::RenderDevice>>,
     failure_policy: Option<Res<'_, crate::media::MediaFailurePolicy>>,
     media_budget: Option<Res<'_, crate::media_budget::MediaBudget>>,
+    adapter: Option<Res<'_, bevy::render::renderer::RenderAdapterInfo>>,
 ) {
     // 1. Mobile Unit Sphere Mesh (radius 1.0, high-tessellation UV sphere for smooth silhouette)
     let sphere = meshes.add(Sphere::new(1.0).mesh().uv(80, 52));
@@ -1054,15 +1055,15 @@ pub fn setup_bubble_assets_system(
         status.largest_admitted_frame(),
         status.admitted_formats(),
     ));
-    if status.has_gpu_atlases() && media_budget.is_none() {
-        // An app started without `--media-budget` (headless check, editor, tests) uses the
-        // shipped file's default budget.
+    if status.has_gpu_atlases() {
+        // Only now is the card in use known, whose memory decides unless the player did.
         let root = assets_root
             .as_deref()
             .map_or_else(crate::resolve_assets_dir, |root| root.as_path().to_owned());
-        match crate::media_budget::MediaBudget::load(
+        match crate::media_budget::MediaBudget::for_session(
+            media_budget.as_deref(),
             &root,
-            &crate::media_budget::BudgetSelection::default(),
+            adapter.as_deref().map(|info| &***info),
         ) {
             Ok(budget) => commands.insert_resource(budget),
             Err(error) => status.record_failure(error.into()),

@@ -75,7 +75,8 @@ pub struct CliArgs {
     #[arg(long)]
     pub screenshot_out: Option<PathBuf>,
 
-    /// Flipbook texture budget: a preset of `catalog/media_budget.ron` (e.g. `2gib`).
+    /// Flipbook texture budget: a preset of `catalog/media_budget.ron` (e.g. `2gib`). Without
+    /// it the graphics card's memory decides where the system tells it, else the file's default.
     #[arg(long)]
     pub media_budget: Option<String>,
 
