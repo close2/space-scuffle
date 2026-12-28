@@ -131,8 +131,11 @@ def phase(name, secs, t):
         '| each 10 s:', ' '.join('%.0f' % ((y['h'] - x['h']) / (y['t'] - x['t'])) for x, y in zip([n0] + m, m)))
 def mine(s):
     "a box round the six workers and a right click on the minerals of Twin Terraces, from the first view"
-    w = wins[s]; back.focus(w); W(1); (x, y, x2, y2), m = ((600, 180, 810, 235), (698, 156)) if s == 'h' else ((640, 435, 880, 485), (760, 510))
-    w.move(x, y); W(.4); w.button(1, 1); W(.4); w.move((x + x2) // 2, (y + y2) // 2); W(.4); w.move(x2, y2); W(.4); w.button(1, 0); W(2.5); shot('chosen', s); w.move(*m); W(.5); w.button(3, 1); W(.3); w.button(3, 0); W(1); say('sent to mine', s)
+    w = wins[s]; back.focus(w); W(1); rest('j' if s == 'h' else 'h'); (x, y, x2, y2), m = ((600, 180, 810, 235), (698, 156)) if s == 'h' else ((640, 435, 880, 485), (760, 510))
+    for n in range(1, 7):      # a sign of waiting may lie over the workers
+        w.move(x, y); W(1); w.button(1, 1); W(1); w.move((x + x2) // 2, (y + y2) // 2); W(1); w.move(x2, y2); W(1); w.button(1, 0); W(4)
+        if np.asarray(w.shot().crop((190, 560, 350, 710)).convert('L')).mean() > 25: say('chosen after', n); break
+    shot('chosen', s); w.move(*m); W(.5); w.button(3, 1); W(.3); w.button(3, 0); W(1); say('sent to mine', s)
 def surrender(kill=None):
     "Ben gives the match up; `kill`: his program is ended as soon as the click has been taken"
     rest('h'); draw('j'); W(2)
@@ -148,7 +151,7 @@ def surrender(kill=None):
         procs['j'].kill(); say('KILLED j as its surrender went out' if kill.j.other != n else 'KILLED j, NO SURRENDER SEEN', 'clicks', tries + 1); return
     step('j', 640, 208, lambda: 'recorded in' in fresh('j') or not gold_at('j', 640, 170), 'Yes, surrender', wait=30)
 def results():
-    until('the result of the guest', lambda: back.focus(wins['j']) and any(250 < g[1] < 530 for g in golds(wins['j'].shot())), 90); W(1); shot('result', 'j'); rest('j')
+    until('the result of the guest', lambda: back.focus(wins['j']) and any(250 < g[1] < 530 for g in golds(wins['j'].shot())), 90); W(6); shot('result', 'j'); rest('j')
     until('the result of the host', lambda: back.focus(wins['h']) and any(250 < g[1] < 530 for g in golds(wins['h'].shot())), 90); W(1); shot('result', 'h')
 def to_setup():
     for s in 'hj':
