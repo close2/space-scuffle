@@ -1293,6 +1293,10 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
 
         for _ in 0..if host_crashes { 1 } else { 2 } {
             crash(lost);
+            // A return that is quicker than this is no interruption, and nothing is told of it.
+            until(&mut [&mut partner], "an interruption", |all| {
+                session(all[0]).unwrap().outage_left().is_some()
+            });
             lost = restart(&mut partner, home.path());
             assert!(lost.app.world().resource::<SetupGeometry>().start.is_none());
             go_back(&mut partner, &mut lost);
