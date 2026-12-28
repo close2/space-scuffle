@@ -462,6 +462,25 @@ fn a_player_who_moves_on_the_way_back_is_found() -> TestResult {
     Ok(())
 }
 
+/// The host crashes again while it gets the record, and then its guest's router starts again. The
+/// guest's hello, by which a host finds it, goes out beside the record at any frame rate.
+#[test]
+fn a_host_that_crashed_twice_finds_a_guest_that_has_moved() -> TestResult {
+    for frame in [15, 35, 50] {
+        let mut game = ToyMatch::running(3, Weather::CLEAR, 240_000)?;
+        let tick = game.toys[1].record.len();
+        game.pair.frame[1] = frame;
+        game.restart(0, 0)?;
+        game.run_until_let_in(0)?;
+        game.restart(0, 0)?;
+        game.pair.address[1] = 101;
+        game.run(40_000)?;
+        assert!(game.common() > tick + 300, "{frame} ms a frame");
+        assert_eq!(game.pair.peer[0], 101);
+    }
+    Ok(())
+}
+
 /// A datagram of a player who is heard, said again from elsewhere, does not lead the record away.
 #[test]
 fn a_late_copy_of_the_request_does_not_move_a_player_who_is_heard() -> TestResult {

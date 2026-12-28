@@ -765,10 +765,13 @@ impl Lockstep {
                     .extend(back.show_place(self.token, self.silence));
             }
             Stage::Linked(link) => {
+                // At a low frame rate some part of the record is always due, and the rest must not wait
+                // for that: a partner who has crashed again finds this side by it.
                 if link.write_pieces(&mut self.outbox) {
-                    return;
+                    self.outbox.push_back(link.write_sign(None));
+                } else {
+                    link.write_updates(None, &mut self.outbox);
                 }
-                link.write_updates(None, &mut self.outbox);
                 // A host that was started again answers a hello. Without a pass it is not yet a
                 // question to that host's player, and the host of this match knows its token. One
                 // that comes back finds this side by it, wherever it is now.

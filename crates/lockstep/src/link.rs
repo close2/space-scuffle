@@ -128,17 +128,23 @@ impl Link {
         are_due
     }
 
-    /// The confirmation of the peer's goodbye, and the news of a side that has ended. It carries nothing of the stream, so it is no
-    /// longer than what it answers.
+    /// The confirmation of the peer's goodbye, and the news of a side that has ended. It is no longer
+    /// than what it answers.
     pub(crate) fn write_heard(&mut self) -> Vec<u8> {
+        self.write_sign(Some(Goodbye::Heard))
+    }
+
+    /// An update that carries nothing of the stream: a sign of life of a few bytes.
+    pub(crate) fn write_sign(&mut self, goodbye: Option<Goodbye>) -> Vec<u8> {
         self.sent += 1;
+        let is_on = goodbye.is_none();
         let update = Update {
             sequence: self.sent,
             received: self.play.received(),
-            paused: false,
+            paused: is_on && self.play.is_paused_here(),
             countdowns: self.play.countdown.started(),
-            way: None,
-            goodbye: Some(Goodbye::Heard),
+            way: self.play.way().filter(|_| is_on),
+            goodbye,
             place: self.place,
             offset: 0,
             chunk: Vec::new(),
