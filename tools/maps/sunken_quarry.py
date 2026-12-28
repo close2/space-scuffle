@@ -263,15 +263,18 @@ def map_text():
     return "\n".join(out)
 
 
-def decor_text(text):
-    """The sidecar `text` with its southern half's placements turned onto the northern half."""
+def decor_text(text, size, nodes):
+    """The sidecar `text` with its southern half's placements turned onto the northern half.
+
+    `size` is the side of the map in cells, `nodes` its resource nodes as (kind, cell).
+    """
     field = re.compile(
         r'look: "(\w+)",\s*x_64ths: (\d+),\s*z_64ths: (\d+),\s*yaw_deg: (-?\d+),\s*scale_pct: (\d+)'
     )
-    edge = SIZE * 64
+    edge = size * 64
     clear = [
         (x * 64, y * 64, (x + (2 if kind == "Mineral" else 1)) * 64, (y + 1) * 64)
-        for kind, (x, y) in nodes()
+        for kind, (x, y) in nodes
     ]
 
     def is_clear(x, z):
@@ -332,7 +335,7 @@ def main():
     if what == "map":
         MAP.write_text(map_text(), encoding="utf-8")
     elif what == "decor":
-        DECOR.write_text(decor_text(DECOR.read_text(encoding="utf-8")), encoding="utf-8")
+        DECOR.write_text(decor_text(DECOR.read_text(encoding="utf-8"), SIZE, nodes()), encoding="utf-8")
     elif what == "show":
         show()
     else:

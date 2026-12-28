@@ -1191,7 +1191,29 @@ fn shipped_maps() -> Vec<(String, MapDocument)> {
         })
         .collect();
     maps.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(maps.len(), 3, "every shipped map");
+    assert_eq!(maps.len(), 4, "every shipped map");
+    maps
+}
+
+/// The part of `assets/maps/skirmish.ron` that says on which maps no skirmish is offered.
+#[derive(serde::Deserialize)]
+struct SkirmishOffer {
+    not_offered: Vec<String>,
+}
+
+/// The shipped maps two people can pick in the setup screens, with their file names.
+fn offered_maps() -> Vec<(String, MapDocument)> {
+    let file = resolve_path("../../assets/maps/skirmish.ron");
+    let text = std::fs::read_to_string(file).expect("the offer reads");
+    let offer: SkirmishOffer = ron::from_str(&text).expect("the offer parses");
+    let mut maps = shipped_maps();
+    maps.retain(|(name, _)| {
+        !offer
+            .not_offered
+            .iter()
+            .any(|left_out| name.ends_with(left_out))
+    });
+    assert!(maps.len() >= 2, "a choice of maps");
     maps
 }
 
@@ -1382,10 +1404,15 @@ fn skirmish_map() -> MapDocument {
         .expect("the map decodes")
 }
 
-/// Half a turn about its middle gives the skirmish map again, with the two players swapped.
+/// Half a turn about its middle gives every offered map again, with the two players swapped.
 #[test]
-fn the_skirmish_map_is_the_same_from_both_starts() {
-    let doc = skirmish_map();
+fn every_offered_map_is_the_same_from_both_starts() {
+    for (name, doc) in offered_maps() {
+        assert_is_its_own_turned_image(&name, &doc);
+    }
+}
+
+fn assert_is_its_own_turned_image(name: &str, doc: &MapDocument) {
     let turned = |(x, y): (u32, u32), (width, height): (u32, u32)| {
         (doc.width - x - width, doc.height - y - height)
     };
@@ -1401,12 +1428,12 @@ fn the_skirmish_map_is_the_same_from_both_starts() {
             let (tx, ty) = turned((x, y), (1, 1));
             let mut there = doc.cell(tx, ty).expect("on the map").clone();
             there.ramp = there.ramp.map(opposite);
-            assert_eq!(doc.cell(x, y), Some(&there), "({x}, {y})");
+            assert_eq!(doc.cell(x, y), Some(&there), "{name} ({x}, {y})");
         }
     }
     // Slot 1's nodes come in the order of slot 0's, so no list order favours a side.
     let (own, others) = doc.resources.split_at(doc.resources.len() / 2);
-    assert_eq!(own.len(), others.len());
+    assert_eq!(own.len(), others.len(), "{name}");
     for (one, other) in own.iter().zip(others) {
         let width = match one.kind {
             ResourceKind::Mineral => 2,
@@ -1414,16 +1441,17 @@ fn the_skirmish_map_is_the_same_from_both_starts() {
         };
         assert_eq!(
             (one.kind, one.amount, turned(one.cell, (width, 1))),
-            (other.kind, other.amount, other.cell)
+            (other.kind, other.amount, other.cell),
+            "{name}"
         );
     }
     let starts: &[_; 2] = doc.start_locations[..].try_into().expect("two starts");
     let [one, other] = starts;
-    assert_eq!((one.player_slot, other.player_slot), (0, 1));
-    assert_eq!(turned(one.cell, (5, 5)), other.cell);
+    assert_eq!((one.player_slot, other.player_slot), (0, 1), "{name}");
+    assert_eq!(turned(one.cell, (5, 5)), other.cell, "{name}");
     let towers: &[_; 2] = doc.watchtowers[..].try_into().expect("two watchtowers");
     let [one, other] = towers;
-    assert_eq!(turned(one.cell, (1, 1)), other.cell);
+    assert_eq!(turned(one.cell, (1, 1)), other.cell, "{name}");
 }
 
 /// The way between the two starts, and between the two natural expansions, is its own image under
@@ -1431,16 +1459,27 @@ fn the_skirmish_map_is_the_same_from_both_starts() {
 /// other's image; route finding takes the same one for both players, their armies then meet
 /// lopsided, and one start wins nearly every even fight.
 #[test]
-fn the_ways_across_the_skirmish_map_favour_neither_start() {
-    /// The middle of slot 0's natural expansion, in world units (`NATURAL` in the map's script).
+fn the_ways_across_every_offered_map_favour_neither_start() {
+    /// The middle of slot 0's natural expansion on the map with free fields, in world units
+    /// (`NATURAL` in the map's script).
     const NATURAL: (f64, f64) = (11.5, 46.5);
+    for (name, doc) in offered_maps() {
+        let (x, y) = doc.start_locations[0].cell;
+        let mut places = vec![(f64::from(x) + 2.5, f64::from(y) + 2.5)];
+        if doc.metadata.title == skirmish_map().metadata.title {
+            places.push(NATURAL);
+        }
+        assert_ways_are_their_own_images(&name, &doc, &places);
+    }
+}
+
+/// The way from each of `places`, in world units, to its turned place, for the smallest and the
+/// largest ground body.
+fn assert_ways_are_their_own_images(name: &str, doc: &MapDocument, places: &[(f64, f64)]) {
     /// How far a waypoint may lie from the turned one, in world units.
     const TOLERANCE: f64 = 0.05;
-    let doc = skirmish_map();
     let map = doc.to_game_map().expect("the map converts");
     let mut world = sim_fixtures::world(map, 1);
-    let start = doc.start_locations[0].cell;
-    let start = (f64::from(start.0) + 2.5, f64::from(start.1) + 2.5);
     let radii: Vec<SimScalar> = world
         .catalog
         .archetypes()
@@ -1453,7 +1492,7 @@ fn the_ways_across_the_skirmish_map_favour_neither_start() {
         SimScalar::from_num(doc.width),
         SimScalar::from_num(doc.height),
     );
-    for (x, y) in [start, NATURAL] {
+    for &(x, y) in places {
         for radius in radii {
             let from = SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
             let request = PathRequest {
@@ -1469,7 +1508,7 @@ fn the_ways_across_the_skirmish_map_favour_neither_start() {
             for (at, back) in way.iter().zip(way.iter().rev()) {
                 assert!(
                     at.distance(size - *back) < SimScalar::from_num(TOLERANCE),
-                    "from {from:?} at {radius:?}, {at:?} against {back:?}: {way:?}"
+                    "{name}: from {from:?} at {radius:?}, {at:?} against {back:?}: {way:?}"
                 );
             }
         }
