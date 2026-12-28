@@ -40,6 +40,7 @@ mod carrier;
 pub mod farewells;
 pub mod hidden_window;
 mod interruption;
+pub(crate) mod look_up;
 pub mod trial;
 
 use std::io;

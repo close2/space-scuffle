@@ -48,6 +48,7 @@ use crate::battle_pipeline::session::BattleSession;
 use crate::command_log::{log_directory, CommandLog, MatchHeader};
 use crate::content_identity::{identity, map_digest, ContentError};
 use crate::net_match::farewells::{part_from_match, Farewells};
+use crate::net_match::look_up::{Found, LookUp};
 use crate::net_match::trial::{NetTrial, RoughLink};
 use crate::net_match::NetMatch;
 use crate::runtime_battle::loading::MatchLoad;
@@ -79,13 +80,10 @@ struct Opened {
     identity: Identity,
 }
 
-/// What a thread finds out about the addresses a name or an address stands for.
-type LookedUp = io::Result<Vec<SocketAddr>>;
-
 /// The search for a lost host at an address its player has told.
 struct Seeking {
     address: JoinAddress,
-    looking: Option<Mutex<Receiver<LookedUp>>>,
+    looking: Option<LookUp>,
     /// What it stands for, once that is looked up.
     places: Vec<SocketAddr>,
     stage: Search,
@@ -213,7 +211,7 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
         NetRequest::Answer { .. }
         | NetRequest::Return(_)
         | NetRequest::Seek(_)
-        | NetRequest::GiveUp
+        | NetRequest::GiveUp(_)
         | NetRequest::GiveUpOther(_)
         | NetRequest::SetPaused(_)
         | NetRequest::Decline
@@ -268,35 +266,25 @@ impl SessionLink {
 
     /// Begins to look for the lost host at `address` too, in place of any before.
     fn seek(&mut self, address: JoinAddress) {
-        let (sender, receiver) = sync_channel(1);
-        let (host, port) = (address.host.clone(), address.port);
         self.seeking = Some(Seeking {
+            looking: Some(address.look_up()),
             address,
-            looking: Some(Mutex::new(receiver)),
             places: Vec::new(),
             stage: Search::Asked,
-        });
-        std::thread::spawn(move || {
-            // Nobody listens when another address was typed meanwhile, or the match is left.
-            let _ = sender.send(UdpLink::look_up((host.as_str(), port)));
         });
     }
 
     /// Has `net` ask at the sought address once it is looked up, and takes note if the host is there.
     fn follow_search(&mut self, net: &mut NetMatch) -> Option<Search> {
         let seeking = self.seeking.as_mut()?;
-        let looking = seeking.looking.as_mut();
-        match looking.map(|it| {
-            it.get_mut()
-                .map_or(Err(TryRecvError::Disconnected), |it| it.try_recv())
-        }) {
-            None | Some(Err(TryRecvError::Empty)) => {}
-            Some(Ok(Ok(places))) => {
+        match seeking.looking.as_mut().map(LookUp::found) {
+            None | Some(Found::Pending) => {}
+            Some(Found::At(places)) => {
                 seeking.looking = None;
                 net.look_at(&places);
                 seeking.places = places;
             }
-            Some(Ok(Err(_)) | Err(TryRecvError::Disconnected)) => {
+            Some(Found::Nowhere) => {
                 seeking.looking = None;
                 seeking.stage = Search::Unknown;
             }
@@ -348,6 +336,23 @@ impl SessionLink {
     /// The file of the ticket back into the match, as long as there is one.
     pub(super) fn ticket_path(&self) -> Option<&Path> {
         self.ticket.held().map(HeldTicket::path)
+    }
+
+    /// Has the partner told, of whom `net` hears nothing, that this player leaves their match, as far as
+    /// the goodbye of `net` does not do it.
+    fn tell_left(&self, net: Option<&NetMatch>, farewells: &mut Farewells) {
+        // No session tells the partner of a player who leaves before there was one.
+        if let (None, Some(ticket)) = (net, self.ticket.unheard()) {
+            tell_given_up(ticket, farewells);
+        }
+        // The goodbye is repeated only where the host was last heard.
+        let is_lost = net.is_none_or(|net| {
+            net.outage_left().is_some() || net.coming_back_stage() == Some(ReturnStage::Asks)
+        });
+        let sought = self.ticket.held().zip(self.seeking.as_ref());
+        if let Some((held, seeking)) = sought.filter(|_| is_lost) {
+            tell_given_up_at(held.ticket(), &seeking.address, farewells);
+        }
     }
 
     /// Ends whatever is there, and writes the match down if every match is recorded.
@@ -570,6 +575,13 @@ fn tell_given_up(ticket: &ReturnTicket, farewells: &mut Farewells) {
     }
 }
 
+/// Has a host who may have moved to `address` told the same there.
+fn tell_given_up_at(ticket: &ReturnTicket, address: &JoinAddress, farewells: &mut Farewells) {
+    if let Some(both) = ticket.giving_up().zip(ticket.giving_up()) {
+        farewells.give_up_at([ticket.own, ticket.peer], address.look_up(), both.into());
+    }
+}
+
 /// Gives up the match of a ticket that only another version of the game can use, and returns why
 /// that was not possible. Telling the other player is safe whatever version they have: a game that
 /// speaks another version of the protocol does not listen, and waits on.
@@ -618,9 +630,12 @@ pub(in crate::skirmish) fn serve_requests(
                 // The screens offer a match only while its ticket is there.
                 None => link.detail = Some("The ticket back into it is gone.".into()),
             },
-            NetRequest::GiveUp => {
+            NetRequest::GiveUp(sought) => {
                 if let Some(held) = back.take() {
                     tell_given_up(held.ticket(), &mut farewells);
+                    if let Some(address) = sought {
+                        tell_given_up_at(held.ticket(), &address, &mut farewells);
+                    }
                     held.discard();
                 }
             }
@@ -644,10 +659,7 @@ pub(in crate::skirmish) fn serve_requests(
                 if link.is_return {
                     back.look_again();
                 }
-                // No session tells the partner of a player who leaves before there was one.
-                if let (None, Some(ticket)) = (&net, link.ticket.unheard()) {
-                    tell_given_up(ticket, &mut farewells);
-                }
+                link.tell_left(net.as_deref(), &mut farewells);
                 link.close(&trial);
                 // It tells the other side until that has heard it.
                 commands.queue(part_from_match);

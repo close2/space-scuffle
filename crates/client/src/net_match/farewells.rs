@@ -4,7 +4,8 @@
 //! [`Farewells`] keeps the [`UdpLink`] of a match this player has left until the other player has
 //! confirmed the goodbye, or cannot be waiting any more. Whoever leaves while the line is cut can
 //! tell the other player only when it is back. A player who gives up a match their game was closed in
-//! tells the other one from here as well ([`Farewells::give_up`]). After a decided match it also keeps the two players
+//! tells the other one from here as well ([`Farewells::give_up`]), also where that one may have moved to
+//! ([`Farewells::give_up_at`]). After a decided match it also keeps the two players
 //! in touch until one parts, so that they can play again. A player who gave a match up by closing the window
 //! may come back and ask how it ended: they are answered from here until this one turns to another match.
 //!
@@ -12,6 +13,7 @@
 //! - It never stands in the way of the next match: a host that wants a port kept here gets the
 //!   socket itself ([`Farewells::host`]), over which the goodbyes go on. One that waits for the port
 //!   of a closed game is said over the socket of whoever gets that port here.
+//! - A name that is still looked up, or stands for nothing, holds up no other farewell.
 //! - It holds a bounded number of sockets, and none once everybody knows and nobody may
 //!   come back.
 
@@ -22,6 +24,7 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use lockstep::{Farewell, MatchKey, ReopenError, UdpLink, Whereabouts, TICK_PERIOD};
 
+use super::look_up::{Found, LookUp};
 use super::{NetMatch, PARTING_GOODBYES};
 
 /// Most sockets kept; the oldest goes first.
@@ -33,6 +36,20 @@ pub struct Farewells {
     links: Vec<UdpLink>,
     /// What is still to be said from ports that closed games may have for a moment longer.
     held_up: Vec<HeldUp>,
+    /// What is still to be said where another player may have moved to.
+    sought: Vec<Sought>,
+}
+
+/// Farewells that wait until it is known where they go.
+#[derive(Debug)]
+struct Sought {
+    /// As in [`HeldUp`].
+    own: SocketAddr,
+    /// Where the other player was last heard, and is told already.
+    known: SocketAddr,
+    looking: LookUp,
+    /// One for each place there may be.
+    farewells: [Farewell; 2],
 }
 
 /// A farewell that waits for its socket.
@@ -50,7 +67,7 @@ impl Farewells {
     /// Whether every other player knows.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.links.is_empty() && self.held_up.is_empty()
+        self.links.is_empty() && self.held_up.is_empty() && self.sought.is_empty()
     }
 
     /// Tells the player at `peer`, from the address `own` this player's closed game had, that this one
@@ -63,6 +80,40 @@ impl Farewells {
             farewell,
         });
         self.open_held_up(false);
+    }
+
+    /// As [`Self::give_up`], for a player who may have moved from `known` to what `looking` finds: at most
+    /// one address of each family, and each is told by one of `farewells`. Finding none changes nothing.
+    pub(crate) fn give_up_at(
+        &mut self,
+        [own, known]: [SocketAddr; 2],
+        looking: LookUp,
+        farewells: [Farewell; 2],
+    ) {
+        self.sought.push(Sought {
+            own,
+            known,
+            looking,
+            farewells,
+        });
+        self.follow_sought();
+    }
+
+    /// Has the players told whose new addresses are known by now.
+    fn follow_sought(&mut self) {
+        for mut sought in std::mem::take(&mut self.sought) {
+            match sought.looking.found() {
+                Found::Pending => self.sought.push(sought),
+                Found::Nowhere => {}
+                Found::At(places) => {
+                    let (own, known) = (sought.own, sought.known);
+                    let new = places.into_iter().filter(|place| *place != known);
+                    for (place, farewell) in new.zip(sought.farewells) {
+                        self.give_up([own, place], farewell);
+                    }
+                }
+            }
+        }
     }
 
     /// Opens the sockets of the farewells that wait for theirs. With `at_once` one whose port is still
@@ -151,6 +202,7 @@ impl Farewells {
 
     /// Lets `elapsed` real time pass. A socket that can never work again goes.
     fn linger(&mut self, elapsed: Duration) {
+        self.follow_sought();
         self.open_held_up(false);
         self.links
             .retain_mut(|link| link.linger(elapsed).is_ok() && link.has_farewells());
@@ -172,6 +224,7 @@ impl Farewells {
 
     /// Says goodbye several times at once, for a program with no frames left.
     pub(super) fn hang_up(&mut self) {
+        self.follow_sought();
         self.open_held_up(true);
         for link in &mut self.links {
             link.tell_closed();

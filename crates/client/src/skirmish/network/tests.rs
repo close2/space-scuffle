@@ -951,6 +951,28 @@ fn a_guest_goes_back_to_the_address_that_is_typed_and_a_name_is_looked_up_again(
     Ok(())
 }
 
+/// What cannot be an address keeps nobody from giving the match up.
+#[test]
+fn a_guest_who_gives_up_has_the_host_told_at_the_typed_address_too() -> TestResult {
+    let moved = Some(JoinAddress::parse("198.51.100.4:7300")?);
+    let name = Some(JoinAddress::parse("ada.example.org")?);
+    for (known, typed, told) in [
+        (None, Some("198.51.100.4"), moved),
+        (None, Some("http://ada"), None),
+        (None, None, None),
+        (Some("ada.example.org"), None, name),
+    ] {
+        let mut net = offered_to_guest(known)?;
+        if let Some(typed) = typed {
+            net.host_address = typed.into();
+        }
+        net.give_up();
+        assert_eq!(net.take_request(), Some(NetRequest::GiveUp(told)));
+        assert!(!net.offers_way_back());
+    }
+    Ok(())
+}
+
 /// The report of a match against somebody who has been silent for `seconds`.
 fn silent_for(agreed: &MatchSetup, seconds: u64) -> SessionReport<'_> {
     let silence = Duration::from_secs(seconds);
@@ -999,6 +1021,7 @@ fn a_guest_looks_for_a_silent_host_at_a_new_address_without_leaving_the_match() 
         });
         let words = words(&net)?;
         assert!(words.contains(part), "{words}");
+        assert!(words.ends_with("type it here:"), "{words}");
         assert!(!words.contains("not an address"), "{words}");
     }
     net.observe(&SessionReport {
@@ -1078,7 +1101,7 @@ fn another_network_match_begins_only_after_the_offered_one_is_given_up() -> Test
     assert_eq!(net.take_request(), None);
     net.join(&choices)?;
     net.give_up();
-    assert_eq!(net.take_request(), Some(NetRequest::GiveUp));
+    assert_eq!(net.take_request(), Some(NetRequest::GiveUp(None)));
     assert!(matches!(net.take_request(), Some(NetRequest::Join(_))));
     assert_eq!(net.aside_note(), None);
     Ok(())

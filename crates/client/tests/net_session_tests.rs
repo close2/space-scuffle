@@ -1499,8 +1499,8 @@ fn a_partner_who_does_not_answer_can_be_asked_again() {
     assert_equal_worlds(&ran, 40);
 }
 
-/// The internet between a guest and the home of a host, which has one of two addresses. A thread
-/// passes on what goes over the one it has.
+/// The internet between a guest and the home of a host, which has one of two addresses, or for a while
+/// none. A thread passes on what goes over the one it has.
 struct MovingHome {
     addresses: [SocketAddr; 2],
     now: Arc<AtomicUsize>,
@@ -1509,12 +1509,17 @@ struct MovingHome {
 
 impl MovingHome {
     fn new(host: SocketAddr) -> Self {
-        let socket = || {
-            let socket = UdpSocket::bind(LOCAL).unwrap();
+        Self::moving_to(LOCAL, host)
+    }
+
+    /// A home whose second address is of the family of `second`.
+    fn moving_to(second: &str, host: SocketAddr) -> Self {
+        let socket = |address| {
+            let socket = UdpSocket::bind(address).unwrap();
             socket.set_nonblocking(true).unwrap();
             socket
         };
-        let (doors, outside) = ([socket(), socket()], socket());
+        let (doors, outside) = ([socket(LOCAL), socket(second)], socket(LOCAL));
         let addresses = doors.each_ref().map(|door| door.local_addr().unwrap());
         let now = Arc::new(AtomicUsize::new(0));
         let is_open = Arc::new(AtomicBool::new(true));
@@ -1534,7 +1539,7 @@ impl MovingHome {
                     }
                 }
                 while let Ok((length, _)) = outside.recv_from(&mut buffer) {
-                    if let Some(guest) = guests[now] {
+                    if let Some(Some(guest)) = guests.get(now) {
                         doors[now].send_to(&buffer[..length], guest).ok();
                     }
                 }
@@ -1546,6 +1551,11 @@ impl MovingHome {
             now,
             is_open,
         }
+    }
+
+    /// Cuts the home off until it [moves](Self::move_away).
+    fn cut_off(&self) {
+        self.now.store(2, Ordering::Relaxed);
     }
 
     fn move_away(&self) {
@@ -1949,6 +1959,105 @@ fn a_match_given_up_is_over_for_the_other_player_too() {
         reads_of_giving_up(&mut partner, &mut lost, name);
         assert_eq!(failure(&lost), "");
         assert!(net(&lost).is_on(), "it still waits for a guest");
+    }
+}
+
+/// The host's address has changed while the guest's game was closed. The guest types the new one, in
+/// either family, and gives the match up.
+#[test]
+fn a_host_that_moved_hears_that_the_match_is_given_up() {
+    let mut families = vec![LOCAL];
+    match UdpSocket::bind("[::1]:0") {
+        Ok(_) => families.push("[::1]:0"),
+        Err(error) => println!("IPv6 is left out: this computer has none ({error})"),
+    }
+    for family in families {
+        let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [mut ada, mut ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+        let home = MovingHome::moving_to(family, host(&mut ada));
+        agree(&mut ada, &mut ben, home.addresses[0]);
+        play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+        crash(ben);
+        home.move_away();
+        let mut ben = restart(&mut ada, homes[1].path());
+        type_host_address(&mut ben, &home.addresses[1].to_string());
+        press(&mut ben, NetButton::GiveUp);
+        press(&mut ben, NetButton::YesGiveUp);
+        until(&mut [&mut ada, &mut ben], "the news", |all| {
+            net(all[0]).is_over()
+        });
+        assert_eq!(net(&ada).match_sign().unwrap().title, "Ben left the match");
+    }
+}
+
+/// Whoever is at the wrong address gets the word that gives the match up and nothing else.
+#[test]
+fn a_host_that_did_not_move_hears_of_giving_up_whatever_address_was_typed() {
+    let stranger = UdpSocket::bind(LOCAL).unwrap();
+    stranger.set_nonblocking(true).unwrap();
+    let wrong = stranger.local_addr().unwrap().to_string();
+    for typed in [wrong.as_str(), "http://ada", "nobody.invalid"] {
+        let (mut ada, [_, home]) = crashed_guest();
+        let mut ben = restart(&mut ada, home.path());
+        type_host_address(&mut ben, typed);
+        press(&mut ben, NetButton::GiveUp);
+        press(&mut ben, NetButton::YesGiveUp);
+        until(&mut [&mut ada, &mut ben], "the news", |all| {
+            net(all[0]).is_over()
+        });
+        assert_eq!(net(&ada).match_sign().unwrap().title, "Ben left the match");
+    }
+    let mut buffer = [0; 2_048];
+    let heard: Vec<_> = std::iter::from_fn(|| {
+        stranger
+            .recv(&mut buffer)
+            .ok()
+            .map(|it| buffer[..it].to_vec())
+    })
+    .collect();
+    let word = heard.first().expect("the word that gives the match up");
+    assert!(heard.iter().all(|it| it == word), "{heard:?}");
+}
+
+/// The host is cut off when the guest, who looks for it at the new address too, leaves the standing match
+/// or the way back into it. The first words are lost, and the host is at that address a moment later.
+#[test]
+fn a_host_that_moved_hears_that_the_guest_left_while_looking_for_it() {
+    for is_closed in [false, true] {
+        let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [mut ada, mut ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+        let home = MovingHome::new(host(&mut ada));
+        agree(&mut ada, &mut ben, home.addresses[0]);
+        play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+        home.cut_off();
+        let new = home.addresses[1].to_string();
+        if is_closed {
+            crash(ben);
+            ben = restart(&mut ada, homes[1].path());
+            type_host_address(&mut ben, &new);
+            press(&mut ben, NetButton::GoBack);
+            until(&mut [&mut ada, &mut ben], "the way back", |all| {
+                address(all[1]).is_some()
+            });
+        } else {
+            until(&mut [&mut ada, &mut ben], "the field", |all| {
+                let sign = net(all[1]).match_sign();
+                sign.is_some_and(|sign| sign.buttons.contains(&NetButton::Seek))
+            });
+            type_host_address(&mut ben, &new);
+            press(&mut ben, NetButton::Seek);
+        }
+        ben.step(5);
+        assert!(net(&ben).is_on());
+        ben.app.world_mut().resource_mut::<NetScreens>().leave();
+        ben.step(5);
+        assert!(!net(&ben).is_on());
+        std::thread::sleep(Duration::from_millis(100));
+        home.move_away();
+        until(&mut [&mut ada, &mut ben], "the news", |all| {
+            net(all[0]).is_over()
+        });
+        assert_eq!(net(&ada).match_sign().unwrap().title, "Ben left the match");
     }
 }
 

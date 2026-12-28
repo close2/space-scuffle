@@ -115,8 +115,8 @@ pub enum NetRequest {
     Return(Option<JoinAddress>),
     /// Look for the lost host of the running match at this address too.
     Seek(JoinAddress),
-    /// Forget that ticket, and tell the other player.
-    GiveUp,
+    /// Forget that ticket, and tell the other player, a host at this address too.
+    GiveUp(Option<JoinAddress>),
     /// The same for one that only another version of the game can use.
     GiveUpOther(Box<OtherVersion>),
     /// Say to a guest whether they may play.

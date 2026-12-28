@@ -717,6 +717,38 @@ fn a_guest_finds_its_host_at_a_new_address_after_a_wrong_one() -> TestResult {
     Ok(())
 }
 
+/// The host's home has lost its IPv4 address and is reached over IPv6 from then on, with the guest's
+/// game still open or closed meanwhile.
+#[test]
+fn a_guest_finds_its_host_at_an_address_of_the_other_family() -> TestResult {
+    if !has_ipv6() {
+        return Ok(());
+    }
+    for is_closed in [false, true] {
+        let (mut links, mut sides, mut homes) = match_between_homes()?;
+        let key = sides[1].match_key().ok_or("a match")?;
+        let tick = sides[1].tick().ok_or("a tick")?.0;
+        homes.addresses[1] = UdpSocket::bind("[::1]:0")?;
+        homes.addresses[1].set_nonblocking(true)?;
+        homes.has_moved = true;
+        let stranger = UdpSocket::bind("127.0.0.1:0")?;
+        stranger.set_nonblocking(true)?;
+        let are_apart =
+            |sides: &[Lockstep; 2], _| sides.iter().all(|it| it.outage_left().is_some());
+        run_with_a_stranger(&mut links, &mut sides, &mut homes, &stranger, are_apart)?;
+        if is_closed {
+            links[1] = UdpLink::join(homes.address(false)?)?;
+            sides[1] = returning(1, key, 3_333)?;
+        }
+        let right = homes.address(true)?;
+        links[1].look_at(&[right]);
+        play_beyond(tick + 20, &mut links, &mut sides, || homes.pass_on())?;
+        assert_eq!(links[1].peer_address(), Some(right));
+        assert_eq!(sides[1].match_key(), Some(key));
+    }
+    Ok(())
+}
+
 /// The peer comes back at its known address while its player has given another one, which is then
 /// written to no longer.
 #[test]

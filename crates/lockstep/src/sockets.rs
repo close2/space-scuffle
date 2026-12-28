@@ -96,9 +96,14 @@ impl Sockets {
         }
     }
 
-    /// Opens the half of `own` that speaks to `peer`.
+    /// Opens the half of `own` that speaks to `peer`. An `own` of the other family has none, which is
+    /// [`ErrorKind::AddrNotAvailable`].
     pub(crate) fn open_towards(own: SocketAddr, peer: SocketAddr) -> io::Result<Self> {
-        let socket = open_one(half(own, peer.is_ipv6()))?;
+        let own = half(own, peer.is_ipv6());
+        if own.is_ipv6() != peer.is_ipv6() {
+            return Err(ErrorKind::AddrNotAvailable.into());
+        }
+        let socket = open_one(own)?;
         let mut sockets = Self::default();
         if socket.local_addr()?.is_ipv6() {
             sockets.v6 = Some(socket);

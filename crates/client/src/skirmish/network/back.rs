@@ -304,12 +304,7 @@ impl NetScreens {
         if self.is_on() {
             return Ok(());
         }
-        let sought = match self.offer.as_deref().map(|offer| &offer.place) {
-            Some(Place::Here(ticket)) if ticket.role == Role::Guest => {
-                self.typed_place(&ticket.joined().address)?
-            }
-            _ => None,
-        };
+        let sought = self.offered_place()?;
         let is_here = |offer: &mut Box<Offer>| matches!(offer.place, Place::Here(_));
         let Some(Offer {
             place: Place::Here(ticket),
@@ -334,6 +329,17 @@ impl NetScreens {
         self.coming_back = true;
         self.sought = sought;
         Ok(())
+    }
+
+    /// Where to look for the host of the offered match besides the place of its ticket, by what the
+    /// player typed.
+    fn offered_place(&self) -> Result<Option<JoinAddress>, EntryError> {
+        match self.offer.as_deref().map(|offer| &offer.place) {
+            Some(Place::Here(ticket)) if ticket.role == Role::Guest => {
+                self.typed_place(&ticket.joined().address)
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Where to look for a host that is known at `known`, if what the player typed leads anywhere else. A
@@ -386,13 +392,13 @@ impl NetScreens {
         let peer = self.peer();
         match self.role {
             Some(Role::Guest) => {
-                // The field follows.
-                sign.lines.push(view::host_move_line(peer));
                 let search = self.search.zip(self.sought.as_ref());
                 let fault = self.address_fault.as_ref().map(ToString::to_string);
                 sign.lines.extend(fault.or_else(|| {
                     search.and_then(|(search, at)| view::search_line(search, peer, at))
                 }));
+                // The field follows.
+                sign.lines.push(view::host_move_line(peer));
                 sign.field = Some(view::host_field(peer));
                 sign.buttons = if sign.buttons.contains(&NetButton::Resume) {
                     &[NetButton::Resume, NetButton::Seek, NetButton::Leave]
@@ -410,15 +416,16 @@ impl NetScreens {
     }
 
     /// Gives the offered match up, which nobody then wins, and goes on to the one that was asked for
-    /// in its place.
+    /// in its place. A guest's host is told at the typed address too, if it is one.
     pub fn give_up(&mut self) {
         if self.is_on() {
             return;
         }
         self.parting = None;
+        let sought = self.offered_place().ok().flatten();
         if let Some(offer) = self.offer.take() {
             self.requests.push_back(match offer.place {
-                Place::Here(_) => NetRequest::GiveUp,
+                Place::Here(_) => NetRequest::GiveUp(sought),
                 Place::OtherVersion(other) => NetRequest::GiveUpOther(Box::new(other)),
             });
         }
