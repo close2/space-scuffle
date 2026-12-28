@@ -160,7 +160,8 @@ pub const MINIMAP_PING_KEY: KeyCode = KeyCode::KeyG;
 /// (`StarCraft` II's Space; plan `2026-12-01-minimap` D-13, S10).
 pub const ALERT_JUMP_KEY: KeyCode = KeyCode::Space;
 
-/// Selects the next worker with nothing to do and centres the camera on it.
+/// Selects the next worker with nothing to do and centres the camera on it; with
+/// [`CONTROL_MODIFIERS`] held, selects all of them and leaves the camera where it is.
 pub const IDLE_WORKER_KEY: KeyCode = KeyCode::KeyI;
 
 /// The letter of [`IDLE_WORKER_KEY`], as a button shows it.
@@ -203,7 +204,7 @@ Ctrl+click selects all of that type in view, F5 the whole army (twice jumps to i
 each unit does what it can with the target (moves, attacks, follows, gathers, builds or boards), \
 Shift queues; with a structure it sets the rally, and Shift adds a rally waypoint. H holds, X \
 stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell; comma and period set a structure's rally points. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it (twice jumps to it). On the minimap, \
-left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker, Backspace to the next own base; Alt+click \
+left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker (Ctrl+I selects all), Backspace to the next own base; Alt+click \
 pings; Alt+F and Alt+T toggle colours and terrain.";
 
 /// What a player's devices do, as the setup screen and the match menu list it: the control and its
@@ -238,7 +239,7 @@ pub const PLAYER_CONTROLS: [(&str, &str); 18] = [
         "Set and recall a control group; press twice to look at it",
     ),
     ("Shift + 0–9", "Add the selection to a control group"),
-    ("I", "Next idle worker"),
+    ("I, Ctrl + I", "Next idle worker, or all of them"),
     ("Backspace", "Look at your base; again for the next one"),
     ("Space", "Look at the latest alert"),
     ("Shift", "Queue an order after the current one"),
