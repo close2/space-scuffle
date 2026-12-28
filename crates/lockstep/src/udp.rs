@@ -31,12 +31,24 @@
 //! - No call blocks, and each reads a bounded number of datagrams.
 //! - UDP may lose any datagram, so an error of the socket is one more loss unless the socket can
 //!   never work again ([`is_final`]). The session's limits on silence judge the rest.
+//! - A missing permission is final only until the peer was heard ([`is_barred`]): a player who may
+//!   not use the network at all reads so at once, and a firewall or a VPN that loads its rules anew
+//!   in the middle of a match is an interruption like any other.
+//! - A host that waits goes on waiting whatever becomes of an answer. That the system kept one back is
+//!   what its player reads of that guest ([`LastGuest::Barred`](crate::LastGuest::Barred)).
+//!
+//! # The first time a host listens on Windows
+//! Windows asks the player whether the game may use the network. Until they have answered, the port is
+//! open and Windows drops what strangers send to it without a word, so nothing fails here and the host
+//! waits. A guest repeats its hello for [`JOIN_LIMIT`](crate::JOIN_LIMIT), and one of those
+//! that arrive after a yes is answered. After a no nobody ever gets through, which looks from here as if
+//! nobody asked: the client's advice to a host that has waited for a while names the firewall.
 
 use crate::again::{MatchKey, Whereabouts};
 use crate::farewell::{Farewell, Reception};
 use crate::message::{Message, MAX_DATAGRAM, OPEN_KEY};
 use crate::session::{Lockstep, Phase};
-use crate::sockets::{is_final, settled, Sockets, System};
+use crate::sockets::{is_barred, is_final, settled, Sockets, System};
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
@@ -78,6 +90,8 @@ pub struct UdpLink {
     sockets: Sockets,
     /// Where the peer was last heard, once there is one: the only address written to.
     peer: Option<SocketAddr>,
+    /// Whether anything has come from `peer`.
+    is_heard: bool,
     /// The host's IPv6 address beside the IPv4 one in `peer`, until one of them answers.
     other: Option<SocketAddr>,
     /// What earlier sessions still say, and where their peers were last heard.
@@ -242,6 +256,7 @@ impl UdpLink {
         Self {
             sockets,
             peer,
+            is_heard: false,
             other: None,
             farewells: Vec::new(),
             knock: None,
@@ -300,8 +315,9 @@ impl UdpLink {
     /// [`Self::send`] after the frame's ticks.
     ///
     /// # Errors
-    /// Propagates a failure that no later attempt can undo, such as a missing permission. An
-    /// unreachable peer or a full queue is none: the session notices the silence.
+    /// Propagates a failure that no later attempt can undo, such as a permission that is missing
+    /// from the start. An unreachable peer or a full queue is none, nor is a permission that goes once the
+    /// peer was heard: the session notices the silence.
     pub fn receive(&mut self, session: &mut Lockstep, elapsed: Duration) -> io::Result<()> {
         // One byte more than allowed, so that an overlong datagram is not mistaken for a whole one.
         let mut buffer = [0; MAX_DATAGRAM + 1];
@@ -318,6 +334,7 @@ impl UdpLink {
             if is_elsewhere {
                 if session.receive_from_elsewhere(&buffer[..length]) {
                     self.peer = Some(sender);
+                    self.is_heard = true;
                 } else if let Some(answer) = session.answer_elsewhere(&buffer[..length]) {
                     // That a stranger cannot be answered is no fault of this session's socket.
                     self.sockets.send(&answer, sender).ok();
@@ -325,9 +342,12 @@ impl UdpLink {
                 continue;
             }
             session.receive(sender.ip(), &buffer[..length]);
+            self.is_heard = true;
             if self.peer.is_none() {
                 while let Some(datagram) = session.outgoing() {
-                    self.sockets.send(&datagram, sender)?;
+                    // The next guest may be answered, so this ends nothing.
+                    let sent = self.sockets.send(&datagram, sender);
+                    session.note_answer(sent.is_ok());
                 }
                 if !matches!(session.phase(), Phase::Waiting) {
                     self.peer = Some(sender);
@@ -374,6 +394,7 @@ impl UdpLink {
             let (length, sender) = match self.sockets.receive(buffer) {
                 Ok(received) => received,
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if self.is_heard && is_barred(&error) => continue,
                 Err(error) if is_final(System::HERE, error.raw_os_error()) => return Err(error),
                 Err(_) => continue,
             };
@@ -404,13 +425,14 @@ impl UdpLink {
     }
 
     /// Lets `elapsed` time pass for the farewells and sends what they say. One that is over goes,
-    /// and so does one that cannot be sent, since the current session has nothing to do with it.
+    /// and so does one that can never be sent, since the current session has nothing to do with it.
     fn tend_farewells(&mut self, elapsed: Duration) {
         let sockets = &self.sockets;
         self.farewells.retain_mut(|(address, farewell)| {
             farewell.advance(elapsed);
             while let Some(datagram) = farewell.outgoing() {
-                if sockets.send(&datagram, *address).is_err() {
+                let sent = sockets.send(&datagram, *address);
+                if sent.is_err_and(|error| !is_barred(&error)) {
                     return false;
                 }
             }
@@ -422,6 +444,7 @@ impl UdpLink {
     /// socket is then free for a host's next session.
     pub fn part(&mut self, farewell: Option<Farewell>) {
         self.other = None;
+        self.is_heard = false;
         if let Some((peer, farewell)) = self.peer.take().zip(farewell) {
             self.carry(peer, farewell);
         }
@@ -533,10 +556,14 @@ impl UdpLink {
             return Ok(());
         };
         let sent = self.sockets.send(datagram, peer);
-        match self.other {
+        let sent = match self.other {
             // One way may be barred and the other open.
             Some(other) => self.sockets.send(datagram, other).or(sent),
             None => sent,
+        };
+        match sent {
+            Err(error) if self.is_heard && is_barred(&error) => Ok(()),
+            sent => sent,
         }
     }
 }

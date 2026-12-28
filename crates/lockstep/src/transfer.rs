@@ -11,7 +11,7 @@
 //!
 //! # Invariants
 //! - At most [`BURST`] parts go out at a time and [`WINDOW`] are under way, so a line of 2 Mbit/s
-//!   carries it beside nothing else.
+//!   carries it beside the few bytes of a sign of life.
 //! - The receiver keeps only bytes that have arrived, and at most
 //!   [`MAX_PIECES`](crate::message::MAX_PIECES) parts. A claimed length reserves nothing.
 

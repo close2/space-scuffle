@@ -17,15 +17,17 @@ mod world;
 
 use lockstep::{
     EndReason, HostConfig, Lockstep, MatchKey, Phase, RejoinError, ReturnStage, Slug, Step, Turn,
-    UdpLink, Wait, OUTAGE_LIMIT, OUTAGE_NOTICE, RESUME_COUNTDOWN,
+    UdpLink, Wait, OUTAGE_LIMIT, OUTAGE_NOTICE, PAUSE_ALLOWANCE, RESUME_COUNTDOWN,
 };
 use network::{guest_config, host_config, offered, play_due, AnyError, Pair, TestResult, Weather};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use sim_types::{EntityId, PlayerCommand, PlayerId, Tick, TickBundle, UnitOrder};
+use std::ops::Range;
 use std::time::Duration;
 use world::{frame, Player, Shipped};
 
+const SECOND: Duration = Duration::from_secs(1);
 const MAP: &str = "showcase_canyon";
 const LOADOUTS: [&str; 2] = ["standard_automaton", "standard_swarm"];
 
@@ -221,7 +223,7 @@ impl Toy {
     }
 
     /// One frame, in which `replayed` recorded ticks are run at most. Every tenth tick the player
-    /// gives an order.
+    /// gives an order to up to 300 units, so that a record of minutes takes many datagrams.
     fn frame(&mut self, side: usize, session: &mut Lockstep, replayed: usize) -> TestResult {
         if offered(session).is_some() {
             session.begin(self.digest)?;
@@ -246,7 +248,7 @@ impl Toy {
             if tick.is_multiple_of(10) {
                 session.submit(PlayerCommand {
                     player_id: slot(side),
-                    entities: vec![EntityId(tick)],
+                    entities: (0..=tick % 300).map(|unit| EntityId(unit * 977)).collect(),
                     order: UnitOrder::Stop,
                     queue: false,
                 })?;
@@ -274,9 +276,14 @@ impl ToyMatch {
         let host = host_config(LOADOUTS, seed)?;
         let mut pair = Pair::new(host.clone(), guest_config(LOADOUTS[1])?, weather)?;
         let mut toys = <[Toy; 2]>::default();
-        pair.run(Duration::from_secs(3), |side, session| {
-            toys[side].frame(side, session, 0)
-        })?;
+        for _ in 0..5 {
+            pair.run(3 * SECOND, |side, session| {
+                toys[side].frame(side, session, 0)
+            })?;
+            if pair.sides.iter().all(|side| side.match_key().is_some()) {
+                break;
+            }
+        }
         let mut game = Self {
             host,
             key: pair.sides[0].match_key().ok_or("a match")?,
@@ -312,6 +319,18 @@ impl ToyMatch {
         Err(format!("never there: {:?}", self.pair.sides[side].phase()).into())
     }
 
+    /// Runs frame by frame until the partner of `side` sends the record, and stops before any of it
+    /// can have come.
+    fn run_until_let_in(&mut self, side: usize) -> TestResult {
+        while self.pair.sides[other(side)].coming_back_stage() != Some(ReturnStage::Receives) {
+            assert!(!matches!(self.pair.sides[side].phase(), Phase::Ended(_)));
+            self.run(5)?;
+        }
+        let stage = self.pair.sides[side].coming_back_stage();
+        assert_eq!(stage, Some(ReturnStage::Asks));
+        Ok(())
+    }
+
     /// Closes the game of `side` and starts it again at `address`.
     fn restart(&mut self, side: usize, address: u32) -> TestResult {
         self.token += 1;
@@ -333,6 +352,10 @@ impl ToyMatch {
         let common = host.len().min(guest.len());
         assert_eq!(host[..common], guest[..common]);
         common
+    }
+
+    fn plays(&self, side: usize) -> bool {
+        matches!(self.pair.sides[side].phase(), Phase::Playing(_))
     }
 
     fn end(&self, side: usize) -> Option<&EndReason> {
@@ -379,6 +402,90 @@ fn crashes_at_any_moment_of_the_way_back_are_survived() -> TestResult {
     Ok(())
 }
 
+/// The seeds of [`everything_at_once_is_survived`]: a few, or those of `LOCKSTEP_MIX=first..end`.
+fn mixed_seeds() -> Result<Range<u64>, AnyError> {
+    let Ok(range) = std::env::var("LOCKSTEP_MIX") else {
+        return Ok(0..24);
+    };
+    let (first, end) = range.split_once("..").ok_or("two seeds")?;
+    Ok(first.parse()?..end.parse()?)
+}
+
+/// Lets something happen to `game`: a crash, a pause, a cut, a move, or late copies of what was sent.
+/// Returns whose game was closed.
+fn disturb(game: &mut ToyMatch, rng: &mut ChaCha8Rng) -> Result<Option<usize>, AnyError> {
+    let side = usize::from(rng.gen_range::<u32, _>(0..2) == 1);
+    let port = rng.gen_range::<u32, _>(0..5) * 100;
+    match rng.gen_range::<u32, _>(0..7) {
+        // The other side must have the match, or nobody has.
+        0 | 1 if game.plays(other(side)) => {
+            // A host opens its port again, for its guest knows no other.
+            game.restart(side, u32::try_from(side)? * (1 + port))?;
+            game.replayed = usize::try_from(rng.gen_range::<u32, _>(1..20))?;
+            return Ok(Some(side));
+        }
+        2 => {
+            // Refused outside a match, which is fine.
+            let paused = rng.gen_range::<u32, _>(0..2) == 0;
+            game.pair.sides[side].set_paused(paused).ok();
+        }
+        3 => game.pair.network.weather.cut = true,
+        4 => game.pair.network.weather.cut = false,
+        5 => game.pair.address[1] = 1 + port,
+        _ => {
+            for _ in 0..200 {
+                let log = game.pair.network.log.as_deref().unwrap_or_default();
+                if log.is_empty() {
+                    break;
+                }
+                let (from, to, copy) = log
+                    [usize::try_from(rng.gen_range::<u32, _>(0..u32::try_from(log.len())?))?]
+                .clone();
+                let to = game.pair.address[usize::try_from(to % 100)?];
+                game.pair.network.send(game.pair.now, from, to, &copy);
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Crashes, second crashes, moves, pauses, cuts and late copies of old datagrams, at random moments and
+/// on top of each other. One side has the match all the time, so in the end both play it on.
+#[test]
+fn everything_at_once_is_survived() -> TestResult {
+    let mut crashes = [0; 2];
+    for seed in mixed_seeds()? {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let start = rng.gen_range::<u64, _>(500..6_000);
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, start)?;
+        game.pair.network.log = Some(Vec::new());
+        for _ in 0..rng.gen_range::<u32, _>(3..16) {
+            if let Some(side) = disturb(&mut game, &mut rng)? {
+                crashes[side] += 1;
+            }
+            game.run(rng.gen_range::<u64, _>(10..9_000))?;
+        }
+        game.pair.network.weather.cut = false;
+        game.replayed = 50;
+        for _ in 0..15 {
+            for side in 0..2 {
+                game.pair.sides[side].set_paused(false).ok();
+                // Nobody answered while the line was cut: the player asks again.
+                if game.end(side) == Some(&EndReason::NoAnswer) {
+                    game.restart(side, game.pair.address[side])?;
+                }
+            }
+            game.run(4_000)?;
+        }
+        println!("seed {seed}");
+        let before = game.common();
+        game.run(4_000)?;
+        assert!(game.common() > before + 50, "seed {seed} stands");
+    }
+    assert!(crashes.iter().all(|&it| it > 10), "{crashes:?}");
+    Ok(())
+}
+
 /// The guest's router gives it a new address while the host's game is closed, and again at any moment
 /// of the host's way back. The host still speaks to the first one.
 #[test]
@@ -400,6 +507,106 @@ fn a_host_that_comes_back_finds_a_guest_that_has_moved() -> TestResult {
         assert!(common >= tick + 300, "seed {seed}: {tick} to {common}");
         assert_eq!(game.pair.peer[0], 201);
     }
+    Ok(())
+}
+
+/// The line carries the short datagrams and not the parts of the record. The player who comes back reads
+/// that they can try again, so the partner has to wait on.
+#[test]
+fn a_way_back_that_nobody_answered_does_not_end_the_match() -> TestResult {
+    let mut game = ToyMatch::running(3, Weather::ROUGH, 30_000)?;
+    game.pair.network.weather.longest = 200;
+    game.restart(1, 101)?;
+    game.run_until_let_in(1)?;
+    game.run(20_000)?;
+    assert_eq!(game.end(1), Some(&EndReason::NoAnswer));
+    assert_eq!(game.end(0), None);
+    game.pair.network.weather.longest = usize::MAX;
+    game.restart(1, 201)?;
+    game.run(20_000)?;
+    game.common();
+    Ok(())
+}
+
+/// The router of the player who comes back starts again at any moment of the way back: before the first
+/// part arrives, between two parts, while their game runs the match again.
+#[test]
+fn a_player_who_moves_on_the_way_back_is_found() -> TestResult {
+    for seed in 0..16 {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let side = usize::from(seed % 2 == 0);
+        let old = u32::try_from(side)?;
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, 60_000)?;
+        let tick = game.toys[other(side)].record.len();
+        game.restart(side, old + 100)?;
+        game.replayed = 2;
+        game.run_until_let_in(side)?;
+        for moved in 2..5 {
+            game.run(rng.gen_range::<u64, _>(0..1_500))?;
+            game.pair.address[side] = old + 100 * moved;
+        }
+        game.run(8_000)?;
+        let left = game.pair.sides[other(side)].outage_left();
+        let is_heard = left.is_none_or(|left| left + OUTAGE_NOTICE > OUTAGE_LIMIT);
+        assert!(is_heard, "seed {seed}: {left:?}");
+        game.replayed = 20;
+        game.run(30_000)?;
+        assert!(game.common() > tick + 300, "seed {seed}");
+        assert_eq!(game.pair.peer[other(side)], old + 400);
+    }
+    Ok(())
+}
+
+/// The host crashes again while it gets the record, and then its guest's router starts again. The
+/// guest's hello, by which a host finds it, goes out beside the record at any frame rate.
+#[test]
+fn a_host_that_crashed_twice_finds_a_guest_that_has_moved() -> TestResult {
+    for frame in [15, 35, 50] {
+        let mut game = ToyMatch::running(3, Weather::CLEAR, 240_000)?;
+        let tick = game.toys[1].record.len();
+        game.pair.frame[1] = frame;
+        game.restart(0, 0)?;
+        game.run_until_let_in(0)?;
+        game.restart(0, 0)?;
+        game.pair.address[1] = 101;
+        game.run(40_000)?;
+        assert!(game.common() > tick + 300, "{frame} ms a frame");
+        assert_eq!(game.pair.peer[0], 101);
+    }
+    Ok(())
+}
+
+/// A datagram of a player who is heard, said again from elsewhere, does not lead the record away.
+#[test]
+fn a_late_copy_of_the_request_does_not_move_a_player_who_is_heard() -> TestResult {
+    let mut game = ToyMatch::running(3, Weather::CLEAR, 60_000)?;
+    game.replayed = 0;
+    game.restart(1, 101)?;
+    game.pair.network.log = Some(Vec::new());
+    game.run_until(0, |stage| matches!(stage, ReturnStage::Replays { .. }))?;
+    let log = game.pair.network.log.take().unwrap_or_default();
+    let requests: Vec<_> = log.iter().filter(|(from, _, _)| *from == 101).collect();
+    assert!(requests.len() > 2);
+    for (_, _, copy) in requests {
+        assert!(!game.pair.sides[0].receive_from_elsewhere(copy));
+    }
+    Ok(())
+}
+
+/// A game that crashes while its player has paused the match does not use their pause up.
+#[test]
+fn a_crash_in_a_pause_does_not_spend_the_pause() -> TestResult {
+    let mut game = ToyMatch::running(1, Weather::CLEAR, 5_000)?;
+    game.pair.sides[1].set_paused(true)?;
+    game.run(1_000)?;
+    game.pair.asleep[1] = true;
+    game.run(120_000)?;
+    game.pair.asleep[1] = false;
+    game.restart(1, 1)?;
+    game.run(15_000)?;
+    game.common();
+    let left = game.pair.sides[1].pause_left().ok_or("a match")?;
+    assert!(left + 5 * SECOND > PAUSE_ALLOWANCE, "{left:?}");
     Ok(())
 }
 
