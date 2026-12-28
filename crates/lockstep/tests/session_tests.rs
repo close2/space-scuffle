@@ -505,6 +505,17 @@ fn an_agreed_match_that_never_loads_is_given_up() -> TestResult {
     Ok(())
 }
 
+/// Computers without a graphics card took up to 91 s to load a match, and weaker ones exist.
+#[test]
+fn a_load_of_four_minutes_still_starts_the_match() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    pair.run(240 * SECOND, |_, _| Ok(()))?;
+    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+    play(&mut pair, &mut ledgers, 10 * SECOND)?;
+    assert_goes_on(&mut pair, &mut ledgers)
+}
+
 #[test]
 fn a_side_that_vanishes_while_it_loads_is_missed() -> TestResult {
     for side in 0..2 {

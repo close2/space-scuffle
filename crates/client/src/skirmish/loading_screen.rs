@@ -214,9 +214,13 @@ const fn title(step: LoadStep, is_back: bool) -> &'static str {
     }
 }
 
+/// Said under every step that comes before the first picture: the screen stands still while that
+/// is drawn, for most of a minute on a computer without a graphics card.
+const PATIENCE: &str = "This can take a minute the first time.";
+
 /// What the player reads about `step`.
 fn step_words(step: LoadStep) -> String {
-    match step {
+    let words = match step {
         LoadStep::Map => "Preparing the map".into(),
         LoadStep::Units { received, total } => format!("Loading units: {received} of {total}"),
         LoadStep::Picture => "Preparing the picture".into(),
@@ -225,7 +229,35 @@ fn step_words(step: LoadStep) -> String {
             write_clock(&mut words, clock_seconds(done));
             words.push_str(" of ");
             write_clock(&mut words, clock_seconds(of));
-            words
+            return words;
         }
+    };
+    format!("{words}\n{PATIENCE}")
+}
+
+#[cfg(test)]
+mod tests {
+    use sim_types::Tick;
+
+    use super::*;
+
+    #[test]
+    fn every_step_before_the_first_picture_asks_for_patience() {
+        let units = LoadStep::Units {
+            received: 3,
+            total: 8,
+        };
+        for (step, first) in [
+            (LoadStep::Map, "Preparing the map"),
+            (units, "Loading units: 3 of 8"),
+            (LoadStep::Picture, "Preparing the picture"),
+        ] {
+            assert_eq!(step_words(step), format!("{first}\n{PATIENCE}"));
+        }
+        let catch_up = LoadStep::CatchUp {
+            done: Tick(0),
+            of: Tick(25),
+        };
+        assert!(!step_words(catch_up).contains(PATIENCE));
     }
 }

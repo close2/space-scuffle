@@ -61,8 +61,11 @@ use returning::Returning;
 /// How long a guest asks before it gives up.
 pub const JOIN_LIMIT: Duration = Duration::from_secs(15);
 
-/// How long the two sides have to build their starting worlds once the match is agreed.
-pub const LOADING_LIMIT: Duration = Duration::from_secs(120);
+/// How long the two sides have to build their starting worlds once the match is agreed. First
+/// matches on Windows without a graphics card took 59 to 91 s (Windows runner, 2026-12-28), and a
+/// weaker computer takes longer. It is generous because whoever waits may leave at any time, and a
+/// peer that is gone is noticed after [`LOADING_SILENCE`].
+pub const LOADING_LIMIT: Duration = Duration::from_secs(300);
 
 /// How long a host that has answered a guest may be silent while the guest asks on, and a guest
 /// when it is offered the match. Neither program is busy then, so the silent one is gone. It is
