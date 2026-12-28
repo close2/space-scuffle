@@ -454,7 +454,7 @@ impl SessionLink {
     }
 
     /// Adds the frame's ticks to the record, and writes it down once the match is over.
-    fn record(&mut self, net: &NetMatch, trial: &NetTrial) {
+    fn record(&mut self, net: &NetMatch, battle: &BattleSession, trial: &NetTrial) {
         // The ticks of the past that are run again are recorded too.
         self.has_run |= !net.ran().is_empty() && !net.is_returning();
         if let Some(log) = &mut self.log {
@@ -463,7 +463,12 @@ impl SessionLink {
             }
         }
         match net.end_reason() {
-            Some(EndReason::Desync(desync)) => self.write_down(Some(*desync), trial),
+            Some(EndReason::Desync(desync)) => {
+                if let (Some(log), Some(world)) = (&mut self.log, battle.world()) {
+                    log.note_world(world);
+                }
+                self.write_down(Some(*desync), trial);
+            }
             Some(_) => self.write_down(None, trial),
             None => {}
         }
@@ -639,7 +644,7 @@ pub(in crate::skirmish) fn report_session(
         return;
     };
     cover_the_past(&net, &mut load);
-    link.record(&net, &trial);
+    link.record(&net, &battle, &trial);
     link.follow_ticket(&mut net, &battle, folder.as_deref(), time.delta());
     if matches!(net.phase(), Phase::Waiting) {
         link.waited += time.delta();

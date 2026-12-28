@@ -29,6 +29,7 @@ use client::battle_selection::BattleSelection;
 use client::bubble_look::BubbleLook;
 use client::camera::RtsCamera;
 use client::command_log::MatchRecord;
+use client::command_replay::{replay, Outcome};
 use client::content_identity::{build_label, identity};
 use client::net_match::farewells::Farewells;
 use client::net_match::trial::NetTrial;
@@ -329,14 +330,37 @@ fn a_match_that_comes_apart_ends_on_both_sides_and_is_written_down() {
     until(&mut [&mut ada, &mut ben], "the difference", |all| {
         all.iter().all(|client| net(client).is_over())
     });
-    for client in [&ada, &ben] {
+    let records = [&ada, &ben].map(|client| {
         let sign = net(client).match_sign().unwrap();
         assert_eq!(sign.title, "The two games no longer agree");
         let named = sign.lines.last().unwrap();
         let path = named.strip_prefix("The match is recorded in ").unwrap();
-        let record = MatchRecord::read(Path::new(path)).unwrap();
-        assert!(record.desync.is_some());
-    }
+        MatchRecord::read(Path::new(path)).unwrap()
+    });
+    let [adas, bens] = records.each_ref().map(|record| record.desync.unwrap());
+    assert_eq!(
+        (adas.tick, adas.ours, adas.theirs),
+        (bens.tick, bens.theirs, bens.ours)
+    );
+
+    // The two files alone tell whose world went wrong, when, and in which part.
+    let [adas_run, bens_run] = records
+        .each_ref()
+        .map(|record| replay(record, &assets()).unwrap());
+    let healthy = u32::try_from(records[1].ticks.len()).unwrap();
+    assert_eq!(bens_run.outcome, Outcome::Matches { ticks: healthy });
+    assert_eq!(bens_run.parts, Some(Vec::new()));
+    let differs = Outcome::Differs {
+        tick: adas.tick,
+        recorded: adas.ours,
+        replayed: adas.theirs,
+    };
+    assert_eq!(adas_run.outcome, differs);
+    let parts = adas_run.parts.unwrap();
+    let differs_in = |name| parts.iter().any(|part| part.as_str() == name);
+    assert!(differs_in("units and structures"), "{parts:?}");
+    assert!(!differs_in("economy"), "{parts:?}");
+    assert!(!differs_in("random numbers"), "{parts:?}");
 }
 
 fn hud(harness: &Harness) -> &HudGeometry {

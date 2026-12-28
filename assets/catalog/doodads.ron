@@ -60,7 +60,7 @@
                 ),
                 (
                     slug: "moss_patch",
-                    kind: Decal(opacity: 0.9, roughness: 0.85, normal_strength: 1.5),
+                    kind: Decal(opacity: 0.5, roughness: 0.85, normal_strength: 1.5),
                     surfaces: "GD",
                     footprint_units: 1.6,
                     prompt: "An irregular patch of short teal glowing alien moss. Art style: stylized hand-painted 3D game art, painterly, bold chunky proportions and a clear readable silhouette, clean dark outlines; not photorealistic, not a photo. Seen straight from above, flat, no perspective, no cast shadow, on a transparent background (PNG with alpha channel): only the subject, no backdrop, no ground, no text, no watermark, nothing touching the image border, with a clear empty margin on all sides. Square.",

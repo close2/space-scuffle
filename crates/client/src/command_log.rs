@@ -7,7 +7,8 @@
 //!
 //! # The file
 //! A magic number and a format version, then: the build label, the digest of the rule files, the
-//! local slot, the [`MatchSetup`], the desync if there was one, whether the record is whole, the
+//! local slot, the [`MatchSetup`], the desync if there was one, a digest of each part of the world
+//! after the last tick if the games parted (since format 2), whether the record is whole, the
 //! starting world's checksum, the number of ticks and the ticks, each a count of commands, the
 //! commands (slot and [`lockstep::encode_command`]) and the checksum after the tick. A digest of
 //! all of it closes the file, so damage is told from a difference between two games. It holds the
@@ -29,6 +30,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use lockstep::{decode_command, encode_command, Desync, Label, MatchSetup, RulesDigest, WireError};
+use sim_core::checksum::part_checksums;
+use sim_core::SimWorld;
 use sim_types::{PlayerCommand, PlayerSlot, Tick};
 use xxhash_rust::xxh64::xxh64;
 
@@ -44,7 +47,10 @@ pub const LOG_EXTENSION: &str = "sslog";
 const MAGIC: &[u8; 8] = b"SSMATCH\0";
 
 /// The layout described in the module's documentation.
-const FORMAT: u8 = 1;
+const FORMAT: u8 = 2;
+
+/// The oldest layout that is still read. It has no digests of the world's parts.
+const OLDEST_FORMAT: u8 = 1;
 
 /// Room for a few minutes of a match, reserved at the start.
 const FIRST_CAPACITY: usize = 64 << 10;
@@ -74,7 +80,9 @@ pub enum LogError {
     #[error("this is no record of a match")]
     NotALog,
     /// The record was written in a layout this program does not know.
-    #[error("the record has format {0}, and this program reads format {FORMAT}")]
+    #[error(
+        "the record has format {0}, and this program reads formats {OLDEST_FORMAT} to {FORMAT}"
+    )]
     Format(u8),
     /// The file is larger than any record.
     #[error("the file has {0} bytes, more than a record can have")]
@@ -105,6 +113,27 @@ pub struct MatchHeader {
     pub start_checksum: u64,
 }
 
+/// One part of a world and the digest of its state ([`sim_core::checksum::part_checksums`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldPart {
+    /// What the part is called.
+    pub name: Label,
+    /// The digest, comparable between equal builds.
+    pub digest: u64,
+}
+
+/// The parts of `world` as a record holds them.
+#[must_use]
+pub fn world_parts(world: &SimWorld) -> Vec<WorldPart> {
+    let part = |(name, digest)| {
+        Some(WorldPart {
+            name: Label::new(name).ok()?,
+            digest,
+        })
+    };
+    part_checksums(world).into_iter().filter_map(part).collect()
+}
+
 /// The record of a running match.
 #[derive(Debug)]
 pub struct CommandLog {
@@ -114,6 +143,8 @@ pub struct CommandLog {
     count: u32,
     /// Whether every tick given to [`Self::record`] is in `ticks`.
     complete: bool,
+    /// The parts of the world after the last tick, once [`Self::note_world`] was told of it.
+    parts: Vec<WorldPart>,
     limit: usize,
 }
 
@@ -133,6 +164,7 @@ impl CommandLog {
             ticks: Vec::with_capacity(FIRST_CAPACITY.min(limit)),
             count: 0,
             complete: true,
+            parts: Vec::new(),
             limit,
         }
     }
@@ -151,6 +183,14 @@ impl CommandLog {
         } else {
             self.ticks.truncate(start);
             self.complete = false;
+        }
+    }
+
+    /// Notes the parts of `world`, for a match whose two worlds have parted. Does nothing unless
+    /// `world` stands where the record ends: a run of the record could not be compared with it.
+    pub fn note_world(&mut self, world: &SimWorld) {
+        if self.complete && world.current_tick == self.count {
+            self.parts = world_parts(world);
         }
     }
 
@@ -195,10 +235,7 @@ impl CommandLog {
         let mut bytes = Vec::with_capacity(self.ticks.len() + 512);
         bytes.extend_from_slice(MAGIC);
         bytes.push(FORMAT);
-        let build = header.build.as_str().as_bytes();
-        // A label has at most 64 bytes.
-        bytes.push(u8::try_from(build.len()).unwrap_or(u8::MAX));
-        bytes.extend_from_slice(build);
+        write_label(&mut bytes, &header.build);
         bytes.extend_from_slice(&header.rules.0.to_le_bytes());
         bytes.push(header.local.id().0);
         header.setup.encode(&mut bytes);
@@ -207,6 +244,12 @@ impl CommandLog {
             bytes.extend_from_slice(&tick.0.to_le_bytes());
             bytes.extend_from_slice(&ours.to_le_bytes());
             bytes.extend_from_slice(&theirs.to_le_bytes());
+        }
+        // There are fewer than twenty parts.
+        bytes.push(u8::try_from(self.parts.len()).unwrap_or(u8::MAX));
+        for part in &self.parts {
+            write_label(&mut bytes, &part.name);
+            bytes.extend_from_slice(&part.digest.to_le_bytes());
         }
         bytes.push(u8::from(self.complete));
         bytes.extend_from_slice(&header.start_checksum.to_le_bytes());
@@ -261,6 +304,13 @@ impl CommandLog {
     }
 }
 
+fn write_label(bytes: &mut Vec<u8>, label: &Label) {
+    let text = label.as_str().as_bytes();
+    // A label has at most 64 bytes.
+    bytes.push(u8::try_from(text.len()).unwrap_or(u8::MAX));
+    bytes.extend_from_slice(text);
+}
+
 /// One tick of a record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedTick {
@@ -277,6 +327,9 @@ pub struct MatchRecord {
     pub header: MatchHeader,
     /// Where the two games parted, if the record was written for that.
     pub desync: Option<Desync>,
+    /// The parts of the recording machine's world after the last tick. Empty unless the games
+    /// parted, and in a record of format 1.
+    pub parts: Vec<WorldPart>,
     /// Whether it holds every tick the match ran.
     pub complete: bool,
     /// The ticks from the first on. The world after `ticks[n]` is at tick `n + 1`.
@@ -310,7 +363,7 @@ impl MatchRecord {
             return Err(LogError::NotALog);
         }
         let format = fields.byte()?;
-        if format != FORMAT {
+        if !(OLDEST_FORMAT..=FORMAT).contains(&format) {
             return Err(LogError::Format(format));
         }
         let (body, digest) = bytes.split_last_chunk().ok_or(LogError::Damaged)?;
@@ -320,16 +373,12 @@ impl MatchRecord {
         // The digest is no field.
         let rest = fields.0.len().checked_sub(digest.len());
         fields.0 = &fields.0[..rest.ok_or(LogError::Damaged)?];
-        Self::decode_body(fields)
+        Self::decode_body(fields, format)
     }
 
     /// Reads what follows the format version.
-    fn decode_body(mut fields: Fields<'_>) -> Result<Self, LogError> {
-        let length = usize::from(fields.byte()?);
-        let build = std::str::from_utf8(fields.take(length)?)
-            .ok()
-            .and_then(|text| Label::new(text).ok())
-            .ok_or(LogError::Field("a build label"))?;
+    fn decode_body(mut fields: Fields<'_>, format: u8) -> Result<Self, LogError> {
+        let build = fields.label("a build label")?;
         let rules = RulesDigest(fields.word()?);
         let local = PlayerSlot::new(fields.byte()?).ok_or(LogError::Field("a slot"))?;
         let (setup, rest) = MatchSetup::decode(fields.0)?;
@@ -343,6 +392,15 @@ impl MatchRecord {
         } else {
             None
         };
+        let mut parts = Vec::new();
+        if format > OLDEST_FORMAT {
+            for _ in 0..fields.byte()? {
+                parts.push(WorldPart {
+                    name: fields.label("a part of the world")?,
+                    digest: fields.word()?,
+                });
+            }
+        }
         let complete = fields.flag()?;
         let start_checksum = fields.word()?;
         let count = fields.short_word()?;
@@ -364,6 +422,7 @@ impl MatchRecord {
                 start_checksum,
             },
             desync,
+            parts,
             complete,
             ticks,
         })
@@ -388,6 +447,15 @@ impl<'a> Fields<'a> {
 
     fn byte(&mut self) -> Result<u8, LogError> {
         self.array().map(|[byte]| byte)
+    }
+
+    /// A text behind its length; `what` it is, for the error.
+    fn label(&mut self, what: &'static str) -> Result<Label, LogError> {
+        let length = usize::from(self.byte()?);
+        std::str::from_utf8(self.take(length)?)
+            .ok()
+            .and_then(|text| Label::new(text).ok())
+            .ok_or(LogError::Field(what))
     }
 
     fn flag(&mut self) -> Result<bool, LogError> {

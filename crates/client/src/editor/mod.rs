@@ -64,7 +64,7 @@ pub use los_preview::{
 pub use markers::{
     reconcile_marker_entities, setup_marker_assets, sync_marker_entities_system,
     update_marker_billboards_system, MapEntityVisualCatalog, MapMarkerComponent, MarkerAssets,
-    MarkerEntities, MarkerSpriteEntry, StartLocationVisualEntry,
+    MarkerEntities, MarkerLooks, MarkerPictures, StartLocationVisualEntry,
 };
 pub use playtest::{
     autosave_path, initialize_playtest_world, playtest_exit_system, playtest_hud_system,

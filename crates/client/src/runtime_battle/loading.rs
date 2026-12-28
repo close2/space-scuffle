@@ -151,7 +151,7 @@ struct Preparing {
     media: Media,
     ready: Option<Box<(BattleDefinition, PreparedBattle)>>,
     /// The pictures of its map objects, asked for once the match is ready.
-    sprites: Option<[Handle<Image>; 3]>,
+    sprites: Option<Vec<Handle<Image>>>,
 }
 
 #[derive(Default)]

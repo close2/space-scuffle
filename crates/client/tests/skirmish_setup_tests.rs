@@ -1315,7 +1315,7 @@ fn an_undecodable_map_picture_ends_the_load() {
     let catalog = assets().join("catalog/map_entity_visuals.ron");
     let visuals: client::runtime_battle::MapVisualCatalog =
         ron::from_str(&std::fs::read_to_string(catalog).unwrap()).unwrap();
-    let sprite = Path::new(&visuals.gas.sprite).to_owned();
+    let sprite = Path::new(&visuals.gas.sprites[0]).to_owned();
     let file = sprite.file_name().unwrap().to_str().unwrap().to_owned();
     let directory = sprite.parent().unwrap().file_name().unwrap();
     let root = root_with_own_textures(directory.to_str().unwrap(), std::slice::from_ref(&file));
