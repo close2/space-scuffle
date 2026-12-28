@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use client::battle_hud::feed::BattleFeed;
+use client::battle_hud::match_notices::MatchNotices;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::{ResultScreen, ViewerResult};
 use client::battle_hud::HudGeometry;
@@ -1304,6 +1305,13 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
                 })
             });
             assert_eq!(feed_lines(&lost), 0, "the past is no news");
+            let gone = if host_crashes { "Ada" } else { "Ben" };
+            let told = format!("{gone} is back. The match stood still for ");
+            until(&mut [&mut partner, &mut lost], "the notice", |all| {
+                let notices = all[0].app.world().resource::<MatchNotices>();
+                let mut lines = notices.lines();
+                lines.any(|line| line.starts_with(&told))
+            });
             // Orders of the closed game are still on their way when this one is given.
             march(&mut lost);
             let ran = play(&mut [&mut partner, &mut lost], 300, 20);
@@ -1659,7 +1667,7 @@ fn boot_other_version(home: &Path) -> Harness {
     });
     let screen = harness.app.world().resource::<SkirmishSetup>();
     let sign = net(&harness).lobby_sign(&screen.content).unwrap();
-    assert_eq!(sign.title, "Your match with Ada is still going on");
+    assert_eq!(sign.title, "Your match with Ada was interrupted");
     assert!(sign.lines[0].contains("another version"), "{sign:?}");
     assert_eq!(sign.buttons, [NetButton::Setup, NetButton::GiveUp]);
     harness

@@ -27,6 +27,7 @@
 //! # Invariants
 //! - Without a ticket nothing on the setup screen changes.
 //! - A ticket is offered only as long as the other player's game may still wait.
+//! - This game does not know whether the other one's still runs, so no words say that it does.
 //! - A ticket this game can go back with belongs to it while it is offered, so a second game on this
 //!   computer does not offer it as well. One of another version belongs to nobody.
 
@@ -101,7 +102,7 @@ impl WayBack {
     }
 }
 
-/// A match of this player that still goes on.
+/// A match of this player that may still go on.
 #[derive(Debug)]
 pub(super) struct Offer {
     place: Place,
@@ -217,7 +218,7 @@ impl Offer {
 
     /// What is offered, in a few words.
     fn title(&self) -> String {
-        format!("Your match with {} is still going on", self.peer())
+        format!("Your match with {} was interrupted", self.peer())
     }
 
     /// The other player's name.
@@ -375,10 +376,11 @@ impl NetScreens {
         let peer = offer.peer();
         Some(match other.ticket() {
             Some(_) => format!(
-                "{peer}'s game is told, but may not understand this version. Then it waits until \
-                 its ten minutes are over."
+                "If {peer}'s game is still open, it is told, but may not understand this version. \
+                 Then it waits until its ten minutes are over."
             ),
-            None => "The other player's game is not told: it waits until its ten minutes are over."
+            None => "The other player's game is not told: if it is still open, it waits until its \
+                     ten minutes are over."
                 .into(),
         })
     }
@@ -397,8 +399,8 @@ impl NetScreens {
         let setup = &ticket.setup;
         let map = find_map(setup, content).map(|map| format!("Map: {}", map.title));
         let mut lines = vec![format!(
-            "Your game was closed before the match was over. {peer}'s game waits for you, but not \
-             longer than ten minutes."
+            "Your game was closed before the match was over. It can go on if {peer}'s game is \
+             still open: that one waits for you, but not longer than ten minutes."
         )];
         lines.extend(map);
         lines.push(
@@ -436,8 +438,8 @@ fn other_version_sign(title: String, other: &OtherVersion, peer: &str) -> Sign {
         ));
     }
     lines.push(format!(
-        "Start the version you played it with to go back into it: {peer}'s game waits for you, but not \
-         longer than ten minutes."
+        "Start the version you played it with to go back into it. It can go on if {peer}'s game is \
+         still open: that one waits for you, but not longer than ten minutes."
     ));
     Sign {
         title,
@@ -474,7 +476,7 @@ fn way_back_words(reason: &EndReason, peer: &str, detail: Option<&str>) -> Strin
         EndReason::NoAnswer => format!(
             "{peer}'s game does not answer. The line may be down, or {peer} has closed the game. \
              You can try again. A match lives only while one of the two games stays open: if {peer}'s \
-             was closed too, it is over."
+             was closed too, it cannot go on, and \"Give it up\" ends it."
         ),
         EndReason::NoMatch => format!("The match with {peer} is already over."),
         EndReason::PeerLeft | EndReason::PeerGaveUp => {

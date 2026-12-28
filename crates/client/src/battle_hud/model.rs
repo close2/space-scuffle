@@ -25,7 +25,7 @@ use sim_core::{Entity, SimWorld};
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use sim_types::{
     AnimState, CarrierView, EnergyView, EntityId, HangarView, LarvaSpawnerView, MatchResult,
-    PlayerId, PlayerView, QueuedItem, Tick, UnitMorphView, UnitTypeId,
+    PlayerId, PlayerView, QueuedItem, RenderSnapshot, Tick, UnitMorphView, UnitTypeId,
 };
 
 use super::card_names::CardNames;
@@ -184,6 +184,9 @@ pub struct HudModel {
     pub viewer: Option<PlayerId>,
     /// Whether the match still takes orders.
     pub orders_open: bool,
+    /// `false` only for a viewer whose town halls are lost and who has no unit that can raise
+    /// another, as of the latest tick.
+    pub can_found_hall: bool,
     /// The single selected or inspected unit, if there is exactly one.
     pub focus: Option<FocusedUnit>,
     /// The unit the panel leads with, if anything is selected or inspected.
@@ -1105,6 +1108,8 @@ pub fn refresh_hud_model(
             &world.map,
         );
         model.orders_open = orders_open(world);
+        let frame = session.frames.presented();
+        model.can_found_hall = can_found_hall(frame, world, &model.catalog, viewer);
         model.verdict_tick = match session.frames.presented().match_result {
             MatchResult::InProgress => None,
             MatchResult::Victory { tick, .. } | MatchResult::Draw { tick } => Some(tick),
@@ -1119,6 +1124,27 @@ pub fn refresh_hud_model(
         model.rebuild_selection(Some(world), &selection, bubbles, !ownership.pointer);
         model.refills += 1;
     }
+}
+
+/// Whether `viewer` of `frame` has a town hall, or a unit in `world` that can raise one. It reads
+/// no entity of another player.
+fn can_found_hall(
+    frame: &RenderSnapshot,
+    world: &SimWorld,
+    catalog: &CommandCatalog,
+    viewer: PlayerId,
+) -> bool {
+    let without_hall = viewer.slot().is_some_and(|slot| {
+        let own = frame.players[slot.index()];
+        own.revealed || own.reveal_ticks_left.is_some()
+    });
+    !without_hall
+        || world.entities.values().any(|unit| {
+            unit.owner == viewer
+                && catalog
+                    .archetype(unit.unit_type_id)
+                    .is_some_and(|archetype| archetype.founds_hall)
+        })
 }
 
 /// Points the panel at the single selected or inspected unit.
@@ -1154,9 +1180,12 @@ pub fn refresh_hud_focus(
 #[allow(clippy::expect_used)]
 mod tests {
     use super::{
-        seconds_up, unit_morph_progress, FocusedUnit, HudModel, MorphFocus, SelectionLead,
+        can_found_hall, seconds_up, unit_morph_progress, CommandCatalog, FocusedUnit, HudModel,
+        MorphFocus, SelectionLead,
     };
-    use sim_types::{EntityId, LarvaSpawnerView, Supply, UnitMorphView, UnitTypeId};
+    use sim_types::{
+        EntityId, LarvaSpawnerView, PlayerId, RenderSnapshot, Supply, UnitMorphView, UnitTypeId,
+    };
 
     fn focused(morph: Option<MorphFocus>, larva: Option<LarvaSpawnerView>) -> FocusedUnit {
         FocusedUnit {
@@ -1174,6 +1203,48 @@ mod tests {
         }
     }
 
+    /// A player without a town hall is told to start one only while a unit of theirs can.
+    #[test]
+    fn only_a_builder_of_the_viewer_can_bring_a_town_hall_back(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut world = sim_fixtures::default_battle_sandbox()?;
+        let catalog = CommandCatalog::build(&world.catalog, &world.upgrade_catalog, |_| None);
+        let builds = |unit_type| {
+            catalog
+                .archetype(unit_type)
+                .is_some_and(|archetype| archetype.founds_hall)
+        };
+        let builder = world
+            .catalog
+            .archetypes()
+            .find(|archetype| builds(archetype.unit_type_id))
+            .ok_or("a builder")?
+            .unit_type_id;
+        // The sandbox holds soldiers only: one of them becomes a builder.
+        let unit = world.entities.values_mut().next().ok_or("a unit")?;
+        unit.unit_type_id = builder;
+        let viewer = unit.owner;
+        let mut frame = RenderSnapshot::default();
+        frame.players[usize::from(viewer.0)].revealed = true;
+        assert!(can_found_hall(&frame, &world, &catalog, viewer));
+
+        // Another player's builders do not count.
+        let other = PlayerId(viewer.0 ^ 1);
+        for unit in world.entities.values_mut() {
+            if builds(unit.unit_type_id) {
+                unit.owner = other;
+            }
+        }
+        assert!(!can_found_hall(&frame, &world, &catalog, viewer));
+        frame.players[usize::from(viewer.0)].revealed = false;
+        frame.players[usize::from(viewer.0)].reveal_ticks_left = Some(5);
+        assert!(!can_found_hall(&frame, &world, &catalog, viewer));
+        // With a town hall nothing is asked.
+        frame.players[usize::from(viewer.0)].reveal_ticks_left = None;
+        assert!(can_found_hall(&frame, &world, &catalog, viewer));
+        Ok(())
+    }
+
     /// Only a status that hurries production is told, and only of the unit in focus.
     #[test]
     fn the_focused_structure_says_how_much_faster_a_status_makes_it_work_and_how_long() {
@@ -1183,7 +1254,7 @@ mod tests {
         let lead = |id| SelectionLead {
             id,
             unit_type: UnitTypeId(1),
-            owner: sim_types::PlayerId(0),
+            owner: PlayerId(0),
         };
         let borne = |entity, status, remaining_ticks| sim_types::StatusTimeView {
             entity,
