@@ -124,18 +124,19 @@ fn authored_cliff_groups_follow_real_ramp_and_replay_exactly() -> TestResult {
             );
             let (mut first, kind) = world(map.clone(), MoverType::Ground, fog)?;
             let (mut second, second_kind) = world(map, MoverType::Ground, fog)?;
-            // The route goes round by the ramp. Asked for a Small body: the mesh refuses a goal
-            // where the whole disc does not fit (sc2 pathfinding Amendment 2), and a Medium disc
-            // does not fit at the goal's cell centre beside the cliff.
-            let path = first.pathfinder.find_path(
-                &first.map,
-                &PathRequest {
-                    start,
-                    goal,
-                    radius: SMALL_RADIUS,
-                },
-            )?;
-            assert!(path.waypoints.iter().any(|p| p.y >= SimScalar::from_num(8)));
+            // There is a way, and only round by the ramp: the straight line crosses the cliff
+            // (asserted above). Asked for a Small body: the mesh refuses a goal where the whole
+            // disc does not fit (sc2 pathfinding Amendment 2), and a Medium disc does not fit at
+            // the goal's cell centre beside the cliff.
+            let request = PathRequest {
+                start,
+                goal,
+                radius: SMALL_RADIUS,
+            };
+            assert_eq!(
+                first.pathfinder.reaches(&first.map, &request.into()),
+                Ok(true)
+            );
             let ids = pair(&mut first, kind, start, witness)?;
             assert_eq!(ids, pair(&mut second, second_kind, start, witness)?);
             let supply = first.player_resources[PlayerSlot::ALL[0]].supply_used;

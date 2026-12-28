@@ -45,6 +45,9 @@ mod bevel;
 mod diagonal;
 #[path = "support/mesh_laws.rs"]
 mod mesh_laws;
+#[path = "support/way.rs"]
+mod way;
+use way::way_exists;
 
 use diagonal::{abyss, ground, ramp_cell};
 use mesh_laws::{check_mesh_laws, check_runs};
@@ -475,7 +478,7 @@ fn the_pathfinder_holds_one_mesh_per_class() {
     );
     let req = request(unknown, point(3.5, 2.5), point(9.5, 2.5));
     assert_eq!(
-        pathfinder.find_path_with_vision(&map, &req).err(),
+        pathfinder.reaches(&map, &req).err(),
         Some(MapError::UnknownTerrainClass { class: unknown })
     );
     assert_eq!(
@@ -493,41 +496,40 @@ fn the_pathfinder_holds_one_mesh_per_class() {
     );
 }
 
-/// A class routes straight over a cliff it may step and around one it may not; ground takes the
-/// ramp. The segment predicate of each class's mesh agrees.
+/// A class walks straight over a cliff it may step and has no way over one it may not; ground
+/// takes the ramp. The segment predicate of each class's mesh agrees.
 #[test]
-fn each_class_routes_on_its_own_mesh() {
+fn each_class_finds_its_way_on_its_own_mesh() {
     let map = class_fixture();
     let [g, s1, s2] = CLASSES;
     let mut pathfinder = Pathfinder::with_classes(&map, &[s1, s2]);
     let (low, high) = (point(3.5, 2.5), point(9.5, 2.5));
-    let ground = pathfinder
-        .find_path_with_vision(&map, &request(g, low, high))
-        .expect("ground reaches level 2 by the ramp");
-    assert!(ground.waypoints.len() > 2, "ground turns towards the ramp");
-    assert!(ground
-        .waypoints
-        .iter()
-        .any(|w| w.y > SimScalar::from_num(3)));
+    assert!(
+        !pathfinder.segment_is_passable(&map, &request(g, low, high), low, high),
+        "ground does not step the cliff"
+    );
+    assert!(
+        way_exists(&mut pathfinder, &map, request(g, low, high)),
+        "ground reaches level 2 by the ramp"
+    );
     for class in [s1, s2] {
-        let route = pathfinder
-            .find_path_with_vision(&map, &request(class, low, high))
-            .expect("a cliff class steps the one-level cliff");
-        assert_eq!(route.waypoints, [low, high], "{class:?} walks straight");
-        assert!(pathfinder.segment_is_passable(&map, &request(class, low, high), low, high));
+        assert!(
+            pathfinder.segment_is_passable(&map, &request(class, low, high), low, high),
+            "{class:?} walks straight over the one-level cliff"
+        );
+        assert!(way_exists(&mut pathfinder, &map, request(class, low, high)));
     }
-    assert!(!pathfinder.segment_is_passable(&map, &request(g, low, high), low, high));
-    // The level-3 plateau: only step 2 reaches it; step 1 and ground find no route.
+    // The level-3 plateau: only step 2 reaches it; step 1 and ground have no way.
     let (outside, plateau) = (point(15.5, 2.5), point(20.5, 2.5));
-    let jumper = pathfinder
-        .find_path_with_vision(&map, &request(s2, outside, plateau))
-        .expect("step 2 crosses the two-level cliff");
-    assert_eq!(jumper.waypoints, [outside, plateau]);
+    let jump = request(s2, outside, plateau);
+    assert!(
+        pathfinder.segment_is_passable(&map, &jump, outside, plateau),
+        "step 2 crosses the two-level cliff"
+    );
+    assert!(way_exists(&mut pathfinder, &map, jump));
     for class in [g, s1] {
         assert!(
-            pathfinder
-                .find_path_with_vision(&map, &request(class, outside, plateau))
-                .is_err(),
+            !way_exists(&mut pathfinder, &map, request(class, outside, plateau)),
             "{class:?} has no way onto the level-3 plateau"
         );
     }

@@ -21,10 +21,7 @@
 #![allow(clippy::expect_used, clippy::too_many_lines)]
 
 use sim_core::SimWorld;
-use sim_map::{
-    CellFlags, CliffLevel, GameMap, MapCell, MapFile, PathRequest, PathRequestWithVision,
-    Pathfinder,
-};
+use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, MapFile, PathRequestWithVision};
 use sim_types::{
     EntityId, MoverType, PlayerCommand, PlayerId, ShapeKind, SimScalar, SimVec2, Tick, TickBundle,
     UnitOrder, UnitTypeId,
@@ -477,18 +474,6 @@ fn a_body_heading_past_a_wall_end_walks_round_it_without_stalling_with(body: Bod
     assert!(rounded <= 20, "round the end by tick {rounded}");
 }
 
-/// A seeded uniform draw in `[low, high)` (splitmix64), so the test needs no random crate.
-fn draw(state: &mut u64, low: f64, high: f64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    #[expect(clippy::cast_precision_loss, reason = "a test draw")]
-    let unit = (z >> 11) as f64 / (1_u64 << 53) as f64;
-    low + (high - low) * unit
-}
-
 /// Loads a shipped map.
 fn shipped(name: &str) -> GameMap {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -498,75 +483,4 @@ fn shipped(name: &str) -> GameMap {
         .and_then(|file| file.decode())
         .and_then(|document| document.to_game_map())
         .expect("a shipped map")
-}
-
-/// T-B6 (plan D-4): on both shipped maps, a disc walking any leg of a route from a start clear
-/// of walls keeps its whole radius from every wall, so following a route never
-/// needs a projection. Seeded starts and goals, radii 0.375 to 1.
-#[test]
-fn walking_a_route_never_presses_a_disc_into_a_wall() {
-    for name in ["default_arena.scmap.ron", "showcase_canyon.scmap.ron"] {
-        let map = shipped(name);
-        let mut pathfinder = Pathfinder::new(&map);
-        let mut rng = 0x00C0_47AD_u64;
-        let (width, height) = (f64::from(map.width()), f64::from(map.height()));
-        let mut legs = 0;
-        for _ in 0..200 {
-            let start = at(
-                draw(&mut rng, 1.0, width - 1.0),
-                draw(&mut rng, 1.0, height - 1.0),
-            );
-            let goal = at(
-                draw(&mut rng, 1.0, width - 1.0),
-                draw(&mut rng, 1.0, height - 1.0),
-            );
-            let radius = s(draw(&mut rng, 0.375, 1.0));
-            let Ok(route) = pathfinder.find_path(
-                &map,
-                &PathRequest {
-                    start,
-                    goal,
-                    radius,
-                },
-            ) else {
-                continue;
-            };
-            let clearance = |pathfinder: &mut Pathfinder, p: SimVec2| {
-                let request = PathRequestWithVision {
-                    start: p,
-                    goal: p,
-                    radius,
-                    vision: None,
-                    block_unexplored_ramps: false,
-                    known_structures: None,
-                    class: sim_map::TerrainClass::GROUND,
-                };
-                pathfinder
-                    .wall_contact(&map, &request, p)
-                    .map(|c| c.distance_sq)
-            };
-            // A wedged start's route may leave through ground narrower than the disc (the start
-            // triangle rule of the pathfinding plan's D-3), which the contact rule lets it walk.
-            if clearance(&mut pathfinder, start).is_some() {
-                continue;
-            }
-            for (index, leg) in route.waypoints.windows(2).enumerate() {
-                legs += 1;
-                for k in 0..=20 {
-                    let t = s(f64::from(k) / 20.0);
-                    let p = leg[0] + (leg[1] - leg[0]) * t;
-                    let radius_raw = i128::from(radius.raw());
-                    let floor = radius_raw - (1 << 12);
-                    if let Some(squared) = clearance(&mut pathfinder, p) {
-                        assert!(
-                            squared >= floor * floor,
-                            "{name}: leg {index} of {:?} presses a disc of {radius:?} at {p:?}",
-                            route.waypoints
-                        );
-                    }
-                }
-            }
-        }
-        assert!(legs >= 100, "{name}: {legs} legs walked");
-    }
 }

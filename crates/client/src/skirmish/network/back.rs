@@ -47,7 +47,7 @@ use super::view::{find_map, NetButton, NetView, Role, Sign};
 use super::{NetRequest, NetScreens};
 use crate::content_identity::{build_label, identity};
 use crate::skirmish::content::SkirmishContent;
-use crate::skirmish::{SetupPhase, SkirmishSetup};
+use crate::skirmish::{Notice, SetupPhase, SkirmishSetup};
 use crate::ResolvedAssetsRoot;
 
 /// What a look into the folder of tickets gives.
@@ -183,7 +183,7 @@ pub(in crate::skirmish) fn look_for_ticket(
     };
     if is_over {
         if let Some(offer) = screens.offer.take().filter(|_| has_run_out) {
-            setup.failure = Some(offer.run_out_words());
+            setup.notice = Some(Notice::result(offer.run_out_words()));
         }
         screens.keep_match();
     }
@@ -418,8 +418,15 @@ impl NetScreens {
     }
 
     /// Why this side did not get back into its match.
-    pub(super) fn way_back_failure(&self, reason: &EndReason, detail: Option<&str>) -> String {
-        way_back_words(reason, self.peer(), detail)
+    pub(super) fn way_back_failure(&self, reason: &EndReason, detail: Option<&str>) -> Notice {
+        let words = way_back_words(reason, self.peer(), detail);
+        // The other one's game has said how the match ended, or their leaving ended it.
+        match reason {
+            EndReason::NoMatch(Some(_)) | EndReason::PeerLeft | EndReason::PeerGaveUp => {
+                Notice::result(words)
+            }
+            _ => Notice::fault(words),
+        }
     }
 }
 

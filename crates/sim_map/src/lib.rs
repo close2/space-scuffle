@@ -45,12 +45,10 @@ pub use map_format::{
     MIN_MAP_DIMENSION, WATCHTOWER_ENTITY_ID_BASE,
 };
 pub use navmesh::{
-    funnel::Side, predicates::LatticePoint, search::MeshRoute, segment::WallContact, EdgeKind,
-    NavMesh, NavMeshError, TriangleKind, TriangleLabel,
+    predicates::LatticePoint, segment::WallContact, EdgeKind, NavMesh, NavMeshError, TriangleKind,
+    TriangleLabel,
 };
-pub use pathfinding::{
-    PathRequest, PathRequestWithVision, PathResult, Pathfinder, CORNER_SAFETY_MARGIN,
-};
+pub use pathfinding::{PathRequest, PathRequestWithVision, Pathfinder, CORNER_SAFETY_MARGIN};
 pub use sim_types::VisibilityState;
 pub use traversal::TerrainClass;
 pub use validation::{

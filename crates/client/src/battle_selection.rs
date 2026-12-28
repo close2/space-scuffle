@@ -48,6 +48,8 @@ pub struct BattleSelection {
     owner: Option<PlayerId>,
     selected: Vec<EntityId>,
     inspected: Option<EntityId>,
+    /// See [`Self::tower`].
+    tower: Option<usize>,
     /// See [`Self::choices`].
     choices: u64,
     groups: [Vec<EntityId>; CONTROL_GROUP_COUNT],
@@ -136,6 +138,7 @@ impl BattleSelection {
         self.choices += 1;
         self.selected.clear();
         self.inspected = None;
+        self.tower = None;
     }
 
     /// Selected units of the local player, sorted by ID.
@@ -148,6 +151,19 @@ impl BattleSelection {
     #[must_use]
     pub fn inspected(&self) -> Option<EntityId> {
         self.inspected
+    }
+
+    /// The watchtower being looked at, by its place in the map's list, if any. A tower is no
+    /// entity: it is never ordered, and looking at it selects nothing.
+    #[must_use]
+    pub const fn tower(&self) -> Option<usize> {
+        self.tower
+    }
+
+    /// Replaces the selection with the map's watchtower `index`, which is only looked at.
+    pub fn inspect_tower(&mut self, index: usize) {
+        self.clear();
+        self.tower = Some(index);
     }
 
     /// Whether `id` should draw as selected.
@@ -166,6 +182,7 @@ impl BattleSelection {
     pub fn toggle(&mut self, id: EntityId) {
         self.choices += 1;
         self.inspected = None;
+        self.tower = None;
         match self.selected.binary_search(&id) {
             Ok(index) => {
                 self.selected.remove(index);
@@ -178,6 +195,7 @@ impl BattleSelection {
     pub fn keep(&mut self, mut keep: impl FnMut(EntityId) -> bool) {
         self.choices += 1;
         self.inspected = None;
+        self.tower = None;
         self.selected.retain(|&id| keep(id));
     }
 
@@ -196,7 +214,7 @@ impl BattleSelection {
     /// (a Shift-box round nothing new) change nothing and are no choice.
     pub fn extend(&mut self, ids: impl IntoIterator<Item = EntityId>) {
         let before = self.selected.len();
-        let looking = self.inspected.take().is_some();
+        let looking = self.inspected.take().is_some() | self.tower.take().is_some();
         self.selected.extend(ids);
         self.selected.sort_unstable();
         self.selected.dedup();
@@ -218,6 +236,7 @@ impl BattleSelection {
         if self.selected.binary_search(&id).is_ok() {
             self.choices += 1;
             self.inspected = None;
+            self.tower = None;
             for member in conjoined(view, id) {
                 if let Ok(index) = self.selected.binary_search(&member) {
                     self.selected.remove(index);
@@ -284,6 +303,7 @@ impl BattleSelection {
         self.choices += 1;
         self.selected.clone_from(group);
         self.inspected = None;
+        self.tower = None;
     }
 
     /// Members of control group `index`, sorted by ID.

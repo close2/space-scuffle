@@ -357,6 +357,33 @@ impl BattleView<'_, '_> {
         (!hidden).then_some((ResourceNodeId(index), center))
     }
 
+    // PERFORMANCE RATIONALE:
+    // Why: A left click on nothing else must find the watchtower under the pointer.
+    // What: One analytic ray-sphere test per tower.
+    // Trade-off: O(towers) per click rather than a spatial index; a map holds a few.
+    /// Returns the place, in the map's list, of the nearest watchtower whose picture is under
+    /// `ray`.
+    fn pick_tower(&self, world: &SimWorld, ray: Ray3d) -> Option<usize> {
+        let objects = &self.map_objects.as_ref()?.objects;
+        // Records hold the watchtowers after the resources, in map order.
+        let towers = objects.get(world.map.resources().len()..)?;
+        let (index, distance) = towers
+            .iter()
+            .enumerate()
+            .filter(|(_, object)| object.visible)
+            .filter_map(|(index, object)| {
+                let radius = (object.size * 0.5).max(NODE_PICK_RADIUS);
+                let distance =
+                    ray_sphere_intersect(ray.origin, *ray.direction, object.position, radius)?;
+                Some((index, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let hidden = self
+            .terrain_distance(ray)
+            .is_some_and(|ground| ground + TERRAIN_OCCLUSION_MARGIN < distance);
+        (!hidden).then_some(index)
+    }
+
     /// Returns the terrain point under `ray`, in Bevy world space.
     pub(crate) fn ground_point(&self, ray: Ray3d) -> Option<Vec3> {
         let terrain = self.terrain.as_ref()?;
@@ -839,7 +866,8 @@ fn cast_target(
     })
 }
 
-/// Applies a click at `position`. A click on nothing clears the selection unless Shift is held.
+/// Applies a click at `position`. A click on nothing clears the selection unless Shift is held; a
+/// click on a watchtower, with no unit in front of it, looks at the tower.
 /// A double or Ctrl click on an own unit or structure selects all of its type in view, which Shift
 /// adds to the selection.
 fn apply_click(
@@ -878,7 +906,13 @@ fn apply_click(
         _ if additive => {}
         Some(unit) if unit.owner == owner => selection.select_conjoined(unit.id, larva),
         Some(unit) => selection.inspect(unit.id),
-        None => selection.clear(),
+        None => {
+            let ray = view.ray(position);
+            match ray.and_then(|ray| view.pick_tower(world, ray)) {
+                Some(tower) => selection.inspect_tower(tower),
+                None => selection.clear(),
+            }
+        }
     }
 }
 

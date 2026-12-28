@@ -15,6 +15,7 @@ agent owns:
 the hand-in for each, is listed in [`missing-media.md`](missing-media.md), the request list for the owner's media pipeline.
 
 **Map objects as 3D models** (an idea, not decided; the sprites stay): [`map-objects-3d.md`](map-objects-3d.md).
+**3D effects** (a proposal; nothing is built): how they are stored and how units ask for them: [`effects-3d.md`](effects-3d.md).
 
 Charter §1.2 applies unchanged: every clip is the untouched file the service returned, and every pin is the untouched
 output of an image model, its uniform scale and centre crop to 1280×720, or frame 0 of a real Veo clip.
