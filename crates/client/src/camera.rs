@@ -21,7 +21,8 @@ use crate::input_bindings::{
     any_pressed, CAMERA_BOOKMARK_KEYS, CONTROL_MODIFIERS, PAN_BACK_KEYS, PAN_FORWARD_KEYS,
     PAN_LEFT_KEYS, PAN_RIGHT_KEYS,
 };
-use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
+use crate::world_pointer::{PointerStep, WorldPointer};
+use bevy::input::mouse::{MouseMotion, MouseScrollUnit};
 use bevy::prelude::*;
 use std::collections::HashMap;
 
@@ -282,7 +283,7 @@ pub fn camera_control_system(
     keyboard: Res<'_, ButtonInput<KeyCode>>,
     mut drag: crate::camera_drag::CameraDragInput<'_, '_>,
     mut mouse_motion_events: EventReader<'_, '_, MouseMotion>,
-    mut scroll_events: EventReader<'_, '_, MouseWheel>,
+    pointer: Res<'_, WorldPointer>,
     mut query: Query<'_, '_, (Entity, &mut RtsCamera, &mut Transform, &Camera)>,
     ownership: Res<'_, crate::input_policy::InputOwnership>,
     windows: Query<'_, '_, (Entity, &Window), With<bevy::window::PrimaryWindow>>,
@@ -293,7 +294,6 @@ pub fn camera_control_system(
     let Ok((camera_entity, mut cam, mut transform, lens)) = query.get_single_mut() else {
         drag.cancel_missing();
         mouse_motion_events.clear();
-        scroll_events.clear();
         return;
     };
     let dt = time.delta_secs();
@@ -337,13 +337,13 @@ pub fn camera_control_system(
         &mut cam,
         lens,
         windows.get_single().ok(),
-        &ownership,
+        (&ownership, &pointer),
     );
 
     // 3. Scroll Wheel Zoom
-    for ev in scroll_events.read() {
-        if ownership.pointer && ownership.window == Some(ev.window) {
-            cam.zoom(wheel_lines(ev.y, ev.unit));
+    for step in pointer.steps() {
+        if let PointerStep::Scrolled(lines) = step.change {
+            cam.zoom(lines);
         }
     }
 

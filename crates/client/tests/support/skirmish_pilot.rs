@@ -658,13 +658,15 @@ fn send_input(
             window_events.send(WindowEvent::MouseButtonInput(input));
         }
         Input::Key(key_code, state) => {
-            keys.send(KeyboardInput {
+            let input = KeyboardInput {
                 key_code,
                 logical_key: Key::Unidentified(NativeKey::Unidentified),
                 state,
                 repeat: false,
                 window,
-            });
+            };
+            keys.send(input.clone());
+            window_events.send(WindowEvent::KeyboardInput(input));
         }
     }
 }

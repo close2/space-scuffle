@@ -43,7 +43,7 @@ fn apply(state: &mut CameraDragState, context: DragContext, events: &[WindowEven
         .advance(
             Some(context),
             events.iter().any(|e| geometry_event(e, context.window)),
-            events.iter(),
+            events.iter().map(|event| (event, context.pointer_owned)),
             |a, b| Some(a - b),
         )
         .expect("test counters have ample capacity")
@@ -297,7 +297,7 @@ fn absent_owner_drains_events_and_invalid_ray_cancels() {
         .advance(
             None,
             false,
-            events.iter().inspect(|_| consumed += 1),
+            events.iter().inspect(|_| consumed += 1).map(|e| (e, true)),
             |_, _| None,
         )
         .expect("small counters");
@@ -309,7 +309,7 @@ fn absent_owner_drains_events_and_invalid_ray_cancels() {
             .advance(
                 Some(context),
                 false,
-                [cursor(context.window, 220.0)].iter(),
+                [(&cursor(context.window, 220.0), false)].into_iter(),
                 |_, _| None
             )
             .expect("small counters"),
@@ -329,7 +329,7 @@ fn counter_overflow_is_explicit_and_failed_state_never_moves() {
         .advance(
             Some(context),
             false,
-            [button(context.window, ButtonState::Released)].iter(),
+            [(&button(context.window, ButtonState::Released), false)].into_iter(),
             |a, b| Some(a - b)
         )
         .is_err());

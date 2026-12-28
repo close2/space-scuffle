@@ -28,7 +28,6 @@
     clippy::cast_precision_loss
 )]
 
-use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -347,15 +346,8 @@ fn spawn_beside(
 
 /// Sends keyboard events that all arrive within one frame.
 fn chord(harness: &mut Harness, events: &[(KeyCode, ButtonState)]) {
-    let window = harness.window();
     for (key_code, state) in events {
-        harness.app.world_mut().send_event(KeyboardInput {
-            key_code: *key_code,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
-            state: *state,
-            repeat: false,
-            window,
-        });
+        harness.queue_key(*key_code, *state);
     }
     harness.step(1);
 }
@@ -477,6 +469,164 @@ fn an_armed_press_and_a_minimap_press_act_at_their_place_when_the_picture_is_slo
     });
     if !far {
         wrong.push(format!("minimap right: {given:?}"));
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// The inputs of the frames, the orders they give, each as (is it a building, is it queued),
+/// and whether the worker is still selected afterwards.
+type OrderCase<'a> = (&'a str, &'a [&'a [PointerInput]], &'a [(bool, bool)], bool);
+
+/// At four pictures a second a command's key and the click it is meant for share a frame, and act
+/// in the order the player made them, as do Escape and the release of Shift around a click.
+#[test]
+fn a_command_key_and_a_click_in_one_slow_frame_act_in_their_order() {
+    use PointerInput::{Down, KeyDown, KeyUp, Tap, To, Up};
+    let mut harness = skirmish();
+    let (worker, site) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let at = harness.ground_on_screen(site);
+    let away = harness.ground_on_screen(site + Vec2::new(-4.0, 3.0));
+    let attack = position_of_label(&harness, CardLabel::Attack);
+    let attack = key_at(&harness, attack);
+    harness.tap_key(BUILD_KEY);
+    let place = turn_to(&mut harness, structure);
+    let place = key_at(&harness, place);
+    harness.tap_key(CANCEL_KEY);
+    let shift = SHIFT_MODIFIERS[0];
+
+    let cases: [OrderCase<'_>; 13] = [
+        (
+            "attack key, click",
+            &[&[To(at), Tap(attack), Down, Up, To(away)]],
+            &[(false, false)],
+            true,
+        ),
+        (
+            "click, attack key",
+            &[&[To(at), Down, Up, Tap(attack)]],
+            &[],
+            false,
+        ),
+        (
+            "attack key and press, release in the next frame",
+            &[
+                &[To(at), KeyDown(attack), Down, To(away)],
+                &[KeyUp(attack), Up],
+            ],
+            &[(false, false)],
+            true,
+        ),
+        (
+            "build keys, click",
+            &[&[To(at), Tap(BUILD_KEY), Tap(place), Down, Up, To(away)]],
+            &[(true, false)],
+            true,
+        ),
+        (
+            "build key, structure key with the click",
+            &[&[Tap(BUILD_KEY)], &[To(at), Tap(place), Down, Up]],
+            &[(true, false)],
+            true,
+        ),
+        (
+            "attack key, Escape, click",
+            &[&[To(at), Tap(attack), Tap(CANCEL_KEY), Down, Up]],
+            &[],
+            false,
+        ),
+        (
+            "armed before, Escape, click",
+            &[&[To(at), Tap(attack)], &[Tap(CANCEL_KEY), Down, Up]],
+            &[],
+            false,
+        ),
+        (
+            "armed before, click, Escape",
+            &[&[To(at), Tap(attack)], &[Down, Up, Tap(CANCEL_KEY)]],
+            &[(false, false)],
+            true,
+        ),
+        (
+            "Shift around two clicks, then a plain one",
+            &[&[
+                To(at),
+                Tap(attack),
+                KeyDown(shift),
+                Down,
+                Up,
+                Down,
+                Up,
+                KeyUp(shift),
+                Down,
+                Up,
+            ]],
+            &[(false, true), (false, true)],
+            false,
+        ),
+        (
+            "armed before, Shift around a click",
+            &[
+                &[To(at), Tap(attack)],
+                &[KeyDown(shift), Down, Up, KeyUp(shift)],
+                &[Down, Up],
+            ],
+            &[(false, true)],
+            false,
+        ),
+        (
+            "kept by Shift, a click, then Shift up",
+            &[
+                &[To(at), Tap(attack), KeyDown(shift), Down, Up],
+                &[Down, Up, KeyUp(shift)],
+            ],
+            &[(false, true), (false, true)],
+            true,
+        ),
+        (
+            "kept by Shift, Shift up, then a click",
+            &[
+                &[To(at), Tap(attack), KeyDown(shift), Down, Up],
+                &[KeyUp(shift), Down, Up],
+            ],
+            &[(false, true)],
+            false,
+        ),
+        (
+            "Shift tapped before the click",
+            &[&[To(at), Tap(attack), Tap(shift), Down, Up]],
+            &[(false, false)],
+            true,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, frames, orders, selected) in cases {
+        // A click soon after another is a double click, which selects every worker.
+        harness.play_slowly(250, &[]);
+        harness.select(worker);
+        assert_eq!(mode(&harness), CommandMode::Normal, "before {name}");
+        let before = harness.pending_orders();
+        harness.play_slowly(250, frames);
+        let given = pending(&harness).split_off(before);
+        let as_meant = given.len() == orders.len()
+            && given.iter().zip(orders).all(|(command, &(build, queued))| {
+                command.queue == queued
+                    && match command.order {
+                        UnitOrder::Build { cell_x, cell_y, .. } => {
+                            build && (cell_x, cell_y) == SITE_CORNER
+                        }
+                        UnitOrder::AttackMove { target } => {
+                            !build && Vec2::from_array(target.to_f32_array()).distance(site) < 0.5
+                        }
+                        _ => false,
+                    }
+            });
+        let kept = harness.selection().ids() == [worker];
+        if !as_meant || kept != selected || mode(&harness) != CommandMode::Normal {
+            let mode = mode(&harness);
+            wrong.push(format!("{name}: {given:?}, selected {kept}, {mode:?}"));
+        }
+        *harness.app.world_mut().resource_mut::<CommandMode>() = CommandMode::Normal;
     }
     assert_eq!(wrong, Vec::<String>::new());
 }

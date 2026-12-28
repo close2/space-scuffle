@@ -17,7 +17,6 @@
 
 use std::fmt::Write;
 
-use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use sim_core::SimWorld;
 use sim_types::{EntityId, PlayerId};
@@ -29,11 +28,10 @@ use crate::battle_input::controls_open;
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_selection::BattleSelection;
 use crate::camera_drag::CameraDragState;
-use crate::input_bindings::{
-    any_pressed, ALT_MODIFIERS, CONTROL_MODIFIERS, IDLE_WORKER_KEY, IDLE_WORKER_KEY_LABEL,
-};
+use crate::input_bindings::{IDLE_WORKER_KEY, IDLE_WORKER_KEY_LABEL};
 use crate::input_policy::InputOwnership;
 use crate::lab_ui::LabState;
+use crate::world_pointer::WorldPointer;
 
 /// The viewer's idle workers, as of the latest refresh.
 #[derive(Debug, Default)]
@@ -109,8 +107,7 @@ impl IdleWorkers {
     reason = "Bevy passes each system parameter by value"
 )]
 pub fn select_idle_worker(
-    mut events: EventReader<'_, '_, KeyboardInput>,
-    keyboard: Res<'_, ButtonInput<KeyCode>>,
+    pointer: Res<'_, WorldPointer>,
     mut intent: ResMut<'_, HudIntent>,
     ownership: Res<'_, InputOwnership>,
     lab: Res<'_, LabState>,
@@ -121,16 +118,10 @@ pub fn select_idle_worker(
     mut drag: ResMut<'_, CameraDragState>,
 ) {
     let clicked = std::mem::take(&mut intent.idle_worker);
-    let chord =
-        any_pressed(&keyboard, &CONTROL_MODIFIERS) || any_pressed(&keyboard, &ALT_MODIFIERS);
-    let typed = events
-        .read()
-        .filter(|event| {
-            event.key_code == IDLE_WORKER_KEY && event.state.is_pressed() && !event.repeat
-        })
-        .count()
-        > 0;
-    let pressed = clicked || (typed && !chord && ownership.keyboard);
+    let typed = pointer
+        .key()
+        .is_some_and(|(key, held)| key == IDLE_WORKER_KEY && !held.control() && !held.alt());
+    let pressed = clicked || (typed && ownership.keyboard);
     if !pressed || model.viewer.is_none() || !controls_open(&lab, &session) {
         return;
     }

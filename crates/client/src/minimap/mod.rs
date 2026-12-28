@@ -396,7 +396,7 @@ impl Plugin for MinimapPlugin {
                         .after(crate::battle_hud::panels::battle_hud_system)
                         .after(crate::input_policy::sample_input_ownership)
                         .after(crate::lab_ui_system)
-                        .before(crate::battle_input::collect_pointer_intent)
+                        .before(crate::battle_input::turns::take_turns)
                         .in_set(BattleSet::CollectIntent),
                     collect_alerts
                         .after(crate::battle_pipeline::driver::publish_combat_events)
