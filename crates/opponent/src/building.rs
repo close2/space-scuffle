@@ -16,10 +16,13 @@
 //!   is looked for only once the price is there.
 //! - While the match stalls nothing is saved for, since nobody has an income: what can be paid is
 //!   bought. A player about to be revealed buys and saves for nothing but a hall.
+//! - No site is taken that shuts in the widest units of a producer (`exits`), as long as there is
+//!   another.
 //! - A site is ordered only where the placement ghost accepts it. A site whose builder gave up is
 //!   left alone for [`SITE_RETRY_TICKS`].
 
 use crate::economy::BASE_RADIUS;
+use crate::exits::{Producer, Yard};
 use crate::expansion::{hall_site, progress, Expansion};
 use crate::ground::Ground;
 use crate::script::{hatches, Goal, Recipe, Strategy, Subject};
@@ -27,7 +30,8 @@ use crate::sight::{centre_of, corner_of, corners_near, footprint};
 use crate::turn::{Budget, Price, Turn};
 use sim_core::UnitArchetype;
 use sim_types::{
-    CommandSubject, EntityId, OwnUnitView, ResourceKind, SimScalar, SimVec2, UnitOrder, UnitTypeId,
+    CommandSubject, EntityId, MoverType, OwnUnitView, ResourceKind, SimScalar, SimVec2, UnitOrder,
+    UnitTypeId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +40,9 @@ const SITE_RETRY_TICKS: u32 = 750;
 
 /// Farthest cell from the base's centre, along either axis, the site search looks at.
 const SITE_SEARCH_CELLS: u32 = 18;
+
+/// Free cells between two structures where the base has room.
+const STRUCTURE_GAP: u32 = 1;
 
 /// Points sampled on the lane from a hall to a node to keep it clear.
 const LANE_SAMPLES: i32 = 32;
@@ -56,6 +63,11 @@ pub(crate) struct Building {
     starts: Vec<SimVec2>,
     /// The fields held and lost.
     expansion: Expansion,
+    /// The structures that train a unit of the script's too wide for [`STRUCTURE_GAP`], with the
+    /// cells the widest one needs.
+    wide: BTreeMap<UnitTypeId, u32>,
+    /// Whether `wide` is filled.
+    is_measured: bool,
 }
 
 impl Building {
@@ -72,6 +84,7 @@ impl Building {
     /// Learns what became of the walking builders and of the bases, follows the first standing
     /// hall, replaces a last hall that fell, and sends workers to foundations nobody works on.
     pub fn review(&mut self, turn: &mut Turn<'_, '_>, ground: &Ground, strategy: &Strategy) {
+        self.measure(turn, strategy);
         let now = turn.sight.view.tick.0;
         self.refused.retain(|_, until| *until > now);
         if let Some((hall, _)) = turn.halls().next() {
@@ -472,11 +485,93 @@ impl Building {
                 && !blocks.iter().any(|block| block.is_within(cells, gap))
                 && turn.sight.site_is_free(structure, corner)
         };
-        sites
+        let yard = self.yard(turn, &blocks);
+        let producers = self.producers(turn);
+        let present = yard.traps(&producers);
+        let shuts_in = |corner: (u32, u32)| {
+            let site = Block { corner, size };
+            let mut producers = producers.clone();
+            producers.extend(self.producer_of(structure, site));
+            if producers.is_empty() {
+                return false;
+            }
+            let mut yard = yard.clone();
+            for cell in site.cells() {
+                yard.free.remove(&cell);
+            }
+            !yard.traps(&producers).is_subset(&present)
+        };
+        // A base so full that every site shuts a unit in is built on all the same.
+        let find = |gap: u32, open: bool| {
+            let mut sites = sites.iter().copied();
+            sites.find(|&corner| fits(corner, gap) && !(open && shuts_in(corner)))
+        };
+        find(STRUCTURE_GAP, true)
+            .or_else(|| find(0, true))
+            .or_else(|| find(STRUCTURE_GAP, false))
+            .or_else(|| find(0, false))
+    }
+
+    /// The free ground of the base's level within the site search, `blocks` taken out. Empty when
+    /// the script's army has no unit too wide for the gap between structures.
+    fn yard(&self, turn: &Turn<'_, '_>, blocks: &[Block]) -> Yard {
+        if self.wide.is_empty() {
+            return Yard::default();
+        }
+        let level = turn.sight.frame.cell_of(self.base);
+        let cells = corners_near(self.base, (1, 1), SITE_SEARCH_CELLS, turn.sight.map_size());
+        let mut free: BTreeSet<_> = cells
+            .filter(|&cell| turn.sight.is_ground(cell) && turn.sight.same_level(cell, level))
+            .collect();
+        for cell in blocks.iter().flat_map(|block| block.cells()) {
+            free.remove(&cell);
+        }
+        Yard { free }
+    }
+
+    /// The player's structures that train a unit too wide for the gap between structures.
+    fn producers(&self, turn: &Turn<'_, '_>) -> Vec<Producer> {
+        let own = turn.sight.own().filter_map(|(unit, archetype)| {
+            let size = footprint(archetype)?;
+            let corner = corner_of(unit.position, size)?;
+            self.producer_of(unit.unit_type, Block { corner, size })
+        });
+        own.collect()
+    }
+
+    fn producer_of(&self, structure: UnitTypeId, block: Block) -> Option<Producer> {
+        self.wide.get(&structure).map(|&unit_side| Producer {
+            corner: block.corner,
+            size: block.size,
+            unit_side,
+        })
+    }
+
+    /// Notes which structures train the script's wide units, the first time only. A level that does
+    /// not keep their exits free knows of none.
+    fn measure(&mut self, turn: &Turn<'_, '_>, strategy: &Strategy) {
+        if std::mem::replace(&mut self.is_measured, true) || !strategy.keeps_exits {
+            return;
+        }
+        let catalog = turn.sight.catalog();
+        for unit in strategy
+            .army
             .iter()
-            .copied()
-            .find(|&corner| fits(corner, 1))
-            .or_else(|| sites.iter().copied().find(|&corner| fits(corner, 0)))
+            .filter_map(|share| turn.sight.archetype(share.unit))
+        {
+            // Rounded, for the corners of structures are: a body a little over a cell gets through.
+            let half = SimScalar::ONE / SimScalar::from_i32(2);
+            let side = (unit.collision_radius + unit.collision_radius + half).saturating_to_u32();
+            if side <= STRUCTURE_GAP || unit.default_locomotion.mover_type == MoverType::Air {
+                continue;
+            }
+            for structure in catalog.archetypes() {
+                if structure.trains_units.contains(&unit.slug) {
+                    let widest = self.wide.entry(structure.unit_type_id).or_default();
+                    *widest = side.max(*widest);
+                }
+            }
+        }
     }
 
     /// Every minimum corner of the search square, nearest its centre to the base first.
