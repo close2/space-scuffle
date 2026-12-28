@@ -1426,6 +1426,56 @@ fn the_skirmish_map_is_the_same_from_both_starts() {
     assert_eq!(turned(one.cell, (1, 1)), other.cell);
 }
 
+/// The way between the two starts, and between the two natural expansions, is its own image under
+/// half a turn. An obstacle on the middle of the map has two equally long ways round it, each the
+/// other's image; route finding takes the same one for both players, their armies then meet
+/// lopsided, and one start wins nearly every even fight.
+#[test]
+fn the_ways_across_the_skirmish_map_favour_neither_start() {
+    /// The middle of slot 0's natural expansion, in world units (`NATURAL` in the map's script).
+    const NATURAL: (f64, f64) = (11.5, 46.5);
+    /// How far a waypoint may lie from the turned one, in world units.
+    const TOLERANCE: f64 = 0.05;
+    let doc = skirmish_map();
+    let map = doc.to_game_map().expect("the map converts");
+    let mut world = sim_fixtures::world(map, 1);
+    let start = doc.start_locations[0].cell;
+    let start = (f64::from(start.0) + 2.5, f64::from(start.1) + 2.5);
+    let radii: Vec<SimScalar> = world
+        .catalog
+        .archetypes()
+        .filter(|arch| arch.shape.footprint().is_none())
+        .filter(|arch| arch.default_locomotion.mover_type == sim_types::MoverType::Ground)
+        .map(|arch| arch.collision_radius)
+        .collect();
+    let radii = [radii.iter().min(), radii.iter().max()].map(|radius| *radius.expect("units"));
+    let size = SimVec2::new(
+        SimScalar::from_num(doc.width),
+        SimScalar::from_num(doc.height),
+    );
+    for (x, y) in [start, NATURAL] {
+        for radius in radii {
+            let from = SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+            let request = PathRequest {
+                start: from,
+                goal: size - from,
+                radius,
+            };
+            let way = world
+                .pathfinder
+                .find_path(&world.map, &request)
+                .expect("a way across the map")
+                .waypoints;
+            for (at, back) in way.iter().zip(way.iter().rev()) {
+                assert!(
+                    at.distance(size - *back) < SimScalar::from_num(TOLERANCE),
+                    "from {from:?} at {radius:?}, {at:?} against {back:?}: {way:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Every resource field of the skirmish map has a place for every town hall within reach of its
 /// nodes, and the smallest and the largest ground body can walk from each such place to every
 /// other.
