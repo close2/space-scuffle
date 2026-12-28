@@ -10,6 +10,7 @@
 //!   one bounded line. Texts are drawn as they are; nothing in them is markup.
 //! - A map or loadout the other machine names is only ever looked up among the offered ones.
 
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use lockstep::{
@@ -23,6 +24,7 @@ use super::addresses::{HostAddress, Reach};
 use super::back::outcome_sign;
 use super::entry::{JoinAddress, NAME_CHARACTERS};
 use super::names::Named;
+use super::shown_addresses::ShownAddresses;
 use super::Pane;
 use crate::battle_hud::model::write_clock;
 use crate::content_identity::{build_label, map_slug};
@@ -233,8 +235,8 @@ pub enum NetView {
     Hosting {
         /// The UDP port that is open.
         port: u16,
-        /// The addresses to pass on, the likeliest first.
-        addresses: Vec<HostAddress>,
+        /// The addresses to pass on.
+        addresses: ShownAddresses,
         /// Who wants to play.
         guest: Option<Box<Guest>>,
         /// What became of the last guest that got no match.
@@ -245,8 +247,6 @@ pub enum NetView {
         quiet: bool,
         /// Whether anybody has got through to this computer.
         reached: bool,
-        /// Whether the player has copied the address for a friend elsewhere.
-        copied: bool,
     },
     /// This player asks a host, who has not answered.
     Joining {
@@ -521,23 +521,25 @@ fn ways_to_join(port: u16, addresses: &[HostAddress]) -> Vec<String> {
 }
 
 /// The sign of a host on `port` that nobody has joined, for [`QUIET_NOTICE`] if `quiet` and
-/// nobody has got through to it. Its long address can be copied, or has been if `copied`.
+/// nobody has got through to it.
 pub(super) fn hosting_sign(
     port: u16,
-    addresses: &[HostAddress],
+    shown: &ShownAddresses,
     last_guest: Option<&LastGuest>,
     quiet: bool,
-    copied: bool,
 ) -> Sign {
+    let addresses = shown.now();
     let mut lines = if addresses.is_empty() {
         vec![
             "This computer has no address in a network, so nobody can join. Connect it to one, \
-             then host again."
+             and its address appears here."
                 .into(),
         ]
     } else {
         ways_to_join(port, addresses)
     };
+    // Before the addresses, which look as they did.
+    lines.splice(0..0, shown.change_words());
     if quiet && !addresses.is_empty() {
         lines.push(format!(
             "Nobody has asked to join yet. One of you hosts and the other joins: if both pressed \
@@ -554,7 +556,7 @@ pub(super) fn hosting_sign(
     Sign {
         title: "Waiting for a player".into(),
         lines,
-        buttons: match (joined(addresses, Reach::Everywhere), copied) {
+        buttons: match (joined(addresses, Reach::Everywhere), shown.is_copied()) {
             (None, _) => &[NetButton::Cancel],
             (Some(_), false) => &[NetButton::Cancel, NetButton::Copy],
             (Some(_), true) => &[NetButton::Cancel, NetButton::Copied],
@@ -814,6 +816,23 @@ fn waited_words(peer: &str) -> String {
     format!("The match waited {minutes} minutes for {peer}, but they did not come back.")
 }
 
+/// What a guest checks whom nobody answers at `address`, in the order of the host's own list in
+/// [`hosting_sign`].
+fn checks(address: &JoinAddress) -> String {
+    let port = address.port;
+    let mut words = format!(
+        "Check 1. the address, {address}, and that the host is still waiting; 2. the firewall of \
+         the host's computer, which must let the game in; 3. outside the host's home, UDP port \
+         {port} in the host's router."
+    );
+    // Many routers do not lead their own internet address back into the home.
+    let is_home = |ip: Ipv4Addr| ip.is_private();
+    if !address.host.parse().is_ok_and(is_home) {
+        words.push_str(" In the host's home, join the home address instead.");
+    }
+    words
+}
+
 /// The words for the end of a session: a short title and what follows from it. `own` is this
 /// player's name if the match had begun, `address` the one a guest asked, and `detail` whatever
 /// else is known.
@@ -873,16 +892,7 @@ pub(super) fn end_words(
             lines.extend(no_winner());
             ("Connection lost", lines)
         }
-        EndReason::NoAnswer => (
-            "Nobody answers at this address",
-            // In the order of the host's own list in `hosting_sign`.
-            vec![format!(
-                "Check 1. the address, {address}, and that the host is still waiting; 2. the \
-                 firewall of the host's computer, which must let the game in; 3. outside the \
-                 host's home, UDP port {} in the host's router.",
-                address.port
-            )],
-        ),
+        EndReason::NoAnswer => ("Nobody answers at this address", vec![checks(address)]),
         EndReason::Refused(Refusal::Build(version)) => (
             "The host has another version of the game",
             vec![

@@ -65,6 +65,11 @@ pub enum Reach {
     PrivateNetwork,
 }
 
+impl Reach {
+    /// All of them, in their order.
+    pub const ALL: [Self; 3] = [Self::Home, Self::Everywhere, Self::PrivateNetwork];
+}
+
 /// An address at which a guest can try to reach this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostAddress {

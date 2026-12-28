@@ -13,8 +13,8 @@
 //! CollectIntent  skirmish_setup_screen and match_menu_system draw and record requests
 //!                hold_world_back, after lab_ui_system: no camera and no world input behind
 //!                the screen
-//! CommitSession  open_setup, follow_session, serve_requests, look_for_ticket, start_match,
-//!                begin_rematch, reseed_rematch, before finish_match_load and
+//! CommitSession  open_setup, follow_session, follow_addresses, serve_requests, look_for_ticket,
+//!                start_match, begin_rematch, reseed_rematch, before finish_match_load and
 //!                manage_battle_scene; settle_load after them
 //! ```
 //! Every phase change happens in `CommitSession`, so a frame is wholly one or the other for the
@@ -340,6 +340,7 @@ impl Plugin for SkirmishPlugin {
                         // knowing it: what the session asks for waits for the next.
                         open_setup,
                         network::follow_session,
+                        network::shown_addresses::follow_addresses,
                         network::link::serve_requests,
                         network::back::look_for_ticket,
                         start_match,
