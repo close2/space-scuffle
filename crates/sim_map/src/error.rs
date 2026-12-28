@@ -198,6 +198,14 @@ pub enum MapError {
         goal: SimVec2,
     },
 
+    /// A route was asked for with player knowledge (a vision map, a mask of known structures or
+    /// the unexplored-ramp rule). The mesh search routes with every structure known: its width
+    /// test is complete only where every mesh vertex is an obstacle point, and a corner of a
+    /// structure the request does not know is none (B-258). The segment predicate and the
+    /// contact queries take such a request as before.
+    #[error("a mesh route is searched with every structure known, not with player knowledge")]
+    RouteWithPlayerKnowledge,
+
     /// A navigation request named a terrain class the pathfinder holds no mesh for (plan
     /// `2026-12-10-cliff-walkers-and-jumpers` D-3): the pathfinder was built without it
     /// ([`crate::Pathfinder::with_classes`]). Never answered with another class's mesh.

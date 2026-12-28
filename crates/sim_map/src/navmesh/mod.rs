@@ -1454,7 +1454,9 @@ impl NavMesh {
     /// squared, for a request whose open triangles are `open`.
     ///
     /// A corner that is not an obstacle point bounds nothing and reports
-    /// [`SquaredWidth::UNBOUNDED`]; a passage past it is checked where it narrows.
+    /// [`SquaredWidth::UNBOUNDED`]. The obstacles on its two sides are then compared at no
+    /// corner, so the width test is only a necessary condition on a channel through such a
+    /// corner, and the search takes that channel as a route only on a legal pull.
     pub(crate) fn width_at(
         &self,
         t: u32,
