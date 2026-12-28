@@ -1243,7 +1243,11 @@ impl HeldFile {
         std::fs::rename(&path, &damaged).expect("the held file set aside");
         damage_levels(&damaged);
         let made = std::process::Command::new("mkfifo").arg(&path).status();
-        assert!(made.expect("mkfifo runs").success(), "a pipe at {path:?}");
+        assert!(
+            made.expect("mkfifo runs").success(),
+            "a pipe at {}",
+            path.display()
+        );
         Self { path, damaged }
     }
 
