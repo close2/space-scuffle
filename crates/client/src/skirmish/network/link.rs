@@ -513,6 +513,7 @@ pub(in crate::skirmish) fn serve_requests(
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
     (mut farewells, mut back): (ResMut<'_, Farewells>, ResMut<'_, WayBack>),
 ) {
+    let mut is_parting = false;
     while let Some(request) = screens.take_request() {
         match request {
             NetRequest::Host(_) | NetRequest::Join(_) => {
@@ -557,8 +558,14 @@ pub(in crate::skirmish) fn serve_requests(
                 // It tells the other side until that has heard it.
                 commands.queue(part_from_match);
                 net = None;
+                is_parting = true;
             }
         }
+    }
+    if is_parting {
+        // The match that was left has its port until this frame's commands are carried out, and the
+        // next session may be for the same one.
+        return;
     }
     if let Some(opened) = link.opened() {
         if let Some(net) = link.connect(opened, &trial, &mut farewells) {
