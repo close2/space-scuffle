@@ -138,6 +138,8 @@ pub struct HudGeometry {
     pub match_notices: Option<egui::Rect>,
     /// The note saying why the site under the pointer is refused.
     pub site_note: Option<egui::Rect>,
+    /// The name, holder and sentence of the watchtower looked at.
+    pub tower_card: Option<egui::Rect>,
     /// The "No power" line at the top of the selection column.
     pub power_line: Option<egui::Rect>,
     /// The focused module's or served structure's line in the selection column.

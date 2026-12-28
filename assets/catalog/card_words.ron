@@ -190,6 +190,11 @@
             says: "Unlocks {ability} for the {units}: one shot of {damage:singularity_cannon_damage} damage.",
         ),
     ],
+    // What a left click on a watchtower of the map says about it.
+    watchtower: (
+        name: "Watchtower",
+        says: "A ground unit beside it holds it, and whoever holds it sees the ground around it.",
+    ),
     // Names a faction shows instead of the ability's own, by faction slug: a derived faction inherits the abilities of its
     // source, but its spells belong to its own lore. `Inject Larva`, `Burrow`, `Lunge` and `Explode` fit it as they are.
     names: {

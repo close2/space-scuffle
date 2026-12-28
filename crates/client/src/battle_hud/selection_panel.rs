@@ -30,8 +30,9 @@ use sim_types::{EntityId, QueuedItem, UnitOrder};
 use super::actions::HudIntent;
 use super::card::CardAction;
 use super::card_panel::{is_whole, socket};
+use super::card_words::TowerWords;
 use super::look::{self, HudArt};
-use super::model::{FocusedUnit, HudModel};
+use super::model::{FocusedUnit, HudModel, TowerHolder};
 use super::panels::{panel_top, visible, CommandSurfaces};
 use super::queue::{item_label, QueuePanel};
 use super::square_clicks::Square;
@@ -231,6 +232,10 @@ pub(super) fn draw_selection(
         draw_focused_unit(&mut stack, surfaces, focus, geometry);
         return;
     }
+    if let Some(holder) = model.tower {
+        geometry.tower_card = draw_tower(&mut stack, model.catalog.tower_words(), holder);
+        return;
+    }
     if model.places().is_empty() {
         return;
     }
@@ -245,6 +250,28 @@ pub(super) fn draw_selection(
     draw_kinds(&mut stack, model);
     let below = Rect::from_min_max(egui::pos2(room.left(), stack.top + 2.0), room.max);
     draw_grid(ui, below, surfaces, intent, geometry);
+}
+
+/// The watchtower looked at: its name, who holds it and what it does, over as many lines as that
+/// takes. Returns the box of all of it.
+fn draw_tower(stack: &mut Stack<'_>, words: &TowerWords, holder: TowerHolder) -> Option<Rect> {
+    let name_font = stack.art.fonts.strong(NAME_SIZE);
+    let name = stack.line(&words.name, name_font, look::BRIGHT)?;
+    stack.top += 2.0;
+    let color = match holder {
+        TowerHolder::Nobody => look::MUTED,
+        TowerHolder::You => look::ACCENT,
+        TowerHolder::Enemy => look::WARNING,
+    };
+    let held = stack.small(holder.words(), color)?;
+    let font = stack.art.fonts.text(LINE_SIZE);
+    let width = stack.room.width().min(PROSE_WIDTH);
+    let galley = stack
+        .painter
+        .layout(words.says.clone(), font, look::MUTED, width);
+    let at = egui::pos2(stack.room.left(), stack.top + 4.0);
+    let says = look::lettered(&stack.painter, at, galley, look::MUTED);
+    Some(name.union(held).union(says))
 }
 
 /// The names and counts of the selected kinds on one line, the leading one bright.

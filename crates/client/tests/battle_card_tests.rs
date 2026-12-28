@@ -36,11 +36,12 @@ use client::battle_hud::card::{
     TRANSFORMING_TEXT, UNPOWERED_TEXT,
 };
 use client::battle_hud::feed::{BattleFeed, FeedTone};
-use client::battle_hud::model::HudModel;
+use client::battle_hud::model::{HudModel, TowerHolder};
 use client::battle_hud::module_hosts::{ModuleHostMarker, ModuleHostMarkers};
 use client::battle_hud::placement::{PlacementGhost, PlacementGhostAssets, PlacementPreview};
 use client::battle_hud::planned_sites::PlannedSiteMarker;
 use client::battle_hud::queue::{QueuePanel, QUEUE_ROWS, SINGLE_LINE_ROWS};
+use client::battle_hud::zone_rings::ZoneRingPool;
 use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
@@ -50,7 +51,7 @@ use client::input_bindings::{
     STOP_KEY,
 };
 use client::minimap::alerts::{AlertKind, AlertLog};
-use client::runtime_battle::SKIRMISH_SCENARIO;
+use client::runtime_battle::{MapPresentation, SKIRMISH_SCENARIO};
 use client::{ClientMode, LabState, RtsCamera};
 use sim_core::production::construction::CONSTRUCTION_CANCEL_REFUND_PERCENT;
 use sim_types::{
@@ -2466,6 +2467,64 @@ fn shown_host_marks(harness: &mut Harness) -> usize {
         .iter(world)
         .filter(|&&visibility| visibility != Visibility::Hidden)
         .count()
+}
+
+/// A left click on a watchtower names it, says who holds it and shows how far it sees, and selects
+/// nothing to order.
+#[test]
+fn a_left_click_on_a_watchtower_names_it_and_shows_its_sight() {
+    let mut harness = skirmish();
+    let worker = worker(&harness);
+    let (at, reveal) = {
+        let tower = &harness.world().map.watchtowers()[0];
+        (
+            Vec2::new(tower.pos.x.to_f32(), tower.pos.y.to_f32()),
+            tower.reveal_radius.to_f32(),
+        )
+    };
+    harness.select(worker);
+    harness.look_at(at);
+    let picture = harness.app.world().resource::<MapPresentation>().objects
+        [harness.world().map.resources().len()]
+    .position;
+    let on_screen = harness.screen_position(picture);
+    harness.click(MouseButton::Left, on_screen);
+    harness.step(2);
+
+    assert_eq!(harness.selection().tower(), Some(0));
+    assert_eq!(harness.selection().ids(), []);
+    assert_eq!(model(&harness).tower, Some(TowerHolder::Nobody));
+    let words = model(&harness).catalog.tower_words();
+    assert!(!words.name.is_empty() && !words.says.is_empty());
+    let card = geometry(&harness).tower_card.expect("the tower is named");
+    let room = geometry(&harness).selection_column.expect("the column");
+    assert!(room.expand(1.0).contains_rect(card), "{card:?} in {room:?}");
+    let ring = |harness: &Harness| {
+        let rings = harness.app.world().resource::<ZoneRingPool>().shown();
+        rings.iter().map(|ring| ring.radius).collect::<Vec<_>>()
+    };
+    assert_eq!(ring(&harness), [reveal]);
+
+    // A unit beside it holds it, and the panel says so.
+    let kind = harness.world().entities[&worker].unit_type_id;
+    let beside = battle_harness::sim_position(at + Vec2::new(2.5, 0.0));
+    let world = harness.world_mut();
+    world
+        .spawn_unit(kind, LOCAL_PLAYER, beside)
+        .expect("free ground beside the tower");
+    run_ticks(&mut harness, 2);
+    assert_eq!(model(&harness).tower, Some(TowerHolder::You));
+    assert_eq!(harness.selection().tower(), Some(0));
+
+    // Picking anything else ends the look.
+    harness.look_at_unit(worker);
+    harness.select(worker);
+    harness.step(2);
+    assert_eq!(harness.selection().tower(), None);
+    assert_eq!(model(&harness).tower, None);
+    assert_eq!(geometry(&harness).tower_card, None);
+    let none: [f32; 0] = [];
+    assert_eq!(ring(&harness), none);
 }
 
 /// Arms placement of `structure` through the card.
