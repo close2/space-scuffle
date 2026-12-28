@@ -16,6 +16,8 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
@@ -1492,6 +1494,132 @@ fn a_partner_who_does_not_answer_can_be_asked_again() {
     });
     // Ada's computer slept. The match goes on where it stood.
     let mut ada = silent;
+    go_back(&mut ada, &mut ben);
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 40);
+}
+
+/// The internet between a guest and the home of a host, which has one of two addresses. A thread
+/// passes on what goes over the one it has.
+struct MovingHome {
+    addresses: [SocketAddr; 2],
+    now: Arc<AtomicUsize>,
+    is_open: Arc<AtomicBool>,
+}
+
+impl MovingHome {
+    fn new(host: SocketAddr) -> Self {
+        let socket = || {
+            let socket = UdpSocket::bind(LOCAL).unwrap();
+            socket.set_nonblocking(true).unwrap();
+            socket
+        };
+        let (doors, outside) = ([socket(), socket()], socket());
+        let addresses = doors.each_ref().map(|door| door.local_addr().unwrap());
+        let now = Arc::new(AtomicUsize::new(0));
+        let is_open = Arc::new(AtomicBool::new(true));
+        let (at, runs) = (Arc::clone(&now), Arc::clone(&is_open));
+        std::thread::spawn(move || {
+            let mut buffer = [0; 2_048];
+            // The guest's router lets in only what comes from where the guest has written to.
+            let mut guests = [None; 2];
+            while runs.load(Ordering::Relaxed) {
+                let now = at.load(Ordering::Relaxed);
+                for (place, door) in doors.iter().enumerate() {
+                    while let Ok((length, guest)) = door.recv_from(&mut buffer) {
+                        guests[place] = Some(guest);
+                        if place == now {
+                            outside.send_to(&buffer[..length], host).ok();
+                        }
+                    }
+                }
+                while let Ok((length, _)) = outside.recv_from(&mut buffer) {
+                    if let Some(guest) = guests[now] {
+                        doors[now].send_to(&buffer[..length], guest).ok();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        Self {
+            addresses,
+            now,
+            is_open,
+        }
+    }
+
+    fn move_away(&self) {
+        self.now.store(1, Ordering::Relaxed);
+    }
+}
+
+impl Drop for MovingHome {
+    fn drop(&mut self) {
+        self.is_open.store(false, Ordering::Relaxed);
+    }
+}
+
+fn type_host_address(client: &mut Harness, address: &str) {
+    let mut screens = client.app.world_mut().resource_mut::<NetScreens>();
+    screens.host_address = address.into();
+}
+
+/// The host's address changes in the middle of the match. The guest types the new one over the
+/// standing match. Then it changes once more while the guest's game is closed, which comes back after a
+/// wrong address.
+#[test]
+fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [mut ada, mut ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let target = host(&mut ada);
+    let first = MovingHome::new(target);
+    agree(&mut ada, &mut ben, first.addresses[0]);
+    play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    first.move_away();
+    let asks = |all: &[&mut Harness]| {
+        let sign = net(all[1]).match_sign();
+        sign.is_some_and(|sign| sign.buttons.contains(&NetButton::Seek))
+    };
+    until(&mut [&mut ada, &mut ben], "the field", asks);
+    let old = first.addresses[0].to_string();
+    assert_eq!(net(&ben).host_address, old);
+    let new = first.addresses[1];
+    type_host_address(&mut ben, &new.to_string());
+    press(&mut ben, NetButton::Seek);
+    let goes_on = |all: &[&mut Harness]| all.iter().all(|it| standing_words(it).is_empty());
+    until(&mut [&mut ada, &mut ben], "the match again", goes_on);
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 40);
+
+    // The ticket is written anew with the address of now and then.
+    let knows_new = |_: &[&mut Harness]| {
+        let paths = kept_files(homes[1].path(), "ticket");
+        let port = new.port().to_le_bytes();
+        let address = [&[4, 127, 0, 0, 1][..], &port].concat();
+        paths.iter().any(|path| {
+            let content = std::fs::read(path).unwrap_or_default();
+            content.windows(address.len()).any(|it| it == address)
+        })
+    };
+    until(&mut [&mut ada, &mut ben], "another ticket", knows_new);
+    crash(ben);
+    drop(first);
+    let second = MovingHome::new(target);
+    let mut ben = restart(&mut ada, homes[1].path());
+    assert_eq!(net(&ben).host_address, new.to_string());
+    let nobody = UdpSocket::bind(LOCAL).unwrap();
+    let wrong = nobody.local_addr().unwrap().to_string();
+    type_host_address(&mut ben, &wrong);
+    press(&mut ben, NetButton::GoBack);
+    until(&mut [&mut ada, &mut ben], "the end of the try", |all| {
+        !net(all[1]).is_on()
+    });
+    assert!(failure(&ben).contains("type it into the field"));
+    until(&mut [&mut ada, &mut ben], "another offer", |all| {
+        net(all[1]).offers_way_back() && all[1].app.world().resource::<NetGeometry>().ready
+    });
+    assert_eq!(net(&ben).host_address, wrong, "to be corrected");
+    type_host_address(&mut ben, &second.addresses[0].to_string());
     go_back(&mut ada, &mut ben);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
     assert_equal_worlds(&ran, 40);

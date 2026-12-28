@@ -29,6 +29,7 @@ fn ticket(role: Role) -> Result<ReturnTicket, AnyError> {
         role,
         own: "0.0.0.0:7250".parse()?,
         peer: "192.168.0.7:40000".parse()?,
+        host_name: None,
         setup: MatchSetup {
             map: Slug::new("canyon")?,
             map_digest: RulesDigest(8),
@@ -91,6 +92,14 @@ fn the_longest_names_fit_the_limit_on_a_file() -> TestResult {
     }
     long.own = "[::]:1".parse()?;
     long.peer = "[2001:db8::1]:1".parse()?;
+    let name = [
+        &*"c".repeat(63),
+        &"d".repeat(63),
+        &"e".repeat(63),
+        &"f".repeat(61),
+    ]
+    .join(".");
+    long.host_name = Some(JoinAddress::named(&name, 7250).ok_or("a name")?);
     drop(folder.write(long.clone())?);
     let taken = folder.take(&long.identity)?.ok_or("a ticket")?;
     assert_eq!(*taken.ticket(), long);
@@ -160,6 +169,38 @@ fn a_ticket_of_another_build_or_rules_waits_for_its_own_version() -> TestResult 
         drop(held);
         assert!(shown.discard());
         assert_eq!(count(&folder), 0);
+    }
+    Ok(())
+}
+
+/// What a version before the host's name was kept has written.
+#[test]
+fn a_ticket_without_the_name_of_the_host_still_leads_back() -> TestResult {
+    let (_home, folder) = folder()?;
+    let good = ticket(Role::Guest)?;
+    let mut content = good.encode();
+    content.truncate(content.len() - 8);
+    content[MAGIC.len()] = NAMELESS_FORMAT;
+    let key = KEY.to_le_bytes();
+    let at = content.windows(8).position(|it| it == key).ok_or("a key")?;
+    assert_eq!(content.remove(at + key.len()), 0, "no name");
+    content.extend_from_slice(&xxh64(&content, 0).to_le_bytes());
+    leave(&folder, "older.ticket", &content)?;
+    let held = folder.take(&good.identity)?.ok_or("a ticket")?;
+    assert_eq!(*held.ticket(), good);
+    Ok(())
+}
+
+#[test]
+fn the_name_of_a_host_is_kept_and_an_address_is_none() -> TestResult {
+    let (_home, folder) = folder()?;
+    let mut named = ticket(Role::Guest)?;
+    named.host_name = Some(JoinAddress::parse("ada.example.org:7300")?);
+    drop(folder.write(named.clone())?);
+    let held = folder.take(&named.identity)?.ok_or("a ticket")?;
+    assert_eq!(*held.ticket(), named);
+    for text in ["192.168.0.7", "2001:db8::1", ""] {
+        assert_eq!(JoinAddress::named(text, 7250), None, "{text}");
     }
     Ok(())
 }

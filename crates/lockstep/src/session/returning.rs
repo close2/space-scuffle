@@ -11,7 +11,8 @@
 //!   offer, so by somebody who has the proof and receives at the address the record goes to.
 //! - Whoever comes back speaks to the address the partner had. A partner that has moved shows with its
 //!   hello that it waits ([`waiting_proof`]) and is answered where it is now. It is written to there
-//!   once its offer or a newer update came from there, both of which need this session's token.
+//!   once its offer, a newer update or the news of the end came from there, which all need this
+//!   session's token. So does one that is asked at a second address (`UdpLink::look_at`).
 //! - A returning side that hears nothing for [`PLACE_NOTICE`] says its [`Message::Return`] again beside
 //!   the rest, because it may have moved and nothing else shows the partner where it is before it
 //!   plays. The partner believes it only once the address it knows has been silent for
@@ -129,11 +130,12 @@ impl Returning {
         (self.is_heard() && silence >= PLACE_NOTICE).then(|| self.ask(token))
     }
 
-    /// Whether `datagram` is the partner's first offer or an update newer than every one before, so
-    /// that it was sent from where the partner is now.
+    /// Whether `datagram` is the partner's first offer, an update newer than every one before, or the
+    /// word that the match is over in place of an offer, so that it was sent from where the partner is
+    /// now.
     pub(super) fn is_news(&self, datagram: &[u8], token: u64) -> bool {
         match (Message::decode(datagram, token), &self.link) {
-            (Ok(Message::Offer { .. }), None) => true,
+            (Ok(Message::Offer { .. } | Message::Over(_)), None) => true,
             (Ok(Message::Update(update)), Some(link)) => update.sequence > link.newest,
             _ => false,
         }

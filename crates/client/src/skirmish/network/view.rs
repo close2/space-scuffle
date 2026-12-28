@@ -46,6 +46,21 @@ pub const LATE_NOTICE: Duration = Duration::from_millis(500);
 /// than it takes to read out an address and type it.
 pub const QUIET_NOTICE: Duration = Duration::from_secs(30);
 
+/// How long a match is interrupted before the screen speaks of a new address: longer than a cut that
+/// mends itself, and about as long as a router takes to start again.
+pub const MOVED_NOTICE: Duration = Duration::from_secs(30);
+
+/// How the search for a lost host at an address that this player typed stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Search {
+    /// It is looked up, or asked, and has not answered.
+    Asked,
+    /// It is a name that stands for no address.
+    Unknown,
+    /// The host is there.
+    Found,
+}
+
 /// Which side of the handshake this machine is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -78,6 +93,10 @@ pub struct SessionReport<'a> {
     pub question: Option<Question<'a>>,
     /// What became of the last guest that got no match with this host.
     pub last_guest: Option<&'a LastGuest>,
+    /// How the search for the host at a typed address stands, if there is one.
+    pub search: Option<Search>,
+    /// Whether the other player is in this home network.
+    pub peer_is_near: bool,
     /// Whether the agreed map is here, but is not the one the host has.
     pub map_differs: bool,
     /// What else to say about the end: where a desync is written down, or what failed here.
@@ -108,6 +127,14 @@ impl Outage {
                 .coming_back
                 .filter(|stage| *stage == ReturnStage::Asks || is_heard),
         })
+    }
+
+    /// Whether the other player has been away for so long that one of the two may have a new address.
+    /// A game that says it was started again has been reached at the one it has.
+    pub(super) fn may_have_moved(self) -> bool {
+        let is_reached = !matches!(self.hint, None | Some(GoneHint::PortClosed));
+        let lasts = OUTAGE_LIMIT.as_secs().saturating_sub(self.left);
+        self.coming.is_none() && !is_reached && lasts >= MOVED_NOTICE.as_secs()
     }
 }
 
@@ -314,6 +341,8 @@ pub enum NetButton {
     GoBack,
     /// Do not, and forget it.
     GiveUp,
+    /// Ask for the lost host at the typed address too.
+    Seek,
     /// End the local player's pause.
     Resume,
     /// Leave a match that stands still.
@@ -335,7 +364,7 @@ pub enum NetButton {
 }
 
 /// Number of [`NetButton`]s.
-pub const NET_BUTTONS: usize = 16;
+pub const NET_BUTTONS: usize = 17;
 
 impl NetButton {
     /// The word on the button.
@@ -349,6 +378,7 @@ impl NetButton {
             Self::Decline => "Decline",
             Self::GoBack => "Back into the match",
             Self::GiveUp => "Give it up",
+            Self::Seek => "Look there too",
             Self::Resume => "Resume",
             Self::Leave => "Leave the match",
             Self::WaitAgain => "Wait for a player",
@@ -369,6 +399,8 @@ pub struct Sign {
     pub title: String,
     /// What else there is to know, line by line.
     pub lines: Vec<String>,
+    /// What is typed into the field under the lines, if there is one: the address of the host.
+    pub field: Option<String>,
     /// What the player can do.
     pub buttons: &'static [NetButton],
     /// The addresses in `lines` that one player reads out to the other, which are drawn largest.
@@ -735,6 +767,42 @@ fn outage_lines(Outage { left, hint, coming }: Outage, peer: &str) -> Vec<String
     lines.push(patience);
     lines.push(LEAVE_NOTE.into());
     lines
+}
+
+/// What a host reads whose guest `peer` may look for it at an address it does not have any more.
+pub(super) fn own_move_line(peer: &str) -> String {
+    format!(
+        "If your router was started again, your internet address may have changed, and {peer}'s game cannot \
+         find yours. Tell {peer} the new one: they can type it into their game. A web search for \
+         \"what is my IP\" on this computer shows it."
+    )
+}
+
+/// What a guest reads whose host `peer` may have a new address, above the field for that.
+pub(super) fn host_move_line(peer: &str) -> String {
+    format!(
+        "If {peer}'s router was started again, their address may have changed. Ask {peer} for the new \
+         one and type it here:"
+    )
+}
+
+/// The title of the field for the address of `peer`, who hosts.
+pub(super) fn host_field(peer: &str) -> String {
+    format!("Address of {peer}'s game")
+}
+
+/// How the search for `peer` at `address` stands, for the player who typed it.
+pub(super) fn search_line(search: Search, peer: &str, address: &JoinAddress) -> Option<String> {
+    match search {
+        Search::Asked => Some(format!(
+            "Looking for {peer} at {address} too, and still where they were before."
+        )),
+        Search::Unknown => Some(format!(
+            "{} stands for no address now. Check it, or type the address itself.",
+            address.host
+        )),
+        Search::Found => None,
+    }
 }
 
 /// What a player reads of the other one, who is at `stage` of the way back.

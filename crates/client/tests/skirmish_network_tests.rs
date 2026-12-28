@@ -154,6 +154,8 @@ fn observe_outage(
         waited: Duration::ZERO,
         question: None,
         last_guest: None,
+        search: None,
+        peer_is_near: false,
         map_differs: false,
         detail: None,
     });
@@ -581,6 +583,8 @@ fn a_hosts_answer_takes_a_press_only_after_a_moment() {
             others: 0,
         }),
         last_guest: None,
+        search: None,
+        peer_is_near: false,
         map_differs: false,
         detail: None,
     });

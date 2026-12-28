@@ -44,6 +44,9 @@ const FIELD_SIZE: f32 = 18.0;
 /// Longest text the port field takes, in characters.
 const PORT_CHARACTERS: usize = 5;
 
+/// Width of the field of a sign, in points: enough for an IPv6 address with its port.
+const SIGN_FIELD_WIDTH: f32 = 420.0;
+
 /// Text size of a sign's title, in points.
 const TITLE_SIZE: f32 = 26.0;
 
@@ -193,6 +196,7 @@ fn weight(kind: NetButton, buttons: &[NetButton]) -> Weight {
         NetButton::Accept
         | NetButton::GoBack
         | NetButton::Resume
+        | NetButton::Seek
         | NetButton::WaitAgain
         | NetButton::Keep
         | NetButton::Setup => Weight::Main,
@@ -267,11 +271,12 @@ fn draw_sides(ui: &mut egui::Ui, forms: &Forms<'_>, sign: &Sign, faces: &Faction
 }
 
 /// Draws `sign` with its lines `size` points high, and returns the button that was pressed. The
-/// buttons take input if `ready`.
+/// buttons take input if `ready`. Its field, if it has one, changes `typed`.
 pub(in crate::skirmish) fn draw_sign(
     ui: &mut egui::Ui,
     forms: &Forms<'_>,
     (sign, size): (&Sign, f32),
+    typed: &mut String,
     faces: &FactionFaces,
     ready: bool,
     geometry: &mut NetGeometry,
@@ -287,6 +292,15 @@ pub(in crate::skirmish) fn draw_sign(
                 Some(_) => {}
                 None => draw_line(ui, forms, (line, size), &sign.aloud),
             }
+        }
+        if let Some(title) = &sign.field {
+            let width = forms.points(SIGN_FIELD_WIDTH).min(ui.available_width());
+            ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+                ui.vertical(|ui| {
+                    let hint = ("", ADDRESS_CHARACTERS);
+                    geometry.address = draw_field(ui, forms, ("host", title), typed, hint);
+                });
+            });
         }
         ui.add_space(forms.points(8.0));
         let gap = ui.spacing().item_spacing.x;
@@ -379,13 +393,15 @@ pub(in crate::skirmish) fn match_sign_system(
                     .sum::<f32>();
                 ui.set_width(SIGN_WIDTH.max(row).min(world.width()));
                 let sign = (&sign, forms::LINE_SIZE);
-                draw_sign(ui, &forms, sign, &faces, ready, &mut geometry)
+                let typed = &mut net.host_address;
+                draw_sign(ui, &forms, sign, typed, &faces, ready, &mut geometry)
             });
             sheet.inner
         });
     geometry.sign = Some(area.response.rect);
     match area.inner {
         Some(NetButton::Resume) => net.set_paused(false),
+        Some(NetButton::Seek) => net.seek(),
         Some(NetButton::WaitAgain) => {
             net.wait_again();
             setup.request_open();

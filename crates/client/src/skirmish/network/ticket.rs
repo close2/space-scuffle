@@ -21,12 +21,16 @@
 //!
 //! # The file
 //! A magic number and a format version, then: the build label, the digest of the rule files, the
-//! role, the local address with its UDP port, the other player's address, the match's key, the [`MatchSetup`], and a
-//! digest of all that. The time of its last change says when the match was last known to run.
+//! role, the local address with its UDP port, the other player's address, the match's key, the name a guest
+//! knows its host's computer by, the [`MatchSetup`], and a digest of all that. The time of its last change says when the match was last known to run.
 //!
 //! Whatever the format, a file starts with the magic number and the version and ends with that digest
 //! of all before it, so that every version of the game knows a whole ticket of another one from a
 //! damaged file, and leaves it.
+//!
+//! Format 1 has no name. Its tickets are read as those of a guest who typed the address itself, so that a
+//! match of an older version can be shown and given up here. An older version knows no format 2: it leaves
+//! such a ticket and says that another version can go on.
 //!
 //! # Invariants
 //! - The key lets anybody take the player's place in the match. So the ticket is never logged or
@@ -50,6 +54,7 @@ use lockstep::{
 };
 use xxhash_rust::xxh64::xxh64;
 
+use super::entry::JoinAddress;
 use super::kept_view;
 use super::view::Role;
 use crate::skirmish::match_up::fresh_seed;
@@ -59,7 +64,10 @@ use crate::user_folders;
 const MAGIC: &[u8; 8] = b"SSTICKET";
 
 /// The layout described in the module's documentation.
-const FORMAT: u8 = 1;
+const FORMAT: u8 = 2;
+
+/// The layout without the host's name.
+const NAMELESS_FORMAT: u8 = 1;
 
 /// Most bytes of a file that are read: more than the longest names make.
 pub const FILE_LIMIT: u64 = 1 << 10;
@@ -136,6 +144,9 @@ pub struct ReturnTicket {
     pub own: SocketAddr,
     /// Where the other player was last heard.
     pub peer: SocketAddr,
+    /// The name this guest knows its host's computer by, if it is one: it is looked up again on the way
+    /// back, because the address behind it may have changed.
+    pub host_name: Option<JoinAddress>,
     /// The agreed match.
     pub setup: MatchSetup,
     /// Proves to the other player who comes back.
@@ -205,6 +216,7 @@ impl ReturnTicket {
         put_address(self.own, &mut bytes);
         put_address(self.peer, &mut bytes);
         bytes.extend_from_slice(&self.key.to_bytes());
+        put_name(self.host_name.as_ref(), &mut bytes);
         self.setup.encode(&mut bytes);
         let digest = xxh64(&bytes, 0);
         bytes.extend_from_slice(&digest.to_le_bytes());
@@ -213,7 +225,11 @@ impl ReturnTicket {
 
     /// The ticket of a file with this content, or `None` if it is no undamaged one.
     fn decode(bytes: &[u8]) -> Option<Self> {
-        let mut rest = body(bytes)?.strip_prefix(MAGIC)?.strip_prefix(&[FORMAT])?;
+        let mut rest = body(bytes)?.strip_prefix(MAGIC)?;
+        let [format] = take(&mut rest)?;
+        if !matches!(format, FORMAT | NAMELESS_FORMAT) {
+            return None;
+        }
         let [length] = take(&mut rest)?;
         let (build, after) = rest.split_at_checked(length.into())?;
         rest = after;
@@ -229,12 +245,22 @@ impl ReturnTicket {
         let own = take_address(&mut rest)?;
         let peer = take_address(&mut rest)?;
         let key = MatchKey::from_bytes(take(&mut rest)?);
+        let [name_length] = if format == NAMELESS_FORMAT {
+            [0]
+        } else {
+            take(&mut rest)?
+        };
+        let host_name = match name_length {
+            0 => None,
+            length => Some(take_name(length, &mut rest)?),
+        };
         let (setup, rest) = MatchSetup::decode(rest).ok()?;
         rest.is_empty().then_some(Self {
             identity,
             role,
             own,
             peer,
+            host_name,
             setup,
             key,
         })
@@ -280,6 +306,26 @@ fn take_address(rest: &mut &[u8]) -> Option<SocketAddr> {
         IpAddr::V6(address) => SocketAddrV6::new(address, port, 0, scope).into(),
     };
     (port != 0).then_some(address)
+}
+
+/// Appends the name of a computer with its port, or a zero without one.
+fn put_name(name: Option<&JoinAddress>, bytes: &mut Vec<u8>) {
+    let name = name.and_then(|name| Some((u8::try_from(name.host.len()).ok()?, name)));
+    let Some((length, name)) = name else {
+        bytes.push(0);
+        return;
+    };
+    bytes.push(length);
+    bytes.extend_from_slice(name.host.as_bytes());
+    bytes.extend_from_slice(&name.port.to_le_bytes());
+}
+
+/// Takes a name of `length` bytes and its port, as [`put_name`] has written them, off the front of `rest`.
+fn take_name(length: u8, rest: &mut &[u8]) -> Option<JoinAddress> {
+    let (host, after) = rest.split_at_checked(length.into())?;
+    *rest = after;
+    let port = u16::from_le_bytes(take(rest)?);
+    JoinAddress::named(std::str::from_utf8(host).ok()?, port)
 }
 
 /// Takes `N` bytes off the front of `rest`.

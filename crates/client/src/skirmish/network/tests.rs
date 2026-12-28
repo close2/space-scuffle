@@ -6,7 +6,7 @@ use std::time::Duration;
 use lockstep::{
     Desync, EndReason, GoneHint, Identity, Label, LastGuest, MatchKey, MatchSetup, NoWinner,
     Outcome, Phase, Question, Refusal, ReturnStage, RulesDigest, Seat, Side, Slug, Violation, Wait,
-    WonBy,
+    WonBy, OUTAGE_LIMIT,
 };
 use sim_types::{PlayerSlot, Tick};
 
@@ -16,7 +16,7 @@ use super::entry::JoinAddress;
 use super::parting::Parting;
 use super::ticket::ReturnTicket;
 use super::view::{
-    end_words, hosting_sign, shown_name, Leaving, NetButton, NetView, Role, SessionReport,
+    end_words, hosting_sign, shown_name, Leaving, NetButton, NetView, Role, Search, SessionReport,
     QUIET_NOTICE, SAME_VERSION_NOTE,
 };
 use super::{view, NetRequest, NetScreens};
@@ -82,6 +82,8 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
         waited: Duration::ZERO,
         question: None,
         last_guest: None,
+        search: None,
+        peer_is_near: false,
         map_differs: false,
         detail: None,
     }
@@ -803,6 +805,7 @@ fn offered() -> Result<NetScreens, Box<dyn std::error::Error>> {
         role: Role::Host,
         own: "0.0.0.0:7250".parse()?,
         peer: "10.0.0.7:4000".parse()?,
+        host_name: None,
         setup: setup("pit")?,
         key: MatchKey::from_bytes([1; 8]),
     };
@@ -821,8 +824,8 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
         sign.buttons,
         [NetButton::GoBack, NetButton::Setup, NetButton::GiveUp]
     );
-    net.go_back(&content());
-    assert_eq!(net.take_request(), Some(NetRequest::Return));
+    net.go_back(&content())?;
+    assert_eq!(net.take_request(), Some(NetRequest::Return(None)));
     let agreed = setup("pit")?;
     for (stage, title) in [
         (ReturnStage::Asks, "Looking for Ben"),
@@ -853,6 +856,152 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
     Ok(())
 }
 
+/// The screens of Ben, the guest of a host he knows by `name`, or by an address.
+fn offered_to_guest(name: Option<&str>) -> Result<NetScreens, Box<dyn std::error::Error>> {
+    let ticket = ReturnTicket {
+        identity: Identity {
+            build: Label::new("test")?,
+            rules: RulesDigest(1),
+        },
+        role: Role::Guest,
+        own: "0.0.0.0:4000".parse()?,
+        peer: "203.0.113.7:7300".parse()?,
+        host_name: name.map(JoinAddress::parse).transpose()?,
+        setup: setup("pit")?,
+        key: MatchKey::from_bytes([1; 8]),
+    };
+    let mut net = NetScreens::default();
+    net.offer(&ticket);
+    // The try before, whose text is there to be corrected, does not change what the ticket says.
+    let typed = std::mem::replace(&mut net.host_address, "typed.before".into());
+    net.offer(&ticket);
+    assert_eq!(net.host_address, "typed.before");
+    net.host_address = typed;
+    Ok(net)
+}
+
+#[test]
+fn a_guest_goes_back_to_the_address_that_is_typed_and_a_name_is_looked_up_again() -> TestResult {
+    let mut net = offered_to_guest(None)?;
+    let sign = net.lobby_sign(&content()).ok_or("an offer")?;
+    assert_eq!(sign.field.as_deref(), Some("Address of Ada's game"));
+    assert_eq!(net.host_address, "203.0.113.7:7300");
+    for wrong in ["", "http://ada", "1.2.3"] {
+        net.host_address = wrong.into();
+        assert!(net.go_back(&content()).is_err(), "{wrong}");
+        assert!(net.offers_way_back() && net.take_request().is_none());
+    }
+    // Without a port it is the one the host had.
+    net.host_address = " 198.51.100.4 ".into();
+    net.go_back(&content())?;
+    let moved = JoinAddress::parse("198.51.100.4:7300")?;
+    let request = net.take_request();
+    assert_eq!(request, Some(NetRequest::Return(Some(moved.clone()))));
+    let last = "203.0.113.7:7300".to_owned();
+    let asked = |net: &NetScreens| net.joined.as_ref().map(|it| it.address.to_string());
+    assert_eq!(asked(&net), Some(last), "nobody has answered there");
+    let agreed = setup("pit")?;
+    net.observe(&SessionReport {
+        search: Some(Search::Found),
+        ..report(Phase::Replaying(&agreed), None)
+    });
+    assert_eq!(asked(&net), Some(moved.to_string()), "to play again there");
+    assert_eq!(net.entry.address, moved.to_string());
+
+    let mut net = offered_to_guest(None)?;
+    net.go_back(&content())?;
+    assert_eq!(net.take_request(), Some(NetRequest::Return(None)));
+    let mut net = offered_to_guest(Some("ada.example.org"))?;
+    assert_eq!(net.host_address, "ada.example.org:7250");
+    net.go_back(&content())?;
+    let name = JoinAddress::parse("ada.example.org")?;
+    let request = net.take_request();
+    assert_eq!(request, Some(NetRequest::Return(Some(name))));
+    Ok(())
+}
+
+/// The report of a match against somebody who has been silent for `seconds`.
+fn silent_for(agreed: &MatchSetup, seconds: u64) -> SessionReport<'_> {
+    let silence = Duration::from_secs(seconds);
+    SessionReport {
+        outage_left: Some(OUTAGE_LIMIT.saturating_sub(silence)),
+        ..report(Phase::Playing(agreed), Some(Wait::Peer(silence)))
+    }
+}
+
+#[test]
+fn a_guest_looks_for_a_silent_host_at_a_new_address_without_leaving_the_match() -> TestResult {
+    let agreed = setup("pit")?;
+    let mut net = joining()?;
+    net.observe(&report(Phase::Playing(&agreed), None));
+    while net.take_request().is_some() {}
+    net.observe(&silent_for(&agreed, 29));
+    let sign = net.match_sign().ok_or("a sign")?;
+    assert_eq!((sign.field, sign.buttons), (None, &[NetButton::Leave][..]));
+    net.observe(&silent_for(&agreed, 30));
+    let sign = net.match_sign().ok_or("a sign")?;
+    assert_eq!(sign.field.as_deref(), Some("Address of Ada's game"));
+    assert_eq!(sign.buttons, [NetButton::Seek, NetButton::Leave]);
+    assert_eq!(net.host_address, "10.0.0.7:7250");
+    let last = sign.lines.last().ok_or("lines")?;
+    assert!(last.ends_with("type it here:"), "{last}");
+
+    let words = |net: &NetScreens| {
+        let sign = net.match_sign().ok_or("a sign")?;
+        Ok::<_, &str>(sign.lines.join("\n"))
+    };
+    net.host_address = "10.0.0".into();
+    net.seek();
+    assert_eq!(net.take_request(), None);
+    assert!(words(&net)?.contains("This is not an address"));
+    net.host_address = "ada.example.org".into();
+    net.seek();
+    let name = JoinAddress::parse("ada.example.org")?;
+    assert_eq!(net.take_request(), Some(NetRequest::Seek(name)));
+    for (search, part) in [
+        (Search::Asked, "Looking for Ada at ada.example.org:7250 too"),
+        (Search::Unknown, "ada.example.org stands for no address"),
+    ] {
+        net.observe(&SessionReport {
+            search: Some(search),
+            ..silent_for(&agreed, 40)
+        });
+        let words = words(&net)?;
+        assert!(words.contains(part), "{words}");
+        assert!(!words.contains("not an address"), "{words}");
+    }
+    net.observe(&SessionReport {
+        search: Some(Search::Found),
+        ..report(Phase::Playing(&agreed), None)
+    });
+    assert_eq!(net.address.to_string(), "ada.example.org:7250");
+    // While the other one comes back they are there already.
+    net.observe(&SessionReport {
+        coming_back: Some(ReturnStage::Asks),
+        ..silent_for(&agreed, 40)
+    });
+    assert_eq!(net.match_sign().ok_or("a sign")?.field, None);
+    Ok(())
+}
+
+#[test]
+fn a_host_reads_after_a_while_that_its_own_address_may_have_changed() -> TestResult {
+    let agreed = setup("pit")?;
+    let mut net = playing(None)?;
+    for (seconds, peer_is_near, tells) in [(29, false, false), (30, false, true), (30, true, false)]
+    {
+        net.observe(&SessionReport {
+            peer_is_near,
+            ..silent_for(&agreed, seconds)
+        });
+        let sign = net.match_sign().ok_or("a sign")?;
+        let words = sign.lines.join("\n");
+        assert_eq!(words.contains("Tell Ben the new one"), tells, "{words}");
+        assert_eq!((sign.field, sign.buttons), (None, &[NetButton::Leave][..]));
+    }
+    Ok(())
+}
+
 #[test]
 fn an_offered_match_is_not_said_to_go_on_before_the_other_game_has_answered() -> TestResult {
     let mut net = offered()?;
@@ -861,7 +1010,7 @@ fn an_offered_match_is_not_said_to_go_on_before_the_other_game_has_answered() ->
         sign.lines[0].contains("It can go on if Ben's game is still open"),
         "{sign:?}"
     );
-    net.go_back(&content());
+    net.go_back(&content())?;
     net.observe(&report(Phase::Returning, None));
     net.observe(&report(Phase::Ended(&EndReason::NoAnswer), None));
     let failure = net.failure().ok_or("a failure")?;
@@ -908,7 +1057,7 @@ fn another_network_match_begins_only_after_the_offered_one_is_given_up() -> Test
 fn a_way_back_that_ends_early_says_why_and_waits_for_nobody_else() -> TestResult {
     for (reason, _, _) in every_end()? {
         let mut net = offered()?;
-        net.go_back(&content());
+        net.go_back(&content())?;
         net.observe(&SessionReport {
             detail: Some("More."),
             ..report(Phase::Ended(&reason), None)
@@ -978,7 +1127,7 @@ fn a_way_back_into_an_ended_match_says_how_it_ended() -> TestResult {
     ];
     for (outcome, who, why) in cases {
         let mut net = offered()?;
-        net.go_back(&content());
+        net.go_back(&content())?;
         let reason = EndReason::NoMatch(Some(outcome));
         net.observe(&report(Phase::Ended(&reason), None));
         let failure = net.failure().ok_or("a failure")?;

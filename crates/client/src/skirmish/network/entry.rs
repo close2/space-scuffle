@@ -10,7 +10,7 @@
 //! - Only names of files and loadouts that are legal [`Slug`]s are ever sent.
 
 use std::fmt;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 
 use lockstep::{Label, LabelError, MatchKey, Slug};
@@ -121,6 +121,14 @@ impl JoinAddress {
     /// # Errors
     /// Refuses what cannot be an address, without looking it up.
     pub fn parse(text: &str) -> Result<Self, EntryError> {
+        Self::parse_at(text, DEFAULT_PORT)
+    }
+
+    /// As [`Self::parse`], where `usual` is the port of a `text` that holds none.
+    ///
+    /// # Errors
+    /// As [`Self::parse`].
+    pub fn parse_at(text: &str, usual: u16) -> Result<Self, EntryError> {
         let text = text.trim();
         if text.is_empty() {
             return Err(EntryError::NoAddress);
@@ -148,8 +156,22 @@ impl JoinAddress {
             }
             (host.to_owned(), port)
         };
-        let port = port.map_or(Ok(DEFAULT_PORT), parse_port)?;
+        let port = port.map_or(Ok(usual), parse_port)?;
         Ok(Self { host, port })
+    }
+
+    /// The computer called `host`, if that can be a name and is no IP address.
+    pub(super) fn named(host: &str, port: u16) -> Option<Self> {
+        let host = host.to_owned();
+        (is_host_name(&host) && port != 0)
+            .then_some(Self { host, port })
+            .filter(Self::is_name)
+    }
+
+    /// Whether this is a name, which may stand for another address each time it is looked up.
+    #[must_use]
+    pub fn is_name(&self) -> bool {
+        !self.host.contains(':') && self.host.parse::<IpAddr>().is_err()
     }
 }
 

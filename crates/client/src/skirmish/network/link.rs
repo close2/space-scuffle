@@ -15,6 +15,8 @@
 //!
 //! NetRequest::Return   the ticket's session, on the port the closed game had. Its battle is started
 //!                      behind the loading screen, which the replay of the past keeps up
+//! NetRequest::Seek     the lost host is asked for at one more address ([`UdpLink::look_at`]). Once it has
+//!                      answered from there, that is its address, and the ticket and the screens have it
 //! ```
 //!
 //! # Invariants
@@ -38,8 +40,9 @@ use lockstep::{
 };
 
 use super::back::WayBack;
+use super::entry::JoinAddress;
 use super::ticket::{Course, HeldTicket, OtherVersion, ReturnTicket, TicketFolder, TicketKeeper};
-use super::view::{Role, SessionReport};
+use super::view::{Role, Search, SessionReport};
 use super::{NetRequest, NetScreens};
 use crate::battle_pipeline::session::BattleSession;
 use crate::command_log::{log_directory, CommandLog, MatchHeader};
@@ -74,6 +77,18 @@ struct Opened {
     session: Lockstep,
     place: Place,
     identity: Identity,
+}
+
+/// What a thread finds out about the addresses a name or an address stands for.
+type LookedUp = io::Result<Vec<SocketAddr>>;
+
+/// The search for a lost host at an address its player has told.
+struct Seeking {
+    address: JoinAddress,
+    looking: Option<Mutex<Receiver<LookedUp>>>,
+    /// What it stands for, once that is looked up.
+    places: Vec<SocketAddr>,
+    stage: Search,
 }
 
 /// Why no session could be opened.
@@ -133,6 +148,10 @@ pub struct SessionLink {
     held_up: Option<Opened>,
     /// Whether this is a way back into a match.
     is_return: bool,
+    /// Where else a guest looks for its host.
+    seeking: Option<Seeking>,
+    /// The name this guest knows its host's computer by.
+    host_name: Option<JoinAddress>,
     /// What a returning host should know if nobody answers: its guest knows it by another port.
     port_note: Option<String>,
     /// What else the screen should say about the end.
@@ -192,7 +211,8 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
             })
         })(),
         NetRequest::Answer { .. }
-        | NetRequest::Return
+        | NetRequest::Return(_)
+        | NetRequest::Seek(_)
         | NetRequest::GiveUp
         | NetRequest::GiveUpOther(_)
         | NetRequest::SetPaused(_)
@@ -223,19 +243,84 @@ impl SessionLink {
     fn begin(&mut self, root: PathBuf, trial: NetTrial, request: NetRequest) {
         self.ticket.discard();
         *self = Self::default();
+        if let NetRequest::Join(request) = &request {
+            self.host_name = Some(request.address.clone()).filter(JoinAddress::is_name);
+        }
         self.open_with(move || open(&root, &trial, request));
     }
 
-    /// Begins the way back into the match of `held`, in place of whatever was there.
-    fn begin_return(&mut self, root: PathBuf, held: HeldTicket) {
+    /// Begins the way back into the match of `held`, in place of whatever was there. The host is looked
+    /// for at `sought` too.
+    fn begin_return(&mut self, root: PathBuf, held: HeldTicket, sought: Option<JoinAddress>) {
         self.ticket.discard();
         let ticket = held.ticket().clone();
         *self = Self {
             ticket: TicketKeeper::carrying(held),
             is_return: true,
+            host_name: ticket.host_name.clone(),
             ..Self::default()
         };
         self.open_with(move || Some(open_return(&root, &ticket)));
+        if let Some(address) = sought {
+            self.seek(address);
+        }
+    }
+
+    /// Begins to look for the lost host at `address` too, in place of any before.
+    fn seek(&mut self, address: JoinAddress) {
+        let (sender, receiver) = sync_channel(1);
+        let (host, port) = (address.host.clone(), address.port);
+        self.seeking = Some(Seeking {
+            address,
+            looking: Some(Mutex::new(receiver)),
+            places: Vec::new(),
+            stage: Search::Asked,
+        });
+        std::thread::spawn(move || {
+            // Nobody listens when another address was typed meanwhile, or the match is left.
+            let _ = sender.send(UdpLink::look_up((host.as_str(), port)));
+        });
+    }
+
+    /// Has `net` ask at the sought address once it is looked up, and takes note if the host is there.
+    fn follow_search(&mut self, net: &mut NetMatch) -> Option<Search> {
+        let seeking = self.seeking.as_mut()?;
+        let looking = seeking.looking.as_mut();
+        match looking.map(|it| {
+            it.get_mut()
+                .map_or(Err(TryRecvError::Disconnected), |it| it.try_recv())
+        }) {
+            None | Some(Err(TryRecvError::Empty)) => {}
+            Some(Ok(Ok(places))) => {
+                seeking.looking = None;
+                net.look_at(&places);
+                seeking.places = places;
+            }
+            Some(Ok(Err(_)) | Err(TryRecvError::Disconnected)) => {
+                seeking.looking = None;
+                seeking.stage = Search::Unknown;
+            }
+        }
+        let is_there = net
+            .peer_address()
+            .is_some_and(|peer| seeking.places.contains(&peer));
+        if is_there && seeking.stage == Search::Asked {
+            seeking.stage = Search::Found;
+            self.host_name = Some(seeking.address.clone()).filter(JoinAddress::is_name);
+            // The host may have been found in another family, from another port.
+            self.address = net.address_towards_peer().or(self.address);
+        }
+        Some(seeking.stage)
+    }
+
+    /// What a player should know whose way back has met no answer.
+    fn unanswered_note(&mut self) -> Option<String> {
+        let unknown = self
+            .seeking
+            .as_ref()
+            .filter(|it| it.stage == Search::Unknown);
+        let unknown = unknown.map(|it| format!("{} stands for no address now.", it.address.host));
+        self.port_note.take().or(unknown)
     }
 
     /// Runs `open` on a thread of its own.
@@ -299,6 +384,7 @@ impl SessionLink {
             Course::Ahead
         };
         let (identity, address) = (self.identity.as_ref(), self.address);
+        let host_name = self.host_name.as_ref();
         self.ticket.follow(folder, course, elapsed, || {
             let setup = net.setup()?.clone();
             let is_host = net.local_slot()? == setup.host.slot;
@@ -307,6 +393,7 @@ impl SessionLink {
                 role: if is_host { Role::Host } else { Role::Guest },
                 own: address?,
                 peer: net.peer_address()?,
+                host_name: host_name.cloned(),
                 setup,
                 key: net.match_key()?,
             })
@@ -525,8 +612,9 @@ pub(in crate::skirmish) fn serve_requests(
             NetRequest::Host(_) | NetRequest::Join(_) => {
                 link.begin(root.as_path().to_path_buf(), trial.clone(), request);
             }
-            NetRequest::Return => match back.take() {
-                Some(held) => link.begin_return(root.as_path().to_path_buf(), held),
+            NetRequest::Seek(address) => link.seek(address),
+            NetRequest::Return(sought) => match back.take() {
+                Some(held) => link.begin_return(root.as_path().to_path_buf(), held, sought),
                 // The screens offer a match only while its ticket is there.
                 None => link.detail = Some("The ticket back into it is gone.".into()),
             },
@@ -638,6 +726,8 @@ pub(in crate::skirmish) fn report_session(
                 waited: Duration::ZERO,
                 question: None,
                 last_guest: None,
+                search: None,
+                peer_is_near: false,
                 map_differs: false,
                 detail: link.detail.as_deref(),
             });
@@ -646,6 +736,7 @@ pub(in crate::skirmish) fn report_session(
     };
     cover_the_past(&net, &mut load);
     link.record(&net, &battle, &trial);
+    let search = link.follow_search(&mut net);
     link.follow_ticket(&mut net, &battle, folder.as_deref(), time.delta());
     if matches!(net.phase(), Phase::Waiting) {
         link.waited += time.delta();
@@ -664,7 +755,7 @@ pub(in crate::skirmish) fn report_session(
         link.detail = Some(why.into());
     }
     if let Some(EndReason::NoAnswer) = net.end_reason() {
-        if let Some(note) = link.port_note.take() {
+        if let Some(note) = link.unanswered_note() {
             link.detail = Some(note);
         }
     }
@@ -672,6 +763,7 @@ pub(in crate::skirmish) fn report_session(
         .local_slot()
         .and_then(|slot| battle.commands.pending_surrender(slot.id()));
     screens.note_surrender(surrender.is_some());
+    let peer_is_near = net.is_peer_near();
     screens.observe(&SessionReport {
         phase: net.phase(),
         wait: net.wait(),
@@ -683,6 +775,8 @@ pub(in crate::skirmish) fn report_session(
         waited: link.waited,
         question: net.question(),
         last_guest: net.last_guest(),
+        search,
+        peer_is_near,
         map_differs: link
             .compared
             .as_ref()

@@ -390,6 +390,23 @@ impl NetMatch {
         self.socket()?.peer_address()
     }
 
+    /// The local end of what goes to the other player ([`UdpLink::address_towards_peer`]).
+    pub(crate) fn address_towards_peer(&mut self) -> Option<SocketAddr> {
+        self.socket()?.address_towards_peer()
+    }
+
+    /// Whether the other player is in this home network.
+    pub(crate) fn is_peer_near(&mut self) -> bool {
+        self.socket().is_some_and(|socket| socket.is_peer_near())
+    }
+
+    /// Asks for the lost other player at `places` too ([`UdpLink::look_at`]).
+    pub(crate) fn look_at(&mut self, places: &[SocketAddr]) {
+        if let Some(socket) = self.socket() {
+            socket.look_at(places);
+        }
+    }
+
     fn socket(&mut self) -> Option<&mut UdpLink> {
         self.carrier.as_mut()?.socket()
     }

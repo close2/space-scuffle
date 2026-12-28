@@ -151,6 +151,20 @@ impl Sockets {
         }
     }
 
+    /// Whether a port is open here in one family.
+    pub(crate) const fn has_family(&self, in_ipv6: bool) -> bool {
+        if in_ipv6 {
+            self.v6.is_some()
+        } else {
+            self.v4.is_some()
+        }
+    }
+
+    /// The local address in one family: `[::]` for IPv6 also where only that is open.
+    pub(crate) fn address_in(&self, in_ipv6: bool) -> Option<SocketAddr> {
+        self.of(in_ipv6)?.local_addr().ok()
+    }
+
     /// The local address, `[::]` with the port if that is open in both families.
     pub(crate) fn local_address(&self) -> io::Result<SocketAddr> {
         let socket = self.v6.as_ref().or(self.v4.as_ref());

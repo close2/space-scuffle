@@ -44,7 +44,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use bevy::prelude::*;
-use lockstep::{EndReason, Phase, Question, ReturnStage, Seat};
+use lockstep::{EndReason, MatchKey, Phase, Question, ReturnStage, Seat};
 
 use super::content::SkirmishContent;
 use super::{Choices, Notice, SetupPhase, SkirmishSetup};
@@ -56,7 +56,7 @@ use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
 use names::{Named, Players};
 use parting::Parting;
 use ticket::OtherVersion;
-use view::{AgreedMatch, Guest, Leaving, NetView, Role, SessionReport, Sign, Stand};
+use view::{AgreedMatch, Guest, Leaving, NetView, Role, Search, SessionReport, Sign, Stand};
 
 /// Whom the setup screen prepares a match against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -108,8 +108,11 @@ pub enum NetRequest {
     Host(HostRequest),
     /// Ask a host.
     Join(JoinRequest),
-    /// Go back into the match of the offered ticket ([`back::WayBack`]).
-    Return,
+    /// Go back into the match of the offered ticket ([`back::WayBack`]), and look for its host at this
+    /// address too.
+    Return(Option<JoinAddress>),
+    /// Look for the lost host of the running match at this address too.
+    Seek(JoinAddress),
     /// Forget that ticket, and tell the other player.
     GiveUp,
     /// The same for one that only another version of the game can use.
@@ -140,6 +143,18 @@ pub struct NetScreens {
     pub pane: Pane,
     /// What was typed. Kept between matches.
     pub entry: Entry,
+    /// The address typed for a host whose match is interrupted. The last known one until then.
+    pub host_address: String,
+    /// The match of the ticket that was typed for.
+    typed_for: Option<MatchKey>,
+    /// Where the lost host is looked for beside the address it had.
+    sought: Option<JoinAddress>,
+    /// How that stands.
+    search: Option<Search>,
+    /// What is wrong with the address typed over a running match.
+    address_fault: Option<EntryError>,
+    /// Whether the other player is in this home network.
+    peer_is_near: bool,
     role: Option<Role>,
     view: NetView,
     /// What this machine hosts, to wait for another guest with.
@@ -298,6 +313,7 @@ impl NetScreens {
     /// Asks the host of `request`.
     fn ask_host(&mut self, request: JoinRequest) {
         self.address = request.address.clone();
+        self.host_address = self.address.to_string();
         let view = NetView::Joining {
             address: self.address.to_string(),
         };
@@ -316,6 +332,9 @@ impl NetScreens {
         self.surrender_waits = false;
         self.coming_back = false;
         self.parting = None;
+        self.sought = None;
+        self.search = None;
+        self.address_fault = None;
         self.requests.push_back(request);
     }
 
@@ -430,6 +449,9 @@ impl NetScreens {
             return;
         };
         self.pause_left = report.pause_left;
+        self.peer_is_near = report.peer_is_near;
+        let is_heard = matches!(report.phase, Phase::Playing(_)) && report.outage_left.is_none();
+        self.follow_search(report.search, is_heard);
         if self.is_over() {
             return;
         }
@@ -610,6 +632,9 @@ impl NetScreens {
                 let mut sign = view::stand_sign(*stand, self.peer())?;
                 if self.surrender_waits {
                     sign.lines.push(view::SURRENDER_WAITS_NOTE.into());
+                }
+                if let Some(outage) = stand.outage() {
+                    self.add_move(&mut sign, outage);
                 }
                 Some(sign)
             }

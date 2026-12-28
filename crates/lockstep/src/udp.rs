@@ -18,6 +18,9 @@
 //!   answered but a guest that asks for a match ([`Lockstep::answer_elsewhere`]).
 //! - A guest that knows its host by an address of each family asks at both until one answers, and
 //!   writes to that one alone from then on.
+//! - A peer that is not heard may be asked for at further addresses, which its player has told in another
+//!   way ([`UdpLink::look_at`]). They get what the known address gets, and none of them takes its place
+//!   before the peer has proved to be there, so a wrong one costs nothing.
 //! - A session on the way back into a match takes nobody for its partner who has not proved it,
 //!   whether it knows the partner's address or not ([`UdpLink::reopen`]).
 //! - A port is never shared with another program on purpose: no socket here asks to reuse an address.
@@ -47,6 +50,7 @@
 use crate::again::{MatchKey, Whereabouts};
 use crate::farewell::{Farewell, Reception};
 use crate::message::{Message, MAX_DATAGRAM, OPEN_KEY};
+use crate::rejoin::ReturnStage;
 use crate::session::{Lockstep, Phase};
 use crate::sockets::{is_barred, is_final, settled, Sockets, System};
 use std::io::{self, ErrorKind};
@@ -94,6 +98,8 @@ pub struct UdpLink {
     is_heard: bool,
     /// The host's IPv6 address beside the IPv4 one in `peer`, until one of them answers.
     other: Option<SocketAddr>,
+    /// Where the lost peer may be now, at most one address of each family. Written to beside `peer`.
+    sought: Vec<SocketAddr>,
     /// What earlier sessions still say, and where their peers were last heard.
     farewells: Vec<(SocketAddr, Farewell)>,
     /// Asks the silent peer's computer about its port.
@@ -202,13 +208,11 @@ impl UdpLink {
     /// # Errors
     /// Fails when `address` names no host, or propagates the operating system's refusal.
     pub fn join(address: impl ToSocketAddrs) -> io::Result<Self> {
-        let known: Vec<_> = address.to_socket_addrs()?.map(settled).collect();
-        let first = |in_ipv6| known.iter().copied().find(|it| it.is_ipv6() == in_ipv6);
-        let (peer, other) = match (first(false), first(true)) {
-            (Some(peer), other) => (peer, other),
-            (None, Some(peer)) => (peer, None),
-            (None, None) => return Err(no_host()),
+        let known = Self::look_up(address)?;
+        let &[peer, ref rest @ ..] = &known[..] else {
+            return Err(no_host());
         };
+        let other = rest.first().copied();
         let sockets = if other.is_some() {
             Sockets::open((Ipv6Addr::UNSPECIFIED, 0).into())?
         } else {
@@ -218,6 +222,56 @@ impl UdpLink {
             other,
             ..Self::over(sockets, Some(peer))
         })
+    }
+
+    /// The addresses that `address` stands for: the first of each family, IPv4 before IPv6. Looking up a
+    /// name can take seconds.
+    ///
+    /// # Errors
+    /// Fails when `address` names no host.
+    pub fn look_up(address: impl ToSocketAddrs) -> io::Result<Vec<SocketAddr>> {
+        let known: Vec<_> = address.to_socket_addrs()?.map(settled).collect();
+        let first = |in_ipv6| known.iter().copied().find(|it| it.is_ipv6() == in_ipv6);
+        let places: Vec<_> = [first(false), first(true)].into_iter().flatten().collect();
+        if places.is_empty() {
+            return Err(no_host());
+        }
+        Ok(places)
+    }
+
+    /// Asks for the lost peer at `places` too, from [`Self::look_up`], in place of any given before,
+    /// until it is heard again. For a peer whose address has changed while nothing it sends gets through
+    /// the router on this side: that lets in only who was written to.
+    ///
+    /// The known address is asked as before. A place without the peer changes nothing, and this side
+    /// writes to one with the peer alone once a datagram from there has shown who it is
+    /// ([`Lockstep::receive_from_elsewhere`]). In a family that is not open yet, a port of the system's
+    /// choice is opened: one that cannot be is a place without the peer.
+    pub fn look_at(&mut self, places: &[SocketAddr]) {
+        self.sought.clear();
+        for place in places.iter().copied().map(settled) {
+            if Some(place) == self.peer {
+                continue;
+            }
+            if !self.sockets.has_family(place.is_ipv6()) {
+                let own = (unspecified_for(place), 0).into();
+                if let Ok(sockets) = Sockets::open_towards(own, place) {
+                    self.sockets.absorb(sockets);
+                }
+            }
+            self.sought.push(place);
+        }
+    }
+
+    /// Whether the peer needs no looking for: it is heard, or there is no match to find it for.
+    fn is_found(session: &Lockstep) -> bool {
+        match session.phase() {
+            Phase::Returning => session.coming_back_stage() != Some(ReturnStage::Asks),
+            Phase::Playing(_) => session.outage_left().is_none(),
+            // A goodbye may still reach it.
+            Phase::Ended(_) => false,
+            _ => true,
+        }
     }
 
     /// Opens `own`, the [`Self::local_address`] this player had in a match, to come back into it
@@ -261,6 +315,7 @@ impl UdpLink {
             peer,
             is_heard: false,
             other: None,
+            sought: Vec::new(),
             farewells: Vec::new(),
             knock: None,
         }
@@ -308,6 +363,21 @@ impl UdpLink {
         self.sockets.local_address()
     }
 
+    /// The local end of what goes to the peer, which a player needs to come back from there
+    /// ([`Self::reopen`]). It is not [`Self::local_address`] if the peer was found in another family than
+    /// it was lost in.
+    #[must_use]
+    pub fn address_towards_peer(&self) -> Option<SocketAddr> {
+        self.sockets.address_in(self.peer?.is_ipv6())
+    }
+
+    /// Whether the peer is in this computer or its home network, where the internet address of the home
+    /// means nothing.
+    #[must_use]
+    pub fn is_peer_near(&self) -> bool {
+        self.peer.is_some_and(|peer| is_near(peer.ip()))
+    }
+
     /// Where the peer was last heard, once there is one.
     #[must_use]
     pub const fn peer_address(&self) -> Option<SocketAddr> {
@@ -338,6 +408,7 @@ impl UdpLink {
                 if session.receive_from_elsewhere(&buffer[..length]) {
                     self.peer = Some(sender);
                     self.is_heard = true;
+                    self.sought.clear();
                 } else if let Some(answer) = session.answer_elsewhere(&buffer[..length]) {
                     // That a stranger cannot be answered is no fault of this session's socket.
                     self.sockets.send(&answer, sender).ok();
@@ -356,6 +427,9 @@ impl UdpLink {
                     self.peer = Some(sender);
                 }
             }
+        }
+        if !self.sought.is_empty() && Self::is_found(session) {
+            self.sought.clear();
         }
         session.advance(elapsed);
         self.knock(session, elapsed);
@@ -448,6 +522,7 @@ impl UdpLink {
     /// socket is then free for a host's next session.
     pub fn part(&mut self, farewell: Option<Farewell>) {
         self.other = None;
+        self.sought.clear();
         self.is_heard = false;
         if let Some((peer, farewell)) = self.peer.take().zip(farewell) {
             self.carry(peer, farewell);
@@ -569,11 +644,11 @@ impl UdpLink {
             return Ok(());
         };
         let sent = self.sockets.send(datagram, peer);
-        let sent = match self.other {
-            // One way may be barred and the other open.
-            Some(other) => self.sockets.send(datagram, other).or(sent),
-            None => sent,
-        };
+        // One way may be barred and another open.
+        let others = self.other.iter().chain(&self.sought);
+        let sent = others.fold(sent, |sent, &place| {
+            self.sockets.send(datagram, place).or(sent)
+        });
         match sent {
             Err(error) if self.is_heard && is_barred(&error) => Ok(()),
             sent => sent,

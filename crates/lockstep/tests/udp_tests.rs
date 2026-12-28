@@ -15,8 +15,8 @@ mod sockets;
 #[cfg(target_os = "linux")]
 use lockstep::LastGuest;
 use lockstep::{
-    EndReason, GoneHint, Lockstep, MatchKey, Phase, ReopenError, UdpLink, MAX_DATAGRAM,
-    PROTOCOL_VERSION,
+    EndReason, GoneHint, Lockstep, MatchKey, NoWinner, Outcome, Phase, ReopenError, Side, UdpLink,
+    MAX_DATAGRAM, PROTOCOL_VERSION,
 };
 use network::{guest_config, host_config, offered, play_due, welcome, TestResult};
 use sim_types::{EntityId, PlayerCommand, PlayerId, Tick, UnitOrder};
@@ -572,6 +572,198 @@ fn a_host_that_comes_back_finds_its_guest_at_a_new_port() -> TestResult {
         play_beyond(tick + 20, &mut links, &mut sides, || pass_on(&outside))?;
         assert_eq!(links[0].peer_address(), Some(outside.local_addr()?));
     }
+    Ok(())
+}
+
+/// The internet between a guest and a host whose home gets a new address. The guest's router lets in
+/// only what comes from an address the guest has written to.
+struct Homes {
+    host: SocketAddr,
+    /// The host's home at its old address and at its new one, as the guest sees it.
+    addresses: [UdpSocket; 2],
+    /// Where the guest was heard at each of them.
+    guests: [Option<SocketAddr>; 2],
+    /// The router's side towards the host.
+    outside: UdpSocket,
+    has_moved: bool,
+}
+
+impl Homes {
+    fn new(host: SocketAddr) -> Result<Self, network::AnyError> {
+        let socket = || -> std::io::Result<UdpSocket> {
+            let socket = UdpSocket::bind("127.0.0.1:0")?;
+            socket.set_nonblocking(true)?;
+            Ok(socket)
+        };
+        Ok(Self {
+            host,
+            addresses: [socket()?, socket()?],
+            guests: [None; 2],
+            outside: socket()?,
+            has_moved: false,
+        })
+    }
+
+    fn address(&self, has_moved: bool) -> std::io::Result<SocketAddr> {
+        self.addresses[usize::from(has_moved)].local_addr()
+    }
+
+    fn pass_on(&mut self) -> TestResult {
+        let mut buffer = [0; MAX_DATAGRAM];
+        let now = usize::from(self.has_moved);
+        for (place, address) in self.addresses.iter().enumerate() {
+            while let Ok((length, guest)) = address.recv_from(&mut buffer) {
+                self.guests[place] = Some(guest);
+                if place == now {
+                    self.outside.send_to(&buffer[..length], self.host)?;
+                }
+            }
+        }
+        while let Ok((length, _)) = self.outside.recv_from(&mut buffer) {
+            if let Some(guest) = self.guests[now] {
+                self.addresses[now].send_to(&buffer[..length], guest)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A match over [`Homes`] that has run for a while, and them.
+fn match_between_homes() -> Result<([UdpLink; 2], [Lockstep; 2], Homes), network::AnyError> {
+    let host_link = UdpLink::host("127.0.0.1:0")?;
+    let mut homes = Homes::new(host_link.local_address()?)?;
+    let mut links = [host_link, UdpLink::join(homes.address(false)?)?];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+        Lockstep::join(guest_config("b")?, 2_222),
+    ];
+    play_beyond(20, &mut links, &mut sides, || homes.pass_on())?;
+    Ok((links, sides, homes))
+}
+
+/// Runs frames of real length until `done`, while whoever listens at the wrong address throws what it
+/// hears and nonsense back. Returns all it has heard.
+fn run_with_a_stranger(
+    links: &mut [UdpLink; 2],
+    sides: &mut [Lockstep; 2],
+    homes: &mut Homes,
+    stranger: &UdpSocket,
+    done: impl Fn(&[Lockstep; 2], usize) -> bool,
+) -> Result<Vec<Vec<u8>>, network::AnyError> {
+    let mut heard = Vec::new();
+    let mut buffer = [0; MAX_DATAGRAM];
+    run_until(0, FRAME, || {
+        homes.pass_on()?;
+        while let Ok((length, guest)) = stranger.recv_from(&mut buffer) {
+            stranger.send_to(&buffer[..length], guest)?;
+            stranger.send_to(b"SL let me in", guest)?;
+            heard.push(buffer[..length].to_vec());
+        }
+        for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+            client_frame(link, session)?;
+        }
+        Ok(done(sides, heard.len()))
+    })?;
+    assert!(done(sides, heard.len()), "{:?}", sides[1].phase());
+    Ok(heard)
+}
+
+/// The host's home gets a new address in the middle of a match. The guest's player types a wrong one
+/// and then the right one, with the game still open or closed meanwhile.
+#[test]
+fn a_guest_finds_its_host_at_a_new_address_after_a_wrong_one() -> TestResult {
+    for is_closed in [false, true] {
+        let (mut links, mut sides, mut homes) = match_between_homes()?;
+        let key = sides[1].match_key().ok_or("a match")?;
+        let tick = sides[1].tick().ok_or("a tick")?.0;
+        let stranger = UdpSocket::bind("127.0.0.1:0")?;
+        stranger.set_nonblocking(true)?;
+        let wrong = [stranger.local_addr()?];
+        homes.has_moved = true;
+        let are_apart =
+            |sides: &[Lockstep; 2], _| sides.iter().all(|it| it.outage_left().is_some());
+        run_with_a_stranger(&mut links, &mut sides, &mut homes, &stranger, are_apart)?;
+        let old = homes.address(false)?;
+        if is_closed {
+            links[1] = UdpLink::join(old)?;
+            sides[1] = returning(1, key, 3_333)?;
+        }
+        let left = sides[0].outage_left();
+
+        links[1].look_at(&wrong);
+        let is_heard = |_: &[Lockstep; 2], heard| heard >= 5;
+        let heard = run_with_a_stranger(&mut links, &mut sides, &mut homes, &stranger, is_heard)?;
+        assert_eq!(
+            links[1].peer_address(),
+            Some(old),
+            "nobody else is believed"
+        );
+        assert!(sides[0].outage_left() < left, "the host waits as before");
+        let shows_key = |it: &Vec<u8>| it.windows(8).any(|bytes| bytes == key.to_bytes());
+        assert!(!heard.iter().any(shows_key));
+
+        let right = homes.address(true)?;
+        links[1].look_at(&[right]);
+        play_beyond(tick + 20, &mut links, &mut sides, || homes.pass_on())?;
+        assert_eq!(links[1].peer_address(), Some(right));
+        assert_eq!(sides[1].match_key(), Some(key));
+        // The place that did not have it is left alone from then on.
+        let mut buffer = [0; MAX_DATAGRAM];
+        while stranger.recv_from(&mut buffer).is_ok() {}
+        let now = sides[1].tick().ok_or("a tick")?.0;
+        play_beyond(now + 20, &mut links, &mut sides, || homes.pass_on())?;
+        assert!(stranger.recv_from(&mut buffer).is_err());
+    }
+    Ok(())
+}
+
+/// The peer comes back at its known address while its player has given another one, which is then
+/// written to no longer.
+#[test]
+fn a_host_that_is_back_at_its_old_address_is_not_looked_for_any_more() -> TestResult {
+    let (mut links, mut sides, mut homes) = match_between_homes()?;
+    let tick = sides[1].tick().ok_or("a tick")?.0;
+    let stranger = UdpSocket::bind("127.0.0.1:0")?;
+    stranger.set_nonblocking(true)?;
+    homes.has_moved = true;
+    let are_apart = |sides: &[Lockstep; 2], _| sides.iter().all(|it| it.outage_left().is_some());
+    run_with_a_stranger(&mut links, &mut sides, &mut homes, &stranger, are_apart)?;
+    links[1].look_at(&[stranger.local_addr()?]);
+    homes.has_moved = false;
+    play_beyond(tick + 20, &mut links, &mut sides, || homes.pass_on())?;
+    let mut buffer = [0; MAX_DATAGRAM];
+    while stranger.recv_from(&mut buffer).is_ok() {}
+    play_beyond(tick + 60, &mut links, &mut sides, || homes.pass_on())?;
+    assert!(stranger.recv_from(&mut buffer).is_err());
+    assert_eq!(links[1].peer_address(), Some(homes.address(false)?));
+    Ok(())
+}
+
+/// The host has left the match before the guest, whose game was closed, asks at the new address.
+#[test]
+fn a_guest_reads_at_the_new_address_that_the_match_is_over() -> TestResult {
+    let (mut links, mut sides, mut homes) = match_between_homes()?;
+    let key = sides[1].match_key().ok_or("a match")?;
+    links[1] = UdpLink::join(homes.address(false)?)?;
+    sides[1] = returning(1, key, 3_333)?;
+    homes.has_moved = true;
+    for _ in 0..200 {
+        sides[0].advance(FRAME);
+    }
+    assert!(sides[0].outage_left().is_some());
+    sides[0].leave();
+    links[1].look_at(&[homes.address(true)?]);
+    let is_over = |sides: &[Lockstep; 2]| matches!(sides[1].phase(), Phase::Ended(_));
+    run_until(0, FRAME, || {
+        homes.pass_on()?;
+        for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+            client_frame(link, session)?;
+        }
+        Ok(is_over(&sides))
+    })?;
+    let gave_up = Outcome::Nobody(NoWinner::GaveUp(Side::Peer));
+    let over = EndReason::NoMatch(Some(gave_up));
+    assert_eq!(sides[1].phase(), Phase::Ended(&over));
     Ok(())
 }
 

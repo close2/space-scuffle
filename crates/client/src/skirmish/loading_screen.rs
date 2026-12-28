@@ -149,7 +149,8 @@ pub(super) fn match_loading_screen(
                             (geometry.back, geometry.exit) = (None, None);
                             let (lines, ready) = ((sign, forms::LINE_SIZE), geometry.ready);
                             let places = &mut net_geometry;
-                            answer = draw_sign(ui, &forms, lines, &faces, ready, places);
+                            let typed = &mut String::new();
+                            answer = draw_sign(ui, &forms, lines, typed, &faces, ready, places);
                         } else {
                             let back = peer.map(|_| is_back);
                             chosen = draw_ways_out(ui, &forms, back, &mut geometry);

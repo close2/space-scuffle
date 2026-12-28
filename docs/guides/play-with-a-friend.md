@@ -89,12 +89,19 @@ tried this on a person's Mac yet; `README.txt` says what else there is.
 - "… is still in a match": the host has not left their last match. The guest may simply wait: the host's
   screen offers *Wait for a player* when a guest has left, and then shows who asks.
 - "The connection to … is interrupted": the match stands and goes on by itself when the line is back, for up to ten
-  minutes. A router may restart and a computer may sleep meanwhile. Whoever leaves then ends the match without a
-  winner, and the other player should leave too: the game cannot tell them.
+  minutes. The guest's router may restart and a computer may sleep meanwhile. If the host's router restarts, the host's
+  internet address may be another one afterwards, and an IPv6 address may change without that. The guest's game cannot
+  find the new one by itself: the host tells it by phone or chat (a web search for "what is my IP" on the host's computer
+  shows it), and the guest types it into the field that appears after half a minute and presses *Look there too*. The
+  same match goes on. A wrong address does no harm: the old one is still asked, and another can be typed. For IPv6, the
+  router's setting must name the new address too. Whoever leaves an interrupted match ends it without a winner, and the
+  other player should leave too: the game cannot tell them.
 - "Your match with … is still going on": your game crashed in the middle of a match. Press *Back into the match*. Your
   game looks for your friend's, fetches what has happened and plays through it, which takes one or two minutes for every
   quarter of an hour of the match; then both play on. It works for the host and for the guest, as long as the friend has
-  not left, and for ten minutes. Start the game itself again, and not a new match: *Give it up* ends the old one,
+  not left, and for ten minutes. A guest whose host has a new address by now types it above *Back into the match*; a
+  name is looked up again by itself. A host who comes back with a new address tells it to the guest, who types it over
+  the waiting match. Start the game itself again, and not a new match: *Give it up* ends the old one,
   and your friend's game says so. *Match setup* leaves it waiting while you play against the computer, and *Show it*
   beside *Start* brings you back to it; hosting or joining another match gives it up, and asks first. If you started
   another version of the game than the one you played with, it says so and leaves the way back as it is: start the

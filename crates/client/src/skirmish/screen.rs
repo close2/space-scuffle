@@ -394,11 +394,21 @@ impl Screen<'_> {
             let mut measure = ui.new_child(unseen.invisible());
             let lines = (sign, forms::HEAD_SIZE);
             let mut nowhere = NetGeometry::default();
-            draw_sign(&mut measure, &forms, lines, faces, false, &mut nowhere);
+            let typed = &mut self.net.host_address;
+            draw_sign(
+                &mut measure,
+                &forms,
+                lines,
+                &mut typed.clone(),
+                faces,
+                false,
+                &mut nowhere,
+            );
             let top = (room.height() - measure.min_rect().height()) / 2.0;
             let place = room.with_min_y(room.top() + top.max(0.0));
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
-            draw_sign(&mut ui, &forms, lines, faces, ready, self.net_geometry)
+            let geometry = &mut *self.net_geometry;
+            draw_sign(&mut ui, &forms, lines, typed, faces, ready, geometry)
         });
         match pressed {
             Some(NetButton::Accept) => self.net.answer(true),
@@ -409,8 +419,8 @@ impl Screen<'_> {
                 }
             }
             Some(NetButton::GoBack) => {
-                self.setup.notice = None;
-                self.net.go_back(&self.setup.content);
+                let asked = self.net.go_back(&self.setup.content);
+                self.setup.notice = asked.err().map(|error| Notice::fault(error.to_string()));
             }
             Some(NetButton::GiveUp) => self.net.ask_about(Parting::GiveUp),
             Some(NetButton::Leave) => self.net.ask_about(Parting::Leave),
