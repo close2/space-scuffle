@@ -275,7 +275,9 @@ impl SimWorld {
 
     /// Admits `Harvest` for every capable selected unit.
     ///
-    /// An exhausted node is refused only if `player` can see that it is.
+    /// An exhausted node is refused only if `player` can see that it is. One mined out unseen is
+    /// accepted even when it has left the map: the worker walks there and looks for itself
+    /// ([`Self::step_harvest`]), so the answer tells the player nothing.
     pub(crate) fn admit_harvest(
         &mut self,
         player: PlayerId,
@@ -292,7 +294,9 @@ impl SimWorld {
         if node.remaining == 0 && self.sees_cell(player, node.cell) {
             return Err(GameCommandError::ResourceExhausted(target));
         }
-        if self.gather_site(player, target).is_none()
+        let gone = node.remaining == 0 && node.placed.is_none();
+        if !gone
+            && self.gather_site(player, target).is_none()
             && self.pending_gas_site(player, target).is_none()
         {
             return Err(GameCommandError::ExtractorRequired(target));
@@ -585,6 +589,32 @@ impl SimWorld {
             })
             .min()
             .map(|(_, id)| id)
+    }
+
+    /// The node the harvester `id` goes on to in place of `node`, when its owner sees that `node`
+    /// is empty: the one a worker in line at it would ([`Self::next_node`]), searched from the
+    /// centre of `node`. `None` when `node` has resources left or is out of the owner's sight, when
+    /// `id` is no harvester that can walk to work, and when nothing is in reach.
+    pub(crate) fn node_after_empty(
+        &self,
+        id: EntityId,
+        node: ResourceNodeId,
+    ) -> Option<ResourceNodeId> {
+        let spec = self.harvester_spec(id).filter(|_| self.goes_to_work(id))?;
+        let owner = self.entities.get(&id)?.owner;
+        let empty = self.map.resources().get(node.0 as usize)?;
+        if empty.remaining > 0 || !self.sees_cell(owner, empty.cell) {
+            return None;
+        }
+        self.next_node(owner, &spec, empty.kind, empty.pos)
+    }
+
+    /// Whether `player` sees the resource `node` at this moment; `false` for one not on the map.
+    pub(crate) fn sees_node(&self, player: PlayerId, node: ResourceNodeId) -> bool {
+        self.map
+            .resources()
+            .get(node.0 as usize)
+            .is_some_and(|resource| self.sees_cell(player, resource.cell))
     }
 
     /// Resolves the tick's claims on resources, after every task step (plan

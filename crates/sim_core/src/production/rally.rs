@@ -18,6 +18,9 @@
 //!   order (a point outside the child's terrain-radius domain, say) leaves the child idle, as a
 //!   refused player order would; an invariant failure is reported as a diagnostic. This is the
 //!   rule, not a silent fallback.
+//! - **A mined-out node**: the first worker sent to a node its owner sees is empty harvests the
+//!   node a worker mining there would go on to, and the route moves there with it, so the
+//!   rally line and every later unit follow ([`SimWorld::rally_past_empty_node`]).
 //! - **A set-down passenger's order** (plan `2026-12-09-nydus-network` D-5): a unit a
 //!   structure carrier sets down takes the carrier's rally exactly as a unit it produced would
 //!   ([`SimWorld::rally_set_down`]); 5.0.14 gives every structure carrier a rally.
@@ -421,7 +424,8 @@ impl SimWorld {
     /// |---|---|
     /// | a point | `Move` to it |
     /// | a node whose harvest admission accepts for the child | `Harvest` |
-    /// | a node whose harvest it refuses (no harvester, a bare geyser) | `Move` to its centre |
+    /// | a node its owner sees is empty, another in a worker's reach | `Harvest` of that one; the waypoint moves to it |
+    /// | a node whose harvest it refuses (no harvester, a bare geyser, nothing left in reach) | `Move` to its centre |
     /// | one's own carrier, not carried | `Load` when admission accepts the child as its passenger; else as the next row |
     /// | one's own mobile unit, not carried | `Follow { Move }` (plan `2026-11-26-follow-order` D-9, B-163 fixed) |
     /// | one's own structure | `Move` to where it stands |
@@ -482,6 +486,7 @@ impl SimWorld {
             else {
                 break;
             };
+            let target = self.rally_past_empty_node(producer, child, (slot, index), target);
             match self.issue_waypoint_order(child, target, issued) {
                 Ok(taken) => issued |= taken,
                 Err(source) => {
@@ -490,6 +495,44 @@ impl SimWorld {
                 }
             }
         }
+    }
+
+    /// The target `child` takes for `target`, the waypoint `at` (slot, index) of `producer`'s
+    /// route: `target` itself, or, for a worker and a node its owner sees is empty, the node a
+    /// worker mining there would go on to ([`Self::node_after_empty`]).
+    ///
+    /// The waypoint moves to that node too, so the rally line shows where new workers go and the
+    /// next search starts from there. It stays where it is while the owner does not see the new
+    /// node, which the line must not reveal; each new worker then searches again.
+    fn rally_past_empty_node(
+        &mut self,
+        producer: EntityId,
+        child: EntityId,
+        at: (u8, usize),
+        target: RallyTarget,
+    ) -> RallyTarget {
+        let RallyTarget::Node(node) = target else {
+            return target;
+        };
+        let Some(next) = self.node_after_empty(child, node) else {
+            return target;
+        };
+        let moved = RallyTarget::Node(next);
+        let seen = self
+            .entities
+            .get(&producer)
+            .is_some_and(|structure| self.sees_node(structure.owner, next));
+        if seen {
+            if let Some(waypoint) = self
+                .entities
+                .get_mut(&producer)
+                .and_then(|structure| route_of_mut(&mut structure.rallies, at.0))
+                .and_then(|route| route.waypoints.get_mut(at.1))
+            {
+                *waypoint = moved;
+            }
+        }
+        moved
     }
 
     /// The rally slot `child` uses at `producer` (D-4), after checking the producer's route
