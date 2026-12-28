@@ -49,6 +49,7 @@ pub mod bubble_optics;
 pub mod bubble_shader;
 pub mod camera;
 pub mod camera_drag;
+pub mod card_memory;
 pub mod command_log;
 pub mod command_replay;
 pub mod content_identity;
@@ -92,6 +93,7 @@ pub mod unit_haze;
 pub mod unit_models;
 pub mod user_folders;
 pub mod vfx;
+pub mod world_pointer;
 
 pub use assets::{try_resolve_assets_dir, AssetsDirError, ResolvedAssetsRoot};
 pub use bubble_shader::{
@@ -537,6 +539,7 @@ impl ClientAppPlugin {
             .init_resource::<runtime_battle::MatchLoad>()
             .init_resource::<input_policy::UiGeometry>()
             .insert_resource(input_policy::InputOwnership::interactive())
+            .init_resource::<world_pointer::WorldPointer>()
             .init_resource::<camera_drag::CameraDragState>()
             .insert_resource(FrameLimit {
                 max_frames: self.max_frames,
@@ -1106,6 +1109,7 @@ fn insert_headless_resources(app: &mut App) -> Result<(), String> {
     app.init_resource::<SelectionState>();
     app.init_resource::<battle_selection::BattleSelection>();
     app.init_resource::<input_policy::InputOwnership>();
+    app.init_resource::<world_pointer::WorldPointer>();
     app.init_resource::<camera_drag::CameraDragState>();
     app.add_event::<bevy::window::WindowEvent>();
     Ok(())
