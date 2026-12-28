@@ -9,13 +9,9 @@ on:
         options: [windows, macos]
         default: windows
       play:
-        description: Arguments of tools/ci/platform_match/drive.py
+        description: Arguments of tools/ci/platform_match/retest.py
         type: string
-        default: --minutes 6
-      tool_run:
-        description: A run of this branch whose replay program is used again (empty = build it)
-        type: string
-        default: ''
+        default: --scenes f2,ipv6,crash,late
 
 permissions:
   contents: read
@@ -29,7 +25,7 @@ env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
   GH_TOKEN: ${{ github.token }}
-  PACKAGE_RUN: '52118930319'
+  PACKAGE_RUN: '52261102192'
 
 jobs:
   match:
@@ -64,50 +60,23 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/py"
           py="$RUNNER_TEMP/py/bin/python"
           if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/py/Scripts/python.exe"; fi
-          "$py" -m pip install -q pillow numpy $([ "$RUNNER_OS" = macOS ] && echo pyobjc-framework-Quartz)
+          "$py" -m pip install -q pillow numpy psutil $([ "$RUNNER_OS" = macOS ] && echo pyobjc-framework-Quartz)
           echo "PY=$py" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = Windows ]; then pwsh -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true; fi
 
       - name: Play
         continue-on-error: true
-        timeout-minutes: 45
+        timeout-minutes: 50
         run: |
           if [ "$RUNNER_OS" = Windows ]; then player=$(cygpath -m "$PLAYER"); else player=$PLAYER; fi
-          "$PY" tools/ci/platform_match/drive.py "$player" out/match ${{ inputs.play }} 2>&1 | tee out/drive.log
-
-      - name: The replay program
-        if: ${{ !cancelled() }}
-        run: |
-          if [ -n "${{ inputs.tool_run }}" ]; then
-            gh run download "${{ inputs.tool_run }}" -n "replay-${{ inputs.system }}" -D replay
-          else
-            rustup toolchain install 1.100.0 --profile minimal
-            cargo build --release --locked -p client --example replay_log
-            mkdir replay
-            cp target/release/examples/replay_log$([ "$RUNNER_OS" = Windows ] && echo .exe) replay/
-          fi
-          chmod +x replay/*
-
-      - name: Replay the records of this match and those made on Linux
-        if: ${{ !cancelled() }}
-        run: |
-          for f in out/match/rec-*/*.sslog tools/ci/platform_match/records/*.sslog; do
-            [ -f "$f" ] || continue
-            replay/replay_log "$f" "$PLAYER/assets" 2>&1 || echo "ended with $?"
-          done | tee out/replay.log
-
-      - name: Keep the replay program
-        if: ${{ !cancelled() && inputs.tool_run == '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: replay-${{ inputs.system }}
-          path: replay
-          retention-days: 3
+          "$PY" tools/ci/platform_match/retest.py "$player" out/match ${{ inputs.play }} 2>&1 | tee out/drive.log
 
       - name: Keep pictures, logs and records
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: match-${{ inputs.system }}
-          path: out
+          path: |
+            out
+            !out/match/home-*
           retention-days: 7
