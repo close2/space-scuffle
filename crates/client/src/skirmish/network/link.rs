@@ -385,6 +385,7 @@ impl SessionLink {
         trial: &NetTrial,
         farewells: &mut Farewells,
     ) -> Option<NetMatch> {
+        farewells.forget_returning();
         let socket = match opened.place {
             Place::Joined(socket) => socket,
             Place::Host(address) => match farewells.host(address) {

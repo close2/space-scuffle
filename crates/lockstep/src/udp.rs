@@ -459,6 +459,15 @@ impl UdpLink {
         }
     }
 
+    /// Waits no longer for the players who gave an earlier match up and may come back to ask how it
+    /// ended: this side's player turns to another one. A farewell with nothing else to say goes.
+    pub fn forget_returning(&mut self) {
+        self.farewells.retain_mut(|(_, farewell)| {
+            farewell.forget_returning();
+            !farewell.is_over()
+        });
+    }
+
     /// Whether an earlier session still has something to say.
     #[must_use]
     pub fn has_farewells(&self) -> bool {

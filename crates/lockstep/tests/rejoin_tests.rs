@@ -1160,6 +1160,82 @@ fn a_stranger_does_not_learn_who_won() -> TestResult {
     Ok(())
 }
 
+/// The partner's computer stands still. The other player closes the window meanwhile, which says that the
+/// match is given up and leaves them the way back. The partner reads it and leaves its screen.
+#[test]
+fn a_partner_who_was_told_of_giving_up_still_answers_for_as_long_as_one_may_ask() -> TestResult {
+    let won = won(Side::Own, WonBy::Destruction);
+    for (seed, side, decided) in [(1, 0, None), (2, 1, None), (3, 0, Some(won))] {
+        let mut game = ToyMatch::running(seed, Weather::CLEAR, 3_000)?;
+        game.pair.asleep[side] = true;
+        game.run(4_000)?;
+        assert!(game.pair.sides[other(side)].outage_left().is_some());
+        game.pair.sides[other(side)].close();
+        game.pair.asleep[side] = false;
+        if let Some(outcome) = decided {
+            // The last turns that the partner had already decide the match.
+            game.pair.sides[side].set_outcome(outcome);
+        }
+        game.run(1_000)?;
+        assert_eq!(game.end(side), Some(&EndReason::PeerGaveUp));
+        game.pair.asleep[other(side)] = true;
+        game.run(60_000)?;
+        let farewell = game.pair.sides[side].take_farewell().ok_or("an answer")?;
+
+        let mut kept = UdpLink::host("127.0.0.1:0")?;
+        let place = kept.local_address()?;
+        let mut links = [UdpLink::join(place)?, UdpLink::join(place)?];
+        kept.carry(links[1].local_address()?, farewell);
+        let mut asking = [
+            returning(other(side), &game.host, MatchKey::of(1, 2), 77)?,
+            returning(other(side), &game.host, game.key, 78)?,
+        ];
+        let gave_up = Outcome::Nobody(NoWinner::GaveUp(Side::Own));
+        let outcome = decided.map_or(gave_up, Outcome::from_peer);
+        let told = EndReason::NoMatch(Some(outcome));
+        // The stranger always asks first.
+        for _ in 0..3_000 {
+            for (link, session) in links.iter_mut().zip(&mut asking) {
+                link.send(session)?;
+            }
+            kept.linger(Duration::ZERO)?;
+            for (link, session) in links.iter_mut().zip(&mut asking) {
+                link.receive(session, Duration::from_millis(1))?;
+            }
+            if asking[1].phase() == Phase::Ended(&told) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(asking[1].phase(), Phase::Ended(&told));
+        assert_eq!(asking[0].phase(), Phase::Returning, "a stranger");
+        assert_eq!(asking[0].dropped(), 0, "a stranger is not answered");
+
+        assert!(kept.has_farewells(), "it can be asked again");
+        kept.forget_returning();
+        assert!(!kept.has_farewells(), "another match is next");
+    }
+    Ok(())
+}
+
+/// Both leave while neither hears the other, and both wait then for a question. That ends by the clock,
+/// although each still hears the other.
+#[test]
+fn two_players_who_both_gave_up_fall_silent() -> TestResult {
+    let mut game = ToyMatch::running(3, Weather::CLEAR, 3_000)?;
+    game.pair.network.weather.cut = true;
+    game.run(4_000)?;
+    for side in &mut game.pair.sides {
+        side.leave();
+    }
+    game.pair.network.weather.cut = false;
+    game.run(u64::try_from(OUTAGE_LIMIT.as_millis())? + 5_000)?;
+    for side in &mut game.pair.sides {
+        assert!(side.take_farewell().is_none());
+    }
+    Ok(())
+}
+
 /// Neither has the match any more. Whoever learns it first still tells the other.
 #[test]
 fn two_players_whose_games_were_both_closed_tell_each_other() -> TestResult {

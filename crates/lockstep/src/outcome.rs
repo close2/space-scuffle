@@ -14,7 +14,8 @@
 //! ```
 //! It can be asked for as long as the farewell of the match is kept: on the result window, back on the
 //! setup screen and in another match, for as long as a closed game may come back
-//! ([`OUTAGE_LIMIT`](crate::OUTAGE_LIMIT)). When that program is closed too, nobody knows.
+//! ([`OUTAGE_LIMIT`](crate::OUTAGE_LIMIT)). A side that was told that the other one gave up answers as long,
+//! but only until its player turns to another match (`UdpLink::forget_returning`). When that program is closed too, nobody knows.
 //!
 //! # Invariants
 //! - It is told only to who proves to have played the match (`MatchKey::proof`).
