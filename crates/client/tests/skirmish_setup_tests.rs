@@ -1214,14 +1214,51 @@ fn gpu_files(starting: bool) -> Vec<String> {
         .collect()
 }
 
+/// Bytes the client reads of a GPU file for its header, before it opens the file again for the
+/// levels.
+#[cfg(unix)]
+const HEADER_READ_BYTES: usize = 16 * 1024;
+
 /// Overwrites everything behind the header of the GPU file at `path`, as an interrupted copy
 /// leaves it.
 #[cfg(unix)]
 fn damage_levels(path: &Path) {
-    const HEADER_READ_BYTES: usize = 16 * 1024;
     let mut bytes = std::fs::read(path).unwrap();
     bytes[HEADER_READ_BYTES..].fill(0);
     std::fs::write(path, bytes).unwrap();
+}
+
+/// A GPU file replaced by a named pipe, so that the thread that comes to read it waits.
+#[cfg(unix)]
+struct HeldFile {
+    path: std::path::PathBuf,
+    /// The file with its levels damaged, on the same file system as `path`.
+    damaged: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl HeldFile {
+    /// Holds the file at `path`; `damaged` is where its damaged copy is kept meanwhile.
+    fn hold(path: std::path::PathBuf, damaged: std::path::PathBuf) -> Self {
+        std::fs::rename(&path, &damaged).expect("the held file set aside");
+        damage_levels(&damaged);
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.expect("mkfifo runs").success(), "a pipe at {path:?}");
+        Self { path, damaged }
+    }
+
+    /// Lets the reader go on, now or when it comes: it gets the whole header from the pipe, and
+    /// then finds the damaged file in the pipe's place.
+    fn release_damaged(self) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            let bytes = std::fs::read(&self.damaged).expect("the damaged file");
+            // Opening the pipe waits for its reader, which has then resolved the path.
+            let pipe = std::fs::OpenOptions::new().write(true).open(&self.path);
+            let mut pipe = pipe.expect("the pipe");
+            std::fs::rename(&self.damaged, &self.path).expect("the damaged file in place");
+            std::io::Write::write_all(&mut pipe, &bytes[..HEADER_READ_BYTES]).expect("the header");
+        })
+    }
 }
 
 /// Asserts that the last start failed because of a file whose name contains one of `files`.
@@ -1267,19 +1304,23 @@ fn a_damaged_atlas_fails_the_load_and_not_the_client() {
 #[test]
 fn an_atlas_found_damaged_in_play_leaves_the_way_back_open() {
     let files = gpu_files(false);
-    assert!(!files.is_empty(), "the faction has more GPU files");
-    let root = root_with_own_textures("", &files);
+    let file = files.first().expect("the faction has more GPU files");
+    let root = root_with_own_textures("", std::slice::from_ref(file));
     let mut harness = Harness::boot_setup(root.path());
-    let own = |file: &String| root.path().join("textures").join(file);
+    let own = root.path().join("textures").join(file);
+    // The threads may read every other atlas before the match begins, but not this one.
+    let held = HeldFile::hold(own.clone(), root.path().join("damaged.ktx2"));
     choose(&mut harness, 0, 0, 0);
     let button = controls(&harness).start;
     press(&mut harness, button);
     harness.app.update();
     harness.finish_loading();
-    // The threads are only a few atlases ahead of the frames, which stand still here.
-    for file in &files {
-        damage_levels(&own(file));
-    }
+    let media = harness
+        .app
+        .world()
+        .resource::<client::media::ClientMediaStatus>();
+    assert!(media.is_reading(), "the held atlas is still to come");
+    let released = held.release_damaged();
     let begun = std::time::Instant::now();
     while hud(&harness).failure_setup.is_none() {
         assert!(
@@ -1289,12 +1330,17 @@ fn an_atlas_found_damaged_in_play_leaves_the_way_back_open() {
         std::thread::sleep(Duration::from_millis(1));
         harness.app.update();
     }
+    released.join().expect("the held atlas was read");
+    let media = harness
+        .app
+        .world()
+        .resource::<client::media::ClientMediaStatus>();
+    let failure = media.failure_text().expect("a reason");
+    assert!(failure.contains(file.as_str()), "{failure} names {file}");
     assert!(session(&harness).world().is_some(), "the match had begun");
     assert_eq!(hud(&harness).reset, None, "a new world cannot repair it");
 
-    for file in &files {
-        std::fs::copy(assets().join("textures").join(file), own(file)).unwrap();
-    }
+    std::fs::copy(assets().join("textures").join(file), own).unwrap();
     let button = hud(&harness).failure_setup.unwrap().center();
     harness.click_during_failure(Vec2::new(button.x, button.y));
     harness.app.update();
