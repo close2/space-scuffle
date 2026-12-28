@@ -485,8 +485,9 @@ fn a_body_at_its_terrain_radius_from_a_site_does_not_block_it() {
 }
 
 /// T-9: a dasher with collision radius 0.625 and terrain radius 0.375 attacks a target beyond a
-/// one-cell slot. The straight line through the slot clears its terrain disc, so the Charge
-/// starts at once; with terrain radius 0.625 no walk exists, and it does not.
+/// one-cell slot, on a line a quarter unit from the slot's side. The dash's line is swept by a
+/// disc of half the terrain radius: 0.1875 clears the side, so the Charge starts at once; with
+/// terrain radius 0.625 the half disc does not (and no walk exists), and it does not.
 #[test]
 fn a_charge_dash_path_is_tested_at_the_terrain_radius() {
     for (terrain, dashes) in [(0.375, true), (0.625, false)] {
@@ -522,10 +523,10 @@ fn a_charge_dash_path_is_tested_at_the_terrain_radius() {
         );
         let target_type = register(&mut world, "terrain_radius_target", 0.5, 0.5, |_| {});
         let dasher = world
-            .spawn_unit(dasher_type, PlayerId(0), at(10.0, 10.5))
+            .spawn_unit(dasher_type, PlayerId(0), at(10.0, 10.25))
             .expect("spawn");
         let target = world
-            .spawn_unit(target_type, PlayerId(1), at(13.5, 10.5))
+            .spawn_unit(target_type, PlayerId(1), at(13.5, 10.25))
             .expect("spawn");
         hold(&mut world, target);
         world
