@@ -1453,7 +1453,8 @@ fn assert_is_its_own_turned_image(name: &str, doc: &MapDocument) {
 /// Until the mesh route search was removed this compared the mesh's route with its own image
 /// under half a turn (an obstacle on the middle of the map has two equally long ways round it;
 /// route finding takes the same one for both players, their armies then meet lopsided). No unit
-/// walked that route any more; the same question of the route layer's ways is not asked here.
+/// walked that route any more; `route_fairness_tests.rs` asks the same of the route layer's
+/// ways, by their lengths.
 #[test]
 fn the_starts_of_every_offered_map_reach_each_other() {
     /// The middle of slot 0's natural expansion on each map, in world units (`NATURAL` and the
