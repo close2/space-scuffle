@@ -12,6 +12,7 @@
 //! InputTurn   collect_pointer_intent    the turn's clicks
 //!             collect_key_intent        then its one key: groups, army, Hold, Stop, Escape
 //!             select_idle_worker        (HUD)
+//!             show_next_base            (HUD)
 //!             collect_card_keys         (HUD) the command card
 //! ```
 //! What a panel is told by egui, a press on the minimap or a click on a card's button, is not part

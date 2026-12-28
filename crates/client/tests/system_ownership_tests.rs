@@ -247,7 +247,9 @@ const CONCERNS: &[Concern] = &[
             "Update: client::minimap::apply_minimap_intent",
             // A control group's key or the army key pressed twice centres on those units.
             "InputTurn: client::battle_input::collect_key_intent",
-            // The idle worker button and key centre on the worker they select.
+            // Backspace shows the next own base.
+            "InputTurn: client::battle_hud::base_view::show_next_base",
+            // The idle worker button and key show the worker they select.
             "InputTurn: client::battle_hud::idle_workers::select_idle_worker",
             // Space jumps to the latest alert (plan 2026-12-01-minimap D-13).
             "Update: client::minimap::collect_minimap_keys",
