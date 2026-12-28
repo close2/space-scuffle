@@ -47,7 +47,7 @@ use bevy::prelude::*;
 use lockstep::{EndReason, Phase, Question, ReturnStage, Seat};
 
 use super::content::SkirmishContent;
-use super::{Choices, SetupPhase, SkirmishSetup};
+use super::{Choices, Notice, SetupPhase, SkirmishSetup};
 use crate::runtime_battle::loading::MatchLoad;
 use addresses::{host_addresses, Reach};
 use again::LastMatch;
@@ -634,9 +634,10 @@ impl NetScreens {
         }
     }
 
-    /// Why a session ended before its match began, for the setup screen.
+    /// Why a session ended before its match began, for the setup screen: a fault, or how the
+    /// match ended that this side did not get back into.
     #[must_use]
-    pub fn failure(&self) -> Option<String> {
+    pub fn failure(&self) -> Option<Notice> {
         let NetView::Ended {
             reason,
             played: false,
@@ -649,11 +650,11 @@ impl NetScreens {
             return Some(self.way_back_failure(reason, detail.as_deref()));
         }
         let (title, lines) = self.end_words()?;
-        Some(if lines.is_empty() {
+        Some(Notice::fault(if lines.is_empty() {
             format!("{title}.")
         } else {
             format!("{title}. {}", lines.join(" "))
-        })
+        }))
     }
 
     fn end_words(&self) -> Option<(String, Vec<String>)> {
@@ -697,7 +698,7 @@ pub(super) fn follow_session(
     }
     if let Some(why) = net.waits_in_vain() {
         net.leave();
-        setup.failure = Some(why);
+        setup.notice = Some(Notice::fault(why));
         return;
     }
     if let Some(failure) = net.failure() {
@@ -705,9 +706,9 @@ pub(super) fn follow_session(
         net.leave();
         if waits_on {
             // Taken up once the screen is open and the match of the last guest is put away.
-            net.host_again = Some(failure);
+            net.host_again = Some(failure.to_string());
         } else {
-            setup.failure = Some(failure);
+            setup.notice = Some(failure);
         }
         setup.put_match_away(&mut load);
         return;
@@ -738,7 +739,9 @@ pub(super) fn follow_session(
         }
         Err(problem) => {
             let peer = net.peer();
-            setup.failure = Some(format!("You cannot play this match with {peer}. {problem}"));
+            setup.notice = Some(Notice::fault(format!(
+                "You cannot play this match with {peer}. {problem}"
+            )));
             net.decline();
         }
     }
