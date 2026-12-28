@@ -105,6 +105,14 @@ tried this on a person's Mac yet; `README.txt` says what else there is.
   because it lives only while one of the two games stays open. A host whose friend is outside the home needs the same UDP
   port as before; the game opens it by itself. After closing the window yourself there is no way back: that counts as
   leaving.
+- "The two games no longer agree": the two computers worked out the match differently, which is a fault of the game and
+  not of either player. The match ends for both without a winner. Each game writes a file about it, and the message says
+  where: please both send yours, because only the two together show whose computer went wrong. It is the newest file,
+  named `desync-….sslog`, in `%LOCALAPPDATA%\space-scuffle\desyncs` (Windows; paste that into the Explorer's address
+  bar), `~/Library/Application Support/space-scuffle/desyncs` (Mac; in the Finder: Go, Go to Folder) or
+  `~/.local/share/space-scuffle/desyncs` (Linux). It holds both players' names and orders, and no address. Whoever gets
+  the files checks out the commit named in the package's file name and runs
+  `cargo run --release -p client --example replay_log -- <file>` on each.
 - "UDP port 7250 is already in use on this computer": the game is perhaps open twice. Close the other one, or type
   another port; the guest then types that port after the address.
 - "The host has another version of the game" or "The host's game data differs from yours": both take the file from the
