@@ -96,6 +96,7 @@ fn main() -> ExitCode {
     );
 
     app.add_plugins(EguiPlugin);
+    app.add_plugins(client::interface_pointer::InterfacePointerPlugin);
     // Under the GPU test harness, a display that shrinks the editor's window fails the run.
     app.add_plugins(client::render_compatibility::WindowSizeCheckPlugin);
 
