@@ -33,8 +33,11 @@
 mod common;
 
 use asset_baker::ledger::{read_ledger_numbered, sha256_hex};
-use asset_baker::sprite_bake::{load_provenance, rebake_sprite, verify_sprite, SpriteAnchor};
+use asset_baker::sprite_bake::{
+    load_provenance, rebake_sprite, sprite_records, verify_sprite, SpriteAnchor,
+};
 use asset_baker::still::{check_still, read_still, StillError};
+use asset_baker::still_handin::{check_still_prompt, find_still_line};
 use asset_baker::MediaStyle;
 use base64::prelude::*;
 use common::cli::{baker, fake_vertex_credentials, shipped_assets, text};
@@ -279,7 +282,7 @@ fn bake_sprite_writes_the_sprite_and_a_record_that_re_bakes_byte_for_byte() {
     let sprite = std::fs::read(out.join("chapel.png")).expect("sprite");
     assert_eq!(record.sprite_sha256, sha256_hex(&sprite));
     assert_eq!(record.catalog_entry, "mineral");
-    assert_eq!(record.source.media.commit, COMMIT);
+    assert_eq!(record.source.media.commit.as_deref(), Some(COMMIT));
     assert_eq!(record.source.media.path, "raw/neutral_g3/chapel_c1.png");
     assert_eq!(record.source.ledger_line, 1);
     assert_eq!(
@@ -316,6 +319,93 @@ fn bake_sprite_writes_the_sprite_and_a_record_that_re_bakes_byte_for_byte() {
         verify_sprite(&record_path, &record, &checkouts),
         Vec::<String>::new()
     );
+}
+
+/// A picture of the image API ships before the media repository's owner files it: its record
+/// names no commit, and `verify-media` still checks the committed sprite.
+#[test]
+fn a_still_that_is_not_filed_yet_bakes_the_same_sprite_and_says_so() {
+    let (dir, still) = checkout("chapel");
+    assert!(import(dir.path(), &still).status.success());
+    let out = dir.path().join("sprites");
+    let output = baker()
+        .args(["bake-sprite", "--name", "chapel"])
+        .args(["--catalog-entry", "mineral", "--still"])
+        .arg(&still)
+        .arg("--unfiled-media")
+        .arg(dir.path().join("media"))
+        .arg("--ledger")
+        .arg(dir.path().join("ledger.jsonl"))
+        .arg("--out-dir")
+        .arg(&out)
+        .output()
+        .expect("run baker");
+    assert!(output.status.success(), "{}", text(&output));
+    let record_path = out.join("chapel.provenance.ron");
+    let record = load_provenance(&record_path).expect("strict record");
+    assert_eq!(record.source.media.commit, None);
+    assert_eq!(record.source.media.path, "raw/neutral_g3/chapel_c1.png");
+    assert_eq!(
+        rebake_sprite(&record, &dir.path().join("media")).expect("re-bakes"),
+        std::fs::read(out.join("chapel.png")).expect("sprite")
+    );
+    let checkouts = dir.path().join("none");
+    assert_eq!(
+        verify_sprite(&record_path, &record, &checkouts),
+        Vec::<String>::new()
+    );
+    std::fs::write(out.join("chapel.png"), b"tampered").expect("tamper");
+    assert_eq!(verify_sprite(&record_path, &record, &checkouts).len(), 1);
+}
+
+/// An entry of the shipped `map_entity_visuals.ron` as this test reads it.
+#[derive(serde::Deserialize)]
+struct ShippedEntry {
+    sprites: Vec<String>,
+    prompt: String,
+}
+
+/// The billboard entries of the shipped `map_entity_visuals.ron`.
+#[derive(serde::Deserialize)]
+struct ShippedVisuals {
+    mineral: ShippedEntry,
+    gas: ShippedEntry,
+    watchtower: ShippedEntry,
+}
+
+/// T-4 and T-5: every map-object sprite the game draws is the recorded bake of a download the
+/// ledger holds, made for that entry from the prompt the catalog shows.
+#[test]
+fn every_shipped_map_object_sprite_has_its_record_and_ledger_line() {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let catalog = std::fs::read_to_string(assets.join("catalog/map_entity_visuals.ron"))
+        .expect("the visual catalog");
+    let visuals: ShippedVisuals = ron::from_str(&catalog).expect("the visual catalog parses");
+    let ledger = read_ledger_numbered(&assets.join("../docs/evidence/veo/ledger.jsonl"))
+        .expect("the shipped ledger");
+    let style = style();
+    let mut drawn = 0;
+    for (entry, visual) in [
+        ("mineral", &visuals.mineral),
+        ("gas", &visuals.gas),
+        ("watchtower", &visuals.watchtower),
+    ] {
+        check_still_prompt(&style.style, "g3", entry, &visual.prompt).expect("the g3 still text");
+        for sprite in &visual.sprites {
+            let path = assets.join(sprite);
+            let record = load_provenance(&path.with_extension("provenance.ron")).expect(sprite);
+            let bytes = std::fs::read(&path).expect(sprite);
+            assert_eq!(record.sprite_sha256, sha256_hex(&bytes), "{sprite}");
+            assert_eq!(record.catalog_entry, entry, "{sprite}");
+            let line = find_still_line(&ledger, &record.source.sha256).expect(sprite);
+            assert_eq!(line.line, record.source.ledger_line, "{sprite}");
+            assert_eq!(line.catalog_entry, entry, "{sprite}");
+            assert_eq!(line.prompt, visual.prompt, "{sprite}");
+            drawn += 1;
+        }
+    }
+    let records = sprite_records(&assets.join("textures/map_entities")).expect("records");
+    assert_eq!(records.len(), drawn, "a record without a drawn sprite");
 }
 
 #[test]
@@ -426,8 +516,8 @@ fn generate_still_asks_for_a_transparent_png_and_records_the_settings_sent() {
         "TRANSPARENT"
     );
     let numbered = read_ledger_numbered(&dir.path().join("ledger.jsonl")).expect("ledger");
-    let line = asset_baker::still_handin::find_still_line(&numbered, &sha256_hex(&picture))
-        .expect("the download is a still line");
+    let line =
+        find_still_line(&numbered, &sha256_hex(&picture)).expect("the download is a still line");
     assert_eq!(line.catalog_entry, "mineral");
     assert!(
         line.generator.starts_with("gemini-nano-banana-3 ("),

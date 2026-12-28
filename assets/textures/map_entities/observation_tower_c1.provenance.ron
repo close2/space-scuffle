@@ -1,0 +1,35 @@
+(
+    format_version: 1,
+    sprite: "observation_tower_c1.png",
+    sprite_sha256: "fe936df3221559e9e9e149c2cdb42e2e16076e02660950e82d01c5d070398519",
+    catalog_entry: "watchtower",
+    source: (
+        media: (
+            commit: None,
+            path: "raw/neutral_g3/observation_tower_c1.png",
+        ),
+        sha256: "cfdf924e1d7e2b91b719b5010a51a9668519fcd1038477404332f00135e2818b",
+        width: 2720,
+        height: 1530,
+        generator: "gemini-nano-banana-3 (Vertex AI Express, 2K, 16:9, background TRANSPARENT, thinking MEDIUM)",
+        prompt_sha256: "fdd09e2d2da89f1a2e11e673db81b8afcae66ec64a2db0d45b2f1d544802b0fc",
+        ledger_line: 2185,
+    ),
+    bake: (
+        algorithm_version: 1,
+        margin_permille: 20,
+        size_px: 512,
+        anchor: BottomCentre,
+        clear_alpha_max: 15,
+        resample: "area, premultiplied, linear light",
+        trimmed_box: (979, 93, 762, 1375),
+    ),
+    checks: (
+        clear_ppm: 890952,
+        opaque_ppm: 107209,
+        margin_max_alpha: 7,
+        main_component_ppm: 1000000,
+        soft_in_box_ppm: 7300,
+        straight_edge_ppm: 498545,
+    ),
+)
