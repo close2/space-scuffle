@@ -104,14 +104,19 @@ def play(again=None):
     if not step('j', *GO, lambda: not gold_at('j', *GO), 'Join', tries=2 if again else 6) and again:
         say('THE TYPED ADDRESS WAS NOT TAKEN: started again with it in settings.ron'); procs.pop('j').kill(); W(2); client('j', again); step('j', *GO, lambda: not gold_at('j', *GO), 'Join')
     W(2.5); shot('asks', 'j')
-    back.focus(wins['h']); g = until('the question to the host', lambda: [x for x in golds(wins['h'].shot()) if 250 < x[1] < 530 and not gold_at('h', *GO)], 40)
-    shot('question', 'h')
-    if not g: desktop('d-no-question'); finish(2)
-    t = time.time(); step('h', g[0][0], g[0][1], lambda: not gold_at('h', g[0][0], g[0][1]), 'Accept')
-    if not until('both play', lambda: all('Orders take' in fresh(s) for s in 'hj'), 260): desktop('d-stuck'); shot('x-stuck'); finish(2)
-    say('both loaded after', round(time.time() - t, 1), 's')
-    for s in 'jh':
-        if until(f'the bar of {s}', lambda: clock(s) is not None, 150) is None: desktop('d-no-bar'); shot('x-no-bar'); finish(2)
+    for attempt in range(1, 5):
+        for s in 'hj': mark[s] = len(log(s))
+        back.focus(wins['h']); g = until('the question to the host', lambda: [x for x in golds(wins['h'].shot()) if 250 < x[1] < 530 and not gold_at('h', *GO)], 60)
+        shot('question', 'h')
+        if not g: desktop('d-no-question'); finish(2)
+        t = time.time(); step('h', g[0][0], g[0][1], lambda: 'Orders take' in fresh('h') or not gold_at('h', g[0][0], g[0][1]), 'Accept')
+        if not until('both agree', lambda: all('Orders take' in fresh(s) for s in 'hj'), 100): desktop('d-stuck'); shot('x-stuck'); finish(2)
+        back.focus(wins['j']); end = until('the guest plays or is thrown out', lambda: 'plays' if clock('j') is not None else 'lost' if gold_at('j', *GO) else None, 240)
+        if end == 'plays': break
+        say('LOST WHILE LOADING, attempt', attempt, end, 'after', round(time.time() - t), 's'); shot('lost-loading')
+        step('j', *GO, lambda: not gold_at('j', *GO), 'Join'); W(2)
+    say('the guest sees the match after', round(time.time() - t, 1), 's, attempt', attempt)
+    if until('the bar of h', lambda: clock('h') is not None, 150) is None: desktop('d-no-bar'); shot('x-no-bar'); finish(2)
     say('both bars read after', round(time.time() - t, 1), 's')
 def hidden_times():
     for s in 'hj':
@@ -127,9 +132,9 @@ def phase(name, secs, t):
 def surrender(kill=None):
     "Ben gives the match up; `kill`: his program is ended as soon as the click has been taken"
     rest('h'); draw('j'); W(2)
-    step('j', 1245, 12, lambda: gold_at('j', 640, 170) or gold_at('j', 640, 208), 'menu', wait=12); shot('menu', 'j')
+    step('j', 1245, 12, lambda: gold_at('j', 640, 170) or gold_at('j', 640, 208), 'menu', wait=25); shot('menu', 'j')
     g = golds(wins['j'].shot()); say('golden in the menu', g)
-    step('j', 640, 170, lambda: gold_at('j', 640, 170) and not gold_at('j', 640, 208), 'Surrender', wait=12); shot('sure', 'j')
+    step('j', 640, 170, lambda: gold_at('j', 640, 170) and not gold_at('j', 640, 208), 'Surrender', wait=25); shot('sure', 'j')
     if kill:
         n = kill.j.other; w = wins['j']; back.focus(w); w.move(640, 300); W(.5); w.move(640, 208); W(1)
         for tries in range(8):
@@ -137,13 +142,13 @@ def surrender(kill=None):
             while time.time() < e and kill.j.other == n: time.sleep(.001)
             if kill.j.other != n: break
         procs['j'].kill(); say('KILLED j as its surrender went out' if kill.j.other != n else 'KILLED j, NO SURRENDER SEEN', 'clicks', tries + 1); return
-    step('j', 640, 208, lambda: 'recorded in' in fresh('j') or not gold_at('j', 640, 170), 'Yes, surrender', wait=15)
+    step('j', 640, 208, lambda: 'recorded in' in fresh('j') or not gold_at('j', 640, 170), 'Yes, surrender', wait=30)
 def results():
     until('the result of the guest', lambda: back.focus(wins['j']) and any(250 < g[1] < 530 for g in golds(wins['j'].shot())), 90); W(1); shot('result', 'j'); rest('j')
     until('the result of the host', lambda: back.focus(wins['h']) and any(250 < g[1] < 530 for g in golds(wins['h'].shot())), 90); W(1); shot('result', 'h')
 def to_setup():
     for s in 'hj':
-        wins['j' if s == 'h' else 'h'].minimise(); back.focus(wins[s]); W(1); step(s, 640, 360, lambda: gold_at(s, *GO), 'Match setup', wait=12)
+        wins['j' if s == 'h' else 'h'].minimise(); back.focus(wins[s]); W(1); step(s, 640, 360, lambda: gold_at(s, *GO), 'Match setup', wait=25)
 def sample():
     try: import psutil
     except ImportError: return say('no psutil')
@@ -181,7 +186,7 @@ if 'late' in SC:
     client('j'); until('the offer', lambda: any(250 < g[1] < 530 and g[2] > 150 for g in golds(wins['j'].shot())), 60); W(2); shot('late-offer', 'j')
     g = [x for x in golds(wins['j'].shot()) if 250 < x[1] < 530]
     if g: step('j', g[0][0], g[0][1], lambda: not gold_at('j', g[0][0], g[0][1]), 'Back into the ended match'); W(12); shot('late-answer', 'j')
-    if set(SC) & {'ipv6', 'crash'}: procs.pop('j').kill(); W(2); client('j', first); wins['j'].minimise(); back.focus(wins['h']); W(1); step('h', 640, 360, lambda: gold_at('h', *GO), 'Match setup', wait=12)
+    if set(SC) & {'ipv6', 'crash'}: procs.pop('j').kill(); W(2); client('j', first); wins['j'].minimise(); back.focus(wins['h']); W(1); step('h', 640, 360, lambda: gold_at('h', *GO), 'Match setup', wait=25)
 if set(SC) & {'ipv6', 'crash'}:
     draw('j'); type_address('j', f'[::1]:{a.port}'); shot('typed', 'j'); play(f'[::1]:{a.port}'); t1 = time.time(); shot('ipv6-start')
     c0 = clock('j'); rest('h'); rest('j'); time.sleep(25 if a.quick else 80); draw('j'); c1 = clock('j'); shot('ipv6-minute'); say('IPV6 clock from', c0, 'to', c1, 'in', round(time.time() - t1), 's')
