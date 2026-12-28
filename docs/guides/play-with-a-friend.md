@@ -99,7 +99,8 @@ tried this on a person's Mac yet; `README.txt` says what else there is.
   beside *Start* brings you back to it; hosting or joining another match gives it up, and asks first. If you started
   another version of the game than the one you played with, it says so and leaves the way back as it is: start the
   right one. Your control groups and your view come back too, as they stood
-  within a second or two of the crash; the selection and the saved views do not. If
+  within a second or two of the crash; the selection and the saved views do not. If the match ended before you were
+  back, your game says who won and why, as long as your friend's game is still open, whatever it shows. If
   "…'s game does not answer", check the line and try again; if your friend's game was closed too, the match is over,
   because it lives only while one of the two games stays open. A host whose friend is outside the home needs the same UDP
   port as before; the game opens it by itself. After closing the window yourself there is no way back: that counts as

@@ -18,13 +18,14 @@
 
 use crate::again::Whereabouts;
 use crate::identity::{Identity, Label, MatchSetup, RulesDigest, Slug};
+use crate::outcome::Outcome;
 use crate::play::Desync;
 use crate::wire::{Reader, WireError, Writer};
 use sim_types::Tick;
 use xxhash_rust::xxh64::xxh64;
 
 /// Version of the wire format and of the rules of this crate that both sides must share.
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
 
 /// Longest datagram, in bytes. IPv6 promises 1,280 bytes on every link, headers included.
 pub const MAX_DATAGRAM: usize = 1_200;
@@ -80,6 +81,8 @@ pub enum Goodbye {
     GaveUp,
     /// The match did not start in time.
     NotLoaded,
+    /// The match was decided before the sender went. This is how, from the sender's point of view.
+    Decided(Outcome),
     /// The receiver's goodbye has arrived.
     Heard,
 }
@@ -167,8 +170,9 @@ pub(crate) enum Message {
         /// Shows that the sender played the match.
         proof: u64,
     },
-    /// To whoever comes back or gives up: the match is over, or cannot be entered again.
-    Over,
+    /// To whoever comes back or gives up: the match is over, or cannot be entered again. With how it
+    /// ended, from the sender's point of view, if the sender knows.
+    Over(Option<Outcome>),
     /// To the returning side: a part of the record.
     Piece(Piece),
     /// From the returning side, until it plays again: how far it is.
@@ -282,7 +286,11 @@ impl Message {
                 writer
             }
             Self::Busy => start(BUSY),
-            Self::Over => start(OVER),
+            Self::Over(outcome) => {
+                let mut writer = start(OVER);
+                Outcome::write(*outcome, &mut writer);
+                writer
+            }
             Self::Withdraw { token, unplayable } => {
                 let mut writer = start(WITHDRAW);
                 writer.digest(*token);
@@ -363,7 +371,7 @@ impl Message {
             PASS => Self::Pass(reader.digest()?),
             ASKED => Self::Asked(MatchSetup::read(&mut reader)?),
             BUSY => Self::Busy,
-            OVER => Self::Over,
+            OVER => Self::Over(Outcome::read(&mut reader)?),
             WITHDRAW => Self::Withdraw {
                 token: reader.digest()?,
                 unplayable: reader.flag()?,
@@ -464,6 +472,10 @@ impl Update {
             Some(Goodbye::GaveUp) => writer.byte(6),
             Some(Goodbye::NotLoaded) => writer.byte(7),
             Some(Goodbye::Heard) => writer.byte(8),
+            Some(Goodbye::Decided(outcome)) => {
+                writer.byte(9);
+                Outcome::write(Some(outcome), writer);
+            }
         }
         writer.byte(match self.place {
             None => 0,
@@ -502,6 +514,11 @@ impl Update {
             6 => Some(Goodbye::GaveUp),
             7 => Some(Goodbye::NotLoaded),
             8 => Some(Goodbye::Heard),
+            9 => {
+                let outcome = Outcome::read(&mut reader)?;
+                let outcome = outcome.ok_or(WireError::OutOfRange("a decided match's outcome"))?;
+                Some(Goodbye::Decided(outcome))
+            }
             tag => {
                 let what = "goodbye";
                 return Err(WireError::Unknown { what, tag });
@@ -543,6 +560,7 @@ impl Update {
 mod tests {
     use super::*;
     use crate::identity::Seat;
+    use crate::outcome::NoWinner;
     use proptest::prelude::*;
     use sim_types::PlayerSlot;
 
@@ -607,7 +625,12 @@ mod tests {
             Message::Refuse(Refusal::Rules),
             Message::Refuse(Refusal::Loadout),
             Message::Refuse(Refusal::Declined),
-            Message::Over,
+            Message::Over(None),
+            Message::Over(Some(Outcome::Nobody(NoWinner::Outage))),
+            Message::Update(Update {
+                goodbye: Some(Goodbye::Decided(Outcome::Nobody(NoWinner::Stalemate))),
+                ..update()
+            }),
             Message::Offer {
                 token: 3,
                 setup: setup.clone(),

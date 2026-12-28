@@ -22,6 +22,10 @@
 //!    [`Lockstep::next_recorded`](crate::Lockstep::next_recorded) gives, some ticks a frame.
 //! 3. It calls [`Lockstep::rejoin`](crate::Lockstep::rejoin) with that world's tick and checksum.
 //!
+//! A match that is decided or over cannot be entered again. The partner then answers how it ended
+//! (`outcome`), for as long as it keeps the farewell. Two players who both ask have both lost the
+//! match, and tell each other so.
+//!
 //! A player who does not want to come back does step 1 and [leaves](crate::Lockstep::leave) at once.
 //! The partner then hears so (`giving_up`) and waits no longer.
 //!
@@ -43,6 +47,8 @@
 //! The returning side has no memory of its own to hold against the partner's word. The checksum
 //! shows that the world was rebuilt as the partner has it, not that the match went that way.
 
+use crate::again::MatchKey;
+use crate::message::{Message, OPEN_KEY};
 use crate::pace::MAX_DELAY;
 use crate::play::{merge, Standing, Turn, COMMAND_WINDOW, MAX_COMMANDS_PER_TURN, PAUSE_ALLOWANCE};
 use crate::stream::{read_turn, write_turn};
@@ -97,6 +103,17 @@ pub enum RejoinError {
         /// The partner's.
         partner: u64,
     },
+}
+
+/// The token and the pass of a player of the match of `key` who asks with `datagram` to come back into
+/// it, if one does.
+pub(crate) fn comes_back(key: MatchKey, datagram: &[u8]) -> Option<(u64, u64)> {
+    match Message::decode(datagram, OPEN_KEY) {
+        Ok(Message::Return { token, proof, pass }) if key.proof(token) == proof => {
+            Some((token, pass))
+        }
+        _ => None,
+    }
 }
 
 /// Every turn run so far: for each tick the lower slot's, then the other's.

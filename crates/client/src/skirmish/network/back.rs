@@ -14,7 +14,8 @@
 //!                        the battle has run the match's past again (`battle_pipeline::driver`)
 //! Phase::Playing         as in any match over a network
 //! nobody answers         the ticket stays, and the match is offered again with the reason
-//! any other end          the ticket goes
+//! any other end          the ticket goes. If the match ended meanwhile, the other player's game says how,
+//!                        for as long as it runs ([`outcome_words`])
 //! Match setup            the ticket stays, and the setup screen shows its choices and the way to the offer. A
 //!                        match against the computer leaves it alone. Host and Join ask first and then
 //!                        give it up: a player is in one match over a network at a time
@@ -36,7 +37,7 @@ use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::Mutex;
 
 use bevy::prelude::*;
-use lockstep::{EndReason, ReturnStage, Slug};
+use lockstep::{EndReason, NoWinner, Outcome, ReturnStage, Side, Slug, WonBy, OUTAGE_LIMIT};
 
 use super::entry::{HostRequest, JoinRequest};
 use super::names::Players;
@@ -470,15 +471,80 @@ pub(super) fn returning_sign(stage: ReturnStage, peer: &str) -> Sign {
     }
 }
 
+/// The title and the lines over a match with `peer` that is over for them and not yet here, with how it
+/// ended if their game has told.
+pub(super) fn outcome_sign(outcome: Option<Outcome>, peer: &str) -> (&'static str, Vec<String>) {
+    let title = match outcome {
+        Some(Outcome::Won { winner, .. }) => match winner {
+            Side::Own => "Victory",
+            Side::Peer => "Defeat",
+        },
+        Some(Outcome::Nobody(_)) | None => "The match is over",
+    };
+    let words = outcome.map(|outcome| outcome_words(outcome, peer));
+    (title, words.into_iter().collect())
+}
+
+/// How the match with `peer` ended, as their game tells it to a player who was not there.
+fn outcome_words(outcome: Outcome, peer: &str) -> String {
+    let won = |winner, by| match (winner, by) {
+        (Side::Own, WonBy::Destruction) => {
+            format!("You won the match with {peer}. All their buildings were destroyed.")
+        }
+        (Side::Own, WonBy::Surrender) => {
+            format!("You won the match with {peer}. They surrendered.")
+        }
+        (Side::Own, WonBy::Leaving) => format!("You won the match with {peer}. They left it."),
+        (Side::Peer, WonBy::Destruction) => {
+            format!("{peer} won the match. All your buildings were destroyed.")
+        }
+        (Side::Peer, WonBy::Surrender) => format!("{peer} won the match. You surrendered."),
+        (Side::Peer, WonBy::Leaving) => format!("{peer} won the match. You left it."),
+    };
+    let minutes = OUTAGE_LIMIT.as_secs() / 60;
+    match outcome {
+        Outcome::Won { winner, by } => won(winner, by),
+        Outcome::Nobody(why) => match why {
+            NoWinner::Stalemate => format!(
+                "The match with {peer} has no winner. For too long nobody mined, built or destroyed \
+                 a structure."
+            ),
+            NoWinner::BothFell => format!(
+                "The match with {peer} has no winner. You both lost your last building at the same \
+                 moment."
+            ),
+            NoWinner::GaveUp(Side::Peer) => {
+                format!("{peer} left the match before you were back. It has no winner.")
+            }
+            NoWinner::GaveUp(Side::Own) => {
+                format!("You left the match with {peer} while it was interrupted. It has no winner.")
+            }
+            NoWinner::Outage => format!(
+                "The match with {peer} is over and has no winner. It was interrupted for more than \
+                 {minutes} minutes."
+            ),
+            NoWinner::Apart => format!(
+                "The match with {peer} is over and has no winner. The two games no longer agreed."
+            ),
+            NoWinner::BothClosed => format!(
+                "Your game and {peer}'s were both closed. The match cannot go on and has no winner."
+            ),
+        },
+    }
+}
+
 /// Why a player did not get back into the match with `peer`, with whatever else is known.
 fn way_back_words(reason: &EndReason, peer: &str, detail: Option<&str>) -> String {
     let what = match reason {
         EndReason::NoAnswer => format!(
             "{peer}'s game does not answer. The line may be down, or {peer} has closed the game. \
              You can try again. A match lives only while one of the two games stays open: if {peer}'s \
-             was closed too, it cannot go on, and \"Give it up\" ends it."
+             was closed too, it cannot go on and nobody knows how it ended. \"Give it up\" ends it."
         ),
-        EndReason::NoMatch => format!("The match with {peer} is already over."),
+        EndReason::NoMatch(Some(outcome)) => outcome_words(*outcome, peer),
+        EndReason::NoMatch(None) => format!(
+            "You cannot go back into the match with {peer}. Their game does not know how it ended."
+        ),
         EndReason::PeerLeft | EndReason::PeerGaveUp => {
             format!("{peer} left the match before you were back. It has no winner.")
         }

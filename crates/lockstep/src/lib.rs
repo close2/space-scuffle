@@ -16,6 +16,7 @@
 //! - `door`: who asks a host for a match, and what its player answers.
 //! - `again`: [`MatchKey`] and [`Whereabouts`], for two players who may play once more.
 //! - `rejoin`: the record with which a player whose game was closed comes back into the match.
+//! - `outcome`: [`Outcome`], how a match ended, for a player who comes back after its end.
 //! - `transfer`: a package of many datagrams, such as that record.
 //! - `link`: the numbered updates to and from the accepted peer.
 //! - `countdown`: the seconds before an interrupted match goes on.
@@ -47,6 +48,7 @@ mod identity;
 mod link;
 mod message;
 mod order;
+mod outcome;
 mod pace;
 mod play;
 mod rejoin;
@@ -65,6 +67,7 @@ pub use gone::GoneHint;
 pub use identity::{Identity, Label, LabelError, MatchSetup, RulesDigest, Seat, Slug};
 pub use message::{Goodbye, Refusal, MAX_DATAGRAM, PROTOCOL_VERSION};
 pub use order::{decode_command, encode_command, CommandError, MAX_ENTITIES_PER_COMMAND};
+pub use outcome::{NoWinner, Outcome, Side, WonBy};
 pub use pace::{FIRST_DELAY, MAX_DELAY, MIN_DELAY};
 pub use play::{
     Desync, Step, SubmitError, Turn, Violation, Wait, COMMAND_WINDOW, MAX_COMMANDS_PER_TURN,

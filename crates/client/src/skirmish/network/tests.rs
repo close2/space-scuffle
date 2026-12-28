@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use lockstep::{
-    Desync, EndReason, GoneHint, Identity, Label, LastGuest, MatchKey, MatchSetup, Phase, Question,
-    Refusal, ReturnStage, RulesDigest, Seat, Slug, Violation, Wait,
+    Desync, EndReason, GoneHint, Identity, Label, LastGuest, MatchKey, MatchSetup, NoWinner,
+    Outcome, Phase, Question, Refusal, ReturnStage, RulesDigest, Seat, Side, Slug, Violation, Wait,
+    WonBy,
 };
 use sim_types::{PlayerSlot, Tick};
 
@@ -692,7 +693,28 @@ fn every_end() -> Result<Vec<End>, Box<dyn std::error::Error>> {
             "Ben declined to play",
             "",
         ),
-        (EndReason::NoMatch, "The match is already over", ""),
+        (EndReason::NoMatch(None), "The match is over", ""),
+        (
+            EndReason::NoMatch(Some(Outcome::Won {
+                winner: Side::Own,
+                by: WonBy::Surrender,
+            })),
+            "Victory",
+            "You won the match with Ben. They surrendered.",
+        ),
+        (
+            EndReason::NoMatch(Some(Outcome::Won {
+                winner: Side::Peer,
+                by: WonBy::Destruction,
+            })),
+            "Defeat",
+            "Ben won the match. All your buildings",
+        ),
+        (
+            EndReason::NoMatch(Some(Outcome::Nobody(NoWinner::Stalemate))),
+            "The match is over",
+            "no winner",
+        ),
         (EndReason::NotLoaded, "The match did not start", "loading"),
         (EndReason::TimedOut, "Connection lost", ""),
         (
@@ -762,7 +784,9 @@ fn a_session_that_ends_before_its_match_leads_back_with_the_reason() -> TestResu
         };
         assert!(failure.starts_with(title), "{failure}");
         assert!(failure.contains(part), "{failure}");
-        assert!(!failure.contains("winner"), "{failure}");
+        // What the other side tells of the match is its word; this one knows of no match to be won.
+        let is_told = matches!(reason, EndReason::NoMatch(Some(_)));
+        assert!(is_told || !failure.contains("winner"), "{failure}");
         assert_eq!(net.match_sign(), None);
         assert_eq!(net.lobby_sign(&content()), None);
     }
@@ -842,7 +866,7 @@ fn an_offered_match_is_not_said_to_go_on_before_the_other_game_has_answered() ->
     net.observe(&report(Phase::Ended(&EndReason::NoAnswer), None));
     let failure = net.failure().ok_or("a failure")?;
     assert!(
-        failure.ends_with("if Ben's was closed too, it cannot go on, and \"Give it up\" ends it."),
+        failure.contains("if Ben's was closed too, it cannot go on and nobody knows how it ended."),
         "{failure}"
     );
     Ok(())
@@ -892,6 +916,74 @@ fn a_way_back_that_ends_early_says_why_and_waits_for_nobody_else() -> TestResult
         assert!(failure.contains("Ben"), "{failure}");
         assert!(failure.ends_with(". More."), "{failure}");
         assert!(!net.lost_its_guest());
+    }
+    Ok(())
+}
+
+/// Whoever comes back too late reads who won and why, each case in its own words.
+#[test]
+fn a_way_back_into_an_ended_match_says_how_it_ended() -> TestResult {
+    let won = |winner, by| Outcome::Won { winner, by };
+    let cases = [
+        (won(Side::Own, WonBy::Destruction), "You won", "buildings"),
+        (
+            won(Side::Own, WonBy::Surrender),
+            "You won",
+            "They surrendered",
+        ),
+        (won(Side::Own, WonBy::Leaving), "You won", "They left"),
+        (
+            won(Side::Peer, WonBy::Destruction),
+            "Ben won",
+            "your buildings",
+        ),
+        (
+            won(Side::Peer, WonBy::Surrender),
+            "Ben won",
+            "You surrendered",
+        ),
+        (won(Side::Peer, WonBy::Leaving), "Ben won", "You left"),
+        (
+            Outcome::Nobody(NoWinner::Stalemate),
+            "no winner",
+            "nobody mined",
+        ),
+        (
+            Outcome::Nobody(NoWinner::BothFell),
+            "no winner",
+            "same moment",
+        ),
+        (
+            Outcome::Nobody(NoWinner::GaveUp(Side::Peer)),
+            "no winner",
+            "Ben left",
+        ),
+        (
+            Outcome::Nobody(NoWinner::GaveUp(Side::Own)),
+            "no winner",
+            "You left",
+        ),
+        (Outcome::Nobody(NoWinner::Outage), "no winner", "10 minutes"),
+        (
+            Outcome::Nobody(NoWinner::Apart),
+            "no winner",
+            "no longer agreed",
+        ),
+        (
+            Outcome::Nobody(NoWinner::BothClosed),
+            "no winner",
+            "both closed",
+        ),
+    ];
+    for (outcome, who, why) in cases {
+        let mut net = offered()?;
+        net.go_back(&content());
+        let reason = EndReason::NoMatch(Some(outcome));
+        net.observe(&report(Phase::Ended(&reason), None));
+        let failure = net.failure().ok_or("a failure")?;
+        for part in [who, why, "Ben"] {
+            assert!(failure.contains(part), "{failure}");
+        }
     }
     Ok(())
 }

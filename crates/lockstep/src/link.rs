@@ -12,6 +12,7 @@ use crate::again::{MatchKey, Whereabouts};
 use crate::gone::Suspicion;
 use crate::identity::MatchSetup;
 use crate::message::{Goodbye, Message, Update};
+use crate::outcome::Outcome;
 use crate::play::{Fault, Play, Violation};
 use crate::transfer::Shipment;
 use std::collections::VecDeque;
@@ -36,6 +37,10 @@ pub(crate) struct Link {
     pub(crate) newest: u64,
     /// Whether the other player has left. The turns they sealed before are still run.
     pub(crate) peer_left: bool,
+    /// How the match ended, once it is decided or the session is over.
+    pub(crate) outcome: Option<Outcome>,
+    /// How the peer says it was decided, if it left after that. This side may not have run it to there.
+    pub(crate) told: Option<Outcome>,
     /// Whether the silent peer's game seems to be closed.
     pub(crate) suspicion: Suspicion,
     /// Where this side's player is, once the caller says so.
@@ -72,6 +77,8 @@ impl Link {
             sent: 0,
             newest: 0,
             peer_left: false,
+            outcome: None,
+            told: None,
             suspicion: Suspicion::default(),
             place: None,
             peer_place: None,

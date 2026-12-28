@@ -1471,6 +1471,10 @@ fn a_partner_who_does_not_answer_can_be_asked_again() {
 fn a_match_that_is_over_or_given_up_is_not_offered_again() {
     let (mut ada, [_, home]) = crashed_guest();
     let mut ben = restart(&mut ada, home.path());
+    // Before that a leave would give the match to Ben.
+    until(&mut [&mut ada], "an interruption", |all| {
+        session(all[0]).unwrap().outage_left().is_some()
+    });
     let mut screen = ada.app.world_mut().resource_mut::<SkirmishSetup>();
     screen.request_open();
     ada.step(2);
@@ -1478,8 +1482,85 @@ fn a_match_that_is_over_or_given_up_is_not_offered_again() {
     until(&mut [&mut ada, &mut ben], "the end of the try", |all| {
         is_on_choices(all[1])
     });
-    assert_eq!(failure(&ben), "The match with Ada is already over.");
+    assert_eq!(
+        failure(&ben),
+        "Ada left the match before you were back. It has no winner."
+    );
     assert_eq!(tickets(home.path()), 0);
+}
+
+/// Has `back`, whose game was closed, ask for its match, and returns what it reads in place of it.
+fn reads_on_the_way_back(partner: &mut Harness, back: &mut Harness) -> String {
+    press(back, NetButton::GoBack);
+    until(&mut [partner, back], "the end of the try", |all| {
+        is_on_choices(all[1])
+    });
+    failure(back).to_owned()
+}
+
+/// Ben's game crashes when Ada's already has the turn with their surrender, so that the match ends
+/// without them. Ben reads so while Ada looks at the result, and as well while Ada waits for another
+/// guest.
+#[test]
+fn a_player_whose_match_ended_without_them_reads_who_won() {
+    for goes_on in [false, true] {
+        let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+        let (mut ada, mut ben) = playing_from(ada, ben);
+        surrender(&mut ben);
+        // The next tick sends the surrender, which takes effect some ticks later. By then the game is
+        // gone: one that came to the end itself would have put its ticket away.
+        let given = ben.world().current_tick;
+        until(
+            &mut [&mut ada, &mut ben],
+            "the surrender under way",
+            |all| all[1].world().current_tick > given,
+        );
+        assert_eq!(verdict(&ben), None);
+        assert_eq!(tickets(homes[1].path()), 1);
+        crash(ben);
+        until(&mut [&mut ada], "the verdict", |all| {
+            verdict(all[0]) == Some(ViewerResult::Victory)
+        });
+        ada.step(2);
+        if goes_on {
+            let mut screen = ada.app.world_mut().resource_mut::<SkirmishSetup>();
+            screen.request_open();
+            until(&mut [&mut ada], "the choices", |all| is_on_choices(all[0]));
+            host(&mut ada);
+        }
+        let mut ben = restart(&mut ada, homes[1].path());
+        assert_eq!(
+            reads_on_the_way_back(&mut ada, &mut ben),
+            "Ada won the match. You surrendered."
+        );
+        assert_eq!(tickets(homes[1].path()), 0);
+    }
+}
+
+/// Neither game has the match any more, and each player reads so.
+#[test]
+fn two_players_who_both_come_back_read_that_the_match_is_lost() {
+    let (ada, homes) = crashed_guest();
+    crash(ada);
+    let mut idle = boot(&assets());
+    let mut both = [0, 1].map(|side| restart(&mut idle, homes[side].path()));
+    for client in &mut both {
+        press(client, NetButton::GoBack);
+    }
+    let [ada, ben] = &mut both;
+    until(&mut [ada, ben], "the end of both tries", |all| {
+        all.iter().all(|client| is_on_choices(client))
+    });
+    for (client, peer) in both.iter().zip(["Ben", "Ada"]) {
+        assert_eq!(
+            failure(client),
+            format!("Your game and {peer}'s were both closed. The match cannot go on and has no winner.")
+        );
+    }
+    for home in homes {
+        assert_eq!(tickets(home.path()), 0);
+    }
 }
 
 /// Clicks in the middle of `place`.

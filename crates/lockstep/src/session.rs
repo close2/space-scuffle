@@ -46,6 +46,7 @@ use crate::link::Link;
 use crate::message::{
     version_notice, version_of, Goodbye, Message, Refusal, OPEN_KEY, PROTOCOL_VERSION,
 };
+use crate::outcome::{of_ending, Outcome};
 use crate::play::{Desync, Fault, Play, Step, SubmitError, Violation, Wait};
 use sim_types::{PlayerCommand, PlayerSlot, Tick};
 use std::collections::VecDeque;
@@ -163,8 +164,10 @@ pub enum EndReason {
     Violation(Violation),
     /// The peer says this side broke the protocol.
     Rejected,
-    /// The match this side wanted to come back into is over, or cannot be entered again.
-    NoMatch,
+    /// The match is over for the other side, which this one learned when it wanted to come back into it
+    /// or when the other one left. With how it ended, if the other side knows. Without that the match
+    /// may only be one that cannot be entered again.
+    NoMatch(Option<Outcome>),
 }
 
 /// Where a session stands.
@@ -339,6 +342,21 @@ impl Lockstep {
                 farewell: Some(farewell),
                 ..
             } => farewell.set_place(place),
+            Stage::Open | Stage::Returning(_) | Stage::Ended { farewell: None, .. } => {}
+        }
+    }
+
+    /// Notes how the match has ended, from this side's point of view, as soon as its world shows it. The
+    /// other player is told if they come back after their game was closed ([`EndReason::NoMatch`]);
+    /// they are not let into a decided match again. A match that ends without this has the outcome
+    /// that its [`EndReason`] stands for.
+    pub fn set_outcome(&mut self, outcome: Outcome) {
+        match &mut self.stage {
+            Stage::Linked(link) => link.outcome = Some(outcome),
+            Stage::Ended {
+                farewell: Some(farewell),
+                ..
+            } => farewell.set_outcome(outcome),
             Stage::Open | Stage::Returning(_) | Stage::Ended { farewell: None, .. } => {}
         }
     }
@@ -534,7 +552,12 @@ impl Lockstep {
             Step::Run(_) => self.due = true,
             Step::Wait(Wait::NotDue | Wait::Unfinished) => {}
             Step::Wait(_) if link.peer_left => {
-                self.end(EndReason::PeerLeft, Some(Goodbye::Heard));
+                // A peer that saw the end which this side has not come to says how it was.
+                let reason = match link.told.filter(|_| link.outcome.is_none()) {
+                    Some(outcome) => EndReason::NoMatch(Some(outcome)),
+                    None => EndReason::PeerLeft,
+                };
+                self.end(reason, Some(Goodbye::Heard));
                 return Step::Wait(Wait::NoMatch);
             }
             Step::Wait(_) => {}
@@ -647,11 +670,22 @@ impl Lockstep {
         if matches!(self.stage, Stage::Ended { .. }) {
             return;
         }
-        let link = match std::mem::replace(&mut self.stage, Stage::Open) {
+        let mut link = match std::mem::replace(&mut self.stage, Stage::Open) {
             Stage::Linked(link) => Some(link),
             Stage::Returning(back) => back.link,
             Stage::Open | Stage::Ended { .. } => None,
         };
+        let decided = link.as_ref().and_then(|link| link.outcome);
+        let goodbye = match (decided, goodbye) {
+            // Nobody gives a decided match away, or up.
+            (Some(outcome), Some(Goodbye::Left | Goodbye::GaveUp | Goodbye::TimedOut)) => {
+                Some(Goodbye::Decided(outcome))
+            }
+            _ => goodbye,
+        };
+        if let Some(link) = &mut link {
+            link.outcome = decided.or_else(|| of_ending(&reason, goodbye));
+        }
         self.stage = Stage::Ended {
             reason,
             farewell: link
@@ -868,7 +902,9 @@ impl Lockstep {
                 farewell.receive(datagram) != Reception::Foreign
                     || farewell.receive_foreign(datagram)
             }),
-            (Stage::Returning(_), _) => self.receive_record(datagram),
+            (Stage::Returning(_), _) => {
+                self.receive_record(datagram) || self.answer_other_return(datagram)
+            }
             (Stage::Open, Role::Host(..)) => self.receive_hello(sender, datagram),
             (Stage::Open, Role::Guest(..)) => self.receive_answer(datagram),
             _ => self.receive_update(datagram),
@@ -1039,8 +1075,13 @@ impl Lockstep {
             }
         }
         match (update.goodbye, &mut self.stage) {
-            (Some(Goodbye::Left), Stage::Linked(link)) if link.play.has_begun() => {
+            (Some(goodbye @ (Goodbye::Left | Goodbye::Decided(_))), Stage::Linked(link))
+                if link.play.has_begun() =>
+            {
                 link.peer_left = true;
+                if let Goodbye::Decided(outcome) = goodbye {
+                    link.told = Some(outcome.from_peer());
+                }
                 // Nobody is left to wait for, and their last turns still count.
                 link.play.countdown.stop();
             }
@@ -1162,6 +1203,7 @@ fn arrangement_ending(link: &Link, silence: Duration) -> Option<(EndReason, Good
 const fn reason_of(goodbye: Goodbye) -> Option<EndReason> {
     Some(match goodbye {
         Goodbye::Left => EndReason::PeerLeft,
+        Goodbye::Decided(outcome) => EndReason::NoMatch(Some(outcome.from_peer())),
         Goodbye::GaveUp => EndReason::PeerGaveUp,
         Goodbye::Unplayable => EndReason::PeerUnplayable,
         Goodbye::NotLoaded => EndReason::NotLoaded,

@@ -25,7 +25,9 @@
 use crate::again::{MatchKey, Whereabouts};
 use crate::giving_up::{gives_up, GivingUp};
 use crate::link::Link;
-use crate::message::{Goodbye, Message, OPEN_KEY};
+use crate::message::{Goodbye, Message};
+use crate::outcome::Outcome;
+use crate::rejoin::comes_back;
 use crate::session::{LONGEST_STEP, OUTAGE_LIMIT, REPEAT};
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -76,10 +78,10 @@ impl Farewell {
     }
 
     /// The word of the session with `token` that its player does not come back into the match of
-    /// `key`.
-    pub(crate) const fn giving_up(token: u64, key: MatchKey) -> Self {
+    /// `key`, whose end from its point of view is `outcome`.
+    pub(crate) const fn giving_up(token: u64, key: MatchKey, outcome: Outcome) -> Self {
         Self {
-            words: Words::GivingUp(GivingUp::new(token, key)),
+            words: Words::GivingUp(GivingUp::new(token, key, outcome)),
             answer: None,
         }
     }
@@ -105,6 +107,13 @@ impl Farewell {
     pub(crate) fn set_place(&mut self, place: Whereabouts) {
         if let Words::Parting(parting) = &mut self.words {
             parting.set_place(place);
+        }
+    }
+
+    /// Notes how the match ended, for a peer that asks.
+    pub(crate) fn set_outcome(&mut self, outcome: Outcome) {
+        if let Words::Parting(parting) = &mut self.words {
+            parting.link.outcome = Some(outcome);
         }
     }
 
@@ -257,14 +266,14 @@ impl Parting {
     }
 
     /// The answer to a player of this match who wants to come back into it, or gives it up: it is
-    /// over.
+    /// over, and how it ended.
     fn answer_return(&self, datagram: &[u8]) -> Option<Vec<u8>> {
         let key = self.link.key;
-        let token = match Message::decode(datagram, OPEN_KEY) {
-            Ok(Message::Return { token, proof, .. }) if key.proof(token) == proof => token,
-            _ => gives_up(key, datagram)?,
+        let token = match comes_back(key, datagram) {
+            Some((token, _)) => token,
+            None => gives_up(key, datagram)?,
         };
-        Some(Message::Over.encode(token))
+        Some(Message::Over(self.link.outcome).encode(token))
     }
 
     /// Speaks once more, as soon as it may.

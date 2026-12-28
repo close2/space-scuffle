@@ -16,8 +16,9 @@ mod network;
 mod world;
 
 use lockstep::{
-    EndReason, HostConfig, Lockstep, MatchKey, Phase, RejoinError, ReturnStage, Slug, Step, Turn,
-    UdpLink, Wait, OUTAGE_LIMIT, OUTAGE_NOTICE, PAUSE_ALLOWANCE, RESUME_COUNTDOWN,
+    EndReason, HostConfig, Lockstep, MatchKey, NoWinner, Outcome, Phase, RejoinError, ReturnStage,
+    Side, Slug, Step, Turn, UdpLink, Wait, WonBy, OUTAGE_LIMIT, OUTAGE_NOTICE, PAUSE_ALLOWANCE,
+    RESUME_COUNTDOWN,
 };
 use network::{guest_config, host_config, offered, play_due, AnyError, Pair, TestResult, Weather};
 use rand::{Rng, SeedableRng};
@@ -853,7 +854,7 @@ fn a_partner_who_leaves_is_missed_at_every_stage() -> TestResult {
         game.pair.asleep[lost] = false;
         game.restart(lost, 101)?;
         game.run(5_000)?;
-        assert_eq!(game.end(lost), Some(&EndReason::NoMatch), "seed {seed}");
+        assert_eq!(game.end(lost), Some(&PARTNER_GAVE_UP), "seed {seed}");
 
         // While the record is run again.
         let mut game = ToyMatch::running(seed, Weather::ROUGH, 5_000)?;
@@ -1016,6 +1017,158 @@ fn a_farewell_without_its_session_says_that_the_match_is_over() -> TestResult {
         peer.send(&mut late)?;
         old.linger(Duration::ZERO)?;
         peer.receive(&mut late, Duration::from_millis(1))?;
-        Ok(late.phase() == Phase::Ended(&EndReason::NoMatch))
+        Ok(late.phase() == Phase::Ended(&PARTNER_GAVE_UP))
     })
+}
+
+const fn won(winner: Side, by: WonBy) -> Outcome {
+    Outcome::Won { winner, by }
+}
+
+/// What the player who comes back is told of a partner who has left the interrupted match.
+const PARTNER_GAVE_UP: EndReason =
+    EndReason::NoMatch(Some(Outcome::Nobody(NoWinner::GaveUp(Side::Peer))));
+
+/// A decided match is not entered again, whether the partner still reads the result or has gone on.
+#[test]
+fn a_returning_player_learns_how_the_decided_match_ended() -> TestResult {
+    let outcomes = [
+        won(Side::Own, WonBy::Destruction),
+        won(Side::Peer, WonBy::Destruction),
+        won(Side::Own, WonBy::Surrender),
+        won(Side::Peer, WonBy::Surrender),
+        Outcome::Nobody(NoWinner::Stalemate),
+        Outcome::Nobody(NoWinner::BothFell),
+    ];
+    for (seed, outcome) in (0..).zip(outcomes) {
+        for leaves in [false, true] {
+            let lost = usize::from(seed % 2 == 0);
+            let partner = other(lost);
+            let mut game = ToyMatch::running(seed, Weather::ROUGH, 3_000)?;
+            game.pair.asleep[lost] = true;
+            game.run(4_000)?;
+            game.pair.sides[partner].set_outcome(outcome);
+            if leaves {
+                // On the result window, or for good; the interruption gives nothing up.
+                game.pair.sides[partner].leave();
+                game.run(60_000)?;
+            }
+            game.pair.asleep[lost] = false;
+            game.restart(lost, 101)?;
+            game.run(5_000)?;
+            let told = EndReason::NoMatch(Some(outcome.from_peer()));
+            assert_eq!(game.end(lost), Some(&told), "seed {seed}, {leaves}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_returning_player_learns_why_a_match_ended_undecided() -> TestResult {
+    let lost = 1;
+    // The partner leaves before the match counts as interrupted, and so gives it away.
+    let mut game = ToyMatch::running(1, Weather::ROUGH, 3_000)?;
+    game.pair.asleep[lost] = true;
+    game.run(500)?;
+    game.pair.sides[0].leave();
+    game.pair.asleep[lost] = false;
+    game.restart(lost, 101)?;
+    game.run(5_000)?;
+    let told = EndReason::NoMatch(Some(won(Side::Own, WonBy::Leaving)));
+    assert_eq!(game.end(lost), Some(&told));
+
+    // The partner has waited in vain, and still says so.
+    let mut game = ToyMatch::running(2, Weather::ROUGH, 3_000)?;
+    game.pair.asleep[lost] = true;
+    game.run(u64::try_from(OUTAGE_LIMIT.as_millis())? + 5_000)?;
+    assert_eq!(game.end(0), Some(&EndReason::TimedOut));
+    game.pair.asleep[lost] = false;
+    game.restart(lost, 101)?;
+    game.run(5_000)?;
+    let told = EndReason::NoMatch(Some(Outcome::Nobody(NoWinner::Outage)));
+    assert_eq!(game.end(lost), Some(&told));
+    Ok(())
+}
+
+/// The partner's world comes to the end on turns it had already, while the record is under way. A
+/// player who is let in runs them too, unless the partner leaves first.
+#[test]
+fn a_partner_who_leaves_a_decided_match_does_not_give_it_up() -> TestResult {
+    let mut game = ToyMatch::running(3, Weather::ROUGH, 3_000)?;
+    game.replayed = 0;
+    game.restart(1, 101)?;
+    game.run_until(1, |stage| matches!(stage, ReturnStage::Replays { .. }))?;
+    game.pair.sides[0].set_outcome(won(Side::Own, WonBy::Destruction));
+    game.pair.sides[0].leave();
+    game.run(5_000)?;
+    let told = EndReason::NoMatch(Some(won(Side::Peer, WonBy::Destruction)));
+    assert_eq!(game.end(1), Some(&told));
+
+    // Nor for one whose game was never closed and who has not come to the end.
+    let mut game = ToyMatch::running(4, Weather::ROUGH, 3_000)?;
+    game.pair.sides[0].set_outcome(won(Side::Own, WonBy::Surrender));
+    game.pair.sides[0].leave();
+    game.run(5_000)?;
+    let told = EndReason::NoMatch(Some(won(Side::Peer, WonBy::Surrender)));
+    assert_eq!(game.end(1), Some(&told));
+    Ok(())
+}
+
+#[test]
+fn a_stranger_does_not_learn_who_won() -> TestResult {
+    for leaves in [false, true] {
+        let mut game = ToyMatch::running(5, Weather::CLEAR, 3_000)?;
+        for side in 0..2 {
+            let partner = &mut game.pair.sides[side];
+            partner.set_outcome(won(Side::Own, WonBy::Destruction));
+            if leaves {
+                partner.leave();
+            }
+            let mut stranger = returning(other(side), &game.host, MatchKey::of(1, 2), 77)?;
+            let question = stranger.outgoing().ok_or("it asks")?;
+            assert!(!partner.receive_from_elsewhere(&question));
+            assert_eq!(partner.answer_elsewhere(&question), None);
+            let mut known = returning(other(side), &game.host, game.key, 78)?;
+            let question = known.outgoing().ok_or("it asks")?;
+            let answer = partner.answer_elsewhere(&question).ok_or("an answer")?;
+            // The answer is of no use to another session, and says the same a second time.
+            stranger.receive(network::machine(0), &answer);
+            assert_eq!(stranger.phase(), Phase::Returning);
+            known.receive(network::machine(0), &answer);
+            known.receive(network::machine(0), &answer);
+            let told = EndReason::NoMatch(Some(won(Side::Peer, WonBy::Destruction)));
+            assert_eq!(known.phase(), Phase::Ended(&told));
+        }
+    }
+    Ok(())
+}
+
+/// Neither has the match any more. Whoever learns it first still tells the other.
+#[test]
+fn two_players_whose_games_were_both_closed_tell_each_other() -> TestResult {
+    let told = EndReason::NoMatch(Some(Outcome::Nobody(NoWinner::BothClosed)));
+    for seed in 0..16 {
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, 3_000)?;
+        // Each at its old address: neither could tell the other of a new one.
+        game.restart(1, game.pair.address[1])?;
+        if seed % 2 == 0 {
+            // Before the host's game is closed too, its guest has asked nobody.
+            game.pair.asleep[0] = true;
+            game.run(2_000)?;
+            game.pair.asleep[0] = false;
+        }
+        game.restart(0, game.pair.address[0])?;
+        game.run(5_000)?;
+        for side in 0..2 {
+            assert_eq!(game.end(side), Some(&told), "seed {seed}, side {side}");
+        }
+        game.run(10_000)?;
+        for side in &mut game.pair.sides {
+            assert!(
+                side.take_farewell().is_none(),
+                "seed {seed}: it falls silent"
+            );
+        }
+    }
+    Ok(())
 }

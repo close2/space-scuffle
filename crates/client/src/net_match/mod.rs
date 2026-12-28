@@ -48,8 +48,8 @@ use std::time::{Duration, SystemTime};
 
 use bevy::prelude::*;
 use lockstep::{
-    CallError, EndReason, GoneHint, LastGuest, Lockstep, MatchKey, MatchSetup, Phase, Question,
-    RejoinError, ReturnStage, Seat, Step, SubmitError, Turn, UdpLink, Wait, Whereabouts,
+    CallError, EndReason, GoneHint, LastGuest, Lockstep, MatchKey, MatchSetup, Outcome, Phase,
+    Question, RejoinError, ReturnStage, Seat, Step, SubmitError, Turn, UdpLink, Wait, Whereabouts,
     TICK_PERIOD,
 };
 use sim_types::{PlayerCommand, PlayerSlot, Tick, TickBundle};
@@ -369,6 +369,12 @@ impl NetMatch {
         if let Some(socket) = self.socket() {
             socket.tell_whereabouts(key, place);
         }
+    }
+
+    /// Notes how the match has ended, for the other player if they come back after their game was closed
+    /// ([`Lockstep::set_outcome`]).
+    pub(crate) fn set_outcome(&mut self, outcome: Outcome) {
+        self.session.set_outcome(outcome);
     }
 
     /// Where the other player of the decided match of `key` is, if this socket hears of them.

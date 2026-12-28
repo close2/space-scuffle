@@ -20,6 +20,7 @@ use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 use sim_types::UnitTypeId;
 
 use super::addresses::{HostAddress, Reach};
+use super::back::outcome_sign;
 use super::entry::{JoinAddress, NAME_CHARACTERS};
 use super::names::Named;
 use super::Pane;
@@ -858,7 +859,7 @@ pub(super) fn end_words(
         EndReason::Refused(Refusal::Declined) => {
             return (format!("{peer} declined to play"), Vec::new());
         }
-        EndReason::NoMatch => return ("The match is already over".into(), Vec::new()),
+        EndReason::NoMatch(outcome) => outcome_sign(*outcome, peer),
         EndReason::NotLoaded => {
             let minutes = LOADING_LIMIT.as_secs() / 60;
             let why = format!("One of the two games was still loading after {minutes} minutes.");
