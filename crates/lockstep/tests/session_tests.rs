@@ -417,9 +417,12 @@ fn whoever_waits_out_an_outage_learns_at_its_end_that_the_other_has_left() -> Te
     pair.address[1] = 7;
     play(&mut pair, &mut ledgers, 3 * SECOND)?;
     assert_eq!(end(&pair.sides[0]), Some(&EndReason::PeerGaveUp));
-    let sent = pair.network.sent;
+    let before = pair.network.sent;
     play(&mut pair, &mut ledgers, 10 * SECOND)?;
-    assert_eq!(pair.network.sent, sent, "both know, so both are silent");
+    // Both know. The host shows once a second that it can still be asked, in case the guest's window was
+    // closed, and nobody answers that.
+    let datagrams = pair.network.sent.1 - before.1;
+    assert!((9..=11).contains(&datagrams), "{datagrams}");
     assert!(pair.sides[1].take_farewell().is_none());
     Ok(())
 }

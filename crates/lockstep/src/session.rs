@@ -646,7 +646,7 @@ impl Lockstep {
     }
 
     /// Takes what the ended session still has to say to its peer, for whoever keeps the socket.
-    /// `None` when the peer knows, when there is no peer, and while the session is not over. The
+    /// `None` when the peer knows and does not come back to ask, when there is no peer, and while the session is not over. The
     /// session itself says nothing more.
     pub fn take_farewell(&mut self) -> Option<Farewell> {
         match &mut self.stage {
@@ -689,12 +689,10 @@ impl Lockstep {
         if let Some(link) = &mut link {
             link.outcome = decided.or_else(|| of_ending(&reason, goodbye));
         }
-        self.stage = Stage::Ended {
-            reason,
-            farewell: link
-                .zip(goodbye)
-                .map(|(link, goodbye)| Farewell::parting(self.token, link, goodbye)),
-        };
+        let farewell = link
+            .zip(goodbye)
+            .map(|(link, goodbye)| Farewell::parting(self.token, link, goodbye, &reason));
+        self.stage = Stage::Ended { reason, farewell };
         self.outbox.clear();
     }
 

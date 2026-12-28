@@ -5,7 +5,8 @@
 //! confirmed the goodbye, or cannot be waiting any more. Whoever leaves while the line is cut can
 //! tell the other player only when it is back. A player who gives up a match their game was closed in
 //! tells the other one from here as well ([`Farewells::give_up`]). After a decided match it also keeps the two players
-//! in touch until one parts, so that they can play again.
+//! in touch until one parts, so that they can play again. A player who gave a match up by closing the window
+//! may come back and ask how it ended: they are answered from here until this one turns to another match.
 //!
 //! # Invariants
 //! - It never stands in the way of the next match: a host that wants a port kept here gets the
@@ -131,6 +132,15 @@ impl Farewells {
             link.carry(peer, farewell);
         }
         Ok(link)
+    }
+
+    /// Waits no longer for players who gave a match up and may come back to ask how it ended: this
+    /// player turns to another match. A socket kept for that alone is closed.
+    pub(crate) fn forget_returning(&mut self) {
+        self.links.retain_mut(|link| {
+            link.forget_returning();
+            link.has_farewells()
+        });
     }
 
     /// Closes the socket kept here that has `address`, if one does: its port is wanted for a session
