@@ -70,8 +70,11 @@ pub const LOADING_LIMIT: Duration = Duration::from_secs(120);
 pub const ASKING_SILENCE: Duration = Duration::from_secs(10);
 
 /// How long a side that builds its starting world may be silent: longer than a slow computer may
-/// stand still over it.
-pub const LOADING_SILENCE: Duration = Duration::from_secs(30);
+/// stand still over it. The program steps its session once a frame, and one frame of a computer that
+/// draws the first picture without a graphics card took 41 and 52 s (Windows runner, 2026-12-28).
+/// A peer that is really gone is noticed as late, but whoever waits may leave at any time. It is
+/// shorter than [`LOADING_LIMIT`], which ends the loading of a peer that answers.
+pub const LOADING_SILENCE: Duration = Duration::from_secs(90);
 
 /// How long a match that has begun waits for a peer that is silent, or that answers but sends no
 /// turn. A router takes two to four minutes to start again and its line some more. Waiting long
