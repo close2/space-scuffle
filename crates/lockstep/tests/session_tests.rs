@@ -196,6 +196,30 @@ fn an_outage_of_minutes_is_waited_out_and_an_endless_one_ends_the_match() -> Tes
     Ok(())
 }
 
+/// A side says little to a silent peer, but often enough that nobody waits for it once the line is
+/// back.
+#[test]
+fn a_match_goes_on_half_a_second_after_a_short_cut() -> TestResult {
+    for cut in (1..=20).map(|quarters| quarters * SECOND / 4) {
+        let mut pair = pair(Weather::CLEAR)?;
+        let mut ledgers = <[Ledger; 2]>::default();
+        play(&mut pair, &mut ledgers, 5 * SECOND)?;
+        pair.network.weather.cut = true;
+        play(&mut pair, &mut ledgers, cut)?;
+        let stood = ledgers.each_ref().map(|ledger| ledger.ticks);
+        pair.network.weather.cut = false;
+        play(&mut pair, &mut ledgers, SECOND * 6 / 10)?;
+        let is_heard = |side: &Lockstep| side.outage_left().is_none();
+        assert!(pair.sides.iter().all(is_heard), "{cut:?}");
+        // One that seemed as long as the countdown is followed by it.
+        if cut + SECOND / 2 < RESUME_COUNTDOWN {
+            let goes_on = |side: usize| ledgers[side].ticks > stood[side];
+            assert!(goes_on(0) && goes_on(1), "{cut:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Both sides stand once more after a long interruption and not after a hiccup, whichever ways of
 /// the line had failed, and whether or not one side was away without noticing it.
 #[test]
@@ -264,11 +288,10 @@ fn a_stranger_cannot_take_the_peers_place() -> TestResult {
     play(&mut pair, &mut ledgers, 5 * SECOND)?;
     // What the guest sends now is read on its way and lost; what it sends later arrives.
     let mut attempts = Vec::new();
-    for _ in 0..20 {
+    while attempts.len() < 20 {
         pair.sides[1].advance(Duration::from_millis(40));
         attempts.extend(std::iter::from_fn(|| pair.sides[1].outgoing()));
     }
-    assert!(attempts.len() >= 20);
     play(&mut pair, &mut ledgers, SECOND)?;
     // The line fails, and the stranger offers copies, a changed copy, and a hello of its own.
     pair.network.weather.cut = true;
@@ -479,11 +502,11 @@ fn a_strangers_goodbye_ends_nothing_and_a_farewell_answers_no_stranger() -> Test
         assert_eq!(end(side), None);
     }
 
-    let read = std::iter::from_fn(|| {
+    let mut read = Vec::new();
+    while read.len() < 20 {
         honest.sides[0].advance(Duration::from_millis(40));
-        honest.sides[0].outgoing()
-    });
-    let read: Vec<_> = read.take(20).collect();
+        read.extend(honest.sides[0].outgoing());
+    }
     let guest = &mut honest.sides[1];
     guest.receive(machine(0), &read[19]);
     guest.leave();

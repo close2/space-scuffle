@@ -16,8 +16,9 @@
 use crate::session::OUTAGE_NOTICE;
 use std::time::Duration;
 
-/// Time between two questions of a guest in an interrupted match.
-const ASK_AGAIN: Duration = Duration::from_secs(1);
+/// Shortest and longest time between two questions of a guest in an interrupted match. A quarter of the
+/// host's silence lies between: a host that only stands still finds them all in its socket.
+const ASK_AGAIN: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
 
 /// What speaks for the silent peer's game having been closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +64,8 @@ impl Suspicion {
     pub(crate) fn asks(&mut self, silence: Duration) -> bool {
         let asks = silence >= self.ask_at;
         if asks {
-            self.ask_at = silence + ASK_AGAIN;
+            let [shortest, longest] = ASK_AGAIN;
+            self.ask_at = silence + (silence / 4).clamp(shortest, longest);
         }
         asks
     }

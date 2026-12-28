@@ -93,6 +93,20 @@ pub(crate) const REPEAT: Duration = Duration::from_millis(40);
 /// Time between two repeats of a hello or an offer.
 pub(crate) const HANDSHAKE_REPEAT: Duration = Duration::from_millis(200);
 
+/// How long the peer must be silent for this side to say only that it is there, and no longer to
+/// repeat what is not confirmed, which may be long. A poor line does not lose six updates in a row.
+const QUIET_AFTER: Duration = Duration::from_millis(250);
+
+/// The same while the peer gets the record: it speaks only every [`HANDSHAKE_REPEAT`].
+const QUIET_AFTER_RECORD: Duration = Duration::from_secs(1);
+
+/// The part of the peer's silence that may pass between two repeats: once the line is back, the match
+/// waits for one of them, at most a tenth of the time it has stood.
+const QUIET_SHARE: u32 = 10;
+
+/// Longest time between two repeats to a silent peer.
+const QUIET_REPEAT: Duration = Duration::from_millis(750);
+
 /// Longest time one call may let pass, so that a machine waking from sleep does not find every
 /// limit exceeded before it has read what arrived.
 pub(crate) const LONGEST_STEP: Duration = Duration::from_secs(1);
@@ -712,9 +726,9 @@ impl Lockstep {
             Stage::Linked(link) if !link.answered => HANDSHAKE_REPEAT,
             _ => REPEAT,
         };
-        self.due |= self.since_sent >= repeat;
         self.silence += elapsed;
         let silence = self.silence;
+        self.due |= self.since_sent >= repeat_to_silent(repeat, silence);
         match &mut self.stage {
             Stage::Open => {
                 let (limit, reason) = match &mut self.role {
@@ -762,6 +776,11 @@ impl Lockstep {
         }
     }
 
+    /// Whether [`Self::outgoing`] has something for the peer now.
+    pub(crate) fn is_about_to_speak(&self) -> bool {
+        self.due || !self.outbox.is_empty()
+    }
+
     /// The next datagram to send to the peer, or nothing until more time has passed. The caller
     /// sends it to whoever sent the last datagram given to [`Self::receive`] while the phase is
     /// [`Phase::Waiting`], and to the peer from then on.
@@ -803,9 +822,15 @@ impl Lockstep {
                     .extend(back.show_place(self.token, self.silence));
             }
             Stage::Linked(link) => {
+                let quiet_after = match link.shipment {
+                    Some(_) => QUIET_AFTER_RECORD,
+                    None => QUIET_AFTER,
+                };
+                let is_quiet = self.silence >= quiet_after;
+                // A silent peer gets only a sign: once it answers, it gets the rest.
                 // At a low frame rate some part of the record is always due, and the rest must not wait
                 // for that: a partner who has crashed again finds this side by it.
-                if link.write_pieces(&mut self.outbox) {
+                if is_quiet || link.write_pieces(&mut self.outbox) {
                     self.outbox.push_back(link.write_sign(None));
                 } else {
                     link.write_updates(None, &mut self.outbox);
@@ -1185,6 +1210,15 @@ fn setup_with(host: &HostConfig, name: Label, loadout: Slug) -> MatchSetup {
             loadout,
         },
     }
+}
+
+/// Time between two repeats to a peer that has been silent for `silence`, if it is `usual` to one that
+/// answers.
+///
+/// The peer's computer may stand still, and then what this side says waits in a socket that nobody
+/// reads. Linux keeps 222 short datagrams there, and one that is full drops the goodbye that may follow.
+fn repeat_to_silent(usual: Duration, silence: Duration) -> Duration {
+    usual.max((silence / QUIET_SHARE).min(QUIET_REPEAT))
 }
 
 /// Why a match that is not on its first tick yet is given up, and what the peer is told, once the

@@ -19,7 +19,7 @@ use lockstep::{
     PROTOCOL_VERSION,
 };
 use network::{guest_config, host_config, offered, play_due, welcome, TestResult};
-use sim_types::Tick;
+use sim_types::{EntityId, PlayerCommand, PlayerId, Tick, UnitOrder};
 use sockets::run_until;
 use std::net::{SocketAddr, UdpSocket};
 use std::thread::sleep;
@@ -218,6 +218,125 @@ fn a_program_that_is_gone_is_told_from_one_that_stands_still() -> TestResult {
         }
         assert!(sides[left].outage_left().is_some(), "it ends nothing");
         assert_eq!(sides[left].gone_hint(), Some(GoneHint::PortClosed));
+    }
+    Ok(())
+}
+
+/// How long a computer may stand still in these tests, in session time: longer than the first load of
+/// a match on a slow one took (52 s).
+const STANDSTILL: Duration = Duration::from_secs(60);
+
+/// Gives ten orders to a large army, which take more than one datagram.
+fn order_army(side: &mut Lockstep, player_id: PlayerId) -> TestResult {
+    for _ in 0..10 {
+        side.submit(PlayerCommand {
+            player_id,
+            entities: (0..200).map(|unit| EntityId(900_000 + unit)).collect(),
+            order: UnitOrder::Stop,
+            queue: false,
+        })?;
+    }
+    Ok(())
+}
+
+/// Runs `side` for [`STANDSTILL`] while its peer reads nothing. The system has taken every datagram
+/// before the call that sends it returns, so nothing is waited for.
+fn wait_alone(
+    link: &mut UdpLink,
+    side: &mut Lockstep,
+    mut each_frame: impl FnMut() -> TestResult,
+) -> TestResult {
+    for _ in 0..STANDSTILL.as_millis() / FRAME.as_millis() {
+        client_frame(link, side)?;
+        each_frame()?;
+    }
+    Ok(())
+}
+
+/// The one who stands still finds the goodbye although the other program is gone by then: what that
+/// one said while it waited has left room for it in the socket.
+#[test]
+fn a_goodbye_is_heard_after_a_standstill_of_a_minute() -> TestResult {
+    for (still, leaver) in [(0, PlayerId(1)), (1, PlayerId(0))] {
+        let host_link = UdpLink::host("127.0.0.1:0")?;
+        let guest_link = UdpLink::join(host_link.local_address()?)?;
+        let mut links = [host_link, guest_link];
+        let mut sides = [
+            Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+            Lockstep::join(guest_config("b")?, 2_222),
+        ];
+        play_beyond(20, &mut links, &mut sides, || Ok(()))?;
+        let [host_link, guest_link] = links;
+        let [host, guest] = sides;
+        let (mut link, mut side, mut gone_link, mut gone) = if still == 0 {
+            (host_link, host, guest_link, guest)
+        } else {
+            (guest_link, guest, host_link, host)
+        };
+        order_army(&mut gone, leaver)?;
+        wait_alone(&mut gone_link, &mut gone, || Ok(()))?;
+        gone.close();
+        for _ in 0..5 {
+            gone_link.receive(&mut gone, FRAME * 2)?;
+            gone_link.send(&mut gone)?;
+        }
+        drop((gone_link, gone));
+        let gave_up = Phase::Ended(&EndReason::PeerGaveUp);
+        run_until(0, FRAME, || {
+            client_frame(&mut link, &mut side)?;
+            Ok(side.phase() == gave_up)
+        })?;
+        assert_eq!(side.phase(), gave_up, "side {still}");
+    }
+    Ok(())
+}
+
+/// Everything a side sends to a silent peer in a minute, orders for a large army under way and the
+/// knocks included, fits into a socket that nobody reads. Linux keeps 222
+/// datagrams of up to some 300 bytes, or 93 longer ones (measured on 6.12); Windows gives 65,536 bytes.
+#[test]
+fn what_a_silent_peer_is_sent_in_a_minute_fits_into_its_socket() -> TestResult {
+    const MOST_DATAGRAMS: usize = 185;
+    const MOST_BYTES: usize = 30_000;
+    for (waiting, player_id) in [(0, PlayerId(0)), (1, PlayerId(1))] {
+        let host_link = UdpLink::host("127.0.0.1:0")?;
+        let address = host_link.local_address()?;
+        // The line between the two, which can hold back and count what the waiting side says.
+        let line = UdpSocket::bind("127.0.0.1:0")?;
+        line.set_nonblocking(true)?;
+        let guest_link = UdpLink::join(line.local_addr()?)?;
+        let guest_address = guest_link.local_address()?;
+        let mut links = [host_link, guest_link];
+        let mut sides = [
+            Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+            Lockstep::join(guest_config("b")?, 2_222),
+        ];
+        let mut buffer = [0; MAX_DATAGRAM + 1];
+        play_beyond(20, &mut links, &mut sides, || {
+            while let Ok((length, from)) = line.recv_from(&mut buffer) {
+                let to = if from == address {
+                    guest_address
+                } else {
+                    address
+                };
+                line.send_to(&buffer[..length], to)?;
+            }
+            Ok(())
+        })?;
+        while line.recv_from(&mut buffer).is_ok() {}
+        order_army(&mut sides[waiting], player_id)?;
+        let (mut knocks, mut datagrams, mut bytes) = (0, 0, 0);
+        wait_alone(&mut links[waiting], &mut sides[waiting], || {
+            while let Ok((length, _)) = line.recv_from(&mut buffer) {
+                knocks += usize::from(length == 1);
+                datagrams += 1;
+                bytes += length;
+            }
+            Ok(())
+        })?;
+        println!("side {waiting}: {datagrams} datagrams, {knocks} of them knocks, {bytes} bytes");
+        assert!(knocks > 0 && datagrams <= MOST_DATAGRAMS, "{datagrams}");
+        assert!(bytes <= MOST_BYTES, "{bytes}");
     }
     Ok(())
 }

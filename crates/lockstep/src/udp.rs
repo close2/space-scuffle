@@ -100,10 +100,8 @@ pub struct UdpLink {
     knock: Option<Knock>,
 }
 
-/// Time between two knocks. A computer answers only about one datagram a second that finds a port
-/// closed, and the updates of the session arrive there too. So many knocks have a good chance to
-/// be the one that is answered.
-const KNOCK_AGAIN: Duration = Duration::from_millis(20);
+/// Shortest time between two knocks: about how often a computer answers one.
+const KNOCK_AGAIN: Duration = Duration::from_secs(1);
 
 /// Knocks at the port of a peer that has fallen silent.
 ///
@@ -111,6 +109,10 @@ const KNOCK_AGAIN: Duration = Duration::from_millis(20);
 /// system tells a socket that is connected to that one address. The session's own socket is not
 /// connected, because the peer may move. Only a home network is asked: elsewhere a router stands
 /// between the two and says the same of a port it does not forward.
+///
+/// A computer answers only about one datagram a second that finds a port closed, and what the session
+/// sends arrives there too. A knock goes out just before that, so it is often the one that is answered.
+/// More of them would fill the socket of a peer that only stands still.
 #[derive(Debug)]
 struct Knock {
     socket: UdpSocket,
@@ -131,7 +133,8 @@ impl Knock {
     }
 
     /// Lets `elapsed` time pass and returns whether the computer has said that the port is closed.
-    fn is_refused(&mut self, elapsed: Duration) -> bool {
+    /// Knocks only if the session `speaks` next.
+    fn is_refused(&mut self, elapsed: Duration, speaks: bool) -> bool {
         let refused = |result: io::Result<usize>| {
             result.is_err_and(|error| {
                 matches!(
@@ -142,7 +145,7 @@ impl Knock {
         };
         let mut closed = refused(self.socket.recv(&mut [0; 1]));
         self.since += elapsed;
-        if self.since >= KNOCK_AGAIN {
+        if speaks && self.since >= KNOCK_AGAIN {
             self.since = Duration::ZERO;
             // The system reports a refusal once, to whichever call comes next.
             closed |= refused(self.socket.send(&[0]));
@@ -373,10 +376,11 @@ impl UdpLink {
         if self.knock.as_ref().is_none_or(|knock| knock.peer != peer) {
             self.knock = Knock::new(peer).ok();
         }
+        let speaks = session.is_about_to_speak();
         if self
             .knock
             .as_mut()
-            .is_some_and(|knock| knock.is_refused(elapsed))
+            .is_some_and(|knock| knock.is_refused(elapsed, speaks))
         {
             session.note_closed_port();
         }
