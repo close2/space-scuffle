@@ -14,7 +14,7 @@
 //!
 //! # Invariants
 //! - A row's `job_index` is its position in the structure's queue, as `CancelProduction` means it.
-//! - Rows beyond [`QUEUE_ROWS`] are counted in `overflow`, never dropped silently.
+//! - Jobs beyond [`QueuePanel::listed`] are counted in `overflow`, never dropped silently.
 //! - Refreshing allocates nothing once warm: text is rewritten only when its numbers change.
 
 use std::fmt::Write;
@@ -25,7 +25,11 @@ use sim_types::{EntityId, QueuedItem, QueuedJobView};
 use super::model::{HudModel, SelectedFact};
 
 /// Most jobs the panel lists for one structure.
-pub const QUEUE_ROWS: usize = 5;
+pub const QUEUE_ROWS: usize = 8;
+
+/// Jobs the panel lists for a structure with one production line; one with more lists
+/// [`QUEUE_ROWS`] (5.0.14's queue of 5, and of 8 with a Reactor).
+pub const SINGLE_LINE_ROWS: usize = 5;
 
 /// One job on show.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,6 +40,8 @@ pub struct QueueRow {
     pub job_index: u32,
     /// Share done, from 0.0 to 1.0.
     pub progress: f32,
+    /// Whether the job stands still: it waits for its turn, its supply, an exit or power.
+    pub stands: bool,
 }
 
 /// One line of the summary of several structures.
@@ -59,9 +65,15 @@ pub struct QueuePanel {
     pub structure: Option<EntityId>,
     /// Its jobs, front first.
     pub rows: [Option<QueueRow>; QUEUE_ROWS],
-    /// Whether a finished job at the front is waiting for a free exit.
+    /// Jobs listed at most: [`SINGLE_LINE_ROWS`], or all of `rows` beside a module.
+    pub listed: usize,
+    /// Units the structure trains at the same time: 1, and what the module beside it adds.
+    pub training: usize,
+    /// Cached names of what is being made, each once; the front job's while nothing runs.
+    pub working: String,
+    /// Whether a finished job is waiting for a free exit.
     pub exit_blocked: bool,
-    /// Whether the front job is waiting for supply, its countdown not started (plan
+    /// Whether a job that could run now is waiting for supply, its countdown not started (plan
     /// `2026-11-23-production-queue` D-10).
     pub supply_blocked: bool,
     /// Whether the listed structure stands without power, so that its queue stands still.
@@ -102,6 +114,11 @@ impl QueuePanel {
                 self.overflow.capacity(),
             ),
             (
+                "queue.working",
+                self.working.as_ptr().addr(),
+                self.working.capacity(),
+            ),
+            (
                 "queue.lines",
                 self.lines.as_ptr().addr(),
                 self.lines.capacity(),
@@ -120,6 +137,9 @@ impl QueuePanel {
     fn clear_rows(&mut self) {
         self.structure = None;
         self.rows = [None; QUEUE_ROWS];
+        self.listed = SINGLE_LINE_ROWS;
+        self.training = 1;
+        self.working.clear();
         self.exit_blocked = false;
         self.supply_blocked = false;
         self.unpowered = false;
@@ -137,14 +157,30 @@ impl QueuePanel {
         self.exit_blocked = queue.exit_blocked;
         self.supply_blocked = queue.supply_blocked;
         self.unpowered = model.is_unpowered(structure);
-        for ((row, job), job_index) in self.rows.iter_mut().zip(jobs).zip(0_u32..) {
+        if let Some(module) = view.module_serving(structure) {
+            self.listed = QUEUE_ROWS;
+            self.training += usize::from(module.extra_lines);
+        }
+        let rows = self.rows.iter_mut().take(self.listed);
+        for ((row, job), job_index) in rows.zip(jobs).zip(0_u32..) {
+            let waits_for_exit = queue.exit_blocked && job.remaining_ticks == 0;
             *row = Some(QueueRow {
                 item: job.item,
                 job_index,
                 progress: progress(job),
+                stands: self.unpowered || !job.running || waits_for_exit,
             });
         }
-        let hidden = jobs.len().saturating_sub(QUEUE_ROWS);
+        let at_work = jobs.iter().take_while(|job| job.running).count().max(1);
+        for (position, job) in jobs.iter().take(at_work).enumerate() {
+            if !jobs[..position].iter().any(|named| named.item == job.item) {
+                if position > 0 {
+                    self.working.push_str(", ");
+                }
+                self.working.push_str(item_label(model, job.item));
+            }
+        }
+        let hidden = jobs.len().saturating_sub(self.listed);
         if hidden != self.overflow_count {
             self.overflow_count = hidden;
             self.overflow.clear();
@@ -270,6 +306,7 @@ mod tests {
             item: ITEM,
             remaining_ticks,
             total_ticks: 100,
+            running: false,
         }
     }
 
@@ -318,11 +355,43 @@ mod tests {
         let model = model_with_jobs(8);
         let mut panel = QueuePanel::default();
         derive_queue(&model, &[fact(STRUCTURE, false)], &mut panel);
-        assert!(panel.rows.iter().all(Option::is_some));
+        assert!(panel.rows[..SINGLE_LINE_ROWS].iter().all(Option::is_some));
+        assert_eq!(panel.rows[SINGLE_LINE_ROWS], None);
         assert_eq!(panel.overflow, "+3 more");
 
         derive_queue(&model_with_jobs(5), &[fact(STRUCTURE, false)], &mut panel);
         assert_eq!(panel.overflow, "");
+    }
+
+    /// Beside a module the panel lists the longer queue, names both units in work once each, and
+    /// marks as standing exactly the jobs that do not run.
+    #[test]
+    fn a_module_lists_more_jobs_and_shows_two_at_work() {
+        let mut model = model_with_jobs(9);
+        for job in &mut model.view.jobs[..2] {
+            job.running = true;
+        }
+        model.view.module_links = vec![sim_types::ModuleLinkView {
+            module: OTHER,
+            serves: Some(STRUCTURE),
+            extra_lines: 1,
+        }];
+        let mut panel = QueuePanel::default();
+        derive_queue(&model, &[fact(STRUCTURE, false)], &mut panel);
+        assert_eq!((panel.training, panel.listed), (2, QUEUE_ROWS));
+        assert_eq!(panel.overflow, "+1 more");
+        let stands: Vec<bool> = panel.rows.iter().flatten().map(|row| row.stands).collect();
+        assert_eq!(stands, [false, false, true, true, true, true, true, true]);
+        // One of the two is done and waits for its exit: only that one stands.
+        model.view.jobs[0].remaining_ticks = 0;
+        derive_queue(&model, &[fact(STRUCTURE, false)], &mut panel);
+        assert!(panel.rows[0].is_some_and(|row| row.stands));
+        assert!(panel.rows[1].is_some_and(|row| !row.stands));
+
+        model.view.module_links.clear();
+        derive_queue(&model, &[fact(STRUCTURE, false)], &mut panel);
+        assert_eq!((panel.training, panel.listed), (1, SINGLE_LINE_ROWS));
+        assert_eq!(panel.overflow, "+4 more");
     }
 
     #[test]
@@ -400,6 +469,7 @@ mod tests {
             item: ITEM,
             remaining_ticks: 0,
             total_ticks: 0,
+            running: true,
         };
         assert_eq!(progress(&job), 0.0);
     }

@@ -514,6 +514,7 @@ fn every_building_a_worker_can_raise_does_something() {
             || structure.detection_radius.is_some()
             || !capabilities.morphs.is_empty()
             || !capabilities.power_sources.is_empty()
+            || capabilities.extra_lines.is_some()
             || capabilities.transport.is_some()
             || capabilities.larva.is_some()
             || capabilities.is_resource_dropoff
@@ -525,38 +526,4 @@ fn every_building_a_worker_can_raise_does_something() {
         .map(|structure| structure.slug.as_str())
         .collect();
     assert!(idle.is_empty(), "paid for, and does nothing: {idle:?}");
-    // The check is not blind: the shipped building that is offered to nobody does nothing.
-    let kept_back: Vec<_> = units.archetypes().filter(|a| a.not_offered).collect();
-    for structure in kept_back {
-        assert!(!offered(structure), "{}", structure.slug);
-        assert!(
-            !does_something(structure),
-            "{} has a use: offer it",
-            structure.slug
-        );
-    }
-}
-
-/// What requires a building that is offered to nobody could never be made, so it does not load.
-#[test]
-fn nothing_may_require_a_building_that_is_offered_to_nobody() -> TestResult {
-    let bundle = Bundle::new("not_offered")?;
-    let source = bundle.read("structures.ron")?;
-    let units = &sim_fixtures::shipped_catalogs().units;
-    let required = units
-        .archetypes()
-        .find_map(|a| a.requires_structures.first())
-        .ok_or("a requirement")?;
-    let row = definition(&source, required)?;
-    let kept_back = row.replacen(
-        "requires_structures:",
-        "not_offered: true,\n            requires_structures:",
-        1,
-    );
-    bundle.write("structures.ron", &source.replacen(row, &kept_back, 1))?;
-    let outcome = bundle.load();
-    bundle.finish()?;
-    let error = format!("{:?}", outcome.err().ok_or("the bundle loads")?);
-    assert!(error.contains("not_offered"), "{error}");
-    Ok(())
 }

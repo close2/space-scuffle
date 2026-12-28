@@ -41,3 +41,5 @@ Items the owner wants kept but not worked on during the current milestone.
   push it into an enemy body (at most 0.070 of the radius sum in the validation scenes, bar 0.10). Stopping the push at the
   enemy, as at a wall, removes the overlap, but `t_chase` then has 1.48× the direction reversals (106 → 157). Find out why
   before trying it again.
+- **Group-level route finding (Q0296).** Armies leave a turning ramp nearly in single file. Finding one route for a whole
+  group is looked at after the network milestone; nothing lands before that, and the branch `ramp-file` stays unlanded.
