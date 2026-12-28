@@ -12,6 +12,8 @@ mod network;
 #[path = "support/sockets.rs"]
 mod sockets;
 
+#[cfg(target_os = "linux")]
+use lockstep::LastGuest;
 use lockstep::{
     EndReason, GoneHint, Lockstep, MatchKey, Phase, ReopenError, UdpLink, MAX_DATAGRAM,
     PROTOCOL_VERSION,
@@ -695,6 +697,116 @@ fn a_port_in_use_in_one_family_is_not_half_open() -> TestResult {
         back.open_rest(own)?;
         assert!(back.speaks_from(own, peer) && back.speaks_from(own, other));
         assert_eq!(back.local_address()?, own);
+    }
+    Ok(())
+}
+
+/// Runs the test `name` of this file again in a network of its own, in which it may change the rules,
+/// and returns whether this is that second run. Says so if this computer does not allow it.
+#[cfg(target_os = "linux")]
+fn is_in_own_network(name: &str) -> Result<bool, network::AnyError> {
+    const MARK: &str = "LOCKSTEP_OWN_NETWORK";
+    if std::env::var_os(MARK).is_some() {
+        return Ok(true);
+    }
+    // A rule stands before the one that leads to this machine's own addresses only if that one is moved.
+    let prepared = "ip link set lo up && ip rule add pref 100 lookup local && ip rule del pref 0";
+    let run = |command: &str| {
+        std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user", "--net", "sh", "-c", command])
+            .arg(std::env::current_exe()?)
+            .env(MARK, "1")
+            .output()
+    };
+    if !run(prepared).is_ok_and(|output| output.status.success()) {
+        println!("left out: this computer gives no test a network of its own");
+        return Ok(false);
+    }
+    let output = run(&format!("{prepared} && exec \"$0\" --exact {name}"))?;
+    let words = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{words}");
+    assert!(words.contains("1 passed"), "{words}");
+    Ok(false)
+}
+
+/// Has this network keep back what is sent to `address`, as a firewall does, or no longer.
+#[cfg(target_os = "linux")]
+fn bar(address: &str, is_barred: bool) -> TestResult {
+    let change = if is_barred { "add" } else { "del" };
+    let rule = ["rule", change, "pref", "50", "to", address, "prohibit"];
+    let status = std::process::Command::new("ip").args(rule).status()?;
+    assert!(status.success());
+    Ok(())
+}
+
+/// A firewall that loads its rules anew, or a VPN that connects again, keeps everything back for a
+/// second. A match is interrupted by that and a goodbye still arrives.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_block_of_a_second_ends_neither_a_match_nor_a_goodbye() -> TestResult {
+    if !is_in_own_network("a_block_of_a_second_ends_neither_a_match_nor_a_goodbye")? {
+        return Ok(());
+    }
+    let host_link = UdpLink::host("127.0.0.1:0")?;
+    let guest_link = UdpLink::join(host_link.local_address()?)?;
+    let mut links = [host_link, guest_link];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+        Lockstep::join(guest_config("b")?, 2_222),
+    ];
+    play_beyond(20, &mut links, &mut sides, || Ok(()))?;
+    bar("127.0.0.1", true)?;
+    for _ in 0..50 {
+        for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+            client_frame(link, session)?;
+        }
+    }
+    let barred = sides[0].tick().ok_or("a match")?;
+    bar("127.0.0.1", false)?;
+    play_beyond(barred.0 + 20, &mut links, &mut sides, || Ok(()))?;
+
+    bar("127.0.0.1", true)?;
+    sides[1].leave();
+    let farewell = sides[1].take_farewell();
+    links[1].part(farewell);
+    for _ in 0..10 {
+        links[1].linger(FRAME)?;
+    }
+    bar("127.0.0.1", false)?;
+    let has_left = |side: &Lockstep| side.phase() == Phase::Ended(&EndReason::PeerLeft);
+    run_until(0, FRAME, || {
+        links[1].linger(FRAME)?;
+        client_frame(&mut links[0], &mut sides[0])?;
+        Ok(has_left(&sides[0]))
+    })?;
+    assert!(has_left(&sides[0]), "{:?}", sides[0].phase());
+    Ok(())
+}
+
+/// The rule bars one address. Whoever asks from there gets no answer, which the host's player reads,
+/// and a friend at another one gets theirs.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_guest_who_cannot_be_answered_does_not_end_the_wait_for_a_friend() -> TestResult {
+    if !is_in_own_network("a_guest_who_cannot_be_answered_does_not_end_the_wait_for_a_friend")? {
+        return Ok(());
+    }
+    bar("127.0.0.2", true)?;
+    let mut link = UdpLink::host("127.0.0.1:0")?;
+    let mut host = Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?;
+    for (address, last) in [
+        ("127.0.0.2:0", Some(&LastGuest::Barred)),
+        ("127.0.0.3:0", None),
+    ] {
+        let hello = Lockstep::join(guest_config("b")?, 9).outgoing();
+        let guest = UdpSocket::bind(address)?;
+        guest.send_to(&hello.ok_or("a hello")?, link.local_address()?)?;
+        run_until(1, FRAME, || {
+            link.receive(&mut host, FRAME)?;
+            Ok(host.last_guest() == last)
+        })?;
+        assert_eq!(host.last_guest(), last);
+        assert_eq!(host.phase(), Phase::Waiting);
     }
     Ok(())
 }

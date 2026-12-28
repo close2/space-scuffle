@@ -76,6 +76,8 @@ pub enum LastGuest {
     Gone(Label),
     /// The game of the guest of this name cannot play the match.
     Unplayable(Label),
+    /// This computer kept back the answer to it, as a firewall does.
+    Barred,
 }
 
 /// What the host's player said.
@@ -243,6 +245,15 @@ impl Door {
             times: times.saturating_add(1),
             pause: FIRST_PAUSE * (1 << times.min(MAX_DOUBLINGS)),
         });
+    }
+
+    /// Notes whether this computer let the last answer out.
+    pub(crate) fn note_answer(&mut self, is_sent: bool) {
+        if !is_sent {
+            self.last_guest = Some(LastGuest::Barred);
+        } else if self.last_guest == Some(LastGuest::Barred) {
+            self.last_guest = None;
+        }
     }
 
     /// Lets `elapsed` time pass. Whoever was silent for too long is gone.

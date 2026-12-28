@@ -139,6 +139,7 @@ fn a_host_passes_on_an_address_and_reads_what_became_of_the_last_guest() -> Test
         (LastGuest::TurnedAway(Refusal::Loadout), "faction"),
         (LastGuest::Gone(ben.clone()), "Ben does not ask"),
         (LastGuest::Unplayable(ben), "Ben cannot play this match"),
+        (LastGuest::Barred, "did not let the game answer"),
     ] {
         net.observe(&SessionReport {
             last_guest: Some(&last),

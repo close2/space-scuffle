@@ -472,6 +472,13 @@ impl Lockstep {
         }
     }
 
+    /// Host: notes whether this computer let out the answer to whoever asked last.
+    pub(crate) fn note_answer(&mut self, is_sent: bool) {
+        if let Role::Host(_, door) = &mut self.role {
+            door.note_answer(is_sent);
+        }
+    }
+
     /// Host: who wants to play, while the phase is [`Phase::Waiting`].
     #[must_use]
     pub fn question(&self) -> Option<Question<'_>> {
