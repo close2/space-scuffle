@@ -792,7 +792,7 @@ fn offered() -> Result<NetScreens, Box<dyn std::error::Error>> {
 fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestResult {
     let mut net = offered()?;
     let sign = net.lobby_sign(&content()).ok_or("an offer")?;
-    assert_eq!(sign.title, "Your match with Ben is still going on");
+    assert_eq!(sign.title, "Your match with Ben was interrupted");
     assert_eq!(
         sign.buttons,
         [NetButton::GoBack, NetButton::Setup, NetButton::GiveUp]
@@ -826,6 +826,25 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
     assert_eq!(net.take_request(), Some(NetRequest::Leave));
     net.resume_hosting();
     assert!(matches!(net.take_request(), Some(NetRequest::Host(it)) if it.port == 7250));
+    Ok(())
+}
+
+#[test]
+fn an_offered_match_is_not_said_to_go_on_before_the_other_game_has_answered() -> TestResult {
+    let mut net = offered()?;
+    let sign = net.lobby_sign(&content()).ok_or("an offer")?;
+    assert!(
+        sign.lines[0].contains("It can go on if Ben's game is still open"),
+        "{sign:?}"
+    );
+    net.go_back(&content());
+    net.observe(&report(Phase::Returning, None));
+    net.observe(&report(Phase::Ended(&EndReason::NoAnswer), None));
+    let failure = net.failure().ok_or("a failure")?;
+    assert!(
+        failure.ends_with("if Ben's was closed too, it cannot go on, and \"Give it up\" ends it."),
+        "{failure}"
+    );
     Ok(())
 }
 

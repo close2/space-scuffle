@@ -118,6 +118,9 @@ pub struct ArchetypeCommands {
     /// is reached only by morphing (`morph_only`) is never raised, so it is not listed (plan
     /// `2026-12-02-morphs-larva-warpin-power` D-3).
     pub raises: Vec<UnitTypeId>,
+    /// Whether one of `raises` takes minerals and gas in, which makes it a town hall: without one
+    /// a player's structures are revealed.
+    pub founds_hall: bool,
     /// The archetypes it can morph into, one per authored `MorphSpec`, in authored order (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP3). Empty for one that morphs into nothing.
     pub morphs: Vec<UnitTypeId>,
@@ -760,6 +763,9 @@ fn commands_of(
             .filter(|structure| archetype.can_raise(structure) && !structure.morph_only)
             .map(|structure| structure.unit_type_id)
             .collect(),
+        founds_hall: units.archetypes().any(|hall| {
+            hall.capabilities.is_resource_dropoff && !hall.morph_only && archetype.can_raise(hall)
+        }),
         morphs: archetype
             .capabilities
             .morphs
