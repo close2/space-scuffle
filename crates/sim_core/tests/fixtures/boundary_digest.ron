@@ -1773,7 +1773,7 @@
             name: "sunken_quarry",
             tick: 0,
             digests: {
-                "sweep": "919280deb344a1ee992f4983ac963891270dc76e376fd45926da0408ba7ea05c",
+                "sweep": "554f833db595f0ba301597a372832954422ed50fc7421779d45baa9cfdb3683e",
             },
         ),
     ],
