@@ -53,7 +53,8 @@ use crate::editor::los_preview::{
     update_los_preview_system, LosPreviewState, StartLoadoutCatalogResource,
 };
 use crate::editor::markers::{
-    setup_marker_assets, sync_marker_entities_system, update_marker_billboards_system,
+    mip_map_marker_pictures, setup_marker_assets, sync_marker_entities_system,
+    update_marker_billboards_system,
 };
 use crate::editor::playtest::{
     playtest_exit_system, playtest_hud_system, playtest_input_system, sync_playtest_status_system,
@@ -298,6 +299,7 @@ fn add_editing_systems(app: &mut App, verify_render: bool) {
             editor_camera_system,
             update_marker_billboards_system,
             sync_marker_entities_system,
+            mip_map_marker_pictures,
             editor_los_system.run_if(in_state(EditorPhase::Editing)),
         ),
     );

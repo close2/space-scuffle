@@ -1,0 +1,35 @@
+(
+    format_version: 1,
+    sprite: "mineral_field_c3.png",
+    sprite_sha256: "04b45a0a22f836489a3b4826a881b6a520e363d2f5f152feb8f2ff0a25707852",
+    catalog_entry: "mineral",
+    source: (
+        media: (
+            commit: None,
+            path: "raw/neutral_g3/mineral_field_c3.png",
+        ),
+        sha256: "a78945abfb8cdf6dba32e38882c0369c43e5626873034d187d99be73f0260ab4",
+        width: 2720,
+        height: 1530,
+        generator: "gemini-nano-banana-3 (Vertex AI Express, 2K, 16:9, background TRANSPARENT, thinking MEDIUM)",
+        prompt_sha256: "a52017694b80122e2e708c409533aaacaf3eacb3038107d1bcfc478853413ae1",
+        ledger_line: 2167,
+    ),
+    bake: (
+        algorithm_version: 1,
+        margin_permille: 20,
+        size_px: 512,
+        anchor: BottomCentre,
+        clear_alpha_max: 15,
+        resample: "area, premultiplied, linear light",
+        trimmed_box: (383, 179, 1934, 1190),
+    ),
+    checks: (
+        clear_ppm: 627594,
+        opaque_ppm: 368573,
+        margin_max_alpha: 7,
+        main_component_ppm: 1000000,
+        soft_in_box_ppm: 6929,
+        straight_edge_ppm: 523445,
+    ),
+)

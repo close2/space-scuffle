@@ -23,7 +23,7 @@
 //! - Nothing under `assets/` is written.
 //! - Billboard sprites with a record (`textures/map_entities/*.provenance.ron`) are re-baked
 //!   from their still and compared byte for byte, whatever `--rebake` says: their bake is
-//!   cheap.
+//!   cheap. One whose still is not filed in the media repository is reported as not re-baked.
 
 use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
 use asset_baker::gpu_texture::EncodeOptions;
@@ -111,10 +111,9 @@ fn print(
                 println!("{commit} {path}");
             }
             for (_, record) in sprites {
-                println!(
-                    "{} {}",
-                    record.source.media.commit, record.source.media.path
-                );
+                if let Some(commit) = &record.source.media.commit {
+                    println!("{commit} {}", record.source.media.path);
+                }
             }
         }
     }
@@ -164,7 +163,12 @@ fn report_verdicts(
     }
     for (path, record) in sprites {
         let failures = verify_sprite(path, record, checkouts);
-        if failures.is_empty() {
+        if failures.is_empty() && record.source.media.commit.is_none() {
+            println!(
+                "    {}: committed sprite verified; NOT re-baked, because its still is not filed in the media repository as {} yet",
+                record.sprite, record.source.media.path
+            );
+        } else if failures.is_empty() {
             println!("    {}: sprite re-baked byte for byte", record.sprite);
         } else {
             println!("    {}: FAILED", record.sprite);

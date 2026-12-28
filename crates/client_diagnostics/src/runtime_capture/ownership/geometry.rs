@@ -217,26 +217,27 @@ fn tower_proof(
     world: &mut World,
     view: &ProjectionView,
 ) -> Result<Option<GeometryProof>, CaptureError> {
-    let mut query = world.query_filtered::<(
+    let mut query = world.query::<(
         Entity,
         &GlobalTransform,
         &ViewVisibility,
         &MeshMaterial3d<StandardMaterial>,
         Option<&Aabb>,
-    ), With<client::runtime_battle::MapObject>>();
-    let record = world
+        &client::runtime_battle::MapObject,
+    )>();
+    let tower = world
         .resource::<client::runtime_battle::MapPresentation>()
         .objects
         .iter()
-        .find(|record| record.ownership_tint && record.owner.is_none())
+        .position(|record| record.ownership_tint && record.owner.is_none())
         .ok_or_else(|| failure("neutral tower disappeared"))?;
     let expected = world
         .resource::<PlayerPalette>()
         .resolve(sim_types::PlayerId::NEUTRAL)
         .map_err(|error| failure(error.to_string()))?
         .color();
-    for (entity, global, visible, handle, bounds) in query.iter(world) {
-        if global.translation().distance(record.position) > 0.0001 {
+    for (entity, global, visible, handle, bounds, object) in query.iter(world) {
+        if object.index() != tower {
             continue;
         }
         let material = world

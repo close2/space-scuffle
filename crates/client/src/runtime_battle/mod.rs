@@ -15,14 +15,16 @@ pub use environment::SceneEnvironmentPlugin;
 pub use loading::MatchLoad;
 pub(crate) use scene::RetiringBattle;
 pub use scene::{
-    clear_effects_of_replaced_battle, manage_battle_scene, sync_scene_camera,
-    update_map_presentation, BattleSceneRoot, MapObject, MapObjectSnapshot, MapPresentation,
+    clear_effects_of_replaced_battle, manage_battle_scene, mip_map_object_pictures,
+    sync_scene_camera, update_map_presentation, BattleSceneRoot, MapObject, MapObjectSnapshot,
+    MapPresentation,
 };
 pub use verification::{BattleRenderStatus, BattleRenderVerificationPlugin};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::map_billboard::MapVisualEntry;
 use asset_baker::{TerrainTheme, TerrainThemeCatalog, TerrainThemeError};
 use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
@@ -113,21 +115,12 @@ pub struct BattleDefinition {
 /// Authored mineral, gas and observation-tower presentation descriptors.
 #[derive(Debug, Clone, Deserialize)]
 pub struct MapVisualCatalog {
-    /// Mineral cluster image and world size.
+    /// Mineral field.
     pub mineral: MapVisualEntry,
-    /// Gas vent image and world size.
+    /// Gas geyser.
     pub gas: MapVisualEntry,
-    /// Observation tower image and world size.
+    /// Observation tower.
     pub watchtower: MapVisualEntry,
-}
-
-/// A real authored sprite referenced by the map-object catalog.
-#[derive(Debug, Clone, Deserialize)]
-pub struct MapVisualEntry {
-    /// Asset path relative to the shared Bevy assets root.
-    pub sprite: String,
-    /// Height/width of the billboard in world units.
-    pub size: f32,
 }
 
 /// Typed failure preparing a live game; invalid input never silently substitutes a scene.
@@ -281,17 +274,19 @@ impl BattleDefinition {
             read_ron(&assets_root.join("catalog/map_entity_visuals.ron"))?;
         let palette = load_palette(assets_root, &catalogs)?;
         for visual in [&visuals.mineral, &visuals.gas, &visuals.watchtower] {
-            let path = assets_root.join(&visual.sprite);
-            if !visual.size.is_finite() || visual.size <= 0.0 {
+            if let Some(fault) = visual.fault() {
                 return Err(BattleLoadError::Visual {
-                    path,
-                    reason: "size must be finite and positive".into(),
+                    path: assets_root.join("catalog/map_entity_visuals.ron"),
+                    reason: fault.into(),
                 });
             }
-            image::open(&path).map_err(|error| BattleLoadError::Visual {
-                path,
-                reason: error.to_string(),
-            })?;
+            for sprite in &visual.sprites {
+                let path = assets_root.join(sprite);
+                image::open(&path).map_err(|error| BattleLoadError::Visual {
+                    path,
+                    reason: error.to_string(),
+                })?;
+            }
         }
         Ok(Self {
             source,
