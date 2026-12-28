@@ -18,12 +18,13 @@ use crate::battle_pipeline::driver::PipelineError;
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::fog_field::FogField;
 use crate::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
-use crate::camera::{RtsCamera, MATCH_OPENING_DISTANCE, MAX_CAMERA_DISTANCE};
+use crate::camera::{Framing, RtsCamera, MATCH_OPENING_DISTANCE, MAX_CAMERA_DISTANCE};
 use crate::creep::look::CreepLooks;
 use crate::doodads::cover::{shown_footprints, CoverRect};
 use crate::doodads::{DoodadMaterial, DoodadSpawn};
 use crate::fog_of_war::look::FogOfWarLook;
 use crate::map_billboard::{mip_map_picture, picture_material, BillboardStand, MapVisualEntry};
+use crate::opening_view::OpeningSights;
 use crate::scene_controller::RenderEntityMap;
 use crate::terrain::prepared::SpriteTextures;
 use crate::terrain::{
@@ -297,12 +298,14 @@ pub fn clear_effects_of_replaced_battle(
 }
 
 /// Points every RTS camera at the local player's start approach, if there is one, and forgets the
-/// bookmarks of the match before.
+/// bookmarks of the match before. A player's camera then turns to `sights`, once it knows the
+/// window ([`crate::camera::camera_control_system`]).
 fn focus_battle_cameras(
     cameras: &mut Query<'_, '_, &mut RtsCamera>,
     local_player: Option<PlayerId>,
     approaches: &BTreeMap<PlayerId, SimVec2>,
     map: &sim_map::GameMap,
+    sights: Option<&OpeningSights>,
 ) {
     if let Some(focus) = local_player.and_then(|local| approaches.get(&local)) {
         for mut camera in cameras {
@@ -310,7 +313,11 @@ fn focus_battle_cameras(
             camera.look_at_y = map.terrain_altitude_scalar(*focus).to_f32() + 1.2;
             camera.distance = MATCH_OPENING_DISTANCE;
             camera.bookmarks.clear();
-            camera.framed = Some((camera.target, camera.distance));
+            camera.framed = Some(Framing {
+                target: camera.target,
+                distance: camera.distance,
+                sights: sights.cloned(),
+            });
         }
     }
 }
@@ -629,11 +636,15 @@ impl BattleStage<'_, '_> {
             &mut self.materials,
         );
         self.old.retire(commands);
+        let local = prepared.session.metadata.local_player;
+        let sights =
+            local.and_then(|local| OpeningSights::of_start(definition, &prepared.world, local));
         focus_battle_cameras(
             &mut self.cameras,
-            prepared.session.metadata.local_player,
+            local,
             &prepared.approaches,
             map,
+            sights.as_ref(),
         );
         commit_battle(
             &mut self.lab,
@@ -702,7 +713,7 @@ pub fn manage_battle_scene(
 }
 
 /// The terrain point under `at`, in Bevy world space.
-fn ground_at(map: &sim_map::GameMap, at: SimVec2) -> Vec3 {
+pub(crate) fn ground_at(map: &sim_map::GameMap, at: SimVec2) -> Vec3 {
     Vec3::new(
         at.x.to_f32(),
         map.terrain_altitude_scalar(at).to_f32(),
