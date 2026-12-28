@@ -117,7 +117,7 @@ cannot break the tool that selects its tests.
   `net_match` module owns a session and its carrier and lets the battle's tick driver run from it. The client also takes
   from it the content identity two machines compare (`content_identity`; it names the simulation's code by a digest that
   `crates/client/build.rs` takes of the sources and locked dependencies of `sim_core`, `sim_map` and `sim_types`) and the encoding of the command log it writes on
-  a desync (`command_log`; the `replay_log` example runs such a file again) (plan
+  a desync (`command_log`; the `replay_log` example runs such a file again and names the parts of the world that differ) (plan
   [`2026-12-22-lockstep-multiplayer`](docs/plans/2026-12-22-lockstep-multiplayer.md)).
 - **`asset_baker`** — generates Veo clips within a total-spend budget, turns them into flipbook atlases (ffmpeg only
   decodes; colour conversion, frame selection, crop and scale are integer Rust, the same bytes on every host), bakes

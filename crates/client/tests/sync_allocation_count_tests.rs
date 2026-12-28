@@ -776,6 +776,7 @@ fn add_minimap(app: &mut App) -> TestResult {
         .map(|node| client::runtime_battle::MapObjectSnapshot {
             position: Vec3::new(node.pos.x.to_f32(), 0.0, node.pos.y.to_f32()),
             visible: node.remaining > 0,
+            covered: false,
             owner: None,
             ownership_tint: false,
             size: 1.0,
@@ -795,6 +796,7 @@ fn add_minimap(app: &mut App) -> TestResult {
             objects,
             tick: None,
             sprite_images: Vec::new(),
+            structures: Vec::new(),
         })
         .add_systems(
             Update,

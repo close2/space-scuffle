@@ -20,8 +20,10 @@ use crate::battle_pipeline::fog_field::FogField;
 use crate::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
 use crate::camera::{RtsCamera, MATCH_OPENING_DISTANCE, MAX_CAMERA_DISTANCE};
 use crate::creep::look::CreepLooks;
+use crate::doodads::cover::{shown_footprints, CoverRect};
 use crate::doodads::{DoodadMaterial, DoodadSpawn};
 use crate::fog_of_war::look::FogOfWarLook;
+use crate::map_billboard::{mip_map_picture, picture_material, BillboardStand, MapVisualEntry};
 use crate::scene_controller::RenderEntityMap;
 use crate::terrain::prepared::SpriteTextures;
 use crate::terrain::{
@@ -68,6 +70,7 @@ pub struct BattleSceneRoot;
 #[derive(Component)]
 pub struct MapObject {
     index: usize,
+    stand: BillboardStand,
 }
 
 impl MapObject {
@@ -81,11 +84,15 @@ impl MapObject {
 /// Immutable-to-consumers presentation record for a resource or observation tower.
 #[derive(Debug, Clone)]
 pub struct MapObjectSnapshot {
-    /// Ground-anchored center in Bevy world coordinates, in world units.
+    /// The point a click is measured from, above the object's centre on the ground, in Bevy world
+    /// space.
     pub position: Vec3,
     /// Whether this object is shown and can be picked: present in the simulation or, under fog,
     /// present when the viewer last saw it.
     pub visible: bool,
+    /// Whether a structure the viewer is shown stands on it, as a gas building does on its
+    /// geyser: the structure's picture then takes the place of its own. It can still be picked.
+    pub covered: bool,
     /// Watchtower owner, or None for neutral towers and natural resources.
     pub owner: Option<PlayerId>,
     /// True for ownership-bearing towers; natural resource artwork stays untinted.
@@ -100,6 +107,8 @@ pub struct MapObjectSnapshot {
 pub struct MapPresentation {
     /// Resource records followed by watchtower records, in authoritative map order.
     pub objects: Vec<MapObjectSnapshot>,
+    /// The footprints of the structures the viewer is shown, as of [`Self::tick`]; retained.
+    pub structures: Vec<CoverRect>,
     /// Last simulation tick copied into the reusable presentation buffer.
     pub tick: Option<u32>,
     /// Real authored sprite images that must finish loading before render verification.
@@ -166,7 +175,7 @@ fn record_battle_failure(lab: &mut LabState, stage: &str, error: &dyn std::fmt::
 /// Spawns one billboard per resource node, then one per watchtower, under `root`, and returns
 /// the presentation records in the same order.
 ///
-/// Positions are ground-anchored centres in Bevy world space, read from `map`.
+/// Each stands on the terrain of `map` at its position there.
 fn spawn_map_objects(
     commands: &mut Commands<'_, '_>,
     root: Entity,
@@ -176,68 +185,61 @@ fn spawn_map_objects(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) -> MapPresentation {
-    let mineral = load_map_sprite(asset_server, meshes, materials, &visuals.mineral);
-    let gas = load_map_sprite(asset_server, meshes, materials, &visuals.gas);
-    let tower_sprite = load_map_sprite(asset_server, meshes, materials, &visuals.watchtower);
+    let mineral = load_map_pictures(asset_server, meshes, &visuals.mineral);
+    let gas = load_map_pictures(asset_server, meshes, &visuals.gas);
+    let tower_pictures = load_map_pictures(asset_server, meshes, &visuals.watchtower);
     let mut presentation = MapPresentation {
-        sprite_images: vec![
-            mineral.image.clone(),
-            gas.image.clone(),
-            tower_sprite.image.clone(),
-        ],
+        sprite_images: [&mineral, &gas, &tower_pictures]
+            .into_iter()
+            .flat_map(|pictures| pictures.images.iter().cloned())
+            .collect(),
         ..default()
     };
     for node in map.resources() {
-        let shared = match node.kind {
+        let pictures = match node.kind {
             ResourceKind::Mineral => &mineral,
             ResourceKind::Gas => &gas,
         };
-        // Each node's colour follows its own cell's fog level (D-4): its own material, while
-        // geometry and texture stay shared.
-        let visual = &MapSpriteAssets {
-            material: materials.add(shared.base_material.clone()),
-            ..shared.clone()
-        };
-        let ground = map.terrain_altitude_scalar(node.pos).to_f32();
-        let position = Vec3::new(
-            node.pos.x.to_f32(),
-            ground + visual.size * 0.5,
-            node.pos.y.to_f32(),
-        );
-        spawn_map_object(commands, root, presentation.objects.len(), visual, position);
-        presentation.objects.push(MapObjectSnapshot {
-            position,
-            visible: node.remaining > 0,
-            owner: None,
-            ownership_tint: false,
-            size: visual.size,
-        });
-    }
-    for tower in map.watchtowers() {
-        // A tower's ownership tint is independent; geometry and texture stay shared.
-        let visual = MapSpriteAssets {
-            material: materials.add(tower_sprite.base_material.clone()),
-            ..tower_sprite.clone()
-        };
-        let ground = map.terrain_altitude_scalar(tower.pos).to_f32();
-        let position = Vec3::new(
-            tower.pos.x.to_f32(),
-            ground + visual.size * 0.5,
-            tower.pos.y.to_f32(),
-        );
+        let ground = ground_at(map, node.pos);
         spawn_map_object(
             commands,
             root,
             presentation.objects.len(),
-            &visual,
-            position,
+            pictures,
+            node.cell,
+            ground,
+            materials,
         );
         presentation.objects.push(MapObjectSnapshot {
-            position,
+            position: ground + Vec3::Y * pictures.visual.pick_height,
+            visible: node.remaining > 0,
+            covered: false,
+            owner: None,
+            ownership_tint: false,
+            size: pictures.visual.size,
+        });
+    }
+    for tower in map.watchtowers() {
+        let ground = ground_at(map, tower.pos);
+        spawn_map_object(
+            commands,
+            root,
+            presentation.objects.len(),
+            &tower_pictures,
+            (
+                tower.pos.x.saturating_to_u32(),
+                tower.pos.y.saturating_to_u32(),
+            ),
+            ground,
+            materials,
+        );
+        presentation.objects.push(MapObjectSnapshot {
+            position: ground + Vec3::Y * tower_pictures.visual.pick_height,
             visible: true,
+            covered: false,
             owner: tower.controlling_player,
             ownership_tint: true,
-            size: visual.size,
+            size: tower_pictures.visual.size,
         });
     }
     presentation
@@ -540,9 +542,12 @@ pub struct BattleStage<'w, 's> {
 impl BattleStage<'_, '_> {
     /// Begins loading the pictures of the map objects `visuals` describes, or takes up what is
     /// loaded already.
-    pub(crate) fn load_map_sprites(&self, visuals: &super::MapVisualCatalog) -> [Handle<Image>; 3] {
+    pub(crate) fn load_map_sprites(&self, visuals: &super::MapVisualCatalog) -> Vec<Handle<Image>> {
         [&visuals.mineral, &visuals.gas, &visuals.watchtower]
-            .map(|visual| self.asset_server.load(visual.sprite.clone()))
+            .into_iter()
+            .flat_map(|visual| &visual.sprites)
+            .map(|sprite| self.asset_server.load(sprite.clone()))
+            .collect()
     }
 
     /// Whether all of `sprites` are loaded.
@@ -696,58 +701,80 @@ pub fn manage_battle_scene(
     }
 }
 
-#[derive(Clone)]
-struct MapSpriteAssets {
-    base_material: StandardMaterial,
-    mesh: Handle<Mesh>,
-    material: Handle<StandardMaterial>,
-    image: Handle<Image>,
-    size: f32,
+/// The terrain point under `at`, in Bevy world space.
+fn ground_at(map: &sim_map::GameMap, at: SimVec2) -> Vec3 {
+    Vec3::new(
+        at.x.to_f32(),
+        map.terrain_altitude_scalar(at).to_f32(),
+        at.y.to_f32(),
+    )
 }
 
-fn load_map_sprite(
+/// What every object of one kind shares.
+struct MapPictures<'a> {
+    visual: &'a MapVisualEntry,
+    mesh: Handle<Mesh>,
+    /// One per [`MapVisualEntry::sprites`], in their order.
+    images: Vec<Handle<Image>>,
+}
+
+fn load_map_pictures<'a>(
     asset_server: &AssetServer,
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    visual: &super::MapVisualEntry,
-) -> MapSpriteAssets {
-    let image = asset_server.load(visual.sprite.clone());
-    let mesh = meshes.add(Rectangle::new(visual.size, visual.size));
-    let base_material = StandardMaterial {
-        base_color_texture: Some(image.clone()),
-        unlit: true,
-        alpha_mode: AlphaMode::Add,
-        cull_mode: None,
-        ..default()
-    };
-    let material = materials.add(base_material.clone());
-    MapSpriteAssets {
-        base_material,
-        mesh,
-        material,
-        image,
-        size: visual.size,
+    visual: &'a MapVisualEntry,
+) -> MapPictures<'a> {
+    MapPictures {
+        visual,
+        mesh: meshes.add(Rectangle::new(visual.size, visual.size)),
+        images: visual
+            .sprites
+            .iter()
+            .map(|sprite| asset_server.load(sprite.clone()))
+            .collect(),
     }
 }
 
+/// Spawns the billboard of the object with record `index`, on `cell`, with its centre at
+/// `ground`. The material is its own, because the colour follows its cell's fog level (plan
+/// `2026-12-02-fog-of-war-presentation` D-4) and, for a tower, its owner; geometry and pictures
+/// are shared.
 fn spawn_map_object(
     commands: &mut Commands<'_, '_>,
     root: Entity,
     index: usize,
-    visual: &MapSpriteAssets,
-    position: Vec3,
+    pictures: &MapPictures<'_>,
+    cell: (u32, u32),
+    ground: Vec3,
+    materials: &mut Assets<StandardMaterial>,
 ) {
+    let image = pictures.images[pictures.visual.variant(cell)].clone();
+    let stand = pictures.visual.stand(ground);
     commands
         .spawn((
-            MapObject { index },
-            Mesh3d(visual.mesh.clone()),
-            MeshMaterial3d(visual.material.clone()),
-            Transform::from_translation(position),
+            MapObject { index, stand },
+            Mesh3d(pictures.mesh.clone()),
+            MeshMaterial3d(materials.add(picture_material(image))),
+            stand.transform(Quat::IDENTITY),
             Visibility::Visible,
-            // An additive billboard adds light, but the shadow maps would draw its whole quad.
+            // It stands on its painted base (Q0230); a flat picture's shadow would turn with the
+            // camera.
             NotShadowCaster,
         ))
         .set_parent(root);
+}
+
+/// Gives the pictures of the map's objects their smaller levels once they are loaded.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn mip_map_object_pictures(
+    presentation: Option<Res<'_, MapPresentation>>,
+    mut images: ResMut<'_, Assets<Image>>,
+) {
+    for picture in presentation.iter().flat_map(|map| &map.sprite_images) {
+        mip_map_picture(&mut images, picture);
+    }
 }
 
 /// Applies the session's published map state and updates billboards.
@@ -798,16 +825,18 @@ pub fn update_map_presentation(
         {
             record.owner = *owner;
         }
+        mark_covered(presentation, &session, fog.as_deref());
         presentation.tick = Some(published.tick);
     }
     let Ok(camera) = cameras.get_single() else {
         return;
     };
+    let camera_rotation = camera.rotation();
     for (object, material_handle, mut transform, mut visibility) in &mut objects {
         let Some(record) = presentation.objects.get(object.index) else {
             continue;
         };
-        visibility.set_if_neq(if record.visible {
+        visibility.set_if_neq(if record.visible && !record.covered {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -841,19 +870,41 @@ pub fn update_map_presentation(
                 material.base_color = tint;
             }
         }
-        let facing = camera.translation() - record.position;
-        transform.set_if_neq(Transform {
-            translation: record.position,
-            rotation: Quat::from_rotation_y(facing.x.atan2(facing.z)),
-            ..*transform
+        transform.set_if_neq(object.stand.transform(camera_rotation));
+    }
+}
+
+/// Notes which objects of `presentation` a structure the viewer is shown stands on.
+fn mark_covered(
+    presentation: &mut MapPresentation,
+    session: &BattleSession,
+    fog: Option<&BattleFog>,
+) {
+    let MapPresentation {
+        objects,
+        structures,
+        ..
+    } = presentation;
+    shown_footprints(
+        &session.frames.presented().bubbles,
+        fog,
+        UVec2::MAX,
+        structures,
+    );
+    for record in objects {
+        let at = record.position.xz();
+        record.covered = structures.iter().any(|rect| {
+            let corner = UVec2::new(rect.x, rect.y).as_vec2();
+            let end = corner + UVec2::new(rect.w, rect.h).as_vec2();
+            at.cmpge(corner).all() && at.cmplt(end).all()
         });
     }
 }
 
 /// `tint` darkened by the fog level `level` of the billboard's cell, a byte with 255 for a cell
-/// in sight (the field's unsigned-normalized level), applied to the linear colour, so the
-/// additive billboard adds that share of its light. No level (no field, off the map) and full
-/// sight leave the tint as it is.
+/// in sight (the field's unsigned-normalized level), applied to the linear colour, so the picture
+/// darkens as the ground under it does and stays as opaque as it is. No level (no field, off the
+/// map) and full sight leave the tint as it is.
 fn fogged_tint(tint: Color, level: Option<u8>) -> Color {
     match level {
         Some(level) if level < u8::MAX => {
