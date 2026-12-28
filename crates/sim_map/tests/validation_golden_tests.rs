@@ -152,7 +152,13 @@ const PATH_SEED: u64 = 0x0009_2a7e_45ee_d500;
 /// 51.445 with the margin. No other request moves, and the cornered paths (255) and failures (142)
 /// are unchanged. The new value is the same in native debug and release and in `wasm32-wasip1`
 /// release and debug.
-const CONTOUR_PATH_GOLDEN: u64 = 0x98d1_54df_1d88_673d;
+///
+/// Re-recorded when the clamp of a free portal end began to look round its own answer
+/// (`clamp_free_end`, `DESIGN.md` B-258; before: `0x98d1_54df_1d88_673d`). Two of the 500 requests
+/// move, both r 1.0 under partial knowledge: (42.25, 54.5) -> (15, 7.5), 70.260 -> 69.662, and
+/// (47.25, 13.5) -> (36, 50.5), 38.721 -> 38.743 on 4 waypoints for 8. No request gains a
+/// fallback; cornered paths and failures are unchanged. Same value in native debug and release.
+const CONTOUR_PATH_GOLDEN: u64 = 0x587f_d60e_387d_ae4d;
 /// Documents at the head of the validation corpus: both shipped maps, the short grid and the
 /// walled arena.
 const FIXED_DOCUMENTS: usize = 4;

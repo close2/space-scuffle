@@ -22,3 +22,5 @@ Recommendation: (c) for this milestone; (a) if the Directorate feels slow to reb
 
 ## Answer
 
+(a) Bring back the Duplicator Module Pod so an adjacent Assembly Bay, Machining Plant, or Aerospace Hangar trains two units at once (2026-12-28).
+

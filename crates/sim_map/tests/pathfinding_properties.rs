@@ -66,7 +66,14 @@ const CELLS: usize = (SIDE as usize) * (SIDE as usize);
 /// `pathfinding_properties.proptest-regressions` beside this file. Proptest's default,
 /// `SourceParallel`, looks for the crate's `lib.rs` above the source file, which an integration
 /// test under `tests/` never has, and warns on every failure before falling back to this file.
+///
+/// `SIM_MAP_PROPERTY_CASES=<n>` in the environment replaces `cases`, for a long soak of one
+/// property by hand (`with_cases` would otherwise override proptest's own `PROPTEST_CASES`).
 fn config(cases: u32) -> ProptestConfig {
+    let cases = std::env::var("SIM_MAP_PROPERTY_CASES")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(cases);
     ProptestConfig {
         failure_persistence: Some(Box::new(FileFailurePersistence::WithSource(
             "proptest-regressions",
@@ -1512,4 +1519,52 @@ fn a_one_triangle_leg_past_a_corner_is_held_to_the_segment_predicate() -> Result
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
     }
     assert_route_legal(&map, (centre(5, 2), centre(10, 1)), MEDIUM_RADIUS)
+}
+
+/// The case macOS CI drew on 2026-12-26 (commit c64f64f5d): a large body in a pocket whose only
+/// way out is a slot exactly its own width, with three structures on the map that the request
+/// does not know.
+#[test]
+fn a_large_body_in_a_pocket_behind_an_exact_slot_does_not_fall_back() -> Result<(), TestCaseError> {
+    const ROWS: [&str; SIDE as usize] = [
+        "################",
+        "################",
+        "################",
+        "...#.###########",
+        "....############",
+        "....############",
+        "##..############",
+        "....###.#.......",
+        "...........##...",
+        "......#......#..",
+        "...#......#....#",
+        "...#......#.....",
+        "................",
+        "................",
+        "..##.........#..",
+        ".............#..",
+    ];
+    let blocked: Vec<bool> = ROWS
+        .iter()
+        .flat_map(|row| row.bytes().map(|cell| cell == b'#'))
+        .collect();
+    let mut map = build_map(&blocked)?;
+    for (id, (x, y, size)) in (60_000_u32..).zip([(3, 7, 1), (10, 9, 2), (2, 9, 3)]) {
+        let footprint = sim_map::StructureFootprint::square(size, size);
+        // As in the property, a refused placement leaves the map as it was: only the first fits.
+        let _refused = map.place_structure(sim_types::EntityId(id), (x, y), footprint);
+    }
+    let known = vec![false; CELLS];
+    let mut pathfinder = Pathfinder::new(&map);
+    let request = PathRequestWithVision {
+        known_structures: Some(known.as_slice()),
+        ..mesh_request(centre(1, 4), centre(7, 13), LARGE_RADIUS)
+    };
+    let fallbacks = pathfinder.mesh_funnel_fallbacks();
+    let found = pathfinder.find_path_with_vision(&map, &request);
+    let fell_back = pathfinder.mesh_funnel_fallbacks() != fallbacks;
+    let start_fits = pathfinder.segment_is_passable(&map, &request, request.start, request.start);
+    assert!(start_fits, "the disc fits at the start");
+    assert!(!fell_back, "fallback from a fitting start: {found:?}");
+    Ok(())
 }

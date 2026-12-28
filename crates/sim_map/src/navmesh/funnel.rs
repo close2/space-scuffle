@@ -46,7 +46,8 @@
 //!   inserts it. TA*'s width test already treats such a corner as unbounded (`width_at`).
 //! - **Except inside an obstacle's clearance** (D-2, D-3): a free portal end closer than `rho` to
 //!   an obstacle vertex is clamped along its portal's line to the nearest point at least `rho`
-//!   from every such vertex, an [`Anchor::Pass`], which gives way to the circle it lies on (a
+//!   from every such vertex and from every obstacle vertex round that point (with no such point
+//!   the end stays free), an [`Anchor::Pass`], which gives way to the circle it lies on (a
 //!   clamped point next to a vertex the route rounds on the same side, and on that vertex's
 //!   circle, is implied by that circle and is dropped, Amendment 3); and a free vertex closer than
 //!   `rho` to an
@@ -624,8 +625,12 @@ pub const CLAMP_PAD: SimScalar = SimScalar::from_raw(1 << 8);
 
 /// The point a free portal end `f` is clamped to (D-2): on the line through `f` along the unit
 /// direction `u`, at the candidate offset `t` of least `|t|` such that the point is at least
-/// `rho` from every point of `discs`. `None` when no candidate clears them, or when `discs` is
-/// empty.
+/// `rho` from every point of `discs` and `elsewhere_clear` holds for it. `None` when no candidate
+/// passes both, or when `discs` is empty.
+///
+/// `discs` are the obstacle vertices whose clearance holds `f`; `elsewhere_clear` answers for
+/// the obstacle vertices round the candidate itself, which `discs` need not list: an exit lies up
+/// to `2 rho` from `f`, beyond a pinch when `f` sits between two discs.
 ///
 /// The candidates are the two exits of each disc, `t₀ ± (√(rho² − d²) + CLAMP_PAD)` with `t₀` the
 /// offset of the disc's centre along the line and `d` its distance from the line. Zero is no
@@ -638,6 +643,7 @@ fn clamp(
     u: SimVec2,
     rho: SimScalar,
     (discs, exits): (&[SimVec2], &mut Vec<SimScalar>),
+    mut elsewhere_clear: impl FnMut(SimVec2) -> bool,
 ) -> Option<SimVec2> {
     let rho_sq = rho * rho;
     exits.clear();
@@ -656,13 +662,20 @@ fn clamp(
     exits
         .iter()
         .map(|&t| f + u * t)
-        .find(|&p| discs.iter().all(|&q| q.distance_sq(p) >= rho_sq))
+        .find(|&p| discs.iter().all(|&q| q.distance_sq(p) >= rho_sq) && elsewhere_clear(p))
 }
 
 /// The point the free end `f` of a portal whose other end is `other` is clamped to (D-2): `None`
 /// when no obstacle vertex lies closer than `rho` to `f`, else [`clamp`] along the portal's line,
 /// away from `other`, against those obstacle vertices (the segment predicate's flood round the
 /// point `f`, `obstacle_vertices_near`).
+///
+/// The clamped point is out of every obstacle vertex's clearance, not only of those that hold
+/// `f`: a candidate is refused when it lies in a triangle the request may not enter, or closer
+/// than `rho` to an obstacle vertex the flood round the candidate finds. So an `f` in a pinch
+/// narrower than `2 rho` is not carried across the pinch into the clearance of the corner
+/// behind it, a point the disc cannot stand on; with no candidate left the end stays the free
+/// point `f`, and the pull's legality is the segment predicate's to decide.
 fn clamp_free_end(
     mesh: &NavMesh,
     (f, other): (SimVec2, SimVec2),
@@ -670,14 +683,8 @@ fn clamp_free_end(
     obstacles: &mut Obstacles<'_, '_>,
 ) -> Option<SimVec2> {
     let scratch = &mut *obstacles.scratch;
-    obstacle_vertices_near(
-        mesh,
-        obstacles.access,
-        obstacles.segment,
-        (f, f),
-        rho,
-        &mut scratch.near,
-    );
+    let (access, segment) = (obstacles.access, &mut *obstacles.segment);
+    obstacle_vertices_near(mesh, access, segment, (f, f), rho, &mut scratch.near);
     let rho_sq = rho * rho;
     scratch.discs.clear();
     scratch.discs.extend(
@@ -691,7 +698,15 @@ fn clamp_free_end(
     if scratch.discs.is_empty() || u == SimVec2::ZERO {
         return None;
     }
-    clamp(f, u, rho, (&scratch.discs, &mut scratch.exits))
+    let near = &mut scratch.near;
+    clamp(f, u, rho, (&scratch.discs, &mut scratch.exits), |p| {
+        if !mesh.locate(p).is_some_and(|t| access.open(t)) {
+            return false;
+        }
+        obstacle_vertices_near(mesh, access, segment, (p, p), rho, near);
+        near.iter()
+            .all(|&v| mesh.vertex(v).to_sim().distance_sq(p) >= rho_sq)
+    })
 }
 
 /// Moves the obstacle ends of a portal inwards by `rho` (`rounded`: whether each end is rounded
@@ -2724,7 +2739,8 @@ mod tests {
                         discs.push(f + offset);
                     }
                 }
-                let p = clamp(f, u, rho, (&discs, &mut exits)).expect("the farthest exit clears");
+                let p = clamp(f, u, rho, (&discs, &mut exits), |_| true)
+                    .expect("invariant: the farthest exit clears");
                 let t = (p - f).dot(u);
                 assert!(
                     (f + u * t).distance(p) <= SimScalar::from_raw(1 << 4),
