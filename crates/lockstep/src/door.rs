@@ -23,6 +23,8 @@
 //! - An address has at most [`MAX_PER_ADDRESS`] places here, so no stranger fills the list alone. In
 //!   IPv6 that is a whole home's network ([`home_of`]). After each no it waits longer before it can put another question. It is not told so: its
 //!   hellos are answered as if its question stood.
+//! - Whoever was refused keeps a place only while nobody else needs it: a program that asks on after the
+//!   no keeps nobody out.
 //! - The question that stands is not replaced by another until it is answered or withdrawn. An
 //!   answer names its question, so it never goes to somebody else.
 
@@ -159,7 +161,7 @@ impl Door {
             asker.silence = Duration::ZERO;
             return asker.answer;
         }
-        if self.has_place(address) {
+        if self.makes_place(address) {
             self.last_id += 1;
             self.askers.push(Asker {
                 id: self.last_id,
@@ -179,12 +181,23 @@ impl Door {
         askers.position(|asker| asker.token == token && asker.address == address)
     }
 
-    fn has_place(&self, address: IpAddr) -> bool {
-        let here = self.askers.iter().filter(|asker| asker.address == address);
+    /// Whether somebody new at `address` may ask now. If the address has all its places, or all are
+    /// taken, the oldest refused one makes way: there, or anywhere.
+    fn makes_place(&mut self, address: IpAddr) -> bool {
         let paused = |refused: &Refused| refused.address == address && !refused.pause.is_zero();
-        self.askers.len() < MAX_ASKERS
-            && here.count() < MAX_PER_ADDRESS
-            && !self.refused.iter().any(paused)
+        if self.refused.iter().any(paused) {
+            return false;
+        }
+        let here = self.askers.iter().filter(|asker| asker.address == address);
+        let is_crowded_here = here.count() >= MAX_PER_ADDRESS;
+        if !is_crowded_here && self.askers.len() < MAX_ASKERS {
+            return true;
+        }
+        let makes_way = |asker: &Asker| {
+            asker.answer == Answer::No && (!is_crowded_here || asker.address == address)
+        };
+        let place = self.askers.iter().position(makes_way);
+        place.map(|index| self.askers.remove(index)).is_some()
     }
 
     /// Notes that the guest at `address` whose session is `token` has stopped asking.
