@@ -22,11 +22,13 @@ pub fn way_exists<'a>(
     request: impl Into<PathRequestWithVision<'a>>,
 ) -> bool {
     let request = request.into();
-    match pathfinder.reaches(map, &request) {
-        Ok(reached) => reached,
-        Err(error) => panic!(
-            "invalid end for the way from {:?} to {:?} at radius {:?}: {error:?}",
-            request.start, request.goal, request.radius
-        ),
-    }
+    let reached = pathfinder.reaches(map, &request);
+    assert!(
+        reached.is_ok(),
+        "invalid end for the way from {:?} to {:?} at radius {:?}: {reached:?}",
+        request.start,
+        request.goal,
+        request.radius
+    );
+    reached == Ok(true)
 }
