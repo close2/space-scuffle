@@ -315,7 +315,7 @@ pub(super) struct Residency {
     /// The bundle's `textures` directory, which GPU files are read from again at upload.
     directory: PathBuf,
     /// The device the files were admitted for.
-    device: MediaDevice,
+    pub(super) device: MediaDevice,
     /// Whether uploaded arrays keep their levels' bytes (none without a renderer, B-399).
     pixels: AtlasPixels,
     /// The ladder index of the tier the resident GPU atlases were uploaded at.

@@ -106,6 +106,19 @@ impl Lobby {
         }
     }
 
+    /// Takes the guests away and returns the last hello of each and its address, out of the network's
+    /// log.
+    fn last_hellos(&mut self) -> Result<Vec<(Address, Vec<u8>)>, AnyError> {
+        let guests = std::mem::take(&mut self.guests);
+        let log = self.network.log.take().unwrap_or_default();
+        let last_of = |(address, _): (Address, Lockstep)| {
+            let own = log.iter().rfind(|(from, _, _)| *from == address);
+            let (_, _, hello) = own.ok_or("a hello")?;
+            Ok((address, hello.clone()))
+        };
+        guests.into_iter().map(last_of).collect()
+    }
+
     /// The name in the question that stands, and how many ask behind it.
     fn question(&self) -> Option<(&str, usize)> {
         let question = self.host.question()?;
@@ -302,6 +315,66 @@ fn a_stranger_that_insists_is_soon_hardly_heard_and_blocks_nobody() -> TestResul
     }
     assert!(refused <= 12, "{refused} questions in ten minutes");
     Ok(())
+}
+
+/// Programs at eight addresses take every place, and go on with their last hello whatever they are told.
+/// The host's player says no to all of them.
+#[test]
+fn strangers_who_ask_on_after_a_no_keep_no_friend_out() -> TestResult {
+    let mut lobby = Lobby::open(Weather::CLEAR)?;
+    for index in 0..16 {
+        lobby.join(100 * (index % 2) + 10 + index / 2, "Eve")?;
+    }
+    lobby.network.log = Some(Vec::new());
+    lobby.run(SECOND)?;
+    let last = lobby.last_hellos()?;
+    let mut refused = 0;
+    for step in 0..600 {
+        for (address, hello) in &last {
+            lobby.take(*address, hello);
+        }
+        lobby.run(SECOND / 5)?;
+        if step == 20 {
+            lobby.join(1, "Ben")?;
+        }
+        match lobby.question() {
+            Some(("Ben", _)) => {
+                assert!(refused >= 16, "all places were taken: {refused}");
+                return Ok(());
+            }
+            Some(_) => {
+                lobby.say(false)?;
+                refused += 1;
+            }
+            None => {}
+        }
+    }
+    Err(format!("{refused} were refused, and Ben is {:?}", lobby.guest(0)).into())
+}
+
+/// Two at one address were refused and ask on. A third there waits as long as after any no.
+#[test]
+fn refused_guests_keep_no_place_from_others_at_their_address() -> TestResult {
+    let mut lobby = Lobby::open(Weather::CLEAR)?;
+    for port in 0..2 {
+        lobby.join(100 * port + 1, "Eve")?;
+    }
+    lobby.network.log = Some(Vec::new());
+    lobby.run(SECOND)?;
+    let last = lobby.last_hellos()?;
+    lobby.say(false)?;
+    lobby.say(false)?;
+    lobby.join(201, "Ben")?;
+    for _ in 0..50 {
+        for (address, hello) in &last {
+            lobby.take(*address, hello);
+        }
+        lobby.run(SECOND / 5)?;
+        if lobby.question().is_some_and(|(name, _)| name == "Ben") {
+            return Ok(());
+        }
+    }
+    Err(format!("{:?}", lobby.question()).into())
 }
 
 /// Hellos with the address of somebody else as their sender.

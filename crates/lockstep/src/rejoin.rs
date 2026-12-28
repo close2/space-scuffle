@@ -13,6 +13,7 @@
 //!           --Return-->            with that token: it receives at its address
 //!           <--Piece---            the package, part by part
 //!           --Coming-->            which parts are there, and the ticks run again: a sign of life
+//!           --Return-->            beside it while no part comes: it may have a new address
 //!           <-Update-->            both count down (`countdown`), and the match goes on
 //! ```
 //! 1. The returning side opens a session in the role it had and calls

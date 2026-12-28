@@ -213,7 +213,8 @@ impl System {
 }
 
 /// Whether the error `code` of `system` says that this socket, used this way, can never work:
-/// - no permission: `EPERM` (a firewall on this machine), `EACCES`;
+/// - no permission: `EPERM` (a firewall on this machine), `EACCES`, which may be missing only for
+///   a moment ([`is_barred`]);
 /// - an address of the wrong kind: `EINVAL`, `EDESTADDRREQ`, `EPROTONOSUPPORT`, `EOPNOTSUPP`,
 ///   `EPFNOSUPPORT`, `EAFNOSUPPORT`;
 /// - no usable socket or memory: `EBADF`, `EFAULT`, `EPIPE`, `ENOTSOCK`, `ENOTCONN`, `ESHUTDOWN`,
@@ -252,6 +253,13 @@ pub(crate) fn is_final(system: System, code: Option<i32>) -> bool {
                 | 10093
         ),
     }
+}
+
+/// Whether `error` says that this computer does not let the program send: a firewall, a VPN that lets
+/// nothing past it, or an address that takes a special right. A firewall says so for as long as it
+/// loads its rules, too.
+pub(crate) fn is_barred(error: &io::Error) -> bool {
+    error.kind() == ErrorKind::PermissionDenied
 }
 
 #[cfg(test)]
@@ -308,5 +316,7 @@ mod tests {
             }
         }
         assert!(is_final(System::HERE, None));
+        let barred = if cfg!(windows) { 10013 } else { 13 };
+        assert!(is_barred(&io::Error::from_raw_os_error(barred)));
     }
 }

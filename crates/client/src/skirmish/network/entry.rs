@@ -10,7 +10,7 @@
 //! - Only names of files and loadouts that are legal [`Slug`]s are ever sent.
 
 use std::fmt;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 
 use lockstep::{Label, LabelError, MatchKey, Slug};
@@ -107,7 +107,8 @@ impl Default for Entry {
 /// Where a host can be reached.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JoinAddress {
-    /// An IPv4 address, an IPv6 address without brackets, or the name of a computer, which has yet to be looked up.
+    /// An IPv4 address, an IPv6 address without brackets, or the name of a computer, which has yet to be
+    /// looked up. The number of an interface may follow an IPv6 address behind a `%`.
     pub host: String,
     /// The host's UDP port.
     pub port: u16,
@@ -149,6 +150,20 @@ impl JoinAddress {
         };
         let port = port.map_or(Ok(DEFAULT_PORT), parse_port)?;
         Ok(Self { host, port })
+    }
+}
+
+impl From<SocketAddr> for JoinAddress {
+    /// Where a host was heard. A link-local address leads there only with the number of its interface.
+    fn from(address: SocketAddr) -> Self {
+        let host = match address {
+            SocketAddr::V6(given) if given.scope_id() != 0 => {
+                format!("{}%{}", given.ip(), given.scope_id())
+            }
+            _ => address.ip().to_string(),
+        };
+        let port = address.port();
+        Self { host, port }
     }
 }
 
@@ -335,6 +350,18 @@ mod tests {
             let again = JoinAddress::parse(shown).map(|address| address.to_string());
             assert_eq!(again.as_deref(), Ok(shown));
         }
+    }
+
+    #[test]
+    fn a_host_that_was_heard_can_be_joined_again() -> Result<(), Box<dyn std::error::Error>> {
+        use std::net::ToSocketAddrs;
+        for heard in ["192.168.1.20:7250", "[2001:db8::1]:99", "[fe80::1%3]:7250"] {
+            let address = JoinAddress::from(heard.parse::<SocketAddr>()?);
+            assert_eq!(address.to_string(), heard);
+            let mut found = (address.host.as_str(), address.port).to_socket_addrs()?;
+            assert_eq!(found.next(), Some(heard.parse()?));
+        }
+        Ok(())
     }
 
     #[test]
