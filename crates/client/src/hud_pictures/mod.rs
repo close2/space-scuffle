@@ -37,9 +37,11 @@ use crate::battle_hud::model::HudModel;
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
+use crate::battle_selection::{BattleSelection, MapObjectId};
 use crate::bubble_shader::{frame_index_at, BubbleInstance, FlipbookRegistry};
 use crate::flipbook_clock::{battle_lanes, flipbook_sample, FlipbookClock, FlipbookPhase};
 use crate::render_pool::RenderEntityMap;
+use crate::runtime_battle::MapObject;
 use crate::CatalogResource;
 
 /// Side of a sheet cell at its finest level, in texels: twice the largest picture of the panel, so
@@ -144,6 +146,8 @@ pub struct HudPictures {
     portrait: Option<(Handle<Image>, egui::TextureId)>,
     plate: Option<(Handle<Image>, egui::TextureId)>,
     sky: Option<(Handle<Image>, egui::TextureId)>,
+    /// The picture of the thing of the map looked at.
+    map_object: Option<(Handle<Image>, egui::TextureId)>,
     /// One per catalog identity, sorted by it. The index is the sheet's cell of the still, and the
     /// locked stills follow in the same order.
     cells: Vec<Cell>,
@@ -217,6 +221,12 @@ impl HudPictures {
         whole(self.sky.as_ref())
     }
 
+    /// The picture of the watchtower or resource node looked at, as the map shows it.
+    #[must_use]
+    pub fn map_object(&self) -> Option<Picture> {
+        whole(self.map_object.as_ref())
+    }
+
     /// The image the portrait's video is drawn into, for a test to read back.
     #[must_use]
     pub fn portrait_image(&self) -> Option<Handle<Image>> {
@@ -253,7 +263,7 @@ impl Plugin for HudPicturesPlugin {
                 ensure_images
                     .before(crate::battle_hud::panels::battle_hud_system)
                     .in_set(BattleSet::CollectIntent),
-                (refresh_stills, refresh_portrait).in_set(BattleSet::Present),
+                (refresh_stills, refresh_portrait, refresh_map_object).in_set(BattleSet::Present),
             ),
         );
         render::build_render(app);
@@ -472,6 +482,37 @@ fn refresh_portrait(
     let pictures = pictures.bypass_change_detection();
     if pictures.portrait_draw != draw {
         pictures.portrait_draw = draw;
+    }
+}
+
+/// Takes up the picture the map draws the looked-at watchtower or resource node with. Each picture
+/// is registered once and stays: a map has a handful.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn refresh_map_object(
+    mut contexts: EguiContexts<'_, '_>,
+    session: Res<'_, BattleSession>,
+    selection: Res<'_, BattleSelection>,
+    billboards: Query<'_, '_, (&MapObject, &MeshMaterial3d<StandardMaterial>)>,
+    materials: Res<'_, Assets<StandardMaterial>>,
+    mut pictures: ResMut<'_, HudPictures>,
+) {
+    let record = selection.map_object().zip(session.world());
+    // The map's records hold the watchtowers after the resources.
+    let record = record.map(|(object, world)| match object {
+        MapObjectId::Node(id) => id.0 as usize,
+        MapObjectId::Tower(index) => world.map.resources().len() + index,
+    });
+    let image = record.and_then(|record| {
+        let (_, material) = billboards
+            .iter()
+            .find(|(object, _)| object.index() == record)?;
+        materials.get(&material.0)?.base_color_texture.as_ref()
+    });
+    if pictures.map_object.as_ref().map(|(shown, _)| shown) != image {
+        pictures.map_object = image.map(|image| (image.clone(), contexts.add_image(image.clone())));
     }
 }
 

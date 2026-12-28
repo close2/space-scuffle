@@ -25,7 +25,8 @@ use sim_core::{Entity, SimWorld};
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use sim_types::{
     AnimState, CarrierView, EnergyView, EntityId, HangarView, LarvaSpawnerView, MatchResult,
-    PlayerId, PlayerView, QueuedItem, RenderSnapshot, Tick, UnitMorphView, UnitTypeId,
+    PlayerId, PlayerView, QueuedItem, RenderSnapshot, ResourceKind, Tick, UnitMorphView,
+    UnitTypeId,
 };
 
 use super::card_names::CardNames;
@@ -38,9 +39,10 @@ use super::squares::{KindCount, Moment, SelectionTile, Squares};
 use crate::battle_input::command_mode::orders_open;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::SessionGeneration;
+use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_presentation::BattlePresentation;
-use crate::battle_selection::BattleSelection;
+use crate::battle_selection::{BattleSelection, MapObjectId};
 use crate::bubble_shader::FlipbookRegistry;
 use crate::input_policy::InputOwnership;
 use crate::media::ClientMediaStatus;
@@ -195,8 +197,11 @@ pub struct HudModel {
     pub focus: Option<FocusedUnit>,
     /// The unit the panel leads with, if anything is selected or inspected.
     pub lead: Option<SelectionLead>,
-    /// Who holds the watchtower looked at, if one is.
-    pub tower: Option<TowerHolder>,
+    /// What the viewer knows of the watchtower or resource node looked at, if one is.
+    pub map_object: Option<MapObjectLook>,
+    /// Cached line under its name: who holds the tower, or how much the node holds. Empty without
+    /// one.
+    pub map_object_line: String,
     /// Cached "120 / 150" of the focused unit's health in whole points; empty without a focus.
     pub health_line: String,
     /// Cached "40 / 80" of the focused unit's shield; empty when it shows none.
@@ -330,6 +335,26 @@ impl TowerHolder {
     }
 }
 
+/// How much a resource node holds, as far as the viewer knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeAmount {
+    /// It is in sight and holds this much.
+    InSight(u32),
+    /// It is out of sight and held this much when last seen.
+    LastSeen(u32),
+    /// It was never in sight.
+    Unseen,
+}
+
+/// What the viewer knows of the thing of the map they look at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapObjectLook {
+    /// A watchtower and who holds it.
+    Tower(TowerHolder),
+    /// A resource node.
+    Node(ResourceKind, NodeAmount),
+}
+
 /// What the module line of one structure says ([`HudModel::module_line`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModuleLineFacts {
@@ -411,6 +436,7 @@ impl HudModel {
         let view = &self.view;
         [
             buffer!("hud.resource_line", self.resource_line),
+            buffer!("hud.map_object_line", self.map_object_line),
             buffer!("hud.clock_line", self.clock_line),
             buffer!("hud.hangar_line", self.hangar_line),
             buffer!("hud.haste_line", self.haste_line),
@@ -486,6 +512,62 @@ impl HudModel {
             // A selection the player did not make waits for the refresh to close its gaps.
             self.rebuild_selection(world, selection, bubbles, true);
             self.refills += 1;
+        }
+    }
+
+    /// What the viewer knows of `object`. How much a node holds comes from the viewer's own view,
+    /// and out of sight from what `fog` remembers, never from `world`.
+    fn look_at(
+        &self,
+        object: MapObjectId,
+        world: &SimWorld,
+        fog: Option<&BattleFog>,
+    ) -> Option<MapObjectLook> {
+        let viewer = self.viewer?;
+        match object {
+            MapObjectId::Tower(index) => {
+                let tower = world.map.watchtowers().get(index)?;
+                let holder = TowerHolder::of(tower.controlling_player, viewer);
+                Some(MapObjectLook::Tower(holder))
+            }
+            MapObjectId::Node(id) => {
+                let kind = world.map.resources().get(id.0 as usize)?.kind;
+                let mut in_sight = self.view.visible_nodes.iter();
+                let amount = in_sight.find(|node| node.id == id).map_or_else(
+                    || {
+                        fog.and_then(|fog| fog.node_last_seen(id))
+                            .map_or(NodeAmount::Unseen, NodeAmount::LastSeen)
+                    },
+                    |node| NodeAmount::InSight(node.remaining),
+                );
+                Some(MapObjectLook::Node(kind, amount))
+            }
+        }
+    }
+
+    /// Takes in what is known of the thing looked at, and rewrites its line if that changed.
+    fn show_map_object(&mut self, look: Option<MapObjectLook>) {
+        if self.map_object == look {
+            return;
+        }
+        self.map_object = look;
+        let line = &mut self.map_object_line;
+        line.clear();
+        let words = self.catalog.map_object_words();
+        let (template, amount) = match look {
+            None => return,
+            Some(MapObjectLook::Tower(holder)) => (holder.words(), 0),
+            Some(MapObjectLook::Node(_, amount)) => match amount {
+                NodeAmount::InSight(amount) => (words.left.as_str(), amount),
+                NodeAmount::LastSeen(amount) => (words.last_seen.as_str(), amount),
+                NodeAmount::Unseen => (words.unseen.as_str(), 0),
+            },
+        };
+        match template.split_once("{amount}") {
+            Some((before, after)) => {
+                let _ = write!(line, "{before}{amount}{after}");
+            }
+            None => line.push_str(template),
         }
     }
 
@@ -1282,6 +1364,7 @@ fn can_found_hall(
 )]
 pub fn refresh_hud_focus(
     session: Res<'_, BattleSession>,
+    fog: Option<Res<'_, BattleFog>>,
     selection: Res<'_, BattleSelection>,
     mut model: ResMut<'_, HudModel>,
 ) {
@@ -1298,11 +1381,9 @@ pub fn refresh_hud_focus(
         model.focus = None;
         model.lead = None;
     }
-    let looked_at = selection.tower().zip(session.world()).zip(model.viewer);
-    model.tower = looked_at.and_then(|((index, world), viewer)| {
-        let tower = world.map.watchtowers().get(index)?;
-        Some(TowerHolder::of(tower.controlling_player, viewer))
-    });
+    let looked_at = selection.map_object().zip(session.world());
+    let look = looked_at.and_then(|(object, world)| model.look_at(object, world, fog.as_deref()));
+    model.show_map_object(look);
 }
 
 #[cfg(test)]

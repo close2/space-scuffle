@@ -3,7 +3,8 @@
 //! # Responsibility
 //! Reads one authored sentence per ability, mode, shared command and research, and the names under
 //! which a faction shows an ability it shares with another; fills the numbers of a sentence in from
-//! the catalogs' own rows. Also holds what the panel says of a watchtower ([`TowerWords`]).
+//! the catalogs' own rows. Also holds what the panel says of a watchtower
+//! and of a resource node ([`MapObjectWords`]).
 //!
 //! # How it fits
 //! Read once at the start, as [`CardNames`](super::card_names::CardNames) is.
@@ -27,8 +28,8 @@ use sim_core::upgrades::UpgradeDef;
 use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::enums::ShapeKind;
 use sim_types::{
-    AbilityEffectSpec, AbilitySpec, Attribute, FactionId, HealedVital, SimScalar, StructureRule,
-    UpgradeEffect,
+    AbilityEffectSpec, AbilitySpec, Attribute, FactionId, HealedVital, ResourceKind, SimScalar,
+    StructureRule, UpgradeEffect,
 };
 
 use crate::ResolvedAssetsRoot;
@@ -53,14 +54,43 @@ pub struct CardWords {
     pub upgrades: Vec<UpgradeWords>,
     /// Shown names by the ability's catalog name, by faction slug.
     pub names: BTreeMap<String, BTreeMap<String, String>>,
-    /// What a left click on a watchtower of the map says about it.
-    pub watchtower: TowerWords,
+    /// What a left click on a thing of the map says about it.
+    pub map_objects: MapObjectWords,
 }
 
-/// What a watchtower is called and does.
+/// What a left click on each kind of thing of the map says about it.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TowerWords {
+pub struct MapObjectWords {
+    /// Of a watchtower.
+    pub watchtower: ObjectWords,
+    /// Of a node of [`ResourceKind::Mineral`].
+    pub mineral: ObjectWords,
+    /// Of a node of [`ResourceKind::Gas`].
+    pub gas: ObjectWords,
+    /// How much a node in sight holds; `{amount}` stands for the number.
+    pub left: String,
+    /// How much a node out of sight held when it was last seen; `{amount}` stands for the number.
+    pub last_seen: String,
+    /// Of a node that was never in sight.
+    pub unseen: String,
+}
+
+impl MapObjectWords {
+    /// What a node of `kind` is called and good for.
+    #[must_use]
+    pub const fn node(&self, kind: ResourceKind) -> &ObjectWords {
+        match kind {
+            ResourceKind::Mineral => &self.mineral,
+            ResourceKind::Gas => &self.gas,
+        }
+    }
+}
+
+/// What a thing of the map is called and does.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectWords {
     /// Its name.
     pub name: String,
     /// What it does, in one sentence.

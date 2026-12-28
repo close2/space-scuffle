@@ -34,7 +34,7 @@ use super::card_panel::{
     draw_card, CARD_FOOT_SIZE, CARD_NAME_SIZE, CARD_PRICE_SIZE, LOCK_MARK, LOCK_SIZE,
     WIDE_FOOT_SIZE,
 };
-use super::feed::{BattleFeed, FeedTone};
+use super::feed::{capitalize, BattleFeed, FeedTone};
 use super::forms::{self, Forms};
 use super::look::{self, HudArt, HudFontFiles, HudFonts, Weight};
 use super::model::{HudModel, RESOURCE_SEPARATOR};
@@ -843,6 +843,9 @@ fn draw_site_note(ctx: &egui::Context, reason: &str, art: &HudArt<'_>, geometry:
     let Some(pointer) = pointer.filter(|pointer| world.contains(*pointer)) else {
         return;
     };
+    // The reasons are written to follow other words; here one stands alone.
+    let mut reason = reason.to_owned();
+    capitalize(&mut reason);
     let area = egui::Area::new(egui::Id::new("battle_site_note"))
         .pivot(egui::Align2::CENTER_TOP)
         .fixed_pos(pointer + egui::vec2(0.0, SITE_NOTE_DROP))
@@ -852,7 +855,7 @@ fn draw_site_note(ctx: &egui::Context, reason: &str, art: &HudArt<'_>, geometry:
             // Never wrapped: an area offers its content the width it had on the frame before,
             // so a reason longer than the last one would be squeezed into it.
             message_frame().show(ui, |ui| {
-                ui.add(message(reason, look::REFUSAL, art).extend())
+                ui.add(message(&reason, look::REFUSAL, art).extend())
             });
         });
     geometry.site_note = Some(area.response.rect);
