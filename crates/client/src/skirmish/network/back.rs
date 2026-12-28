@@ -37,7 +37,7 @@ use std::sync::Mutex;
 use bevy::prelude::*;
 use lockstep::{EndReason, ReturnStage, Slug};
 
-use super::entry::{HostRequest, JoinAddress, JoinRequest};
+use super::entry::{HostRequest, JoinRequest};
 use super::names::Players;
 use super::parting::Parting;
 use super::ticket::{HeldTicket, OtherVersion, ReturnTicket, TicketFolder};
@@ -253,10 +253,7 @@ impl ReturnTicket {
         let guest = &self.setup.guest;
         JoinRequest {
             name: guest.name.clone(),
-            address: JoinAddress {
-                host: self.peer.ip().to_string(),
-                port: self.peer.port(),
-            },
+            address: self.peer.into(),
             loadout: guest.loadout.clone(),
             last_match: None,
         }

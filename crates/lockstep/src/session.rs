@@ -691,7 +691,7 @@ impl Lockstep {
                 }
             }
             Stage::Linked(link) => {
-                link.play.advance(elapsed);
+                link.play.advance(elapsed, silence < OUTAGE_NOTICE);
                 if let Some(shipment) = &mut link.shipment {
                     shipment.advance(elapsed);
                 }
@@ -945,8 +945,10 @@ impl Lockstep {
         let Role::Guest(guest, asking) = &mut self.role else {
             return false;
         };
-        // Its notice has no tag, so it counts only until the host has shown that it speaks this one.
-        let other = version_of(datagram).filter(|&theirs| theirs != PROTOCOL_VERSION);
+        // Its notice has no tag, so it counts only until the host has shown that it speaks this one,
+        // and only as it is: anything longer is a damaged answer.
+        let is_notice = datagram.len() == version_notice().len();
+        let other = version_of(datagram).filter(|&it| is_notice && it != PROTOCOL_VERSION);
         if let Some(version) = other.filter(|_| !asking.is_heard()) {
             self.end(EndReason::Version(version), None);
             return true;
