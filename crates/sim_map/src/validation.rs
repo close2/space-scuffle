@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sim_types::{PlayerSlot, ResourceNodeId, SimScalar, SimVec2, MAX_PLAYERS};
 
 use crate::error::{PlacementFailureReason, ResourceFootprintFailure};
+use crate::fields::{ComponentLabels, FineLattice, RadiusClass, WallDistanceField, WallMask};
 use crate::footprint::ResourceFootprints;
 use crate::grid::ResourceKind;
 use crate::grid::{CellFlags, CliffLevel, GameMap, RampDir, TerrainKind, MAX_RAMP_RUN_CELLS};
@@ -25,7 +26,6 @@ use crate::map_format::{
     MapDocument, MapEntityId, MapStartLocation, MAX_MAP_DIMENSION, MIN_MAP_DIMENSION,
     WATCHTOWER_ENTITY_ID_BASE,
 };
-use crate::pathfinding::{PathRequest, Pathfinder};
 use crate::vision::MAX_SIGHT_RADIUS_CELLS;
 
 /// Minimum number of player start locations required for a valid playable map.
@@ -1032,6 +1032,22 @@ impl ValidationContext<'_> {
             return;
         };
 
+        // Two starts are connected when a disc of the validation radius stands at each and their
+        // points lie in one component of the map's true walls (terrain, structures and standing
+        // resource nodes): the connection the units' own routes are searched in.
+        let Some((lattice, labels)) = validation_components(map) else {
+            return;
+        };
+        let component = |start: &MapStartLocation| {
+            let centre = SimVec2::new(
+                SimScalar::from_num(start.cell.0)
+                    + SimScalar::from_num(start.footprint.0) * SimScalar::HALF,
+                SimScalar::from_num(start.cell.1)
+                    + SimScalar::from_num(start.footprint.1) * SimScalar::HALF,
+            );
+            labels.label(lattice.nearest_point(centre))
+        };
+
         let mut sorted_starts = self.doc.start_locations.clone();
         sorted_starts.sort_by_key(|s| s.player_slot);
 
@@ -1039,28 +1055,8 @@ impl ValidationContext<'_> {
             for j in (i + 1)..sorted_starts.len() {
                 let start_a = &sorted_starts[i];
                 let start_b = &sorted_starts[j];
-
-                let pos_a = SimVec2::new(
-                    SimScalar::from_num(start_a.cell.0)
-                        + SimScalar::from_num(start_a.footprint.0) * SimScalar::HALF,
-                    SimScalar::from_num(start_a.cell.1)
-                        + SimScalar::from_num(start_a.footprint.1) * SimScalar::HALF,
-                );
-                let pos_b = SimVec2::new(
-                    SimScalar::from_num(start_b.cell.0)
-                        + SimScalar::from_num(start_b.footprint.0) * SimScalar::HALF,
-                    SimScalar::from_num(start_b.cell.1)
-                        + SimScalar::from_num(start_b.footprint.1) * SimScalar::HALF,
-                );
-
-                let mut pathfinder = Pathfinder::new(map);
-                let req = PathRequest {
-                    start: pos_a,
-                    goal: pos_b,
-                    radius: VALIDATION_PATH_RADIUS,
-                };
-
-                if pathfinder.find_path(map, &req).is_err() {
+                let (a, b) = (component(start_a), component(start_b));
+                if a == 0 || a != b {
                     self.errors
                         .push(MapValidationError::StartLocationsUnreachable {
                             a: start_a.id,
@@ -1249,6 +1245,16 @@ type CellBox = (i64, i64, i64, i64);
 /// Whether two cell rectangles share a cell.
 fn boxes_meet(a: CellBox, b: CellBox) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+/// The connected components of `map` for a disc of [`VALIDATION_PATH_RADIUS`] on the map's true
+/// walls, with the lattice their points are on. `None` for a map no lattice or radius class can
+/// be built for: its side is beyond the supported dimensions, which decoding has refused.
+fn validation_components(map: &GameMap) -> Option<(FineLattice, ComponentLabels)> {
+    let mask = WallMask::from_map(map).ok()?;
+    let class = RadiusClass::from_terrain_radius(VALIDATION_PATH_RADIUS).ok()?;
+    let labels = ComponentLabels::build(&WallDistanceField::build(&mask), class);
+    Some((mask.lattice(), labels))
 }
 
 /// Checks every resource node of `doc` against its kind's footprint in `table` (plan
