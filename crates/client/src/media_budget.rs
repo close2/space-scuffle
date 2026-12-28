@@ -1,8 +1,8 @@
 //! The flipbook texture budget and the tier a session's working set is uploaded at.
 //!
 //! Plan `docs/plans/2026-12-16-flipbook-media-memory.md`, D-5 as amended by Amendment 2 §A2.5.
-//! `assets/catalog/media_budget.ron` holds a default budget in MiB, named presets and an ordered
-//! ladder of tiers. A tier names the finest mip level a session uploads (`first_mip`) and whether
+//! `assets/catalog/media_budget.ron` holds a default budget in MiB, budgets by the card's
+//! memory, named presets and an ordered ladder of tiers. A tier names the finest mip level a session uploads (`first_mip`) and whether
 //! damaged companion atlases are composed in (`damaged`). When a session starts, the client sums
 //! the GPU bytes of its working set for each tier from the files' headers ([`AtlasFootprint`]), as
 //! this card stores them ([`TextureLayout`]), adds what the game holds beside its atlases
@@ -11,16 +11,20 @@
 //! driver pages and the game runs slower.
 //!
 //! Invariants:
-//! - The choice depends only on this file, the command line ([`BudgetSelection`]), the files'
-//!   headers and the card's [`TextureLayout`]. How much memory the card has is not read: the budget
-//!   is the file's or the player's (O-5, Q0241 (c)).
+//! - The budget is the player's (`--media-budget`, `--media-budget-mib`), else the file's for the
+//!   memory of the card in use, else the file's default (Q0241 (c)). The card's memory is read
+//!   once, at startup, and only when the player chose no budget ([`MediaBudget::for_session`],
+//!   [`card_memory`]); without a figure the default holds and the summary line says why.
+//! - Beside the budget the choice of a tier depends only on the files' headers, the card's
+//!   [`TextureLayout`] and a tier the player forces.
 //! - The loader is strict (the `bubble_optics.ron` pattern): a missing file, a parse error, an
-//!   unknown version, an empty ladder, a duplicate name or a zero budget is a typed
+//!   unknown version, an empty ladder, a duplicate name, cards out of order or a zero budget is a typed
 //!   [`MediaBudgetError`] that stops presentation; a tier whose `first_mip` lies beyond a GPU
 //!   file's mip chain is refused when that file is counted ([`AtlasFootprint::bytes`]).
 //! - Byte counts are in bytes (`u64`); MiB and GiB appear only in the data file and the summary
 //!   line.
 
+use crate::card_memory::{self, NoFigure};
 use crate::media::TextureLayout;
 use asset_baker::gpu_texture::ktx2_file::{self, TextureFormat};
 use bevy::prelude::Resource;
@@ -56,11 +60,17 @@ pub enum MediaBudgetError {
         /// The version found.
         found: u32,
     },
-    /// A budget (the default or a preset's) is zero MiB.
+    /// A budget (the default, a card's or a preset's) is zero MiB.
     #[error("the media budget {name} is zero MiB")]
     ZeroBudget {
-        /// `budget_mib` or the preset's name.
+        /// `budget_mib`, `cards` or the preset's name.
         name: String,
+    },
+    /// The entries of `cards` are not listed from the largest card down.
+    #[error("the media budget's cards are not listed largest first at {from_mib} MiB")]
+    CardOrder {
+        /// The first entry that is not smaller than the one before it.
+        from_mib: u32,
     },
     /// The ladder has no tier.
     #[error("the media budget has no tier")]
@@ -129,6 +139,16 @@ pub struct MediaTier {
     pub damaged: bool,
 }
 
+/// The budget of cards from a size up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardBudget {
+    /// The smallest memory in MiB of a card it is for.
+    pub from_mib: u32,
+    /// Its budget in MiB.
+    pub budget_mib: u32,
+}
+
 /// A named budget selected with `--media-budget <name>`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,6 +169,8 @@ pub struct MediaBudgetFile {
     pub budget_mib: u32,
     /// What the game takes beside its flipbook atlases, and the system beside the game, in MiB.
     pub beside_atlases_mib: u32,
+    /// Budgets by the memory of the card in use, largest card first.
+    pub cards: Vec<CardBudget>,
     /// Named budgets.
     pub presets: Vec<BudgetPreset>,
     /// Tiers, best first.
@@ -169,8 +191,8 @@ impl MediaBudgetFile {
         Self::parse(&text)
     }
 
-    /// Parses and validates a budget document: version 1, non-zero budgets, at least one tier,
-    /// unique tier and preset names.
+    /// Parses and validates a budget document: version 1, non-zero budgets, cards from
+    /// the largest down, at least one tier, unique tier and preset names.
     ///
     /// # Errors
     /// The first [`MediaBudgetError`] that applies.
@@ -181,14 +203,23 @@ impl MediaBudgetFile {
                 found: file.format_version,
             });
         }
-        let budgets = std::iter::once(("budget_mib", file.budget_mib)).chain(
-            file.presets
-                .iter()
-                .map(|preset| (preset.name.as_str(), preset.budget_mib)),
-        );
+        let budgets = std::iter::once(("budget_mib", file.budget_mib))
+            .chain(file.cards.iter().map(|card| ("cards", card.budget_mib)))
+            .chain(
+                file.presets
+                    .iter()
+                    .map(|preset| (preset.name.as_str(), preset.budget_mib)),
+            );
         for (name, mib) in budgets {
             if mib == 0 {
                 return Err(MediaBudgetError::ZeroBudget { name: name.into() });
+            }
+        }
+        for pair in file.cards.windows(2) {
+            if pair[1].from_mib >= pair[0].from_mib {
+                return Err(MediaBudgetError::CardOrder {
+                    from_mib: pair[1].from_mib,
+                });
             }
         }
         if file.tiers.is_empty() {
@@ -212,8 +243,8 @@ fn first_duplicate<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
 }
 
 /// What the command line selects: `--media-budget <preset>`, `--media-budget-mib <n>` and
-/// `--media-tier <name>`. Every field `None` selects the file's default budget and the automatic
-/// step-down.
+/// `--media-tier <name>`. Every field `None` selects the budget of the card in use, or the file's
+/// default, and the automatic step-down.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Resource)]
 pub struct BudgetSelection {
     /// A preset's name.
@@ -224,16 +255,38 @@ pub struct BudgetSelection {
     pub tier: Option<String>,
 }
 
-/// The budget and ladder a client runs with: the file resolved against the command line.
+/// Where a budget comes from, for the summary line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BudgetSource {
+    /// The player's flag, as given.
+    Player(String),
+    /// The memory in MiB of the card in use.
+    Card(u64),
+    /// The file's default, and why the card did not decide.
+    Default(String),
+}
+
+impl std::fmt::Display for BudgetSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Player(flag) => formatter.write_str(flag),
+            Self::Card(mib) => write!(formatter, "for a card of {mib} MiB"),
+            Self::Default(why) => write!(formatter, "the default: {why}"),
+        }
+    }
+}
+
+/// The budget and ladder a client runs with: the file resolved against the command line and the card.
 #[derive(Debug, Clone, PartialEq, Eq, Resource)]
 pub struct MediaBudget {
     /// The budget in bytes.
     pub budget_bytes: u64,
     /// The part of the budget that is not for atlases, in bytes.
     pub beside_bytes: u64,
-    /// The budget's label in the summary line: the preset's name, `budget_mib` for the file's
-    /// default, or `--media-budget-mib` for a number given on the command line.
-    pub label: String,
+    /// Where the budget comes from.
+    pub source: BudgetSource,
+    /// The file's budgets by card, largest card first.
+    pub cards: Vec<CardBudget>,
     /// The ladder, best first.
     pub tiers: Vec<MediaTier>,
     /// The index of a tier `--media-tier` forces.
@@ -241,7 +294,7 @@ pub struct MediaBudget {
 }
 
 impl MediaBudget {
-    /// Resolves `file` against `selection`.
+    /// Resolves `file` against `selection`; the card is not asked yet ([`Self::for_session`]).
     ///
     /// # Errors
     /// [`MediaBudgetError::ConflictingBudget`], [`MediaBudgetError::UnknownPreset`],
@@ -251,21 +304,30 @@ impl MediaBudget {
         file: &MediaBudgetFile,
         selection: &BudgetSelection,
     ) -> Result<Self, MediaBudgetError> {
-        let (mib, label) = match (&selection.preset, selection.mib) {
+        let (mib, source) = match (&selection.preset, selection.mib) {
             (Some(_), Some(_)) => return Err(MediaBudgetError::ConflictingBudget),
             (Some(name), None) => file
                 .presets
                 .iter()
                 .find(|preset| &preset.name == name)
-                .map(|preset| (preset.budget_mib, preset.name.clone()))
+                .map(|preset| {
+                    let flag = format!("--media-budget {name}");
+                    (preset.budget_mib, BudgetSource::Player(flag))
+                })
                 .ok_or_else(|| MediaBudgetError::UnknownPreset { name: name.clone() })?,
             (None, Some(0)) => {
                 return Err(MediaBudgetError::ZeroBudget {
                     name: "--media-budget-mib".into(),
                 })
             }
-            (None, Some(mib)) => (mib, "--media-budget-mib".into()),
-            (None, None) => (file.budget_mib, "budget_mib".into()),
+            (None, Some(mib)) => {
+                let flag = format!("--media-budget-mib {mib}");
+                (mib, BudgetSource::Player(flag))
+            }
+            (None, None) => {
+                let why = "the card was not asked".into();
+                (file.budget_mib, BudgetSource::Default(why))
+            }
         };
         let forced = selection
             .tier
@@ -280,7 +342,8 @@ impl MediaBudget {
         Ok(Self {
             budget_bytes: u64::from(mib) * MIB,
             beside_bytes: u64::from(file.beside_atlases_mib) * MIB,
-            label,
+            source,
+            cards: file.cards.clone(),
             tiers: file.tiers.clone(),
             forced,
         })
@@ -295,6 +358,45 @@ impl MediaBudget {
             &MediaBudgetFile::load(&assets_root.join(MEDIA_BUDGET_PATH))?,
             selection,
         )
+    }
+
+    /// The budget of a session on the card behind `adapter` (`None`: the app does not render):
+    /// `chosen`, or without one the file below `assets_root` with nothing selected, fitted to the
+    /// card's memory unless the player chose the budget.
+    ///
+    /// # Errors
+    /// Those of [`Self::load`]. Not knowing the card's memory is none.
+    pub fn for_session(
+        chosen: Option<&Self>,
+        assets_root: &Path,
+        adapter: Option<&wgpu::AdapterInfo>,
+    ) -> Result<Self, MediaBudgetError> {
+        let budget = match chosen {
+            Some(chosen) => chosen.clone(),
+            None => Self::load(assets_root, &BudgetSelection::default())?,
+        };
+        Ok(match budget.source {
+            BudgetSource::Default(_) => budget.fitted_to(card_memory::of_adapter(adapter)),
+            BudgetSource::Player(_) | BudgetSource::Card(_) => budget,
+        })
+    }
+
+    /// This default budget, or the one of the first card entry that `card` (bytes) reaches.
+    fn fitted_to(mut self, card: Result<u64, NoFigure>) -> Self {
+        let entry = card.map(|bytes| {
+            let mib = bytes / MIB;
+            let reached = |entry: &&CardBudget| u64::from(entry.from_mib) <= mib;
+            (mib, self.cards.iter().find(reached).copied())
+        });
+        self.source = match entry {
+            Ok((mib, Some(entry))) => {
+                self.budget_bytes = u64::from(entry.budget_mib) * MIB;
+                BudgetSource::Card(mib)
+            }
+            Ok((mib, None)) => BudgetSource::Default(format!("no entry for a card of {mib} MiB")),
+            Err(why) => BudgetSource::Default(why.to_string()),
+        };
+        self
     }
 
     /// Chooses the tier of a working set whose distinct uploads are `uploads` on a card that stores
@@ -328,7 +430,7 @@ impl MediaBudget {
     }
 
     /// The media summary line of `choice`, e.g. "Media tier full (from mip 0, damaged clips):
-    /// 3.24 of 4.00 GiB (4gib), 2.26 of them atlases."; a working set that does not fit says so.
+    /// 3.24 of 4.00 GiB (for a card of 4096 MiB), 2.26 of them atlases."; a working set that does not fit says so.
     #[must_use]
     pub fn summary(&self, choice: &TierChoice) -> String {
         let Some(tier) = self.tiers.get(choice.index) else {
@@ -351,7 +453,7 @@ impl MediaBudget {
             tier.first_mip,
             gib(choice.bytes + self.beside_bytes),
             gib(self.budget_bytes),
-            self.label,
+            self.source,
             gib(choice.bytes)
         )
     }
@@ -521,6 +623,8 @@ mod tests {
             .map(|p| (p.name.as_str(), p.budget_mib))
             .collect();
         assert_eq!(presets, [("4gib", 4096), ("2gib", 2048)]);
+        let smallest = file.cards.last().ok_or("no cards")?;
+        assert_eq!(smallest.from_mib, 0, "every card has an entry");
         let tiers: Vec<_> = file
             .tiers
             .iter()
@@ -543,7 +647,7 @@ mod tests {
     fn bad_files_are_typed_errors() {
         let tier = "(name: \"a\", first_mip: 0, damaged: false)";
         let doc = |version: u32, mib: u32, presets: &str, tiers: &str| {
-            format!("(format_version: {version}, budget_mib: {mib}, beside_atlases_mib: 0, presets: [{presets}], tiers: [{tiers}])")
+            format!("(format_version: {version}, budget_mib: {mib}, beside_atlases_mib: 0, cards: [], presets: [{presets}], tiers: [{tiers}])")
         };
         assert!(matches!(
             MediaBudgetFile::parse(&doc(2, 1, "", tier)),
@@ -574,6 +678,18 @@ mod tests {
             )),
             Err(MediaBudgetError::Duplicate { name }) if name == "p"
         ));
+        let with_cards = |cards: &str| {
+            let text = doc(1, 1, "", tier).replace("cards: []", &format!("cards: [{cards}]"));
+            MediaBudgetFile::parse(&text)
+        };
+        assert!(matches!(
+            with_cards("(from_mib: 1, budget_mib: 1), (from_mib: 1, budget_mib: 2)"),
+            Err(MediaBudgetError::CardOrder { from_mib: 1 })
+        ));
+        assert!(matches!(
+            with_cards("(from_mib: 1, budget_mib: 0)"),
+            Err(MediaBudgetError::ZeroBudget { name }) if name == "cards"
+        ));
         assert!(matches!(
             MediaBudgetFile::parse("(format_version: 1)"),
             Err(MediaBudgetError::Parse(_))
@@ -595,13 +711,13 @@ mod tests {
         let file = shipped()?;
         let default = MediaBudget::resolve(&file, &BudgetSelection::default())?;
         assert_eq!(
-            (default.budget_bytes, default.label.as_str()),
-            (4096 * MIB, "budget_mib")
+            (default.budget_bytes, default.source.to_string().as_str()),
+            (4096 * MIB, "the default: the card was not asked")
         );
         let small = MediaBudget::resolve(&file, &select(Some("2gib"), None, None))?;
         assert_eq!(
-            (small.budget_bytes, small.label.as_str()),
-            (2048 * MIB, "2gib")
+            (small.budget_bytes, small.source.to_string().as_str()),
+            (2048 * MIB, "--media-budget 2gib")
         );
         let custom = MediaBudget::resolve(&file, &select(None, Some(512), Some("half")))?;
         assert_eq!((custom.budget_bytes, custom.forced), (512 * MIB, Some(2)));
@@ -644,7 +760,7 @@ mod tests {
         ];
         for (budget, uploads, tier, table_gib) in expected {
             let choice = budget.choose(uploads, TextureLayout::Exact)?;
-            assert_eq!(tier_name(budget, &choice), tier, "{}", budget.label);
+            assert_eq!(tier_name(budget, &choice), tier, "{}", budget.source);
             assert!(choice.fits);
             assert!(
                 (gib(choice.bytes) - table_gib).abs() < 0.02,
@@ -755,6 +871,86 @@ mod tests {
             .collect()
     }
 
+    /// Cards of 1 to 8 GB, some reporting a little less, once storing texels as they are and once
+    /// rounding up.
+    #[test]
+    fn the_cards_memory_decides_the_budget_and_with_it_the_tier() -> TestResult {
+        let default = MediaBudget::resolve(&shipped()?, &BudgetSelection::default())?;
+        let uploads = match_of_two_factions();
+        let quarter = "quarter_without_damaged";
+        let expected = [
+            (1024, 1024, quarter, quarter),
+            (1998, 2048, "half", "half"),
+            (2048, 2048, "half", "half"),
+            (3019, 3072, "full", "half"),
+            (3072, 3072, "full", "half"),
+            (4040, 4096, "full", "full"),
+            (4096, 4096, "full", "full"),
+            (6144, 4096, "full", "full"),
+            (8192, 6144, "full", "full"),
+            (24564, 6144, "full", "full"),
+        ];
+        for (mib, budget_mib, exact, rounded) in expected {
+            let budget = default.clone().fitted_to(Ok(mib * MIB));
+            assert_eq!(budget.budget_bytes, budget_mib * MIB, "{mib} MiB");
+            assert_eq!(budget.source, BudgetSource::Card(mib));
+            for (layout, tier) in [
+                (TextureLayout::Exact, exact),
+                (TextureLayout::PowersOfTwo, rounded),
+            ] {
+                let choice = budget.choose(&uploads, layout)?;
+                assert_eq!(tier_name(&budget, &choice), tier, "{mib} MiB, {layout:?}");
+                assert_eq!(choice.fits, mib > 1024);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn without_a_figure_the_default_holds_and_the_line_says_why() -> TestResult {
+        let default = MediaBudget::resolve(&shipped()?, &BudgetSelection::default())?;
+        for why in [
+            NoFigure::NotACard(wgpu::DeviceType::IntegratedGpu),
+            NoFigure::Unclear { count: 2 },
+            NoFigure::NoSource,
+        ] {
+            let budget = default.clone().fitted_to(Err(why.clone()));
+            assert_eq!(budget.budget_bytes, default.budget_bytes);
+            let line = budget.summary(&budget.choose(&[], TextureLayout::Exact)?);
+            assert!(line.contains(&format!("(the default: {why})")), "{line}");
+        }
+        let budget = default.fitted_to(Ok(2048 * MIB));
+        let line = budget.summary(&budget.choose(&[], TextureLayout::Exact)?);
+        assert!(
+            line.contains("of 2.00 GiB (for a card of 2048 MiB)"),
+            "{line}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_session_keeps_the_players_budget_and_asks_for_the_card_otherwise() -> TestResult {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        for selection in [
+            select(Some("2gib"), None, None),
+            select(None, Some(512), None),
+        ] {
+            let chosen = MediaBudget::load(&root, &selection)?;
+            assert_eq!(
+                MediaBudget::for_session(Some(&chosen), &root, None)?,
+                chosen
+            );
+        }
+        let forced_tier = MediaBudget::load(&root, &select(None, None, Some("half")))?;
+        for chosen in [None, Some(&forced_tier)] {
+            let session = MediaBudget::for_session(chosen, &root, None)?;
+            let why = NoFigure::NoAdapter.to_string();
+            assert_eq!(session.source, BudgetSource::Default(why));
+            assert_eq!(session.forced, chosen.and_then(|budget| budget.forced));
+        }
+        Ok(())
+    }
+
     /// Cards of 2, 3, 4, 6 and 8 GB, once storing texels as they are and once rounding every array
     /// up to powers of two, as the RX 580 does.
     #[test]
@@ -809,8 +1005,8 @@ mod tests {
         let choice = budget.choose(&largest_match(360), TextureLayout::Exact)?;
         assert_eq!(
             budget.summary(&choice),
-            "Media tier full (from mip 0, damaged clips): 3.28 of 4.00 GiB (4gib), 2.28 of them \
-             atlases."
+            "Media tier full (from mip 0, damaged clips): 3.28 of 4.00 GiB (--media-budget \
+             4gib), 2.28 of them atlases."
         );
         Ok(())
     }

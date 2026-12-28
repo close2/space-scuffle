@@ -49,6 +49,7 @@ pub mod bubble_optics;
 pub mod bubble_shader;
 pub mod camera;
 pub mod camera_drag;
+pub mod card_memory;
 pub mod command_log;
 pub mod command_replay;
 pub mod content_identity;

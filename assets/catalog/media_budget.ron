@@ -6,8 +6,8 @@
 (
     format_version: 1,
     // The graphics memory the whole game may take, in MiB. The owner's target
-    // (Q0237 (a)): 48 frames with damaged clips at full resolution on a 4 GiB card. The client
-    // never queries how much memory the card has.
+    // (Q0237 (a)): 48 frames with damaged clips at full resolution on a 4 GiB card. It holds
+    // where the system does not tell the card's memory, and for graphics that share main memory; else `cards` decides.
     // Atlases are counted as the card stores them: cards such as the RX 580 round each array up to powers of two, which
     // makes the largest match of two factions 3,060 MiB instead of 1,650.
     // The whole catalog at the first tier is 2,266 MiB (2026-12-23). An identity of three states costs 26 to 48 MiB at 48
@@ -18,8 +18,20 @@
     // The part of it that is not for flipbook atlases, in MiB: terrain, doodads, effects, shadow maps and the picture
     // itself take about 820 at 1920x1080 (measured on an RX 580, 2026-12-28), and the desktop takes some too.
     beside_atlases_mib: 1024,
-    // Named budgets a player (or a test) selects with `--media-budget <name>`; the default is
-    // `budget_mib`.
+    // The budget by the card's own memory, both in MiB, largest card first: the first entry the card reaches holds.
+    // `from_mib` lies under the round figure because drivers keep some to themselves (a 4 GB card can report 4040).
+    // 8 GB and more: all four factions at full resolution count 5,240 on cards that round up (4,210 of atlases) and
+    // held 5,840 when measured (2026-12-28). A 6 GB card would have nothing left for the desktop then, so it keeps
+    // the default. On a 1 GB card nothing fits, and the last tier is used.
+    cards: [
+        (from_mib: 7600, budget_mib: 6144),
+        (from_mib: 3800, budget_mib: 4096),
+        (from_mib: 2800, budget_mib: 3072),
+        (from_mib: 1800, budget_mib: 2048),
+        (from_mib: 0, budget_mib: 1024),
+    ],
+    // Named budgets a player (or a test) selects with `--media-budget <name>`; it goes before the
+    // card's.
     presets: [(name: "4gib", budget_mib: 4096), (name: "2gib", budget_mib: 2048)],
     // Tiers, best first. The first whose working set fits the budget is used for the session.
     // `first_mip`: the finest mip level uploaded (0: full 512 px, 1: half, 2: quarter).

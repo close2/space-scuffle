@@ -72,7 +72,8 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 /// The walk's step, world units: one eighth, a little below a fast ground unit's speed per tick.
 const STEP_RAW: i64 = 1 << 29;
 
-/// Layouts of each kind walked (the 40 of `partial_knowledge_routes_agree_with_the_oracle`).
+/// Layouts of each kind walked: the 40 that the navigation mesh's partial-knowledge routes were
+/// measured on, until the mesh search stopped taking player knowledge (2026-12-28, B-258).
 const LAYOUTS: u64 = 40;
 
 /// How far inside the disc's clearance the route itself may aim, world units: the class
@@ -235,7 +236,7 @@ fn walk_corpus(kind: LayoutKind, partial: bool) -> Result<Tally, Box<dyn std::er
         let mut pathfinder = Pathfinder::new(&layout.map);
         for (q, drawn) in layout.requests.iter().enumerate() {
             // A request counts as the rows counted it: the disc fits at both ends under the
-            // layout's knowledge (`partial_knowledge_routes_agree_with_the_oracle`).
+            // layout's knowledge.
             let request = PathRequestWithVision {
                 start: drawn.start,
                 goal: drawn.goal,
@@ -385,8 +386,9 @@ fn the_tile_route_reaches_every_fitting_request_of_the_contour_corpus() -> TestR
     Ok(())
 }
 
-/// Side of the constructed map of `free_vertices_beside_a_wall_stay_points`
-/// (`sim_map/tests/funnel_tests.rs`), in cells.
+/// Side, in cells, of the constructed map of the B-255 and B-258 rows (the layout of the
+/// navigation mesh's property `free_vertices_beside_a_wall_stay_points`, removed with its
+/// partial-knowledge routes on 2026-12-28).
 const BESIDE_SIDE: i32 = 16;
 /// Row of the passage's entrance there.
 const BESIDE_ENTRANCE: i32 = 9;
@@ -424,11 +426,8 @@ fn beside_rect(symmetry: u8, cell: (i32, i32), size: (i32, i32)) -> ((u32, u32),
 /// The believed map of that property's cases (`beside_map` with no unknown structure: a
 /// `Cleanroom` belief holds no unknown structure at all): a straight wall at `x >= 12`, and north
 /// of row 9 a known block whose 2-wide contour face stands `diameter_q` quarter cells from the
-/// wall, so the passage is an exact fit for the disc. Returns the map and its knowledge mask.
-fn beside_belief(
-    symmetry: u8,
-    diameter_q: i32,
-) -> Result<(GameMap, Vec<bool>), Box<dyn std::error::Error>> {
+/// wall, so the passage is an exact fit for the disc.
+fn beside_belief(symmetry: u8, diameter_q: i32) -> Result<GameMap, Box<dyn std::error::Error>> {
     let side = BESIDE_SIDE.unsigned_abs();
     let mut map = GameMap::new(side, side, MapCell::default_ground(CliffLevel(1)))?;
     let face_q = 4 * BESIDE_WALL - diameter_q;
@@ -467,18 +466,12 @@ fn beside_belief(
         },
     };
     map.place_structure(EntityId(42_000), (x0, y0), contour)?;
-    let mut known = vec![false; (side * side) as usize];
-    for y in y0..y0 + h {
-        for x in x0..x0 + w {
-            known[(y * side + x) as usize] = true;
-        }
-    }
-    Ok((map, known))
+    Ok(map)
 }
 
 /// B-141 class E (a zero-room pinch), B-255 and B-258 (free vertices beside a wall, the clamp's
 /// far exit) and B-397 (an exact-fit gate split by a free vertex), on their own constructed
-/// layout: every start of `free_vertices_beside_a_wall_stay_points` (eight symmetries, radii
+/// layout: every start of that removed property (eight symmetries, radii
 /// 3/8, 5/8 and 1, unknown squares of side 2 to 4 at every row below the passage) walks through
 /// the exact-fit passage to its far end, at most 1.01 times the navmesh's route on the same
 /// believed map. Radii 3/8 and 5/8 make a passage an odd number of quarter cells wide (0.75,
@@ -497,7 +490,7 @@ fn the_exact_fit_passage_beside_a_wall_is_walked_through() -> TestResult {
                 SimVec2::new(eighth(x), eighth(y))
             };
             let radius = eighth(eighths);
-            let (map, known) = beside_belief(symmetry, eighths)?;
+            let map = beside_belief(symmetry, eighths)?;
             let goal = point((8 * BESIDE_WALL - eighths, 8 * BESIDE_SIDE - 8));
             let class = RadiusClass::from_terrain_radius(radius)?;
             let mut layer = RouteLayer::new(
@@ -516,7 +509,7 @@ fn the_exact_fit_passage_beside_a_wall_is_walked_through() -> TestResult {
                         radius,
                         vision: None,
                         block_unexplored_ramps: false,
-                        known_structures: Some(&known),
+                        known_structures: None,
                         class: TerrainClass::GROUND,
                     };
                     if !pathfinder.segment_is_passable(&map, &request, start, start) {

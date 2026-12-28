@@ -74,14 +74,14 @@ fn test_unexplored_ramp_blocks_path_until_scouted() {
         "Distant ramp must be Fogged at tick 0"
     );
 
-    // Direct pathfinder query using vision
+    // Direct pathfinder query: a mesh route is searched on the terrain, with no player knowledge.
     let req = PathRequestWithVision {
         start: start_pos,
         goal: high_goal,
         radius: MEDIUM_RADIUS,
-        vision: Some(&world.vision_maps[PlayerSlot::ALL[0]]),
+        vision: None,
         block_unexplored_ramps: false,
-        known_structures: Some(&world.known_blocked_cells[PlayerSlot::ALL[0]]),
+        known_structures: None,
         class: sim_map::TerrainClass::GROUND,
     };
 

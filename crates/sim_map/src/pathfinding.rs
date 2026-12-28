@@ -498,7 +498,8 @@ impl Pathfinder {
     /// details of the route are in [`MeshRoute`].
     ///
     /// # Errors
-    /// [`MapError::InvalidStart`], [`MapError::InvalidGoal`] or [`MapError::NoPathFound`], as
+    /// [`MapError::RouteWithPlayerKnowledge`], [`MapError::InvalidStart`],
+    /// [`MapError::InvalidGoal`] or [`MapError::NoPathFound`], as
     /// [`navmesh::search::find_route`] documents; [`MapError::NoPathFound`] also when the map has
     /// no mesh (a side above [`navmesh::NAV_MESH_MAX_DIMENSION`] cells);
     /// [`MapError::UnknownTerrainClass`] when the pathfinder holds no mesh for `request.class`.
@@ -551,14 +552,15 @@ impl Pathfinder {
     /// (plan Amendment 2); a goal that does not is reported as invalid, and the caller walks to
     /// [`Self::nearest_reachable_point`] instead.
     ///
-    /// # Invariants
-    /// 1. If `request.vision` is `Some` and `block_unexplored_ramps == true`, ramp or higher-ground
-    ///    triangles with an unexplored cell of their terrain are closed (per triangle, coarser than
-    ///    a per-cell rule; no production caller sets the flag).
-    /// 2. A structure the request does not know (not in `known_structures`, or not `Visible` in
-    ///    `vision`) is walked through until revealed.
+    /// The route is searched with every structure known. A request that carries player knowledge
+    /// (`vision`, `known_structures` or `block_unexplored_ramps`) is refused: the search's width
+    /// test is complete only where every mesh vertex is an obstacle point, which a corner of a
+    /// structure the request does not know is not (B-258). No unit walks these routes; the
+    /// route layer of `sim_core` routes on a player's belief. [`Self::segment_is_passable`] and
+    /// the contact queries read a request's knowledge as before.
     ///
     /// # Errors
+    /// [`MapError::RouteWithPlayerKnowledge`] when the request carries player knowledge;
     /// [`MapError::InvalidStart`] when the start is off the map or in a triangle the request may
     /// not enter; [`MapError::InvalidGoal`] likewise, or when the disc does not fit at the goal;
     /// [`MapError::NoPathFound`] when no channel admits the disc, or the map has no mesh.
