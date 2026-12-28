@@ -11,11 +11,12 @@
 
 use bevy::prelude::*;
 use bevy::render::camera::Viewport;
-use bevy::window::PrimaryWindow;
+use bevy::window::{PrimaryWindow, WindowEvent};
 use bevy_egui::{egui, EguiContexts};
 
 use crate::runtime_battle::MatchLoad;
 use crate::skirmish::SkirmishSetup;
+use crate::world_pointer::WorldPointer;
 
 /// Explicit bridge between camera-local logical points and window/image coordinates.
 ///
@@ -132,13 +133,17 @@ impl InputOwnership {
     }
 }
 
-/// Samples current-pass UI ownership after widgets have consumed their input.
+/// Samples current-pass UI ownership after widgets have consumed their input, for the pointer now
+/// and for each press of the frame at its own place ([`WorldPointer`]).
 #[expect(
     clippy::needless_pass_by_value,
-    reason = "Bevy passes system parameters by value"
+    clippy::too_many_arguments,
+    reason = "Bevy passes each system parameter by value"
 )]
 pub fn sample_input_ownership(
     mut ownership: ResMut<'_, InputOwnership>,
+    mut pointer: ResMut<'_, WorldPointer>,
+    mut events: EventReader<'_, '_, WindowEvent>,
     windows: Query<'_, '_, (Entity, &Window), With<PrimaryWindow>>,
     mut contexts: EguiContexts<'_, '_>,
     geometry: Res<'_, UiGeometry>,
@@ -148,31 +153,42 @@ pub fn sample_input_ownership(
     ownership.keyboard = false;
     ownership.pointer = false;
     ownership.window = None;
-    if !ownership.interactive {
-        return;
-    }
-    let (Ok((entity, window)), Some(context)) = (windows.get_single(), contexts.try_ctx_mut())
-    else {
+    let Ok((entity, window)) = windows.get_single() else {
+        events.clear();
+        pointer.forget();
         return;
     };
-    ownership.window = Some(entity);
+    let context = contexts
+        .try_ctx_mut()
+        .map(|context| &*context)
+        .filter(|_| ownership.interactive);
+    ownership.window = context.map(|_| entity);
     // The world under the loading screen is an ended match or one that is not shown yet.
     let covered = load.is_some_and(|load| load.covers_window());
     // The match menu takes the keys and the pointer while the match goes on behind it.
     let menu_open = setup.is_some_and(|setup| setup.menu_open);
-    if covered || menu_open || !window.focused {
-        return;
-    }
-    ownership.keyboard = !context.wants_keyboard_input();
-    let inside = geometry
-        .world
-        .zip(window.cursor_position())
-        .is_some_and(|(rect, cursor)| {
-            let point = cursor * window.scale_factor() / context.pixels_per_point();
-            rect.contains(egui::pos2(point.x, point.y))
-        });
-    // `wants_pointer_input` alone is false on a press that no widget claimed, even over an area.
-    ownership.pointer = inside && !context.wants_pointer_input() && !context.is_pointer_over_area();
+    let open = context.filter(|_| !covered && !menu_open && window.focused);
+    ownership.keyboard = open.is_some_and(|context| !context.wants_keyboard_input());
+    let on_world = |at: Vec2| {
+        open.zip(geometry.world).is_some_and(|(context, world)| {
+            let point = at * window.scale_factor() / context.pixels_per_point();
+            let point = egui::pos2(point.x, point.y);
+            world.contains(point) && !context.is_using_pointer() && !is_over_area(context, point)
+        })
+    };
+    let cursor = window.cursor_position();
+    ownership.pointer = cursor.is_some_and(on_world);
+    pointer.read(events.read(), (entity, window.size()), cursor, on_world);
+}
+
+/// Whether an area that takes input lies at `point`, in egui points: egui's
+/// `is_pointer_over_area` for any place, not only the pointer's.
+fn is_over_area(context: &egui::Context, point: egui::Pos2) -> bool {
+    // The background is one layer under the whole window; the caller's world rectangle already
+    // leaves out the panels on it.
+    context
+        .layer_id_at(point)
+        .is_some_and(|layer| layer.order != egui::Order::Background)
 }
 
 /// Converts egui points to a nonempty physical viewport inside the window.

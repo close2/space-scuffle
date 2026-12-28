@@ -43,7 +43,7 @@ use sim_types::{AttackOrigin, Concealment, EntityId, PlayerId, SimScalar, UnitOr
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
 
-use battle_harness::{sim_position, Harness, LOCAL_PLAYER};
+use battle_harness::{sim_position, Harness, PointerInput, LOCAL_PLAYER};
 
 /// A window position over the inspector panel.
 const OVER_THE_PANEL: Vec2 = Vec2::new(100.0, 300.0);
@@ -704,6 +704,141 @@ fn two_right_presses_in_one_frame_issue_two_orders() {
             );
         }
     }
+}
+
+/// At four pictures a second a gesture and the move after it share frames. Every gesture acts
+/// where its buttons went down and up, wherever the cursor stands at the end of the frame, and
+/// a gesture that began over the inspector leaves the world alone.
+#[test]
+fn a_gesture_acts_where_the_buttons_changed_however_slow_the_picture_is() {
+    use PointerInput::{Down, RightDown, RightUp, To, Up};
+    let mut harness = Harness::battle();
+    let army = harness.local_army();
+    let unit = army[0];
+    let at = harness.unit_on_screen(unit);
+    let origin = harness.simulated_position(unit);
+    let goal = harness.open_ground(origin, 6.0);
+    let there = harness.ground_on_screen(goal);
+    let corner = harness.near(unit, Vec2::new(-6.0, -6.0));
+    let away = harness.ground_on_screen(corner);
+    let panel = OVER_THE_PANEL;
+    let (low, high) = (at - Vec2::splat(14.0), at + Vec2::splat(14.0));
+
+    let mut wrong = Vec::new();
+    // Each left gesture selects the unit; its cursor ends over empty ground or the inspector.
+    let selecting: [(&str, &[&[PointerInput]]); 9] = [
+        ("click, one frame", &[&[To(at), Down, Up, To(away)]]),
+        ("click, two frames", &[&[To(at), Down], &[Up, To(away)]]),
+        (
+            "click, moving on in the frame of the press",
+            &[&[To(at), Down, To(at + Vec2::X)], &[Up, To(away)]],
+        ),
+        (
+            "click, gone over the panel",
+            &[&[To(at), Down, Up, To(panel)]],
+        ),
+        (
+            "box, one frame",
+            &[&[To(low), Down, To(high), Up, To(away)]],
+        ),
+        (
+            "box, two frames",
+            &[&[To(low), Down, To(at)], &[To(high), Up, To(away)]],
+        ),
+        (
+            "box, begun as the cursor moves",
+            &[&[To(low), Down, To(high)], &[Up, To(away)]],
+        ),
+        (
+            "box, gone over the panel",
+            &[&[To(low), Down, To(high), Up, To(panel)]],
+        ),
+        (
+            "two clicks, one frame",
+            &[&[To(away), Down, Up, To(at), Down, Up, To(away)]],
+        ),
+    ];
+    for (name, frames) in selecting {
+        harness.click(MouseButton::Left, away);
+        assert!(harness.selection().ids().is_empty(), "{name}: cleared");
+        harness.play_slowly(250, frames);
+        let selected = harness.selection().ids();
+        // A box may take a neighbour too; a click takes the unit alone.
+        if !selected.contains(&unit) || (name.contains("click") && selected.len() != 1) {
+            wrong.push(name);
+        }
+    }
+    // A press on the inspector is not the world's, though the cursor ends over empty ground.
+    let refused: [(&str, &[&[PointerInput]]); 2] = [
+        (
+            "panel click, one frame",
+            &[&[To(panel), Down, Up, To(away)]],
+        ),
+        (
+            "panel click, two frames",
+            &[&[To(panel), Down, To(away)], &[Up]],
+        ),
+    ];
+    for (name, frames) in refused {
+        harness.select(unit);
+        harness.play_slowly(250, frames);
+        if harness.selection().ids() != [unit] {
+            wrong.push(name);
+        }
+    }
+    // Each right press orders the selected unit to the ground it was made at.
+    let ordering: [(&str, usize, &[&[PointerInput]]); 6] = [
+        (
+            "order, one frame",
+            1,
+            &[&[To(there), RightDown, RightUp, To(away)]],
+        ),
+        (
+            "order, two frames",
+            1,
+            &[&[To(there), RightDown], &[RightUp, To(away)]],
+        ),
+        (
+            "order, gone over the panel",
+            1,
+            &[&[To(there), RightDown, RightUp, To(panel)]],
+        ),
+        (
+            "right press on the panel",
+            0,
+            &[&[To(panel), RightDown, RightUp, To(away)]],
+        ),
+        (
+            "select and order, one frame",
+            1,
+            &[&[To(at), Down, Up, To(there), RightDown, RightUp, To(away)]],
+        ),
+        (
+            "order and deselect, one frame",
+            1,
+            &[&[To(there), RightDown, RightUp, To(away), Down, Up]],
+        ),
+    ];
+    for (name, orders, frames) in ordering {
+        if name.starts_with("select") {
+            harness.click(MouseButton::Left, away);
+        } else {
+            harness.select(unit);
+        }
+        let before = harness.pending_orders();
+        harness.play_slowly(250, frames);
+        let given = pending_commands(&harness).split_off(before);
+        let aimed = given.iter().all(|command| match command.order {
+            UnitOrder::Move { target } => {
+                Vec2::from_array(target.to_f32_array()).distance(goal) < 0.5
+            }
+            _ => false,
+        });
+        if given.len() != orders || !aimed {
+            wrong.push(name);
+        }
+    }
+    assert_eq!(wrong, Vec::<&str>::new());
 }
 
 #[test]
