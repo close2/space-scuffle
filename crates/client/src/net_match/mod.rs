@@ -538,7 +538,8 @@ impl NetMatch {
     }
 
     /// Takes this side's place in the match with the world rebuilt to `tick`, which has `checksum`.
-    /// If it is not the other side's world, the match ends, and [`Self::rejoin_error`] says why.
+    /// The match ends if that is not the other side's world, and if the record was not run to its end,
+    /// which [`Self::rejoin_error`] says.
     pub(crate) fn rejoin(&mut self, tick: Tick, checksum: u64) {
         if let Err(error) = self.session.rejoin(tick, checksum) {
             error!("The match cannot be entered again: {error}");

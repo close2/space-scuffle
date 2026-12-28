@@ -52,7 +52,7 @@ fn run(file: &Path, assets: Option<PathBuf>) -> Result<bool, Box<dyn std::error:
     );
     if let Some(desync) = record.desync {
         println!(
-            "the two games parted at tick {}: {:016x} on the recording machine, {:016x} on the other",
+            "the two games were found to differ at tick {}: {:016x} on the recording machine, {:016x} on the other",
             desync.tick.0, desync.ours, desync.theirs
         );
     }

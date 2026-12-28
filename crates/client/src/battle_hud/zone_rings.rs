@@ -1,5 +1,5 @@
-//! The zone rings: the circle a zoned mode holds, and the circles that help to aim: of a zone switch
-//! or a cast under the cursor, and of the caster's range (plan `2026-12-08-liberator-defender-viking-landing` §10, C-2, C-4).
+//! The zone rings: the circle a zoned mode holds, the sight of the watchtower looked at, and the
+//! circles that help to aim: of a zone switch or a cast under the cursor, and of the caster's range (plan `2026-12-08-liberator-defender-viking-landing` §10, C-2, C-4).
 //!
 //! # Responsibility
 //! Owns [`ZoneRingPool`] and [`update_zone_rings`]. Every shown unit whose bubble carries a
@@ -46,6 +46,9 @@ const CURSOR_SOURCE: EntityId = EntityId(u32::MAX);
 
 /// The source the ring of a cast's range is filed under.
 const RANGE_SOURCE: EntityId = EntityId(u32::MAX - 1);
+
+/// The source the ring of a watchtower's sight is filed under.
+const TOWER_SOURCE: EntityId = EntityId(u32::MAX - 2);
 
 /// Adds the rings that show what a click at `aim` (world units) would do while a cast at a point is
 /// armed: the area it strikes there, and how far the selected unit that would take the click casts
@@ -209,6 +212,17 @@ pub fn update_zone_rings(
         Some(world) => {
             let bubbles = &session.frames.presented().bubbles;
             held_zone_rings(bubbles, &world.catalog, fog.as_deref(), &mut pool.wanted);
+            let tower = selection
+                .tower()
+                .and_then(|index| world.map.watchtowers().get(index));
+            if let Some(tower) = tower {
+                pool.wanted.push(ShownRing {
+                    source: TOWER_SOURCE,
+                    level: 1,
+                    centre: [tower.pos.x.to_f32(), tower.pos.y.to_f32()],
+                    radius: tower.reveal_radius.to_f32(),
+                });
+            }
             let ground = view
                 .cursor_in_viewport()
                 .and_then(|cursor| view.ray(cursor))

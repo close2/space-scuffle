@@ -33,7 +33,7 @@ use crate::identity::MatchSetup;
 use crate::link::Link;
 use crate::message::{Coming, Goodbye, Message, Piece, OPEN_KEY};
 use crate::outcome::{NoWinner, Outcome, Side};
-use crate::play::{Play, Standing, Turn, Violation};
+use crate::play::{Desync, Play, Standing, Turn, Violation};
 use crate::rejoin::{comes_back, read_package, write_package, History, RejoinError, ReturnStage};
 use crate::transfer::{Arrivals, Shipment};
 use sim_types::Tick;
@@ -220,11 +220,12 @@ impl Lockstep {
     }
 
     /// Takes this side's place in the match again. `tick` and `checksum` are those of the world the
-    /// caller has built and run through the record.
+    /// caller has built and run through the record. If it is not the partner's world, the session ends
+    /// on both sides with [`EndReason::Desync`], as in a running match.
     ///
     /// # Errors
-    /// [`RejoinError::NotReplaying`] outside [`Phase::Replaying`], and the others if the rebuilt
-    /// world is not the partner's. The session is then as before, for the caller to
+    /// [`RejoinError::NotReplaying`] outside [`Phase::Replaying`], and [`RejoinError::WrongTick`] if
+    /// not every recorded tick was run. The session is then as before, for the caller to
     /// [`Self::leave`].
     pub fn rejoin(&mut self, tick: Tick, checksum: u64) -> Result<(), RejoinError> {
         let Stage::Returning(back) = &mut self.stage else {
@@ -240,10 +241,13 @@ impl Lockstep {
             });
         }
         if checksum != standing.checksum {
-            return Err(RejoinError::WrongWorld {
-                rebuilt: checksum,
-                partner: standing.checksum,
-            });
+            let desync = Desync {
+                tick,
+                ours: checksum,
+                theirs: standing.checksum,
+            };
+            self.end_on_desync(Err(desync));
+            return Ok(());
         }
         let parts = back.replay.take().zip(back.link.take());
         let ((standing, history), mut link) = parts.ok_or(RejoinError::NotReplaying)?;

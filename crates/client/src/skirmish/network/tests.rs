@@ -21,7 +21,7 @@ use super::view::{
 };
 use super::{view, NetRequest, NetScreens};
 use crate::skirmish::content::{FactionChoice, MapChoice, SkirmishContent};
-use crate::skirmish::Choices;
+use crate::skirmish::{Choices, Tone};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -613,7 +613,7 @@ fn a_host_whose_guest_is_gone_waits_for_the_next_one_and_reads_why() -> TestResu
         net.observe(&report(Phase::Playing(&agreed), Some(Wait::Loading)));
         net.observe(&report(Phase::Ended(&reason), None));
         assert!(net.lost_its_guest());
-        net.host_again = net.failure();
+        net.host_again = net.failure().map(|failure| failure.to_string());
         net.leave();
         assert_eq!(net.take_request(), Some(NetRequest::Leave));
         net.resume_hosting();
@@ -865,6 +865,7 @@ fn an_offered_match_is_not_said_to_go_on_before_the_other_game_has_answered() ->
     net.observe(&report(Phase::Returning, None));
     net.observe(&report(Phase::Ended(&EndReason::NoAnswer), None));
     let failure = net.failure().ok_or("a failure")?;
+    assert_eq!(failure.tone(), Tone::Fault, "{failure}");
     assert!(
         failure.contains("if Ben's was closed too, it cannot go on and nobody knows how it ended."),
         "{failure}"
@@ -981,6 +982,7 @@ fn a_way_back_into_an_ended_match_says_how_it_ended() -> TestResult {
         let reason = EndReason::NoMatch(Some(outcome));
         net.observe(&report(Phase::Ended(&reason), None));
         let failure = net.failure().ok_or("a failure")?;
+        assert_eq!(failure.tone(), Tone::Result, "{failure}");
         for part in [who, why, "Ben"] {
             assert!(failure.contains(part), "{failure}");
         }
@@ -993,7 +995,11 @@ fn a_match_the_other_side_never_came_to_has_no_winner() -> TestResult {
     let mut net = playing(Some(Wait::Loading))?;
     net.observe(&report(Phase::Ended(&EndReason::PeerLeft), None));
     assert_eq!(net.match_sign(), None);
-    assert_eq!(net.failure().as_deref(), Some("Ben left the match."));
+    let failure = net.failure().ok_or("a failure")?;
+    assert_eq!(
+        (&*failure, failure.tone()),
+        ("Ben left the match.", Tone::Fault)
+    );
     Ok(())
 }
 

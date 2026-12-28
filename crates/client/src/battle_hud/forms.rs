@@ -234,13 +234,28 @@ impl<'a> Forms<'a> {
 
     /// `text` in a dark strip with an edge of `color`, as wide as `ui`.
     pub fn strip(&self, ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
+        let fill = Color32::from_rgb(16, 12, 12);
+        self.framed_strip(ui, text, (fill, color, color))
+    }
+
+    /// `text` that reports something and is no fault, in a strip that looks like the wells.
+    pub fn news(&self, ui: &mut egui::Ui, text: &str) -> egui::Response {
+        self.framed_strip(ui, text, (look::WELL, look::EDGE_LIT, look::BRIGHT))
+    }
+
+    fn framed_strip(
+        &self,
+        ui: &mut egui::Ui,
+        text: &str,
+        (fill, edge, words): (Color32, Color32, Color32),
+    ) -> egui::Response {
         let framed = egui::Frame::NONE
-            .fill(Color32::from_rgb(16, 12, 12))
-            .stroke(Stroke::new(1.0_f32, color))
+            .fill(fill)
+            .stroke(Stroke::new(1.0_f32, edge))
             .inner_margin(self.points(WELL_MARGIN))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(self.words(text, LINE_SIZE, color));
+                ui.label(self.words(text, LINE_SIZE, words));
             });
         framed.response
     }

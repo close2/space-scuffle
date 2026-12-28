@@ -754,7 +754,8 @@ pub fn load_registry(
         &entries,
         placeholders.as_ref().ok().and_then(Option::as_ref),
     );
-    info!("{summary}");
+    // Its words are for whoever audits the media. To a player they read like a fault.
+    debug!("{summary}");
     let mut status = ClientMediaStatus {
         entries,
         concept,

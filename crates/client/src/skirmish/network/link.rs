@@ -49,7 +49,7 @@ use crate::net_match::trial::{NetTrial, RoughLink};
 use crate::net_match::NetMatch;
 use crate::runtime_battle::loading::MatchLoad;
 use crate::skirmish::match_up::fresh_seed;
-use crate::skirmish::{SetupPhase, SkirmishSetup};
+use crate::skirmish::{Notice, SetupPhase, SkirmishSetup};
 use crate::ResolvedAssetsRoot;
 use sim_types::MatchResult;
 
@@ -536,7 +536,7 @@ pub(in crate::skirmish) fn serve_requests(
                 }
             }
             NetRequest::GiveUpOther(other) => {
-                setup.failure = give_up_other(&other, &mut farewells);
+                setup.notice = give_up_other(&other, &mut farewells).map(Notice::fault);
             }
             NetRequest::Answer { question, yes } => {
                 if let Some(net) = &mut net {
