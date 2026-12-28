@@ -350,6 +350,8 @@ pub struct Strategy {
     pub casting: Option<CastingPlan>,
     /// Whether energy is spent on faster production.
     pub quickens: bool,
+    /// Whether no structure is raised where it would shut in the widest units of a producer.
+    pub keeps_exits: bool,
     /// When to give the match up.
     pub surrender: Option<SurrenderPlan>,
 }
@@ -423,6 +425,7 @@ impl OpponentScript {
             stage_distance: cells("attack.stage_distance", self.attack.stage_distance)?,
             casting: self.casting,
             quickens: true,
+            keeps_exits: true,
             surrender: self.surrender,
         })
     }

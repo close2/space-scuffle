@@ -35,6 +35,7 @@ mod building;
 mod casting;
 mod economy;
 mod error;
+mod exits;
 mod expansion;
 mod forces;
 mod ground;
