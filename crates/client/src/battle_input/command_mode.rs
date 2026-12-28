@@ -33,7 +33,8 @@
 //! - Nothing here allocates, so reconciling on every frame costs no heap.
 
 use bevy::math::Vec3;
-use bevy::prelude::{ButtonInput, KeyCode, Res, ResMut, Resource};
+use bevy::prelude::{ButtonInput, EventReader, KeyCode, Res, ResMut, Resource};
+use bevy::window::WindowEvent;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_types::{
     AbilityEffectSpec, EntityId, PlayerId, RallyTarget, ResourceKind, ShapeKind, SimScalar,
@@ -58,7 +59,7 @@ pub struct ShiftKept(pub(super) Option<CommandMode>);
 
 impl ShiftKept {
     /// Ends `mode` if it is the one kept and Shift is no longer `held`.
-    fn release(&mut self, held: bool, mode: &mut CommandMode) {
+    pub(super) fn release(&mut self, held: bool, mode: &mut CommandMode) {
         if *mode == CommandMode::Normal {
             self.0 = None;
         } else if !held && self.0.take() == Some(*mode) {
@@ -67,18 +68,29 @@ impl ShiftKept {
     }
 }
 
-/// Disarms the mode that only Shift kept, on the frame Shift is released and before anything reads
-/// that frame's clicks.
+/// Disarms the mode that only Shift kept, before the interface reads a frame in which Shift is no
+/// longer held. When a button was pressed in the frame before Shift went up, the press still meets
+/// the mode, and [`collect_pointer_intent`](super::collect_pointer_intent) disarms it in its turn.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
 pub fn release_shift_kept_mode(
+    mut events: EventReader<'_, '_, WindowEvent>,
     keyboard: Res<'_, ButtonInput<KeyCode>>,
     mut kept: ResMut<'_, ShiftKept>,
     mut mode: ResMut<'_, CommandMode>,
 ) {
-    if kept.0.is_some() {
+    // Read on every frame, so that no press of an earlier frame is left to count.
+    let first = events.read().find_map(|event| match event {
+        WindowEvent::MouseButtonInput(input) if input.state.is_pressed() => Some(true),
+        WindowEvent::KeyboardInput(input) if SHIFT_MODIFIERS.contains(&input.key_code) => {
+            (!input.state.is_pressed()).then_some(false)
+        }
+        _ => None,
+    });
+    events.clear();
+    if kept.0.is_some() && first != Some(true) {
         kept.release(any_pressed(&keyboard, &SHIFT_MODIFIERS), &mut mode);
     }
 }

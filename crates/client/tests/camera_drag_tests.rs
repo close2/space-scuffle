@@ -1,7 +1,7 @@
 //! Runs the production camera and engine projection systems with ordered window
 //! events. These are scheduled integration tests, not claims of native OS delivery.
 
-use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseWheel};
+use bevy::input::mouse::{MouseButtonInput, MouseMotion};
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::camera::{camera_system, ManualTextureViews, Viewport};
@@ -9,8 +9,10 @@ use bevy::window::{
     PrimaryWindow, WindowCreated, WindowEvent, WindowFocused, WindowResized,
     WindowScaleFactorChanged,
 };
+use bevy_egui::{egui, EguiContext, EguiUserTextures};
 use client::camera_drag::CameraDragState;
-use client::input_policy::{InputOwnership, ViewportCoordinates};
+use client::input_policy::{InputOwnership, UiGeometry, ViewportCoordinates};
+use client::world_pointer::WorldPointer;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -29,13 +31,22 @@ impl Rig {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<CameraDragState>()
+            .init_resource::<EguiUserTextures>()
+            .init_resource::<WorldPointer>()
+            .insert_resource(UiGeometry {
+                world: Some(egui::Rect::from_min_max(
+                    egui::pos2(360.0 * scale, 24.0 * scale),
+                    egui::pos2(1280.0 * scale, 480.0 * scale),
+                )),
+                ..default()
+            })
+            .insert_resource(InputOwnership::interactive())
             .add_event::<AssetEvent<Image>>()
             .add_event::<WindowCreated>()
             .add_event::<WindowResized>()
             .add_event::<WindowScaleFactorChanged>()
             .add_event::<WindowEvent>()
             .add_event::<MouseMotion>()
-            .add_event::<MouseWheel>()
             .add_event::<AppExit>();
         let mut window = Window {
             focused: true,
@@ -43,7 +54,10 @@ impl Rig {
         };
         window.resolution.set_scale_factor_override(Some(scale));
         window.resolution.set(1280.0, 720.0);
-        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+        let window = app
+            .world_mut()
+            .spawn((window, PrimaryWindow, EguiContext::default()))
+            .id();
         let mut rts = client::RtsCamera::hero_framing();
         rts.distance = distance;
         let camera = app
@@ -62,14 +76,15 @@ impl Rig {
                 rts,
             ))
             .id();
-        app.insert_resource(InputOwnership {
-            interactive: true,
-            window: Some(window),
-            keyboard: true,
-            pointer: true,
-        })
-        .add_systems(PreUpdate, camera_system::<Projection>)
-        .add_systems(Update, client::camera_control_system);
+        app.add_systems(PreUpdate, camera_system::<Projection>)
+            .add_systems(
+                Update,
+                (
+                    client::input_policy::sample_input_ownership,
+                    client::camera_control_system,
+                )
+                    .chain(),
+            );
         app.update();
         app.update();
         Self {
@@ -80,6 +95,9 @@ impl Rig {
     }
 
     fn cursor(&mut self, point: Vec2) {
+        if let Some(mut window) = self.app.world_mut().get_mut::<Window>(self.window) {
+            window.set_cursor_position(Some(point));
+        }
         self.app
             .world_mut()
             .send_event(WindowEvent::CursorMoved(CursorMoved {

@@ -135,14 +135,17 @@ pub fn selection_system(
         return;
     }
     // One actor is selected at a time, so the frame's last press decides.
-    let pressed = pointer.steps().iter().rev().find_map(|step| match *step {
-        PointerStep::Pressed {
-            button: MouseButton::Left,
-            at,
-            on_world: true,
-        } => Some(at),
-        _ => None,
-    });
+    let pressed = pointer
+        .steps()
+        .iter()
+        .rev()
+        .find_map(|step| match step.change {
+            PointerStep::Pressed {
+                button: MouseButton::Left,
+                on_world,
+            } => on_world,
+            _ => None,
+        });
     let Some(cursor_pos) = pressed else {
         return;
     };

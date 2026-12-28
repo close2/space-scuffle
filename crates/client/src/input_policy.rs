@@ -134,7 +134,7 @@ impl InputOwnership {
 }
 
 /// Samples current-pass UI ownership after widgets have consumed their input, for the pointer now
-/// and for each press of the frame at its own place ([`WorldPointer`]).
+/// and for each press and wheel turn of the frame at its own place ([`WorldPointer`]).
 #[expect(
     clippy::needless_pass_by_value,
     clippy::too_many_arguments,
@@ -144,6 +144,7 @@ pub fn sample_input_ownership(
     mut ownership: ResMut<'_, InputOwnership>,
     mut pointer: ResMut<'_, WorldPointer>,
     mut events: EventReader<'_, '_, WindowEvent>,
+    keyboard: Res<'_, ButtonInput<KeyCode>>,
     windows: Query<'_, '_, (Entity, &Window), With<PrimaryWindow>>,
     mut contexts: EguiContexts<'_, '_>,
     geometry: Res<'_, UiGeometry>,
@@ -178,7 +179,8 @@ pub fn sample_input_ownership(
     };
     let cursor = window.cursor_position();
     ownership.pointer = cursor.is_some_and(on_world);
-    pointer.read(events.read(), (entity, window.size()), cursor, on_world);
+    let place = (entity, window.size());
+    pointer.read(events.read(), place, cursor, &keyboard, on_world);
 }
 
 /// Whether an area that takes input lies at `point`, in egui points: egui's
