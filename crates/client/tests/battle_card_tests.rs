@@ -37,6 +37,7 @@ use client::battle_hud::card::{
 };
 use client::battle_hud::feed::{BattleFeed, FeedTone};
 use client::battle_hud::model::HudModel;
+use client::battle_hud::module_hosts::{ModuleHostMarker, ModuleHostMarkers};
 use client::battle_hud::placement::{PlacementGhost, PlacementGhostAssets, PlacementPreview};
 use client::battle_hud::planned_sites::PlannedSiteMarker;
 use client::battle_hud::queue::{QueuePanel, QUEUE_ROWS, SINGLE_LINE_ROWS};
@@ -2358,6 +2359,113 @@ fn assert_ghost_is(harness: &mut Harness, legal: bool) {
         &assets.refused
     };
     assert_eq!(material, *wanted);
+}
+
+/// While a module is placed, the buildings that could take one are marked, and a red site says why
+/// at the pointer: one that already has a module, finished or not, takes no second.
+#[test]
+fn placing_a_module_marks_who_could_take_it_and_says_why_beside_the_pointer() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    harness
+        .world_mut()
+        .player_resources
+        .get_mut(LOCAL_PLAYER)
+        .expect("invariant: LOCAL_PLAYER has a player slot")
+        .gas = RICH;
+    let worker = worker(&harness);
+    let [bay_type, pod_type] =
+        ["assembly_bay_dome", "duplicator_module_pod"].map(|name| slug(&harness, name));
+    let free = structure_near(&mut harness, worker, bay_type, LOCAL_PLAYER);
+    let taken = structure_near(&mut harness, worker, bay_type, LOCAL_PLAYER);
+    let corner = harness.world().map.structures()[&taken].top_left;
+    let pod = [(3, 0), (0, 3), (-2, 0), (0, -2)]
+        .into_iter()
+        .find_map(|(dx, dy)| {
+            let x = corner.0.checked_add_signed(dx)?;
+            let y = corner.1.checked_add_signed(dy)?;
+            let world = harness.world_mut();
+            world.spawn_structure(pod_type, LOCAL_PLAYER, x, y).ok()
+        })
+        .expect("free cells beside the bay");
+    run_ticks(&mut harness, 2);
+    harness.select(worker);
+    assert_eq!(hosts(&harness), [], "nothing is being placed");
+    arm_placement(&mut harness, pod_type);
+    harness.step(1);
+    assert_eq!(hosts(&harness), [free]);
+    assert_eq!(shown_host_marks(&mut harness), 1);
+
+    // Still being built, a module holds its building as a finished one does.
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&pod)
+        .expect("the pod")
+        .is_completed = false;
+    run_ticks(&mut harness, 1);
+    assert_eq!(hosts(&harness), [free]);
+
+    // A site with a gap to every building is red, and says so under the pointer.
+    let spot = {
+        let world = harness.world();
+        let archetype = world.catalog.get(pod_type).unwrap();
+        let origin = harness.simulated_position(free);
+        (-8..=8)
+            .flat_map(|x| (-8..=8).map(move |y| origin + Vec2::new(x as f32, y as f32)))
+            .filter(|point| {
+                placement_cell(world, archetype, point.x, point.y).is_some_and(|cell| {
+                    world.preview_site(LOCAL_PLAYER, pod_type, cell.0, cell.1)
+                        == Err(SiteRefusal::NothingToServe)
+                })
+            })
+            .min_by(|a, b| a.distance(origin).total_cmp(&b.distance(origin)))
+            .expect("there is open ground about the bay")
+    };
+    harness.look_at(spot);
+    let on_screen = harness.ground_on_screen(spot);
+    harness.move_cursor(on_screen);
+    harness.step(3);
+    assert_eq!(
+        preview(&harness).verdict,
+        Some(Err(SiteRefusal::NothingToServe))
+    );
+    let note = geometry(&harness).site_note.expect("the reason is drawn");
+    assert!((note.center().x - on_screen.x).abs() < 2.0, "{note:?}");
+    assert!(
+        note.top() > on_screen.y && note.top() - on_screen.y < 60.0,
+        "{note:?}"
+    );
+
+    let kept = |harness: &Harness| {
+        let markers = harness.app.world().resource::<ModuleHostMarkers>();
+        (markers.retained_buffers(), markers.pool)
+    };
+    let before = kept(&harness);
+    run_ticks(&mut harness, 3);
+    harness.step(3);
+    assert_eq!(kept(&harness), before);
+
+    harness.tap_key(CANCEL_KEY);
+    harness.step(1);
+    assert_eq!(hosts(&harness), []);
+    assert_eq!(shown_host_marks(&mut harness), 0);
+    assert_eq!(geometry(&harness).site_note, None);
+}
+
+/// The buildings marked as able to take the module being placed.
+fn hosts(harness: &Harness) -> &[EntityId] {
+    &harness.app.world().resource::<ModuleHostMarkers>().hosts
+}
+
+/// How many of the marks under them are on screen.
+fn shown_host_marks(harness: &mut Harness) -> usize {
+    let world = harness.app.world_mut();
+    let mut marks = world.query_filtered::<&Visibility, With<ModuleHostMarker>>();
+    marks
+        .iter(world)
+        .filter(|&&visibility| visibility != Visibility::Hidden)
+        .count()
 }
 
 /// Arms placement of `structure` through the card.

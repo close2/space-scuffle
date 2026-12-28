@@ -18,7 +18,8 @@
 //!                      refresh_command_card, refresh_queue_panel, refresh_result_screen,
 //!                      refresh_match_notices;
 //!                      sync_attack_snapshots after refresh_battle_fog
-//! Present              update_placement_preview, update_planned_sites, update_power_rings,
+//! Present              update_placement_preview, update_planned_sites, update_module_hosts,
+//!                      update_power_rings,
 //!                      update_zone_rings
 //! ```
 //! `apply_battle_fog` alone also runs under `Sandbox`, where there is no fog, because a housed
@@ -56,6 +57,7 @@ pub mod idle_workers;
 pub mod look;
 pub mod match_notices;
 pub mod model;
+pub mod module_hosts;
 pub mod panels;
 pub mod placement;
 pub mod planned_sites;
@@ -266,6 +268,7 @@ impl Plugin for BattleHudPlugin {
             .init_resource::<model::HudModel>()
             .init_resource::<feed::BattleFeed>()
             .init_resource::<planned_sites::PlannedSiteMarkers>()
+            .init_resource::<module_hosts::ModuleHostMarkers>()
             .init_resource::<card::CommandCard>()
             .init_resource::<queue::QueuePanel>()
             .init_resource::<actions::HudIntent>()
@@ -313,6 +316,7 @@ impl Plugin for BattleHudPlugin {
                         .in_set(BattleSet::PreparePresentation),
                     placement::update_placement_preview.in_set(BattleSet::Present),
                     planned_sites::update_planned_sites.in_set(BattleSet::Present),
+                    module_hosts::update_module_hosts.in_set(BattleSet::Present),
                     // After the minimap's alerts, which empty their log for a new session.
                     held_back::report_power_losses
                         .after(crate::minimap::collect_alerts)
