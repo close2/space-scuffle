@@ -145,7 +145,7 @@ flowchart TD
 | 14 | **Weapons Arsenal Dome** | `weapons_arsenal_dome` | Armory | 3x3 | 150 / 50 | 1161 (46.4s) | 750 / 1 | Researches Vehicle Weapons 1-3, Ship Weapons 1-3, Vehicle & Ship Plating 1-3. Unlocks L2/L3 Infantry upgrades. | `machining_plant_dome` |
 | 15 | **Fusion Reactor Dome** | `fusion_reactor_dome` | Fusion Core | 3x3 | 150 / 150 | 1161 (46.4s) | 750 / 1 | Researches Advanced Ballistics. Unlocks advanced capital ordnance. | `aerospace_hangar_dome` |
 | 16 | **Tech Module Pod** | `tech_module_pod` | Tech Lab | 2x2 | 50 / 25 | 446 (17.8s) | 400 / 1 | Stands free; one serves the whole base. Required by Combat Shield, Overclock, Concussive Shells and Cloaking Field. | — |
-| 17 | **Duplicator Module Pod** | `duplicator_module_pod` | Reactor | 2x2 | 50 / 50 | 893 (35.7s) | 400 / 1 | Offered to nobody (`not_offered`): production in parallel is not modelled (Q0295). | — |
+| 17 | **Duplicator Module Pod** | `duplicator_module_pod` | Reactor | 2x2 | 50 / 50 | 893 (35.7s) | 400 / 1 | Must touch an Assembly Bay, Machining Plant or Aerospace Hangar without a pod of its own (one cell of edge is enough); that dome then trains 2 units at once (Q0295). | — |
 
 ### 3.3 Scaling Weapon, Armor & Plating Upgrades: Automaton Directorate
 

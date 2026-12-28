@@ -508,6 +508,7 @@ impl SimWorld {
         // of the state the previous tick left (plan `2026-12-02-morphs-larva-warpin-power`
         // D-12).
         self.update_power();
+        self.update_extra_lines();
         self.process_commands_prevalidated(input);
         self.update_production_and_buffs();
         // Creep after production, so a foundation laid or a structure completed this tick

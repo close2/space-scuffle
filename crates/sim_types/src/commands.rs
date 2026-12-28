@@ -1237,6 +1237,10 @@ pub struct ArchetypeCapabilities {
     /// every archetype that works without power.
     #[serde(default)]
     pub power_user: Option<crate::power::PowerUserSpec>,
+    /// The production lines this structure adds to the one it touches and serves (5.0.14's
+    /// Reactor). `None` for every archetype that adds none.
+    #[serde(default)]
+    pub extra_lines: Option<crate::extra_lines::ExtraLinesSpec>,
     /// This gate's warp ability (5.0.14 `CAbilWarpTrain`; plan
     /// `2026-12-02-morphs-larva-warpin-power` D-13): what it warps in, into which power network,
     /// how fast and at what charge. `None` for every archetype that warps nothing in.

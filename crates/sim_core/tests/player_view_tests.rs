@@ -364,6 +364,16 @@ fn order_for(world: &SimWorld, subject: CommandSubject) -> Result<UnitOrder, Box
     })
 }
 
+/// Whether `subject` can be ordered somewhere at all: a module that adds production lines has no
+/// site while no structure it could serve stands, which the preview says and not the option.
+fn has_a_place(world: &SimWorld, subject: CommandSubject) -> bool {
+    let CommandSubject::Raise(structure) = subject else {
+        return true;
+    };
+    let module = |arch: &UnitArchetype| arch.capabilities.extra_lines.is_some();
+    !world.catalog.get(structure).is_ok_and(module) || open_site(world, structure).is_ok()
+}
+
 /// What a game command's outcome says, in the view's terms.
 fn game_verdict(
     option: &CommandOptionView,
@@ -423,6 +433,7 @@ fn check_agreement(mut world: SimWorld) -> Result<Vec<Verdict>, Box<dyn Error>> 
         .options
         .iter()
         .filter(|option| !morph(option))
+        .filter(|option| has_a_place(&world, option.subject))
         .collect();
     let mut commands = Vec::with_capacity(options.len());
     for option in &options {
@@ -1277,6 +1288,7 @@ fn lift_other_rules(world: &mut SimWorld, ids: &[UnitTypeId]) -> TestResult {
         arch.requires_structures.clear();
         arch.placement_requires = sim_types::PlacementFlags::empty();
         arch.capabilities.power_user = None;
+        arch.capabilities.extra_lines = None;
     }
     Ok(())
 }

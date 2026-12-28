@@ -5,6 +5,8 @@
 //! `WaitForFood`): a job admitted to an empty queue starts at once and takes its supply with its
 //! price, refused if the supply is not there; a job admitted behind others holds none and takes
 //! it when it reaches the front, waiting there, its countdown not started, while it does not fit.
+//! A module beside a structure adds lines to its queue ([`lines`]): the jobs after the front one
+//! that have a line start and count down with it.
 //! Completion transfers the running job's supply into a registered entity, or into a researched
 //! upgrade. Cancelling a queued job returns exactly what it holds.
 //! Logical failures occur before authoritative writes. Scratch/output buffers are
@@ -15,6 +17,7 @@ mod consumed;
 mod exits;
 mod larva;
 mod lifecycle;
+mod lines;
 mod morph;
 mod placed;
 mod rally;
@@ -77,14 +80,25 @@ pub struct ProductionJob {
     /// Supply this job holds now: the product's supply cost while it is in production, 0 while
     /// it waits; research jobs hold 0 always (plan `2026-11-23-production-queue` D-1).
     pub reserved_supply: Supply,
-    /// Whether this job has started: true for at most the front job of a queue, from the update
-    /// in which it starts (at admission to an empty queue, or when it reaches the front and
-    /// counts down) until it leaves the queue (plan `2026-11-23-production-queue` D-1).
+    /// Whether this job is running, from the update in which it starts (at admission to an empty
+    /// queue, or when it reaches one of the queue's lines and counts down) until it leaves the
+    /// queue (plan `2026-11-23-production-queue` D-1). Running jobs stand at the front of the
+    /// queue, at most one for each line. A job whose line is lost with its module waits again,
+    /// with the ticks it still needs.
     pub in_production: bool,
     /// Minerals taken at admission, which cancelling returns.
     pub paid_minerals: u32,
     /// Gas taken at admission, which cancelling returns.
     pub paid_gas: u32,
+}
+
+impl ProductionJob {
+    /// Whether the job is done and leaves the queue as soon as it can: at once, or when a unit
+    /// finds a free exit.
+    #[must_use]
+    pub const fn is_ready(&self) -> bool {
+        self.in_production && self.remaining_ticks == 0
+    }
 }
 
 /// Corrupt state or unrepresentable arithmetic, never an ordinary player rejection.
@@ -272,7 +286,7 @@ pub enum ProductionBlock {
         /// Waiting producer.
         producer: EntityId,
     },
-    /// The front job has not started because its supply does not fit (plan
+    /// The first job that is not running has a line but has not started because its supply does not fit (plan
     /// `2026-11-23-production-queue` D-2; 5.0.14 `WaitForFood`); its countdown waits.
     SupplyWait {
         /// Waiting producer.
@@ -339,6 +353,9 @@ pub(crate) struct SelfDriven {
     /// `2026-12-15-swarm-playable` D-8); scratch, refilled by every production phase, never
     /// hashed.
     pub opening: Vec<EntityId>,
+    /// The modules that add production lines and the structures they serve ([`lines`]);
+    /// rebuilt at the start of every tick, never hashed.
+    pub extra_lines: lines::ExtraLines,
 }
 
 impl ProductionWorkspace {

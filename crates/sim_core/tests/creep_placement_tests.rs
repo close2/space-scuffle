@@ -349,6 +349,8 @@ fn a_row_refusing_creep_is_refused_on_creep() -> TestResult {
     assert_ne!(rows.len(), 0);
     for structure in rows {
         let (mut world, _) = creeped_world()?;
+        // That a module touches the structure it serves is another rule's business.
+        world.catalog.get_mut(structure)?.capabilities.extra_lines = None;
         let size = footprint(world.catalog.get(structure)?).ok_or("not a structure")?;
         assert_eq!(
             world.preview_site(ME, structure, ON_CREEP.0, ON_CREEP.1),

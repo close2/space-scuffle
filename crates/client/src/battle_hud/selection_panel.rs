@@ -33,7 +33,7 @@ use super::card_panel::{is_whole, socket};
 use super::look::{self, HudArt};
 use super::model::{FocusedUnit, HudModel};
 use super::panels::{panel_top, visible, CommandSurfaces};
-use super::queue::{item_label, QueuePanel, QUEUE_ROWS};
+use super::queue::{item_label, QueuePanel};
 use super::square_clicks::Square;
 use super::squares::SelectionTile;
 use super::HudGeometry;
@@ -77,7 +77,8 @@ const KIND_SIDES: [f32; 5] = [72.0, 64.0, 56.0, 48.0, 40.0];
 /// Gap between two grid squares.
 const TILE_GAP: f32 = 2.0;
 
-/// Side of the queue's front picture.
+/// Side of the picture of a job on one of the queue's lines: the front one's, and one more for
+/// each a module adds.
 const FRONT_SIDE: f32 = 46.0;
 
 /// Side of the queue's waiting pictures.
@@ -88,6 +89,9 @@ pub(super) const QUEUE_HEIGHT: f32 = FRONT_SIDE + LINE_SIZE + 5.0;
 
 /// Text sizes of a research's name in the queue, which has no picture.
 pub(super) const JOB_NAME_SIZES: [f32; 2] = [10.5, 9.5];
+
+/// Gap between two pictures of the queue.
+const JOB_GAP: f32 = 4.0;
 
 /// Size of the button cancelling a foundation.
 const CANCEL_BUTTON: Vec2 = egui::vec2(120.0, 24.0);
@@ -538,6 +542,14 @@ fn draw_focused_unit(
     if !model.power_line.is_empty() {
         geometry.power_line = stack.small(&model.power_line, look::WARNING);
     }
+    if !model.module_line.is_empty() {
+        let color = if model.module_idles {
+            look::WARNING
+        } else {
+            look::ACCENT
+        };
+        geometry.module_line = stack.small(&model.module_line, color);
+    }
     draw_focus_work(stack, model, focus, geometry);
     // Plan `2026-12-01-death-spawns-and-hangar-commands` D-10: the hangar's members, cached.
     if focus.hangar.is_some() && !model.hangar_line.is_empty() {
@@ -652,7 +664,7 @@ pub(super) fn draw_queue(
     }
 }
 
-/// Why the front job stands still, if it does.
+/// Why a job that could be at work stands still, if one does.
 const fn standstill(panel: &QueuePanel) -> Option<&'static str> {
     if panel.unpowered {
         Some(PAUSED_TEXT)
@@ -665,8 +677,35 @@ const fn standstill(panel: &QueuePanel) -> Option<&'static str> {
     }
 }
 
-/// Draws the queue of `structure`: the front job's name above a row of pictures, the front one
-/// largest, each with its progress. A click on a picture cancels its job.
+/// The places of `listed` pictures of a queue at the foot of `room`: `training` large ones, then
+/// the waiting ones in one row, or in two rows of smaller squares where one row does not fit.
+fn job_places(room: Rect, training: usize, listed: usize) -> impl Iterator<Item = Rect> {
+    let small = listed.saturating_sub(training);
+    #[expect(clippy::cast_precision_loss, reason = "a queue lists a few jobs")]
+    let along = move |count: usize, side: f32| count as f32 * (side + JOB_GAP);
+    let left = room.left() + along(training, FRONT_SIDE);
+    let one_row = training == 1 || left + along(small, WAITING_SIDE) - JOB_GAP <= room.right();
+    let (side, columns) = if one_row {
+        (WAITING_SIDE, small.max(1))
+    } else {
+        ((FRONT_SIDE - JOB_GAP) / 2.0, small.div_ceil(2))
+    };
+    (0..listed).map(move |position| {
+        let (corner, side) = if let Some(waiting) = position.checked_sub(training) {
+            let rows_below = (small - 1) / columns - waiting / columns;
+            let x = left + along(waiting % columns, side);
+            let y = room.bottom() - side - along(rows_below, side);
+            (egui::pos2(x, y), side)
+        } else {
+            let x = room.left() + along(position, FRONT_SIDE);
+            (egui::pos2(x, room.bottom() - FRONT_SIDE), FRONT_SIDE)
+        };
+        Rect::from_min_size(corner, Vec2::splat(side))
+    })
+}
+
+/// Draws the queue of `structure`: the names of what is being made above a row of pictures, those
+/// on a line largest, each with its progress. A click on a picture cancels its job.
 fn draw_jobs(
     ui: &mut egui::Ui,
     mut stack: Stack<'_>,
@@ -676,12 +715,12 @@ fn draw_jobs(
     geometry: &mut HudGeometry,
 ) {
     let (panel, model, art) = (surfaces.queue, surfaces.model, &surfaces.art);
-    let Some(front) = panel.rows[0] else {
+    if panel.rows[0].is_none() {
         return;
-    };
+    }
     let halted = standstill(panel);
     let (words, color) = halted.map_or_else(
-        || (item_label(model, front.item), look::TEXT),
+        || (panel.working.as_str(), look::TEXT),
         |why| (why, look::WARNING),
     );
     let named = stack.small(words, color);
@@ -692,15 +731,11 @@ fn draw_jobs(
         let place = (at, Align2::LEFT_TOP);
         look::line(&stack.painter, place, &model.haste_line, font, look::ACCENT);
     }
-    let mut corner = egui::pos2(stack.room.left(), stack.room.bottom() - FRONT_SIDE);
-    for position in 0..QUEUE_ROWS {
-        let side = if position == 0 {
-            FRONT_SIDE
-        } else {
-            WAITING_SIDE
-        };
-        let rect = Rect::from_min_size(corner, Vec2::splat(side));
-        corner = egui::pos2(rect.right() + 4.0, stack.room.bottom() - WAITING_SIDE);
+    let mut end = stack.room.left();
+    let places = job_places(stack.room, panel.training, panel.listed);
+    for (position, rect) in places.enumerate() {
+        let large = position < panel.training;
+        end = end.max(rect.right());
         let Some(row) = panel.rows[position] else {
             let edge = Stroke::new(1.0_f32, Color32::from_rgb(40, 46, 50));
             look::outline(&stack.painter, rect.shrink(0.5), look::CUT, edge);
@@ -712,9 +747,8 @@ fn draw_jobs(
         let bar = bar
             .translate(egui::vec2(0.0, -2.0))
             .with_max_x(rect.right() - 2.0);
-        if position == 0 || row.progress > 0.0 {
-            let stands = position == 0 && halted.is_some() || panel.unpowered;
-            let color = if stands {
+        if large || row.progress > 0.0 {
+            let color = if row.stands {
                 look::STANDING
             } else if hurried {
                 look::ACCENT
@@ -732,10 +766,8 @@ fn draw_jobs(
         look::tooltip(click, panel_top(ui), art, name, ["Click to cancel"]);
     }
     if !panel.overflow.is_empty() {
-        let at = (
-            corner + egui::vec2(2.0, WAITING_SIDE / 2.0),
-            Align2::LEFT_CENTER,
-        );
+        let middle = stack.room.bottom() - WAITING_SIDE / 2.0;
+        let at = (egui::pos2(end + JOB_GAP + 2.0, middle), Align2::LEFT_CENTER);
         let font = art.fonts.text(LINE_SIZE);
         look::line(&stack.painter, at, &panel.overflow, font, look::MUTED);
     }
@@ -808,6 +840,25 @@ fn draw_job(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The longer queue beside a module keeps one row where it fits and takes two where it does
+    /// not; no picture leaves the room or covers another.
+    #[test]
+    fn a_long_queue_fits_a_narrow_room() {
+        for (width, rows) in [(400.0, 1), (207.0, 2)] {
+            let room = Rect::from_min_size(Pos2::ZERO, egui::vec2(width, QUEUE_HEIGHT));
+            let places: Vec<Rect> = job_places(room, 2, 8).collect();
+            assert_eq!(places.len(), 8);
+            let mut tops: Vec<f32> = places[2..].iter().map(Rect::top).collect();
+            tops.dedup();
+            assert_eq!(tops.len(), rows, "{width}: {tops:?}");
+            for (index, place) in places.iter().enumerate() {
+                assert!(room.contains_rect(*place), "{place:?} leaves {width}");
+                let others = &places[index + 1..];
+                assert!(others.iter().all(|other| !place.intersects(*other)));
+            }
+        }
+    }
 
     /// Playtest 9, F7: a hall with a queue said "Raises your supply limit by 15....".
     #[test]
