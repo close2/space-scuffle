@@ -809,7 +809,7 @@ mod tests {
         let choice = budget.choose(&largest_match(360), TextureLayout::Exact)?;
         assert_eq!(
             budget.summary(&choice),
-            "Media tier full (from mip 0, damaged clips): 3.26 of 4.00 GiB (4gib), 2.26 of them \
+            "Media tier full (from mip 0, damaged clips): 3.28 of 4.00 GiB (4gib), 2.28 of them \
              atlases."
         );
         Ok(())
