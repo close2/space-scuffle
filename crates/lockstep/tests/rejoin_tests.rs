@@ -1087,6 +1087,21 @@ fn a_returning_player_learns_why_a_match_ended_undecided() -> TestResult {
     game.run(5_000)?;
     let told = EndReason::NoMatch(Some(Outcome::Nobody(NoWinner::Outage)));
     assert_eq!(game.end(lost), Some(&told));
+
+    // The two worlds parted, and one of the games was closed before its player had read so.
+    for lost in 0..2 {
+        let mut game = ToyMatch::running(3, Weather::ROUGH, 3_000)?;
+        game.toys[lost].mix(1);
+        game.run(2_000)?;
+        for side in 0..2 {
+            let end = game.end(side);
+            assert!(matches!(end, Some(EndReason::Desync(_))), "{end:?}");
+        }
+        game.restart(lost, 101)?;
+        game.run(5_000)?;
+        let told = EndReason::NoMatch(Some(Outcome::Nobody(NoWinner::Apart)));
+        assert_eq!(game.end(lost), Some(&told), "side {lost}");
+    }
     Ok(())
 }
 
