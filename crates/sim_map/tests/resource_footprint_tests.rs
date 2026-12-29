@@ -30,6 +30,7 @@
 mod way;
 use way::way_exists;
 
+use sim_map::fields::WallMask;
 use sim_map::validation::validate_resource_footprints;
 use sim_map::{
     CellFlags, CliffLevel, FootprintOccupant, GameMap, MapCell, MapError, MapFile,
@@ -709,4 +710,85 @@ fn digest_of_the_showcase_mesh_with_its_nodes_is_pinned() {
         "digest {:#x}",
         mesh.digest()
     );
+}
+
+/// A map with every kind of terrain wall: a level-2 plateau `side` cells wide at `(2, 2)`, whose
+/// convex corners are bevelled, and a cell nobody may enter; two minerals and a geyser.
+fn plateau(side: u32) -> GameMap {
+    let mut map = flat(
+        28,
+        vec![
+            node(ResourceKind::Mineral, (14, 4)),
+            node(ResourceKind::Mineral, (14, 6)),
+            node(ResourceKind::Gas, (20, 20)),
+        ],
+    );
+    for (x, y) in (2..2 + side).flat_map(|x| (2..2 + side).map(move |y| (x, y))) {
+        map.cell_mut(x, y).expect("on the map").cliff_level = CliffLevel(2);
+    }
+    map.cell_mut(24, 4)
+        .expect("on the map")
+        .flags
+        .remove(CellFlags::GROUND_PATHABLE);
+    map
+}
+
+/// The pathfinder keeps what the terrain alone decides, and the wall mask of the terrain takes
+/// what stands on it as a stamp: after every kind of footprint change both equal a whole build.
+/// So they do when the pathfinder is handed another map or an edited one, even one whose cell
+/// revision is that of the map before.
+#[test]
+fn what_is_kept_of_the_terrain_equals_a_whole_build() {
+    fn check(kept: &mut Pathfinder, map: &GameMap, terrain: &WallMask, what: &str) {
+        let version = kept.nav_version();
+        kept.recompute_clearance(map);
+        assert_eq!(kept.nav_version(), version.wrapping_add(1), "{what}");
+        let whole = Pathfinder::new(map);
+        assert!(kept.clearance_grids() == whole.clearance_grids(), "{what}");
+        let mut stamped = terrain.clone();
+        stamped.stamp_standing(map);
+        assert!(
+            WallMask::from_map(map).expect("a small map") == stamped,
+            "{what}"
+        );
+    }
+    let mut map = plateau(6);
+    let mut kept = Pathfinder::new(&map);
+    let terrain = WallMask::terrain(&map).expect("a small map");
+    assert_ne!(kept.convex_bevels(), []);
+    let site = StructureFootprint::square(3, 3);
+
+    map.place_resource_footprints(&table()).expect("open");
+    check(&mut kept, &map, &terrain, "nodes placed");
+    // Beside the cliff, on the plateau and in the open.
+    for (id, cell) in [(1, (8, 3)), (2, (4, 4)), (3, (12, 14))] {
+        map.place_structure(EntityId(id), cell, site).expect("open");
+        check(&mut kept, &map, &terrain, "a foundation");
+    }
+    let extractor = StructureFootprint {
+        shape: geyser_outline(),
+        ..site
+    };
+    map.place_structure_over_resource(EntityId(4), ResourceNodeId(2), extractor)
+        .expect("over the geyser");
+    check(&mut kept, &map, &terrain, "an extractor");
+    assert!(map.open_structure_footprint(EntityId(1)).expect("placed"));
+    check(&mut kept, &map, &terrain, "a footprint opened");
+    map.remove_resource_footprint(ResourceNodeId(0))
+        .expect("stands");
+    check(&mut kept, &map, &terrain, "a node mined out");
+    for id in 1..=4 {
+        map.remove_structure(EntityId(id)).expect("placed");
+        check(&mut kept, &map, &terrain, "a structure gone");
+    }
+
+    // Two copies edited apart have one cell revision and two terrains.
+    let (mut left, mut right) = (map.clone(), map);
+    left.cell_mut(22, 10).expect("on the map").cliff_level = CliffLevel(0);
+    right.cell_mut(10, 22).expect("on the map").flags = CellFlags::UNPASSABLE_CLIFF;
+    assert_eq!(left.cell_revision(), right.cell_revision());
+    for map in [&left, &right, &left, &plateau(4)] {
+        let terrain = WallMask::terrain(map).expect("a small map");
+        check(&mut kept, map, &terrain, "another terrain");
+    }
 }

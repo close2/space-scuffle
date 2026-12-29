@@ -151,6 +151,13 @@ type MapRevision = (u64, u64);
 #[derive(Debug)]
 struct TrueWalls {
     revision: MapRevision,
+    // PERFORMANCE RATIONALE:
+    // Why: Finding the terrain's walls reads every cell and its neighbours, and a foundation or a
+    // mined-out node, in the longest ticks of a match, changes none of them.
+    // What: Keep them until the map's cell revision moves, and stamp only what stands on them.
+    // Trade-off: One more bit per lattice point and terrain class.
+    /// The terrain walls of the class at that cell revision, with nothing standing on them.
+    terrain: WallMask,
     /// The walls `field` was built from: what the next revision is compared with.
     mask: WallMask,
     field: WallDistanceField,
@@ -922,9 +929,8 @@ fn open_mined_out_nodes(
         return Ok(());
     }
     ws.standing_nodes = standing;
-    if let Some(route) = ws.route.as_mut() {
-        let terrain = WallMask::terrain(&world.map).map_err(super::route::RouteError::from)?;
-        route.set_terrain(with_nodes(world, terrain))?;
+    if let (Some(route), Some(walls)) = (ws.route.as_mut(), ws.walls.as_ref()) {
+        route.set_terrain(with_nodes(world, walls.terrain.clone()))?;
     }
     for route in &mut ws.cliff_routes {
         let terrain = with_nodes(world, route.terrain.clone());
@@ -951,10 +957,13 @@ impl TrueWalls {
         class: TerrainClass,
         revision: MapRevision,
     ) -> Result<Self, CleanroomError> {
-        let mask =
-            WallMask::from_map_for(&world.map, class).map_err(super::route::RouteError::from)?;
+        let terrain =
+            WallMask::terrain_for(&world.map, class).map_err(super::route::RouteError::from)?;
+        let mut mask = terrain.clone();
+        mask.stamp_standing(&world.map);
         Ok(Self {
             revision,
+            terrain,
             field: WallDistanceField::build(&mask),
             mask,
         })
@@ -970,8 +979,12 @@ impl TrueWalls {
         if self.revision == revision {
             return Ok(());
         }
-        let mask =
-            WallMask::from_map_for(&world.map, class).map_err(super::route::RouteError::from)?;
+        if self.revision.0 != revision.0 {
+            self.terrain =
+                WallMask::terrain_for(&world.map, class).map_err(super::route::RouteError::from)?;
+        }
+        let mut mask = self.terrain.clone();
+        mask.stamp_standing(&world.map);
         self.field
             .rebuild_changed((&self.mask, &[]), (&mask, &[]), 0)
             .map_err(super::route::RouteError::from)?;
@@ -3908,6 +3921,87 @@ mod tests {
         );
         assert!(kept.snapped);
         assert_eq!(kept.goal, unreachable);
+        Ok(())
+    }
+
+    /// The true walls and the route layer's terrain follow the map from the terrain walls they
+    /// keep: after every change of what stands on it, and after an edit of its cells, they equal
+    /// walls built whole, in two worlds of different terrain that take turns.
+    #[test]
+    fn walls_from_the_kept_terrain_equal_whole_walls() -> Result<(), Box<dyn std::error::Error>> {
+        use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
+        type Change = fn(&mut GameMap, sim_map::StructureFootprint) -> sim_map::Result<()>;
+        let check = |world: &SimWorld, ws: &mut CleanroomWorkspace, what: &str| {
+            prepare(world, ws)?;
+            let mask = WallMask::from_map(&world.map)?;
+            let walls = ws.walls.as_ref().ok_or("no walls")?;
+            assert!(walls.mask == mask, "{what}: the mask");
+            assert!(
+                walls.field == WallDistanceField::build(&mask),
+                "{what}: the field"
+            );
+            let known = with_nodes(world, WallMask::terrain(&world.map)?);
+            let route = ws.route.as_ref().ok_or("no route layer")?;
+            assert!(
+                *route.walls(0)? == WallDistanceField::build(&known),
+                "{what}: the route's walls"
+            );
+            Ok::<(), Box<dyn std::error::Error>>(())
+        };
+        let mut worlds = Vec::new();
+        for side in [4, 7] {
+            let node = |cell: (u32, u32)| ResourceNode {
+                pos: SimVec2::ZERO,
+                kind: ResourceKind::Mineral,
+                remaining: 5,
+                cell,
+                placed: None,
+            };
+            let mut cells = vec![MapCell::default_ground(CliffLevel(1)); 32 * 32];
+            for (x, y) in (3..3 + side).flat_map(|x| (3..3 + side).map(move |y| (x, y))) {
+                cells[y * 32 + x].cliff_level = CliffLevel(2);
+            }
+            let nodes = vec![node((20, 6)), node((20, 9))];
+            let map = GameMap::from_cells(32, 32, cells, nodes, Vec::new())?;
+            let world = crate::test_support::world(map, 1);
+            worlds.push((world, CleanroomWorkspace::default()));
+        }
+        let site = sim_map::StructureFootprint::square(3, 3);
+        let changes: [(&str, Change); 6] = [
+            ("the start", |_, _| Ok(())),
+            ("a foundation", |map, site| {
+                map.place_structure(EntityId(900), (12, 4), site)
+            }),
+            ("a node mined out", |map, _| {
+                map.remove_resource_footprint(sim_types::ResourceNodeId(0))
+            }),
+            ("a footprint opened", |map, _| {
+                map.open_structure_footprint(EntityId(900)).map(|_| ())
+            }),
+            ("a structure gone", |map, _| {
+                map.remove_structure(EntityId(900)).map(|_| ())
+            }),
+            ("a structure on an edited cell", |map, site| {
+                map.cell_mut(14, 20)?.cliff_level = CliffLevel(2);
+                map.place_structure(EntityId(901), (18, 18), site)
+            }),
+        ];
+        for (what, change) in changes {
+            for (world, _) in &mut worlds {
+                change(&mut world.map, site)?;
+            }
+            // The route layer takes its terrain when nodes go, not when cells are edited, which
+            // no match does.
+            for (world, ws) in &mut worlds {
+                if world.map.cell_revision() == 0 {
+                    check(world, ws, what)?;
+                } else {
+                    prepare(world, ws)?;
+                    let walls = ws.walls.as_ref().ok_or("no walls")?;
+                    assert!(walls.mask == WallMask::from_map(&world.map)?, "{what}");
+                }
+            }
+        }
         Ok(())
     }
 }

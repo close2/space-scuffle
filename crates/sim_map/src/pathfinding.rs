@@ -122,6 +122,8 @@ struct ClearanceWorkspace {
     lattice_height: usize,
     /// Lattice points lying on a wall.
     walls: Vec<bool>,
+    /// [`Self::walls`] of the terrain alone, kept from one terrain to the next.
+    terrain_walls: Vec<bool>,
     /// Per lattice point, the most a disc standing there may claim beside a convex bevel's toe,
     /// in squared eighths of a cell (Lemma L-3); `u32::MAX` for no cap. Terrain only.
     caps: Vec<u32>,
@@ -140,6 +142,7 @@ impl ClearanceWorkspace {
             lattice_width,
             lattice_height,
             walls: vec![false; points],
+            terrain_walls: vec![false; points],
             caps: vec![u32::MAX; points],
             squared_distance: vec![0; points],
             transform: EdtScratch::new(lattice_width, lattice_height),
@@ -168,6 +171,13 @@ impl ClearanceWorkspace {
             }
         }
         self.cap_bevel_rays(map);
+        self.terrain_walls.copy_from_slice(&self.walls);
+    }
+
+    /// Takes the marks of structures and nodes away again: the walls of the last
+    /// [`Self::mark_terrain_walls`].
+    fn clear_structure_walls(&mut self) {
+        self.walls.copy_from_slice(&self.terrain_walls);
     }
 
     /// Fills [`Self::caps`] for every convex bevel of `map` (plan
@@ -177,8 +187,7 @@ impl ClearanceWorkspace {
     /// `8·(2j − 1)²`. Past a wall on the ray the cap cannot bind, since that wall is nearer than
     /// the toe. Called after every terrain wall is marked.
     // PERFORMANCE RATIONALE:
-    // Why: The clearance rebuild runs on every structure change, and the cap of Lemma L-3 needs
-    // only the few lattice points on each bevel's inner diagonal.
+    // Why: The cap of Lemma L-3 needs only the few lattice points on each bevel's inner diagonal.
     // What: One walk per bevel along its ray into the retained `caps` buffer, stopping at the
     // first wall, with the bevels read from the cells' clip summary.
     // Trade-off: A second per-point buffer of the lattice's size, filled on terrain marks only,
@@ -376,6 +385,7 @@ impl Pathfinder {
                 .filter(|(_, bevels)| !bevels.is_empty())
                 .collect(),
         };
+        pathfinder.recompute_static_clearance(map);
         pathfinder.recompute_clearance(map);
         pathfinder
     }
@@ -434,16 +444,31 @@ impl Pathfinder {
         (&self.clearance_grid, &self.static_clearance_grid)
     }
 
-    /// Recomputes both clearance grids across the entire map and takes `map` as the state the
-    /// meshes describe: the mesh of each terrain class is built from it when it is next read.
-    pub fn recompute_clearance(&mut self, map: &GameMap) {
-        let width = self.width as usize;
+    /// Computes the clearance that ignores structures, and the terrain's walls and caps in the
+    /// workspace, from `map`'s terrain.
+    fn recompute_static_clearance(&mut self, map: &GameMap) {
         let workspace = &mut self.clearance_workspace;
-
         workspace.mark_terrain_walls(map);
         workspace.run_distance_transform();
-        workspace.write_cell_clearance(&mut self.static_clearance_grid, width);
+        workspace.write_cell_clearance(&mut self.static_clearance_grid, self.width as usize);
+    }
 
+    /// Brings both clearance grids up to `map` and takes `map` as the state the meshes describe:
+    /// the mesh of each terrain class is built from it when it is next read.
+    // PERFORMANCE RATIONALE:
+    // Why: A foundation or a mined-out node changes no terrain, yet half of this call's time went
+    //      into the terrain's walls and their distances, in the longest ticks of a match.
+    // What: Keep the terrain's walls, caps and clearance while `map` has the terrain of the last
+    //       call, and compute only the clearance with structures.
+    // Trade-off: One byte more per lattice point, and one comparison of the two maps' cells per
+    //      call. The cells decide, not `GameMap::cell_revision`: two maps may share a revision.
+    pub fn recompute_clearance(&mut self, map: &GameMap) {
+        let width = self.width as usize;
+        if !map.has_terrain_of(&self.mesh_source) {
+            self.recompute_static_clearance(map);
+        }
+        let workspace = &mut self.clearance_workspace;
+        workspace.clear_structure_walls();
         if workspace.mark_structure_walls(map) {
             workspace.run_distance_transform();
             workspace.write_cell_clearance(&mut self.clearance_grid, width);

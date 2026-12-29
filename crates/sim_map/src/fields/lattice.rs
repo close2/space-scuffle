@@ -258,10 +258,16 @@ impl WallMask {
     /// [`FieldError::LatticeSize`] for a map side above 1024 cells.
     pub fn from_map_for(map: &GameMap, class: TerrainClass) -> Result<Self, FieldError> {
         let mut mask = Self::terrain_for(map, class)?;
-        for footprint in ground_blocking_footprints(map) {
-            mask.stamp_footprint(&footprint);
-        }
+        mask.stamp_standing(map);
         Ok(mask)
+    }
+
+    /// Stamps every ground-blocking structure and standing resource node of `map`: on
+    /// [`Self::terrain_for`] of the map's terrain it gives [`Self::from_map_for`].
+    pub fn stamp_standing(&mut self, map: &GameMap) {
+        for footprint in ground_blocking_footprints(map) {
+            self.stamp_footprint(&footprint);
+        }
     }
 
     /// The lattice this mask covers.
