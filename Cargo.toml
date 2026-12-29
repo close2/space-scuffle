@@ -76,6 +76,10 @@ rand_chacha = { version = "0.3.1", default-features = false }
 # An IPv6 socket that leaves IPv4 alone (`lockstep`, src/sockets.rs)
 socket2 = "0.6.1"
 
+# Which address of this computer a datagram was sent to, and answers from that one (`lockstep`,
+# src/port.rs). MIT or Apache-2.0. Without its default features it logs nothing.
+quinn-udp = { version = "0.6.3", default-features = false }
+
 # Property-based testing (dev-dependency of the simulation crates)
 proptest = { version = "1.5.0", default-features = false, features = ["std"] }
 
