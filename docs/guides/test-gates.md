@@ -37,7 +37,10 @@ Charter §4 sets the policy; the rest of this guide is the tool's reference.
 
 ## What each tier runs
 
-- `cargo gate quick`: the required local gate: fmt, clippy on the changed crates, their fast tests.
+- `cargo gate quick`: the required local gate: fmt, clippy on the changed crates, their fast tests, and the slow
+  tests whose `triggers` in `crates/gate/suites.ron` the change matches (a client change costs 1 to 5 minutes
+  more, a change of the network wiring about 6). Every test the gate starts, in any tier, sees the variables CI sets for
+  its whole workflow (`CI_TEST_ENV` in `crates/gate/src/execute.rs`); a value you set yourself wins.
 - `cargo gate package`: optional. Clippy on the
   whole workspace, `workspace_checks`, every test of the changed crates (GPU and valgrind tests when the change
   touches their triggers), the tests the catalog's path rules and downstream contracts select, and the golden

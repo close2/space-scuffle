@@ -791,16 +791,23 @@ pub fn narrow_to_delta(selection: &mut Selection, base: &crate::Stamp, catalog: 
 }
 
 /// Keeps what `quick` runs: the `fast` targets the change selects directly (its crates, its
-/// path rules, the `always` list), no commands, and clippy on the changed crates only.
+/// path rules, the `always` list), the `slow` targets one of whose `triggers` the change
+/// matches, no commands, and clippy on the changed crates only.
 fn narrow_to_quick(selection: &mut Selection) {
     selection.targets.retain(|_, selected| {
-        selected.class == TestClass::Fast
-            && selected.reasons.iter().any(|reason| {
+        let reasons = &selected.reasons;
+        match selected.class {
+            TestClass::Fast => reasons.iter().any(|reason| {
                 matches!(
                     reason,
                     Reason::Always | Reason::Complete | Reason::Crate(_) | Reason::Rule(_)
                 )
-            })
+            }),
+            TestClass::Slow => reasons
+                .iter()
+                .any(|reason| matches!(reason, Reason::Trigger(_))),
+            TestClass::Gpu | TestClass::Valgrind => false,
+        }
     });
     selection.commands.clear();
     selection.clippy = if selection.complete.is_some() {

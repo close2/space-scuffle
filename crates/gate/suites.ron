@@ -31,6 +31,10 @@
 //   not parse, selects the complete suite. Comments and ordering select nothing beyond the gate
 //   crate itself.
 //
+// `quick` runs the `fast` targets of the changed crates and rules, and of the `slow` ones only
+// those whose `triggers` a changed path matches: a `slow` client target's triggers name the sources
+// it checks and its own file. A `gpu` or `valgrind` target never runs in `quick`.
+//
 // A `targets` entry may set `test_threads: Some(n)`: the gate then runs that executable with
 // `--test-threads=n` instead of libtest's one thread per CPU, to bound its peak memory.
 //
@@ -103,7 +107,11 @@ SuiteCatalog(
         // binary's peak RSS near 6 GiB in the least wall time, measured per binary at 16/4/3/2
         // threads (blueprint Amendments 2 and 4); every Veo batch raises these figures, so they
         // are re-measured when a binary's peak grows well past 6 GiB.
-        "client/lib": (class: Slow, shard: Some(3)),
+        // The unit tests, about 2.5 minutes: `quick` runs them for any client source, and they are
+        // what checks the words of the screens a slow integration test would else be the first to see.
+        "client/lib": (class: Slow, shard: Some(3), triggers: [
+            "crates/client/src/**",
+        ]),
         // The movement harness plays five seeds of every family twice (about 65 s; plan
         // 2026-11-20-contact-solver Amendment 1).
         "sim_fixtures/harness_tests": (class: Slow),
@@ -142,7 +150,10 @@ SuiteCatalog(
         "client/creep_presentation_tests": (class: Slow, test_threads: Some(2), triggers: [
             "crates/sim_core/src/creep/**",
         ]),
-        "client/battle_hud_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
+        "client/battle_hud_tests": (class: Slow, test_threads: Some(2), shard: Some(2), triggers: [
+            "crates/client/src/battle_hud/**",
+            "crates/client/tests/battle_hud_tests.rs",
+        ]),
         // The minimap's CPU claims (plan 2026-12-01-minimap §6): several tests each boot the
         // production client on the shipped skirmish, so they are capped like the HUD's.
         "client/minimap_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
@@ -151,15 +162,33 @@ SuiteCatalog(
         // 12.5 GB on CI, 2.4 GB short of the 16 GB runner (run 46074381310); capped like the HUD's.
         "client/render_pool_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
         "client/battle_input_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
-        "client/battle_result_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
+        "client/battle_result_tests": (class: Slow, test_threads: Some(2), shard: Some(3), triggers: [
+            "crates/client/src/battle_hud/{match_notices,mod,model,panels,result}.rs",
+            "crates/client/tests/battle_result_tests.rs",
+        ]),
         // The person at the screen on either slot: each test boots the production client on the
         // shipped skirmish.
-        "client/local_player_tests": (class: Slow, test_threads: Some(2)),
-        // Two whole clients a test, at the pace of the clock while they load.
-        "client/net_session_tests": (class: Slow, test_threads: Some(2)),
+        "client/local_player_tests": (class: Slow, test_threads: Some(2), triggers: [
+            "crates/client/src/{battle_hud,battle_input,minimap,net_match,runtime_battle}/**",
+            "crates/client/src/{battle_selection,camera,input_policy,opening_view}.rs",
+            "crates/client/tests/local_player_tests.rs",
+        ]),
+        // Two whole clients a test, at the pace of the clock while they load. About 7 minutes (no
+        // faster at three threads: 454 s), so `quick` runs it for the wiring between the screens,
+        // the session and its socket, and not for the words, drawing and typed text of the screens
+        // or for the HUD.
+        "client/net_session_tests": (class: Slow, test_threads: Some(2), triggers: [
+            "crates/client/src/net_match/**",
+            "crates/client/src/skirmish/network/{again,back,kept_view,link,mod,parting,ticket}.rs",
+            "crates/client/src/skirmish/network/{kept_view,ticket}/**",
+            "crates/client/tests/net_session_tests.rs",
+        ]),
         // The setup screen into a match with another player and back: two of its four tests load a
         // whole match.
-        "client/skirmish_network_tests": (class: Slow, test_threads: Some(2)),
+        "client/skirmish_network_tests": (class: Slow, test_threads: Some(2), triggers: [
+            "crates/client/src/{net_match,skirmish/network}/**",
+            "crates/client/tests/skirmish_network_tests.rs",
+        ]),
         // What the setup screen remembers from one client to the next: three of its four tests boot
         // a client or two, and one starts a match.
         "client/player_settings_tests": (class: Slow, test_threads: Some(2), triggers: [

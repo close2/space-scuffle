@@ -79,6 +79,7 @@ pub use execute::{
     build_invocations, failed_tests, failure_excerpt, first_failure_report, gib, lanes_tsv,
     mark_flakes, over_memory_note, overlapping, rerun_alone, run_targets, stop_path, stop_request,
     stop_requested, time_limit, LaneOutcome, LaneRecord, LaneRun, Outcome, TargetResult,
+    CI_TEST_ENV,
 };
 pub use explain::render_selection;
 pub use gate_lock::{
