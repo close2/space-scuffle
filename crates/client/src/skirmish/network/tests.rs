@@ -78,6 +78,7 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
         outage_left: None,
         gone_hint: None,
         coming_back: None,
+        since: Duration::ZERO,
         pause_left: Duration::from_secs(100),
         peer_pause_left: Duration::from_millis(60_500),
         waited: Duration::ZERO,
@@ -590,6 +591,43 @@ fn a_player_who_comes_back_is_followed_until_the_match_goes_on() -> TestResult {
     assert!(text.contains("waits for 9:50 more"), "{text}");
     net.observe(&report(Phase::Playing(&agreed), None));
     assert_eq!(net.match_sign(), None);
+    Ok(())
+}
+
+/// The words of the waiting side, and what the other one reads on its loading screen.
+#[test]
+fn both_players_read_how_long_the_way_back_still_takes() -> TestResult {
+    let agreed = setup("pit")?;
+    let mut waits = playing(Some(Wait::Peer(Duration::ZERO)))?;
+    let mut returns = joining()?;
+    let mut words = String::new();
+    for step in 0..=10 {
+        let behind = SessionReport {
+            coming_back: Some(ReturnStage::Replays {
+                done: Tick(step * 500),
+                of: Tick(20_000),
+            }),
+            since: Duration::from_secs(4),
+            ..report(Phase::Replaying(&agreed), None)
+        };
+        returns.observe(&behind);
+        waits.observe(&SessionReport {
+            phase: Phase::Playing(&agreed),
+            outage_left: Some(OUTAGE_LIMIT),
+            ..behind
+        });
+        words = waits.match_sign().ok_or("a sign")?.lines.join("\n");
+        assert_eq!(words.contains("left."), step >= 4, "{step}: {words}");
+    }
+    // A quarter in forty seconds, all at one pace.
+    assert!(
+        words.contains("catching up: 25 %. About 2 minutes left."),
+        "{words}"
+    );
+    let left = returns.catch_up_left().ok_or("an estimate")?;
+    assert_eq!(left.words(), "About 2 minutes left.");
+    waits.observe(&report(Phase::Playing(&agreed), None));
+    assert_eq!(waits.catch_up_left(), None);
     Ok(())
 }
 

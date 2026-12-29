@@ -24,6 +24,7 @@ use super::addresses::{HostAddress, Reach};
 use super::back::outcome_sign;
 use super::entry::{JoinAddress, NAME_CHARACTERS};
 use super::names::Named;
+use super::pace::TimeLeft;
 use super::shown_addresses::ShownAddresses;
 use super::Pane;
 use crate::battle_hud::model::write_clock;
@@ -85,6 +86,8 @@ pub struct SessionReport<'a> {
     pub gone_hint: Option<GoneHint>,
     /// How far a player whose game was closed is on the way back into the match.
     pub coming_back: Option<ReturnStage>,
+    /// Real time since the report before.
+    pub since: Duration,
     /// Time this side may still pause.
     pub pause_left: Duration,
     /// Time the other side may still pause.
@@ -367,6 +370,12 @@ pub enum NetButton {
 pub const NET_BUTTONS: usize = 17;
 
 impl NetButton {
+    /// Whether it does something with the address in the sign's field, so that Enter there presses it.
+    #[must_use]
+    pub const fn takes_address(self) -> bool {
+        matches!(self, Self::GoBack | Self::Seek)
+    }
+
     /// The word on the button.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -729,11 +738,15 @@ pub(super) fn busy_sign(host: Option<&str>) -> Sign {
 ///
 /// Nobody here can know whether a silent game still runs, so the lines say what follows if it does
 /// and if it does not, and a hint only changes which is likelier. While `peer` comes back, no time
-/// is told, because none runs out.
-fn outage_lines(Outage { left, hint, coming }: Outage, peer: &str) -> Vec<String> {
+/// is told but the `catch_up` they still need, because none runs out.
+fn outage_lines(
+    Outage { left, hint, coming }: Outage,
+    peer: &str,
+    catch_up: Option<TimeLeft>,
+) -> Vec<String> {
     if let Some(stage) = coming {
         return vec![
-            coming_words(stage),
+            coming_words(stage, catch_up),
             "The match goes on by itself when they are ready.".into(),
             LEAVE_NOTE.into(),
         ];
@@ -807,20 +820,26 @@ pub(super) fn search_line(search: Search, peer: &str, address: &JoinAddress) -> 
     }
 }
 
-/// What a player reads of the other one, who is at `stage` of the way back.
-fn coming_words(stage: ReturnStage) -> String {
+/// What a player reads of the other one, who is at `stage` of the way back and needs `catch_up` for
+/// the rest of the match's past, if that can be told.
+fn coming_words(stage: ReturnStage, catch_up: Option<TimeLeft>) -> String {
     match stage {
         ReturnStage::Asks => "Their game is open again and is looking for this match.".into(),
         ReturnStage::Receives => "Their game is open again and is loading this match.".into(),
         ReturnStage::Replays { done, of } => {
             let percent = u64::from(done.0) * 100 / u64::from(of.0.max(1));
-            format!("Their game is open again and is catching up: {percent} %")
+            let left = catch_up.map(|left| format!(". {}", left.words()));
+            format!(
+                "Their game is catching up: {percent} %{}",
+                left.unwrap_or_default()
+            )
         }
     }
 }
 
-/// The sign of a match that stands still, or `None` while it runs.
-pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
+/// The sign of a match that stands still, or `None` while it runs. `catch_up` is how long `peer` still
+/// needs who comes back, if that can be told.
+pub(super) fn stand_sign(stand: Stand, peer: &str, catch_up: Option<TimeLeft>) -> Option<Sign> {
     let waiting = |lines| Sign {
         title: format!("Waiting for {peer}"),
         lines,
@@ -840,8 +859,8 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
         },
         Stand::PeerLoads => waiting(vec!["Their game is still loading.".into()]),
         Stand::Late { outage } => {
-            let mut sign =
-                waiting(outage.map_or_else(Vec::new, |outage| outage_lines(outage, peer)));
+            let lines = outage.map(|outage| outage_lines(outage, peer, catch_up));
+            let mut sign = waiting(lines.unwrap_or_default());
             if outage.is_some_and(|outage| outage.coming.is_some()) {
                 sign.title = format!("{peer} is coming back");
             }
@@ -862,7 +881,7 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
             write_clock(&mut time, left);
             let mut lines = vec![who, time];
             if let Some(outage) = outage {
-                lines.extend(outage_lines(outage, peer));
+                lines.extend(outage_lines(outage, peer, catch_up));
             }
             Sign {
                 title: "Paused".into(),
