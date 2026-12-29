@@ -204,6 +204,8 @@ def nothing(s):
 def ending():
     "Ben builds one supply building, his workers destroy his hall, then that building"
     red = lambda x0, y0, x1, y1: (lambda q: ((q[..., 0] > 150) & (q[..., 1] < 100)).mean())(np.asarray(wins['j'].shot().convert('RGB')).astype(int)[y0:y1, x0:x1])
+    draw('j'); sync('j'); wins['j'].move(640, 640)
+    if 'pause' in SC: press('j', 'F1'); sync('j', 4)
     for n in range(6):
         z = look('j', f'minerals-{n}')
         if z['ok'] and z['m'] >= 100: break
@@ -219,8 +221,9 @@ def ending():
     for n in range(6):
         run(30); draw('j'); sync('j', 3); q = red(DEPOT[0] - 40, DEPOT[1] - 35, DEPOT[0] + 40, DEPOT[1] + 35); say('last building red %.3f' % q); shot(f'last-{n}', 'j')
         if any(250 < g[1] < 560 and g[2] > 150 for g in golds(wins['j'].shot())): say('a result stands'); break
+    else: say('NO END BY DESTRUCTION: Ben gives up'); [mark.update({s: len(log(s))}) for s in 'hj']; surrender(); W(8)
     for s in 'jh': look(s, 'end')
-    to_setup(); W(3); shot('setup-again'); leave()
+    to_setup(); W(3); shot('setup-again')
 def ticks(tp, side):
     "ticks this side has sent its turns for, by the bytes of its stream: one for an empty turn, nine more for each checksum"
     return getattr(tp, side).got
@@ -263,22 +266,30 @@ def press_pause(s, what):
     "the button at the top right, which changes its word; pressed once"
     f = lambda: np.asarray(wins[s].shot().convert('L').crop((1142, 4, 1200, 20))).astype(int)
     draw(s); sync(s); x = f(); click(s, 1170, 12); wins[s].move(900, 400); r = until(what, lambda: np.abs(f() - x).mean() > 4, 25); say('PRESSED', what, s, 'word changed' if r else 'NO CHANGE'); shot(what.replace(' ', '-'), s)
+def watch(s, test, secs):
+    "looks at one window, the other one untouched behind it, and keeps each picture whose sign or notices changed"
+    back.focus(wins[s]); wins[s].move(900, 450); e = time.time() + secs; last = None; done = False
+    while time.time() < e and not done:
+        done = test(); im = wins[s].shot(); x = np.asarray(im.convert('L').crop((390, 30, 890, 300))).astype(int)
+        if last is None or (np.abs(x - last) > 60).mean() > .002: last = x; nshot[0] += 1; n = f'{nshot[0]:02}-watch-{s}'; im.save(OUT / f'{n}.png'); say('watch', n)
+        time.sleep(.3)
 def back_again(tp=None, host=True):
     "Ben's program new; he presses Back; pictures of both until he plays"
     client('j'); g = until('the offer', offered, 90); W(2); shot('offer', 'j')
     if not g: return say('NO OFFER')
     step('j', g[0], g[1], lambda: not offered(), 'Back into the match'); k = time.time(); n = 0
     while time.time() < k + 420:
+        if n >= 4: watch('h', lambda: 'Orders take' in log('j'), 90); say('PLAYS AGAIN %.0f s after Back' % (time.time() - k)); watch('h', lambda: False, 14); break
         w = 'h' if n % 3 == 2 else 'j'; n += 1; back.focus(wins[w]); sync(w, 1); shot('back-%03.0f' % (time.time() - k), w)
         if 'Orders take' in log('j'): say('PLAYS AGAIN %.0f s after Back' % (time.time() - k)); break
         if offered() and time.time() > k + 25: say('OFFERED AGAIN'); shot('x-offered-again', 'j'); return
         time.sleep(2)
-    back.focus(wins['h'])
-    for n in range(4): shot(f'both-here-{n}', 'h'); time.sleep(1)
 def pause_scene():
     "Ben keeps four places and is killed; Ada pauses; he comes back; the pause must stand with its 3:00"
     draw('j'); wins['h'].minimise(); sync('j')
-    for k, (x, y) in enumerate(((66, 690), (30, 580), (110, 560), (150, 680)), 1): mouse('j', x, y); wins['j'].move(640, 640); sync('j'); combo('j', 'ctrl', f'F{k}')
+    for k, at in enumerate((None, (30, 580), (110, 560), (150, 680)), 1):
+        if at: mouse('j', *at)
+        wins['j'].move(640, 640); sync('j'); combo('j', 'ctrl', f'F{k}')
     before = places('place-before'); d = [[round(float((outlines(x) != outlines(y)).mean()) * 1000, 1) for y in before] for x in before]; say('places differ among each other (per mille of the minimap):', d)
     mouse('j', 90, 630); sync('j'); shot('last-view', 'j'); shot('before-kill', 'h'); q = procs.pop('j'); q.kill(); q.wait(); say('KILLED j'); draw('h')
     W(4); press_pause('h', 'pause while away'); W(12); shot('pause-later', 'h'); back_again(); c = clock('h'); say('clock h', c)
@@ -340,7 +351,8 @@ def join_name(text_, tag, to=25):
     say('NAME', text_, '->', r or 'NOTHING', '%.1f s after Enter' % (time.time() - q)); shot('name-' + tag, 'j')
     if r != 'the host is asked':
         until('the setup of j again', lambda: gold_at('j', *GO), 40); shot(f'name-{tag}-end', 'j'); return False
-    return True
+    WORKS.append(text_); return True
+WORKS = []
 def t_asked(): return [x for x in golds(wins['h'].shot()) if 250 < x[1] < 530 and x[0] < 640 + 300 and not gold_at('h', *GO)] if back.focus(wins['h']) is not None else None
 def decline():
     g = until('the question', t_asked, 20)
@@ -365,13 +377,14 @@ def names():
         if join_name(x, tag, 40): decline()
 def match_name(suffix=os.environ.get('SUFFIX', '.local'), kill=True):
     "a match joined by the computer's name, without a relay; Ben killed and back by the name; then he gives up"
+    draw('h'); W(1)
     if gold_at('h', *GO): step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(2)
-    draw('j'); fill('j', 640, 333, computer() + suffix); enter('j'); W(2); mark.update({s: len(log(s)) for s in 'hj'}); n = {s: log(s).count('Orders take') for s in 'hj'}; t0 = accept()
+    draw('j'); name = computer() + suffix; name = name if name in WORKS or 'names' not in SC else (WORKS + ['127.0.0.1'])[0]; say('joins by', name); fill('j', 640, 333, name); enter('j'); W(2); mark.update({s: len(log(s)) for s in 'hj'}); n = {s: log(s).count('Orders take') for s in 'hj'}; t0 = accept()
     if not until('both worlds', lambda: all(log(s).count('Orders take') > n[s] and clock(s) is not None for s in 'hj'), 280): desktop('d-stuck'); return shot('x-no-world')
     say('both show the map %.1f s after Accept' % (time.time() - t0)); c = [(both(), time.time())]; time.sleep(45); say('BY NAME, both open:', c[0][0], '->', both(), 'in %.0f s' % (time.time() - c[0][1]))
     for s in 'hj': workers(s, MINE[s])
     run(60); shot('by-name')
-    if kill: q = procs.pop('j'); q.kill(); q.wait(); say('KILLED j'); draw('h'); W(12); shot('gone', 'h'); back_again(); time.sleep(12); shot('by-name-back'); run(30); say('clocks', both())
+    if kill: q = procs.pop('j'); q.kill(); q.wait(); say('KILLED j'); draw('h'); W(4); press_pause('h', 'pause while away'); back_again(); shot('by-name-back'); press_pause('h', 'resume'); run(30); say('clocks', both())
     for s in 'hj': mark[s] = len(log(s))
     surrender(); W(8); [look(s, 'result') for s in 'jh']; to_setup(); W(3); shot('setup-again')
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC)
@@ -385,4 +398,4 @@ for name, f in (('names', names), ('one', match_relay), ('pause', pause_scene), 
         try: f()
         except Exception: say('ERROR in', name, traceback.format_exc()); shot('x-error')
 if 'shell' in SC: shell(globals())
-notes(); say('changes of the window', {s: log(s).count('The window is') for s in 'hj'}); finish(0)
+leave(); notes(); say('changes of the window', {s: log(s).count('The window is') for s in 'hj'}); finish(0)
