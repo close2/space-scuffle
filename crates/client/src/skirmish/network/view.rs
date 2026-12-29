@@ -92,6 +92,8 @@ pub struct SessionReport<'a> {
     pub pause_left: Duration,
     /// Time the other side may still pause.
     pub peer_pause_left: Duration,
+    /// What is left of the countdown after an interruption, before which no pause counts.
+    pub countdown_left: Duration,
     /// How long this side has waited for a guest.
     pub waited: Duration,
     /// Who wants to play with this host.
@@ -182,7 +184,7 @@ pub enum Stand {
         by_us: bool,
         /// Whether the other one did.
         by_peer: bool,
-        /// Whole seconds until it goes on by itself.
+        /// Whole seconds until it goes on by itself. They do not run while it is interrupted.
         left: u64,
         /// How it stands, if it is interrupted too.
         outage: Option<Outage>,
@@ -219,7 +221,7 @@ impl Stand {
                 Self::Paused {
                     by_us,
                     by_peer,
-                    left: whole_seconds(own.max(theirs)),
+                    left: whole_seconds(own.max(theirs) + report.countdown_left),
                     outage,
                 }
             }
@@ -738,18 +740,21 @@ pub(super) fn busy_sign(host: Option<&str>) -> Sign {
 ///
 /// Nobody here can know whether a silent game still runs, so the lines say what follows if it does
 /// and if it does not, and a hint only changes which is likelier. While `peer` comes back, no time
-/// is told but the `catch_up` they still need, because none runs out.
+/// is told but the `catch_up` they still need, because none runs out. A match that `is_paused` too does
+/// not go on once they are back, so that is not said.
 fn outage_lines(
     Outage { left, hint, coming }: Outage,
     peer: &str,
     catch_up: Option<TimeLeft>,
+    is_paused: bool,
 ) -> Vec<String> {
     if let Some(stage) = coming {
-        return vec![
-            coming_words(stage, catch_up),
-            "The match goes on by itself when they are ready.".into(),
-            LEAVE_NOTE.into(),
-        ];
+        let mut lines = vec![coming_words(stage, catch_up)];
+        if !is_paused {
+            lines.push("The match goes on by itself when they are ready.".into());
+        }
+        lines.push(LEAVE_NOTE.into());
+        return lines;
     }
     let mut lines = match hint {
         None => vec![
@@ -775,8 +780,11 @@ fn outage_lines(
                 .into(),
         ],
     };
-    let mut patience =
-        String::from("The match goes on by itself when they are back. It waits for ");
+    let mut patience = String::from(if is_paused {
+        "The match waits for them for "
+    } else {
+        "The match goes on by itself when they are back. It waits for "
+    });
     write_clock(&mut patience, left);
     patience.push_str(" more.");
     lines.push(patience);
@@ -859,7 +867,7 @@ pub(super) fn stand_sign(stand: Stand, peer: &str, catch_up: Option<TimeLeft>) -
         },
         Stand::PeerLoads => waiting(vec!["Their game is still loading.".into()]),
         Stand::Late { outage } => {
-            let lines = outage.map(|outage| outage_lines(outage, peer, catch_up));
+            let lines = outage.map(|outage| outage_lines(outage, peer, catch_up, false));
             let mut sign = waiting(lines.unwrap_or_default());
             if outage.is_some_and(|outage| outage.coming.is_some()) {
                 sign.title = format!("{peer} is coming back");
@@ -877,11 +885,17 @@ pub(super) fn stand_sign(stand: Stand, peer: &str, catch_up: Option<TimeLeft>) -
                 (true, false) => "You paused the match.".into(),
                 (false, _) => format!("{peer} paused the match."),
             };
-            let mut time = String::from("It goes on by itself in ");
-            write_clock(&mut time, left);
-            let mut lines = vec![who, time];
+            let mut lines = vec![who];
             if let Some(outage) = outage {
-                lines.extend(outage_lines(outage, peer, catch_up));
+                let mut time = format!("Once {peer} is back, the pause can last ");
+                write_clock(&mut time, left);
+                time.push_str(" more.");
+                lines.push(time);
+                lines.extend(outage_lines(outage, peer, catch_up, true));
+            } else {
+                let mut time = String::from("It goes on by itself in ");
+                write_clock(&mut time, left);
+                lines.push(time);
             }
             Sign {
                 title: "Paused".into(),

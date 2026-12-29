@@ -46,7 +46,9 @@ pub const MAX_COMMANDS_PER_WINDOW: usize = 100;
 /// Most commands waiting to be sealed.
 const MAX_PENDING: usize = 1_000;
 
-/// How long each player may pause the match, all pauses together.
+/// How long each player may pause the match, all pauses together. Time in which the match stands
+/// anyway does not count: while it is interrupted, while a player is on the way back into it, and in
+/// the countdown after that.
 pub const PAUSE_ALLOWANCE: Duration = Duration::from_secs(180);
 
 /// Real time a slow frame may leave to catch up. More is given up, and the match falls behind.
@@ -555,15 +557,19 @@ impl Play {
         Ok(())
     }
 
-    /// Lets time pass. The peer's pause does not run out while nothing `is_heard` of them: that time
-    /// belongs to the interruption, and their game may have been closed.
-    pub(crate) fn advance(&mut self, elapsed: Duration, is_heard: bool) {
+    /// Lets time pass. No pause runs out while the match `is_interrupted` or counts down: it would
+    /// stand without one too.
+    ///
+    /// The two sides may see an interruption at different times, and so count a pause differently. If
+    /// the peer's is spent by this side's count alone, this side waits for their next turn instead.
+    pub(crate) fn advance(&mut self, elapsed: Duration, is_interrupted: bool) {
         let paused = self.own_pause.holds() || self.peer_pause.holds();
-        self.own_pause.pass(elapsed);
-        if is_heard {
+        let counts_down = self.countdown.left().is_some();
+        if !is_interrupted && !counts_down {
+            self.own_pause.pass(elapsed);
             self.peer_pause.pass(elapsed);
         }
-        let stands = paused || self.countdown.left().is_some();
+        let stands = paused || counts_down;
         self.countdown.pass(elapsed);
         let arrived = self.arrived.take();
         if stands || !self.begun {
@@ -723,7 +729,7 @@ mod tests {
 
     /// Runs the next tick, whose time has come, as far as it can.
     fn step(play: &mut Play) -> Step {
-        play.advance(TICK_PERIOD, true);
+        play.advance(TICK_PERIOD, false);
         play.next()
     }
 
@@ -767,6 +773,29 @@ mod tests {
         assert_eq!(step(&mut play), Step::Wait(Wait::Peer(TICK_PERIOD)));
     }
 
+    /// The peer did not see all of an interruption, or saw it later, and has time left.
+    #[test]
+    fn a_pause_that_only_this_side_counts_as_spent_is_waited_for() {
+        let mut play = play();
+        let mut stream = Outgoing::default();
+        stream.push_checksum(7);
+        stream.push_turn(&[]);
+        assert_eq!(deliver(&mut play, &stream), Ok(()));
+        assert!(matches!(step(&mut play), Step::Run(_)));
+        assert_eq!(play.finish(8), Ok(()));
+        play.observe(true, None);
+        play.advance(PAUSE_ALLOWANCE, false);
+        for _ in 0..100 {
+            let step = step(&mut play);
+            assert!(matches!(step, Step::Wait(Wait::Peer(_))), "{step:?}");
+        }
+        play.observe(false, None);
+        stream.push_checksum(8);
+        stream.push_turn(&[stop(PEER, 1)]);
+        assert_eq!(deliver(&mut play, &stream), Ok(()));
+        assert!(matches!(step(&mut play), Step::Run(_)));
+    }
+
     #[test]
     fn the_first_differing_tick_is_named_whoever_is_ahead() {
         let expected = Desync {
@@ -795,7 +824,7 @@ mod tests {
         stream.push_checksum(7);
         stream.push_turn(&[]);
         let mut behind = play();
-        behind.advance(TICK_PERIOD, true);
+        behind.advance(TICK_PERIOD, false);
         assert_eq!(behind.next(), Step::Wait(Wait::Loading));
         stream.push_checksum(2);
         assert_eq!(deliver(&mut behind, &stream), Ok(()));
@@ -928,9 +957,9 @@ mod tests {
         }
         assert_eq!(deliver(&mut partner, &lost), Ok(()));
         partner.observe(true, None);
-        partner.advance(Duration::from_secs(9), true);
+        partner.advance(Duration::from_secs(9), false);
         // Whoever is not heard may have lost the pause with their game.
-        partner.advance(Duration::from_secs(60), false);
+        partner.advance(Duration::from_secs(60), true);
         let standing = partner.readmit();
         let mut back = Play::new(PEER, PlayerSlot::ALL[1]).resume(standing, Log::default());
         assert_eq!(back.pause_left(), Duration::from_secs(171));

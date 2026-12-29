@@ -604,6 +604,22 @@ fn a_pause_stops_both_and_its_time_is_limited() -> TestResult {
     Ok(())
 }
 
+/// A match that has not begun is not interrupted, so the time that is told of a pause must run.
+#[test]
+fn a_pause_counts_while_the_other_side_loads_in_silence() -> TestResult {
+    let mut pair = pair(Weather::CLEAR)?;
+    pair.run(3 * SECOND, |_, _| Ok(()))?;
+    pair.asleep[1] = true;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, SECOND)?;
+    pair.sides[0].set_paused(true)?;
+    play(&mut pair, &mut ledgers, 20 * SECOND)?;
+    assert_eq!(pair.sides[0].outage_left(), None);
+    let left = pair.sides[0].pause_left().ok_or("a match")?;
+    assert!(left.abs_diff(PAUSE_ALLOWANCE) >= 19 * SECOND, "{left:?}");
+    Ok(())
+}
+
 #[test]
 fn the_other_side_hears_that_a_player_left() -> TestResult {
     let mut pair = pair(Weather::ROUGH)?;

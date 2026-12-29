@@ -81,6 +81,7 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
         since: Duration::ZERO,
         pause_left: Duration::from_secs(100),
         peer_pause_left: Duration::from_millis(60_500),
+        countdown_left: Duration::ZERO,
         waited: Duration::ZERO,
         question: None,
         last_guest: None,
@@ -503,11 +504,20 @@ fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> T
         assert_eq!(sign.title, title);
         assert_eq!(sign.buttons, [NetButton::Leave]);
         let text = sign.lines.join("\n");
+        // A pause outlasts the way back.
+        let (part, untrue) = if title == "Paused" {
+            (
+                "Once Ben is back, the pause can last 1:01 more",
+                "by itself",
+            )
+        } else {
+            ("goes on by itself when they are back", "pause")
+        };
+        assert!(text.contains(part) && !text.contains(untrue), "{text}");
         for part in [
             "Ben is interrupted",
-            "goes on by itself",
             "If their game was closed, they can start it again and come back",
-            "waits for 9:55 more",
+            "for 9:55 more",
             "ends for good and has no winner",
         ] {
             assert!(text.contains(part), "{part} in {text}");
@@ -538,6 +548,24 @@ fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> T
             }
         }
     }
+    Ok(())
+}
+
+/// The countdown under a pause goes before it.
+#[test]
+fn a_pause_that_does_not_count_yet_says_when_it_ends() -> TestResult {
+    let agreed = setup("pit")?;
+    let paused = Wait::Paused {
+        by_us: true,
+        by_peer: false,
+    };
+    let mut net = playing(Some(paused))?;
+    net.observe(&SessionReport {
+        countdown_left: Duration::from_secs(5),
+        ..report(Phase::Playing(&agreed), Some(paused))
+    });
+    let sign = net.match_sign().ok_or("a sign")?;
+    assert_eq!(sign.lines[1], "It goes on by itself in 1:45");
     Ok(())
 }
 
@@ -584,6 +612,8 @@ fn a_player_who_comes_back_is_followed_until_the_match_goes_on() -> TestResult {
         let (title, text) = signs(stage, paused, left)?;
         assert_eq!(title, "Paused");
         assert!(text.contains(part), "{text}");
+        assert!(text.contains("the pause can last 1:40 more"), "{text}");
+        assert!(!text.contains("by itself"), "{text}");
     }
     let late = Some(Wait::Peer(Duration::from_secs(40)));
     let (title, text) = signs(replays, late, 590)?;
