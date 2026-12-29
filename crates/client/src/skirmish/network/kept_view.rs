@@ -1,4 +1,4 @@
-//! The control groups and the camera of a match over a network, for a game that is closed in the
+//! The control groups, the camera and its saved places of a match over a network, for a game that is closed in the
 //! middle of it.
 //!
 //! # Responsibility
@@ -15,12 +15,13 @@
 //!
 //! # The file
 //! It has the ticket's name with another ending. A magic number and a format version, then: the camera's
-//! ground target and distance in world units, each control group as a count and the entity IDs, and
+//! ground target and distance in world units, each control group as a count and the entity IDs, for each
+//! key of a saved place whether it has one and that place's target and distance, and
 //! a digest of all that, which starts from the match's key. Both games run the same simulation, so
 //! an entity has the same ID when the past has been run again.
 //!
 //! # Invariants
-//! - A file that is missing, damaged, too large or of another match gives nothing back, and no
+//! - A file that is missing, damaged, too large, of another version or of another match gives nothing back, and no
 //!   content of one panics.
 //! - No failure here is shown to the player or stops anything. The log has one line of it.
 //! - A frame on which nothing has changed allocates nothing and touches no file.
@@ -41,11 +42,11 @@ use super::ticket::{create_private, take, PART_EXTENSION};
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_selection::BattleSelection;
 use crate::camera::{RtsCamera, MIN_CAMERA_DISTANCE};
-use crate::input_bindings::CONTROL_GROUP_COUNT;
+use crate::input_bindings::{CAMERA_BOOKMARK_KEYS, CONTROL_GROUP_COUNT};
 use crate::net_match::NetMatch;
 
 /// What a file starts with: the magic number and the version of the layout above.
-const HEAD: &[u8; 9] = b"SSGROUPS\x01";
+const HEAD: &[u8; 9] = b"SSGROUPS\x02";
 
 /// The ending of a file's name.
 const EXTENSION: &str = "groups";
@@ -70,27 +71,51 @@ pub(super) fn is_left_over(path: &Path) -> bool {
     is_ours && !path.with_extension(super::ticket::EXTENSION).exists()
 }
 
+/// Ground target and distance of a camera, in world units.
+type View = (Vec2, f32);
+
 /// What a player gets back.
 #[derive(Debug, Default, PartialEq)]
 struct KeptView {
-    /// Ground target and distance of the camera, in world units.
-    camera: (Vec2, f32),
+    camera: View,
     groups: [Vec<EntityId>; CONTROL_GROUP_COUNT],
+    /// The saved place of each of [`CAMERA_BOOKMARK_KEYS`].
+    places: [Option<View>; CAMERA_BOOKMARK_KEYS.len()],
+}
+
+fn write_view((target, distance): View, bytes: &mut Vec<u8>) {
+    for number in [target.x, target.y, distance] {
+        bytes.extend_from_slice(&number.to_le_bytes());
+    }
+}
+
+/// Takes from `rest` what [`write_view`] has written, unless a number is not finite.
+fn take_view(rest: &mut &[u8]) -> Option<View> {
+    let mut number = || {
+        let number = f32::from_le_bytes(take(rest)?);
+        number.is_finite().then_some(number)
+    };
+    Some((Vec2::new(number()?, number()?), number()?))
 }
 
 /// Writes the content of a file of the match of `key` into `bytes`, in place of what is there.
 fn encode(selection: &BattleSelection, camera: &RtsCamera, key: MatchKey, bytes: &mut Vec<u8>) {
     bytes.clear();
     bytes.extend_from_slice(HEAD);
-    for number in [camera.target.x, camera.target.y, camera.distance] {
-        bytes.extend_from_slice(&number.to_le_bytes());
-    }
+    write_view((camera.target, camera.distance), bytes);
     for index in 0..CONTROL_GROUP_COUNT {
         let group = selection.group(index);
         let group = group.get(..MEMBERS_LIMIT).unwrap_or(group);
         bytes.extend_from_slice(&u16::try_from(group.len()).unwrap_or(u16::MAX).to_le_bytes());
         for id in group {
             bytes.extend_from_slice(&id.0.to_le_bytes());
+        }
+    }
+    for key in &CAMERA_BOOKMARK_KEYS {
+        let place = camera.bookmarks.get(key);
+        bytes.push(u8::from(place.is_some()));
+        if let Some(&place) = place {
+            write_view(place, bytes);
         }
     }
     let digest = digest(bytes, key);
@@ -111,19 +136,21 @@ impl KeptView {
             return None;
         }
         let mut rest = body.strip_prefix(HEAD)?;
-        let mut number = || {
-            let number = f32::from_le_bytes(take(&mut rest)?);
-            number.is_finite().then_some(number)
-        };
-        let camera = (Vec2::new(number()?, number()?), number()?);
         let mut view = Self {
-            camera,
+            camera: take_view(&mut rest)?,
             ..Self::default()
         };
         for group in &mut view.groups {
             for _ in 0..u16::from_le_bytes(take(&mut rest)?) {
                 group.push(EntityId(u32::from_le_bytes(take(&mut rest)?)));
             }
+        }
+        for place in &mut view.places {
+            *place = match take(&mut rest)? {
+                [0] => None,
+                [1] => Some(take_view(&mut rest)?),
+                _ => return None,
+            };
         }
         rest.is_empty().then_some(view)
     }
@@ -148,14 +175,21 @@ impl KeptView {
         view
     }
 
-    /// Points `camera` where it was. A distance no player can zoom to is brought into bounds, as
+    /// Points `camera` where it was and gives it its saved places. A distance no player can zoom to is brought into bounds, as
     /// the camera's own system does with a target outside the map.
     fn point(&self, camera: &mut RtsCamera) {
-        let (target, distance) = self.camera;
-        camera.target = target;
         let farthest = camera.max_distance.max(MIN_CAMERA_DISTANCE);
-        camera.distance = distance.clamp(MIN_CAMERA_DISTANCE, farthest);
+        let bound = |(target, distance): View| {
+            let distance = distance.clamp(MIN_CAMERA_DISTANCE, farthest);
+            (target, distance)
+        };
+        (camera.target, camera.distance) = bound(self.camera);
         camera.framed = None;
+        for (key, place) in CAMERA_BOOKMARK_KEYS.into_iter().zip(self.places) {
+            if let Some(place) = place {
+                camera.bookmarks.insert(key, bound(place));
+            }
+        }
     }
 }
 
@@ -273,7 +307,7 @@ impl ViewKeeper {
     }
 }
 
-/// Keeps the control groups and the camera of a match that has a ticket, and gives them back to a
+/// Keeps the control groups, the camera and its saved places of a match that has a ticket, and gives them back to a
 /// player who has come back into it. Runs once the frame's snapshot is presented, so that a unit
 /// that has died meanwhile is left out.
 #[expect(
