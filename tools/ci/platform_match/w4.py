@@ -324,6 +324,22 @@ def drawn(secs):
         n = (t1.h.got, t1.j.got); g = (t1.h.grams, t1.j.grams); time.sleep(secs); say('DRAWN', w, secs, 's: bytes of turns h +%d j +%d; datagrams h +%d j +%d' % (t1.h.got - n[0], t1.j.got - n[1], t1.h.grams - g[0], t1.j.grams - g[1]))
         if w != 'hj': still(w, 5, 'drawn alone')
         shot('drawn-' + w, w)
+def nothing(s):
+    "a click on empty ground: nothing is chosen any more"
+    back.focus(wins[s]); mouse(s, 1050, 470) if s == 'j' else mouse(s, 640, 480)
+def pace(what, secs):
+    "how fast the match goes while both windows are hidden"
+    for s in 'hj': wins[s].minimise()
+    time.sleep(25); tp = t3 or t1; n = (tp.h.grams, tp.j.grams); time.sleep(secs); say('PACE', what, 'hidden for 25 s, then in', secs, 's: datagrams per second h %.1f j %.1f' % ((tp.h.grams - n[0]) / secs, (tp.j.grams - n[1]) / secs))
+def long():
+    "start, orders, the pace with and without chosen units, nothing chosen from then on"
+    global t2
+    t2 = t1; step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(2); step('j', *GO, lambda: not gold_at('j', *GO), 'Join'); W(2); t0 = accept(); time.sleep(75)
+    until('both worlds', lambda: all(clock(s) is not None for s in 'hj'), 200); say('both show the map, %.1f s after Accept' % (time.time() - t0)); pace('nothing chosen', 30)
+    for s in 'hj': workers(s, MINE[s])
+    pace('workers chosen on both sides', 60); [look(s, 'chosen') for s in 'jh']
+    for s in 'jh': draw(s); sync(s); nothing(s); shot('nothing-chosen', s); wins[s].minimise()
+    pace('nothing chosen again', 60); [look(s, 'not-chosen') for s in 'jh']
 def moved():
     global t2
     for s in 'hj': look(s, 'before-cut')
@@ -351,7 +367,7 @@ def comeback():
         if offered() and time.time() > k + 25: say('OFFERED AGAIN'); shot('x-offered-again', 'j'); break
         time.sleep(3)
     if a.weak and back.OS == 'win': psutil.Process(procs['j'].pid).cpu_affinity(list(range(os.cpu_count())))
-    run(50); [look(s, 'after-back') for s in 'hj']; say('third way:', counts(t3))
+    pace('after the comeback', 25); [look(s, 'after-back') for s in 'hj']; say('third way:', counts(t3))
 def ending():
     "Ben builds one supply building, his workers destroy his hall, then that building"
     red = lambda x0, y0, x1, y1: (lambda q: ((q[..., 0] > 150) & (q[..., 1] < 100)).mean())(np.asarray(wins['j'].shot().convert('RGB')).astype(int)[y0:y1, x0:x1])
@@ -359,14 +375,14 @@ def ending():
         z = look('j', f'minerals-{n}')
         if z['ok'] and z['m'] >= 100: break
         run(40)
-    draw('j'); sync('j'); [(press('j', k), sync('j')) for k in '1ur']; mouse('j', *SITE); shot('placed', 'j'); run(60); draw('j'); sync('j', 3); shot('built', 'j')
-    wins['j'].move(640, 640); [(press('j', k), sync('j')) for k in '1q']; mouse('j', *HALL); shot('attacks-own-hall', 'j')
+    draw('j'); sync('j'); [(press('j', k), sync('j')) for k in '1ur']; mouse('j', *SITE); shot('placed', 'j'); nothing('j'); run(60); draw('j'); sync('j', 3); shot('built', 'j')
+    wins['j'].move(640, 640); [(press('j', k), sync('j')) for k in '1q']; mouse('j', *HALL); shot('attacks-own-hall', 'j'); nothing('j')
     for n in range(8):
         run(45); draw('j'); sync('j', 3); q = red(570, 250, 700, 330); say('hall red %.3f' % q, 'clock', clock('j')); shot(f'hall-{n}', 'j')
         if q < .03: break
-    for n in range(3): look('h', f'revealed-{n}'); run(16)
+    for n in range(4): run(25); look('h', f'revealed-{n}')
     draw('h'); sync('h', 3); shot('before-space', 'h'); press('h', 'space'); sync('h', 3); shot('space', 'h'); look('j', 'revealed'); draw('j'); sync('j')
-    [(press('j', k), sync('j')) for k in '1q']; mouse('j', *DEPOT); shot('attacks-last', 'j')
+    [(press('j', k), sync('j')) for k in '1q']; mouse('j', *DEPOT); shot('attacks-last', 'j'); nothing('j')
     for n in range(6):
         run(35); draw('j'); sync('j', 3); q = red(DEPOT[0] - 40, DEPOT[1] - 35, DEPOT[0] + 40, DEPOT[1] + 35); say('last building red %.3f' % q); shot(f'last-{n}', 'j')
         if q < .03: break
@@ -376,7 +392,7 @@ say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC)
 threading.Thread(target=sample, daemon=True).start()
 HALL, SITE, DEPOT = (634, 260), (300, 420), (312, 408)
 netsh('ipv4', 'add', 'address', LOOP, '127.0.0.2', '255.0.0.0')
-t1 = tap.Tap(('127.0.0.1', a.port + 1), ('127.0.0.2', a.port), OUT / 'ticks.csv'); t = t1; loads()
+t1 = tap.Tap(('127.0.0.1', a.port + 1), ('127.0.0.2', a.port), OUT / 'ticks.csv'); t = t1; t3 = None; loads()
 def play4():
     hosting(); joining(); t0 = accept(); loading(t0)
     for s in 'hj': say('clock', s, until('bar ' + s, lambda: clock(s) is not None, 200) and clock(s), '%.1f s after Accept' % (time.time() - t0))
@@ -391,7 +407,7 @@ def short():
     for s in 'hj': workers(s, MINE[s]); shot('mining', s)
     run(60); moved()
 import traceback
-for name, f in (('play', play4), ('short', short), ('back', comeback), ('end', ending)):
+for name, f in (('play', play4), ('short', short), ('long', long), ('back', comeback), ('end', ending)):
     if name in SC:
         try: f()
         except Exception: say('ERROR in', name, traceback.format_exc()); shot('x-error')
