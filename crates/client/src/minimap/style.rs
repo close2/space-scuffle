@@ -121,6 +121,7 @@ struct AlertsFile {
     attack: AttackFile,
     ping: PingFile,
     completion: CompletionFile,
+    revealed: RevealedFile,
     ring_radius_px: (f32, f32),
     ring_px: f32,
     text_town: String,
@@ -135,6 +136,18 @@ struct AlertsFile {
 #[serde(deny_unknown_fields)]
 struct CompletionFile {
     life_ticks: u32,
+}
+
+/// `alerts.revealed` as authored.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RevealedFile {
+    ring_ticks: u32,
+    repeat_ticks: u32,
+    rings: usize,
+    group_radius: f32,
+    min_px: f32,
+    color: SrgbTriple,
 }
 
 /// `alerts.attack` as authored (`core` `AlertData:22–35`, the `Attack` alert).
@@ -198,6 +211,24 @@ pub struct CompletionAlertStyle {
     pub text_after: String,
 }
 
+/// How the minimap points at the revealed buildings of an opponent
+/// ([`super::revealed::Revealed`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RevealedStyle {
+    /// How long a ring plays, presented ticks.
+    pub ring_ticks: u32,
+    /// Presented ticks from one round of rings to the next, at least `ring_ticks`.
+    pub repeat_ticks: u32,
+    /// Most rings in one round.
+    pub rings: usize,
+    /// Buildings this close together share a ring, world units.
+    pub group_radius: f32,
+    /// Least side of a revealed building's square, image pixels.
+    pub min_px: f32,
+    /// The rings' colour.
+    pub color: MinimapColor,
+}
+
 /// The placeholder `alerts.text_completion` names the structure with.
 pub const COMPLETION_NAME_PLACEHOLDER: &str = "{name}";
 
@@ -210,6 +241,8 @@ pub struct AlertStyle {
     pub ping: PingStyle,
     /// An enemy structure's completion alert (plan `2026-12-09-nydus-network` D-11).
     pub completion: CompletionAlertStyle,
+    /// The revealed buildings of an opponent.
+    pub revealed: RevealedStyle,
     /// A ring's radius at its start and its end, image pixels.
     pub ring_radius_px: (f32, f32),
     /// A ring's width, image pixels.
@@ -558,6 +591,15 @@ fn alert_style(file: &AlertsFile) -> Result<AlertStyle, (&'static str, &'static 
         return Err(("alerts", "ring_radius_px must grow: start <= end"));
     }
     positive("alerts", file.ring_px)?;
+    let revealed = file.revealed;
+    if revealed.ring_ticks == 0 || revealed.repeat_ticks < revealed.ring_ticks {
+        return Err(("alerts", "revealed rings must end before the next ones"));
+    }
+    if revealed.rings == 0 {
+        return Err(("alerts", "revealed buildings need at least one ring"));
+    }
+    positive("alerts", revealed.group_radius)?;
+    positive("alerts", revealed.min_px)?;
     let mut parts = file.text_completion.split(COMPLETION_NAME_PLACEHOLDER);
     let (Some(before), Some(after), None) = (parts.next(), parts.next(), parts.next()) else {
         return Err((
@@ -585,6 +627,14 @@ fn alert_style(file: &AlertsFile) -> Result<AlertStyle, (&'static str, &'static 
             color: MinimapColor::prepare("alerts", file.ping.color)?,
         },
         completion,
+        revealed: RevealedStyle {
+            ring_ticks: revealed.ring_ticks,
+            repeat_ticks: revealed.repeat_ticks,
+            rings: revealed.rings,
+            group_radius: revealed.group_radius,
+            min_px: revealed.min_px,
+            color: MinimapColor::prepare("alerts", revealed.color)?,
+        },
         ring_radius_px: file.ring_radius_px,
         ring_px: file.ring_px,
         text_town: file.text_town.clone(),
@@ -683,6 +733,8 @@ mod tests {
                      overlap_local: 1, overlap_radius: 15.0, color: (1.0, 0.0, 0.0)),
             ping: (ping_ticks: 107, color: (1.0, 1.0, 0.0)),
             completion: (life_ticks: 143),
+            revealed: (ring_ticks: 107, repeat_ticks: 500, rings: 4, group_radius: 12.0, min_px: 7.0,
+                       color: (1.0, 1.0, 0.0)),
             ring_radius_px: (4.0, 14.0), ring_px: 2.0,
             text_town: "Your base is under attack.",
             text_unit: "Your forces are under attack.",
@@ -760,6 +812,11 @@ mod tests {
             field_of(&GOOD.replace("life_ticks: 268", "life_ticks: 0")),
             "alerts"
         );
+        assert_eq!(
+            field_of(&GOOD.replace("repeat_ticks: 500", "repeat_ticks: 100")),
+            "alerts"
+        );
+        assert_eq!(field_of(&GOOD.replace("rings: 4", "rings: 0")), "alerts");
         assert_eq!(
             field_of(&GOOD.replace("frustum_px: 1.0", "frustum_px: 0.0")),
             "frustum_px"

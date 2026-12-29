@@ -84,7 +84,8 @@ enum Notice {
     RevealIn { seconds: u64, can_found: bool },
     /// The viewer's structures are revealed; `can_found` while they can end it.
     Revealed { can_found: bool },
-    /// Another player's structures are revealed.
+    /// Another player's structures are revealed, and Space looks at them
+    /// ([`crate::minimap::revealed`]).
     OpponentRevealed,
     /// What a newcomer needs next.
     Hint(Hint),
@@ -127,7 +128,7 @@ impl Notice {
             }
             Self::OpponentRevealed => {
                 line.push_str(peer.unwrap_or("An opponent"));
-                line.push_str(" has no town hall: their buildings are revealed");
+                line.push_str(" has no town hall: their buildings are revealed. Space looks there");
             }
             Self::Hint(hint) => hint.write(line, catalog),
         }
@@ -202,7 +203,7 @@ fn notices(
 }
 
 /// The players other than `viewer` whom `frame` shows revealed, one bit per player slot.
-fn revealed_opponents(frame: &RenderSnapshot, viewer: PlayerId) -> u64 {
+pub(crate) fn revealed_opponents(frame: &RenderSnapshot, viewer: PlayerId) -> u64 {
     let own = viewer.slot().map(sim_types::PlayerSlot::index);
     frame
         .players
@@ -408,7 +409,7 @@ mod tests {
         assert_eq!(both.len(), 2);
         assert_eq!(
             both[1],
-            "An opponent has no town hall: their buildings are revealed"
+            "An opponent has no town hall: their buildings are revealed. Space looks there"
         );
 
         // The viewer's own trouble comes before an opponent's.
@@ -427,7 +428,7 @@ mod tests {
 
     #[test]
     fn a_revealed_opponent_is_told_when_it_begins_and_then_no_more() {
-        let line = "An opponent has no town hall: their buildings are revealed";
+        let line = "An opponent has no town hall: their buildings are revealed. Space looks there";
         let mut screen = MatchNotices::default();
         let mut frame = RenderSnapshot::default();
         let mut at = |frame: &RenderSnapshot, now: f32| {
@@ -570,7 +571,7 @@ mod tests {
             at(Some("Ben"), 0.0),
             [
                 "Ben is back. The match stood still for 1 min 19 s",
-                "Ben has no town hall: their buildings are revealed"
+                "Ben has no town hall: their buildings are revealed. Space looks there"
             ]
         );
         // A name that changes, as when a letter can be drawn only later, is written anew.
