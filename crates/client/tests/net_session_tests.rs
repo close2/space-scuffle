@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bevy::input::keyboard::Key;
+use bevy::input::ButtonState;
 use bevy::prelude::*;
 use client::battle_hud::feed::BattleFeed;
 use client::battle_hud::match_notices::MatchNotices;
@@ -1569,6 +1571,22 @@ impl Drop for MovingHome {
     }
 }
 
+/// Presses Enter in the field of a sign once its buttons take a press.
+fn enter_address(client: &mut Harness) {
+    client.step(1);
+    until(&mut [client], "a field to type in", |all| {
+        let geometry = all[0].app.world().resource::<NetGeometry>();
+        geometry.ready && geometry.address.is_some()
+    });
+    let field = client.app.world().resource::<NetGeometry>().address;
+    let center = field.expect("the sign has a field").center();
+    client.click(MouseButton::Left, Vec2::new(center.x, center.y));
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        client.queue_typed(KeyCode::Enter, Key::Enter, state);
+        client.step(1);
+    }
+}
+
 fn type_host_address(client: &mut Harness, address: &str) {
     let mut screens = client.app.world_mut().resource_mut::<NetScreens>();
     screens.host_address = address.into();
@@ -1595,7 +1613,7 @@ fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
     assert_eq!(net(&ben).host_address, old);
     let new = first.addresses[1];
     type_host_address(&mut ben, &new.to_string());
-    press(&mut ben, NetButton::Seek);
+    enter_address(&mut ben);
     let goes_on = |all: &[&mut Harness]| all.iter().all(|it| standing_words(it).is_empty());
     until(&mut [&mut ada, &mut ben], "the match again", goes_on);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
@@ -1620,7 +1638,7 @@ fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
     let nobody = UdpSocket::bind(LOCAL).unwrap();
     let wrong = nobody.local_addr().unwrap().to_string();
     type_host_address(&mut ben, &wrong);
-    press(&mut ben, NetButton::GoBack);
+    enter_address(&mut ben);
     until(&mut [&mut ada, &mut ben], "the end of the try", |all| {
         !net(all[1]).is_on()
     });

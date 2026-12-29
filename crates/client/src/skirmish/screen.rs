@@ -332,7 +332,7 @@ impl Screen<'_> {
             let key = (question, sign.buttons);
             self.arming.advance(key, delta, mouse_down)
         });
-        let mut exits = false;
+        let (mut exits, mut entered) = (false, false);
         let foot =
             forms.points(START_SIZE.y) + forms.points(FOOT_GAP) + ui.spacing().item_spacing.y;
         let height = bottom - foot - ui.cursor().top();
@@ -347,14 +347,14 @@ impl Screen<'_> {
             exits = self.draw_sign(ui, room, sign, ready);
         } else {
             let choices = self.setup.choices.clone();
-            self.draw_choices(ui, room);
+            entered = self.draw_choices(ui, room);
             if self.setup.choices != choices {
                 // The player has read it and goes on.
                 self.setup.notice = None;
             }
         }
         ui.add_space(forms.points(FOOT_GAP));
-        exits | self.draw_buttons(ui)
+        exits | self.draw_buttons(ui, entered)
     }
 
     /// Draws the map of the match a guest asks for at the left of `ui`, and returns the room beside
@@ -443,8 +443,8 @@ impl Screen<'_> {
     /// Draws `Exit` and `Controls`, and `Start`, `Host` or `Join`, at the two ends of one row, so
     /// neither is pressed for the other. While a session is being arranged, or a match offered to go
     /// back into, only the first two are there. Returns whether the player leaves the game, which is
-    /// asked about first on the way back into a match.
-    fn draw_buttons(&mut self, ui: &mut egui::Ui) -> bool {
+    /// asked about first on the way back into a match. The last button counts as pressed if `entered`.
+    fn draw_buttons(&mut self, ui: &mut egui::Ui, entered: bool) -> bool {
         let forms = self.forms;
         let row = egui::vec2(ui.available_width(), forms.points(START_SIZE.y));
         ui.allocate_ui_with_layout(
@@ -461,7 +461,7 @@ impl Screen<'_> {
                 if !self.net.is_on() && !self.net.offers_way_back() {
                     let layout = egui::Layout::right_to_left(egui::Align::Center);
                     ui.with_layout(layout, |ui| {
-                        self.draw_start(ui);
+                        self.draw_start(ui, entered);
                         self.draw_again(ui);
                     });
                 }
@@ -475,8 +475,9 @@ impl Screen<'_> {
         .inner
     }
 
-    /// Draws the button that starts, hosts or joins a match, and does it.
-    fn draw_start(&mut self, ui: &mut egui::Ui) {
+    /// Draws the button that starts, hosts or joins a match, and does it when that is pressed, or if
+    /// `entered`.
+    fn draw_start(&mut self, ui: &mut egui::Ui, entered: bool) {
         let (setup, net) = (&mut *self.setup, &mut *self.net);
         // `Host` and `Join` say what is missing when they are pressed.
         let (word, ready) = match net.pane {
@@ -486,7 +487,7 @@ impl Screen<'_> {
         };
         let start = self.forms.button(ui, word, START_SIZE, Weight::Main, ready);
         self.geometry.start = visible(&start, ui.clip_rect());
-        if !start.clicked() {
+        if !start.clicked() && !entered {
             return;
         }
         let asked = match net.pane {
@@ -529,14 +530,15 @@ impl Screen<'_> {
     }
 
     /// Draws three wells side by side in `room`: the player, whom they play and the map, which the
-    /// host of a match picks for both.
-    fn draw_choices(&mut self, ui: &mut egui::Ui, room: egui::Vec2) {
+    /// host of a match picks for both. Returns whether the player pressed Enter in the address to join.
+    fn draw_choices(&mut self, ui: &mut egui::Ui, room: egui::Vec2) -> bool {
         let (forms, faces) = (self.forms, self.faces);
         let (geometry, pictures) = (&mut *self.geometry, &mut *self.pictures);
         let SkirmishSetup {
             content, choices, ..
         } = &mut *self.setup;
         let (entry, pane) = (&mut self.net.entry, self.net.pane);
+        let mut entered = false;
         ui.columns(3, |columns| {
             let [own, opponent, maps] = columns else {
                 return;
@@ -557,7 +559,7 @@ impl Screen<'_> {
                     draw_host_fields(ui, &forms, entry, self.net_geometry);
                 }),
                 Pane::Join => forms.well(opponent, size, "You join", |ui| {
-                    draw_guest_fields(ui, &forms, entry, self.net_geometry);
+                    entered = draw_guest_fields(ui, &forms, entry, self.net_geometry);
                 }),
             }
             forms.well(maps, size, "Map", |ui| {
@@ -570,6 +572,7 @@ impl Screen<'_> {
                 }
             });
         });
+        entered
     }
 
     /// The height [`Self::draw_messages`] is about to take in `ui`.

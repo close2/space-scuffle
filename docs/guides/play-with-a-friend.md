@@ -97,7 +97,7 @@ tried this on a person's Mac yet; `README.txt` says what else there is.
   minutes. The guest's router may restart and a computer may sleep meanwhile. If the host's router restarts, the host's
   internet address may be another one afterwards, and an IPv6 address may change without that. The guest's game cannot
   find the new one by itself: the host tells it by phone or chat (a web search for "what is my IP" on the host's computer
-  shows it), and the guest types it into the field that appears after half a minute and presses *Look there too*. The
+  shows it), and the guest types it into the field that appears after half a minute and presses *Look there too* or Enter. The
   same match goes on. A wrong address does no harm: the old one is still asked, and another can be typed. For IPv6, the
   router's setting must name the new address too. Whoever leaves an interrupted match ends it without a winner, and the
   other player should leave too: the game cannot tell them.

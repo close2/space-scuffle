@@ -17,6 +17,7 @@ use bevy_egui::egui;
 use client::battle_hud::HudGeometry;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
+use client::input_policy::InputOwnership;
 use client::runtime_battle::loading::MatchLoad;
 use client::runtime_battle::BattleDefinition;
 use client::skirmish::loading_screen::LoadingGeometry;
@@ -25,7 +26,9 @@ use client::skirmish::network::view::{Leaving, NetButton, NetView, SessionReport
 use client::skirmish::network::{NetRequest, NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
-use lockstep::{EndReason, Label, MatchSetup, Phase, Question, RulesDigest, Seat, Slug, Wait};
+use lockstep::{
+    EndReason, Label, MatchSetup, Phase, Question, RulesDigest, Seat, Slug, Wait, OUTAGE_LIMIT,
+};
 use sim_types::{MatchResult, Tick};
 
 #[allow(
@@ -114,6 +117,11 @@ fn focus(harness: &mut Harness, field: Option<egui::Rect>) {
 /// Types `text` at the end of `field`.
 fn type_into(harness: &mut Harness, field: Option<egui::Rect>, text: &str) {
     focus(harness, field);
+    type_on(harness, text);
+}
+
+/// Types `text` where the text cursor is.
+fn type_on(harness: &mut Harness, text: &str) {
     for letter in text.chars() {
         for state in [ButtonState::Pressed, ButtonState::Released] {
             harness.queue_typed(
@@ -149,6 +157,7 @@ fn observe_outage(
         outage_left,
         gone_hint: None,
         coming_back: None,
+        since: Duration::ZERO,
         pause_left: Duration::from_secs(180),
         peer_pause_left: Duration::from_secs(180),
         waited: Duration::ZERO,
@@ -317,6 +326,78 @@ fn a_wrong_address_is_refused_and_a_silent_one_leads_back() {
     assert!(failure.starts_with("Nobody answers"), "{failure}");
     assert!(controls(&harness).notice.is_some());
     assert_eq!(net(&harness).entry.address, "10.0.0.7", "to be corrected");
+}
+
+/// Presses the Enter key of `key`, and lets it go.
+fn enter(harness: &mut Harness, key: KeyCode) {
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        harness.queue_typed(key, Key::Enter, state);
+        harness.step(1);
+        let ownership = harness.app.world().resource::<InputOwnership>();
+        assert!(!ownership.keyboard, "the field keeps the keyboard");
+    }
+}
+
+#[test]
+fn enter_in_the_address_to_join_is_as_good_as_the_button() {
+    let mut harness = boot();
+    pick(&mut harness, Pane::Join);
+    let field = drawn(&harness).name;
+    type_into(&mut harness, field, "Ben");
+    let field = drawn(&harness).address;
+    focus(&mut harness, field);
+    for (rest, key) in [("", KeyCode::Enter), ("10.0.0", KeyCode::NumpadEnter)] {
+        type_on(&mut harness, rest);
+        let world = harness.app.world_mut();
+        world.resource_mut::<SkirmishSetup>().notice = None;
+        enter(&mut harness, key);
+        assert!(setup(&harness).notice.is_some(), "what is wrong with it");
+        assert_eq!(take(&mut harness), None);
+    }
+    // The text cursor is still there.
+    type_on(&mut harness, ".7");
+    enter(&mut harness, KeyCode::NumpadEnter);
+    let Some(NetRequest::Join(request)) = take(&mut harness) else {
+        panic!("it must ask for a match: {:?}", setup(&harness).notice);
+    };
+    assert_eq!(request.address.to_string(), "10.0.0.7:7250");
+}
+
+#[test]
+fn enter_in_the_address_over_a_match_asks_once_for_what_the_button_asks_for() {
+    let mut harness = boot();
+    let agreed = joined(&mut harness);
+    observe(&mut harness, Phase::Loading(&agreed), None);
+    harness.finish_loading();
+    let silence = Duration::from_secs(40);
+    let (phase, wait) = (Phase::Playing(&agreed), Some(Wait::Peer(silence)));
+    let left = OUTAGE_LIMIT.checked_sub(silence);
+    observe_outage(&mut harness, phase, wait, left);
+    let field = drawn(&harness).address;
+    assert!(field.is_some(), "a host may have moved after that time");
+    focus(&mut harness, field);
+    // Not before the buttons take a press, as they do not at first.
+    arm(&mut harness);
+    net_mut(&mut harness).host_address = "10.0.0".into();
+    enter(&mut harness, KeyCode::Enter);
+    assert_eq!(take(&mut harness), None);
+    let sign = net(&harness).match_sign().unwrap();
+    let fault = |line: &String| line.contains("not an address");
+    assert!(sign.lines.iter().any(fault), "{:?}", sign.lines);
+
+    net_mut(&mut harness).host_address = "10.0.0.8".into();
+    button(&mut harness, NetButton::Seek);
+    let asked = take(&mut harness);
+    assert!(matches!(asked, Some(NetRequest::Seek(_))), "{asked:?}");
+    let field = drawn(&harness).address;
+    focus(&mut harness, field);
+    // A key that is held comes again and again.
+    for _ in 0..3 {
+        harness.queue_typed(KeyCode::Enter, Key::Enter, ButtonState::Pressed);
+        harness.step(1);
+    }
+    assert_eq!(take(&mut harness), asked);
+    assert_eq!(take(&mut harness), None);
 }
 
 #[test]
@@ -572,6 +653,7 @@ fn a_hosts_answer_takes_a_press_only_after_a_moment() {
         outage_left: None,
         gone_hint: None,
         coming_back: None,
+        since: Duration::ZERO,
         pause_left: Duration::ZERO,
         peer_pause_left: Duration::ZERO,
         waited: Duration::ZERO,
