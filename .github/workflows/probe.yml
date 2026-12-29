@@ -28,4 +28,4 @@ jobs:
         run: |
           for i in 1 2 3; do sudo ifconfig lo0 alias 10.77.0.$i/32; sudo ifconfig lo0 inet6 fd77::$i/128 alias; done
           sleep 3; ifconfig lo0
-      - run: cargo test -p lockstep --locked --lib port:: -- --nocapture --test-threads=1
+      - run: 'cargo test -p lockstep --locked --lib port:: -- --nocapture --test-threads=1'
