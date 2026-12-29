@@ -1402,6 +1402,7 @@ fn a_comeback_into_a_pause_is_told_beside_the_sign_of_the_pause() {
         // One frame for the new size, one for the sign to know its own.
         ada.step(3);
         let sign = ada.app.world().resource::<NetGeometry>().sign.unwrap();
+        eprintln!("DIAG {width}x{height} sign {sign:?} notices {:?} lines {:?} title {:?} world {:?} latest {:?} wait {:?}", hud(&ada).match_notices, ada.app.world().resource::<MatchNotices>().lines().collect::<Vec<_>>(), net(&ada).match_sign().map(|s| s.title), ada.app.world().resource::<client::input_policy::UiGeometry>().world, ada.app.world().resource::<NetMatch>().interruption(), ada.app.world().resource::<NetMatch>().wait());
         let notices = hud(&ada).match_notices.unwrap();
         assert!(!notices.intersects(sign), "{notices:?} covers {sign:?}");
         let panel = hud(&ada).bottom.unwrap();
