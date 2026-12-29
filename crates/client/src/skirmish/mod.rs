@@ -276,19 +276,24 @@ impl SkirmishSetup {
     }
 }
 
+/// Adds what the matches over a network keep.
+fn init_network(app: &mut App) {
+    app.init_resource::<NetScreens>()
+        .init_resource::<network::draw::NetGeometry>()
+        .init_resource::<network::link::SessionLink>()
+        .init_resource::<network::back::WayBack>()
+        .init_resource::<NetTrial>()
+        .init_resource::<NameServer>()
+        .init_resource::<Farewells>();
+}
+
 /// Registers the flow. Added by [`ClientAppPlugin`](crate::ClientAppPlugin).
 pub struct SkirmishPlugin;
 
 impl Plugin for SkirmishPlugin {
     fn build(&self, app: &mut App) {
+        init_network(app);
         app.init_resource::<SkirmishSetup>()
-            .init_resource::<NetScreens>()
-            .init_resource::<network::draw::NetGeometry>()
-            .init_resource::<network::link::SessionLink>()
-            .init_resource::<network::back::WayBack>()
-            .init_resource::<NetTrial>()
-            .init_resource::<NameServer>()
-            .init_resource::<Farewells>()
             .init_resource::<screen::SetupGeometry>()
             .init_resource::<faces::FactionFaces>()
             .init_resource::<map_pictures::MapPictures>()
