@@ -6,10 +6,12 @@
 //! ## Invariants Maintained
 //! 1. Coordinates are fixed point (`SimVec2`); a point off the map falls into the nearest bucket.
 //! 2. [`SpatialHashGrid::query_radius`] returns ids in ascending order, for deterministic
-//!    iteration; [`SpatialHashGrid::query_radius_unordered`] in an order that depends only on what
-//!    was inserted.
+//!    iteration; [`SpatialHashGrid::query_radius_unordered`] and
+//!    [`SpatialHashGrid::query_radius_of_others`] in an order that depends only on what was
+//!    inserted.
+//! 3. A unit's owner is the one it had when it was inserted; the grid does not follow a change.
 
-use sim_types::{EntityId, SimScalar, SimVec2};
+use sim_types::{EntityId, PlayerId, SimScalar, SimVec2};
 
 // PERFORMANCE RATIONALE:
 // Why: Naive O(N^2) pairwise distance checks for 400 units perform 160,000 checks per tick.
@@ -34,13 +36,20 @@ pub(crate) fn bucket_coordinate(raw: i64, cell_size: usize, cells: usize) -> usi
     (whole / cell_size).min(cells.saturating_sub(1))
 }
 
+/// A unit in a bucket: its id, and the player it belonged to when it was inserted.
+#[derive(Debug, Clone, Copy)]
+struct Occupant {
+    id: EntityId,
+    owner: PlayerId,
+}
+
 /// 2D flat spatial hash grid accelerating entity neighborhood queries.
 #[derive(Debug, Clone)]
 pub struct SpatialHashGrid {
     cell_size: usize,
     width_cells: usize,
     height_cells: usize,
-    buckets: Vec<Vec<EntityId>>,
+    buckets: Vec<Vec<Occupant>>,
     occupied: Vec<usize>,
 }
 
@@ -76,8 +85,8 @@ impl SpatialHashGrid {
         self.occupied.clear();
     }
 
-    /// Inserts an entity into the grid bucket corresponding to its world position.
-    pub fn insert(&mut self, id: EntityId, pos: SimVec2) {
+    /// Inserts an entity of `owner` into the grid bucket corresponding to its world position.
+    pub fn insert(&mut self, id: EntityId, owner: PlayerId, pos: SimVec2) {
         let cx = bucket_coordinate(pos.x.raw(), self.cell_size, self.width_cells);
         let cy = bucket_coordinate(pos.y.raw(), self.cell_size, self.height_cells);
         let idx = cy * self.width_cells + cx;
@@ -85,7 +94,7 @@ impl SpatialHashGrid {
             if bucket.is_empty() {
                 self.occupied.push(idx);
             }
-            bucket.push(id);
+            bucket.push(Occupant { id, owner });
         }
     }
 
@@ -106,19 +115,99 @@ impl SpatialHashGrid {
     // Trade-off: Those callers must not depend on visiting order.
     pub fn query_radius_unordered(&self, pos: SimVec2, radius: SimScalar, out: &mut Vec<EntityId>) {
         out.clear();
+        for bucket in self.buckets_within(pos, radius) {
+            out.extend(bucket.iter().map(|occupant| occupant.id));
+        }
+    }
+
+    /// Like [`Self::query_radius_unordered`], without the units that belong to `player`.
+    // PERFORMANCE RATIONALE:
+    // Why: Late in a match most units stand among their own. A scan for enemies looked every one of
+    // those up in the entity map only to read its owner, a tenth of a whole tick at 400 units.
+    // What: The bucket holds each unit's owner, so a scan passes over its own side in the grid.
+    // Trade-off: The owner is stored twice; the grid must be rebuilt before it is read after a unit
+    // changed hands, as target acquisition does each tick.
+    pub fn query_radius_of_others(
+        &self,
+        player: PlayerId,
+        pos: SimVec2,
+        radius: SimScalar,
+        out: &mut Vec<EntityId>,
+    ) {
+        out.clear();
+        for bucket in self.buckets_within(pos, radius) {
+            let others = bucket.iter().filter(|occupant| occupant.owner != player);
+            out.extend(others.map(|occupant| occupant.id));
+        }
+    }
+
+    /// The buckets that the square around the circle at `pos` with `radius` (at least 1) touches,
+    /// row by row.
+    fn buckets_within(
+        &self,
+        pos: SimVec2,
+        radius: SimScalar,
+    ) -> impl Iterator<Item = &Vec<Occupant>> {
         let reach = radius.raw().max(1 << 32);
-        let low = |value: SimScalar, cells| {
-            bucket_coordinate(value.raw().saturating_sub(reach), self.cell_size, cells)
+        let span = |value: SimScalar, cells| {
+            let low = value.raw().saturating_sub(reach);
+            let high = value.raw().saturating_add(reach);
+            bucket_coordinate(low, self.cell_size, cells)
+                ..=bucket_coordinate(high, self.cell_size, cells)
         };
-        let high = |value: SimScalar, cells| {
-            bucket_coordinate(value.raw().saturating_add(reach), self.cell_size, cells)
+        let columns = span(pos.x, self.width_cells);
+        span(pos.y, self.height_cells)
+            .filter_map(move |cy| {
+                let row = cy * self.width_cells;
+                self.buckets
+                    .get(row + columns.start()..=row + columns.end())
+            })
+            .flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A scan for enemies finds exactly the units of the other owners, neutral ones included, that
+    /// the plain query finds, in the same order, up to the edges of the map and beyond them.
+    #[test]
+    fn a_query_of_others_is_the_plain_query_without_the_players_own() {
+        let mut grid = SpatialHashGrid::new(15, 9, SPATIAL_CELL_SIZE);
+        let point = |x: i32, y: i32| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+        let owner = |id: EntityId| match id.0 % 3 {
+            0 => PlayerId::NEUTRAL,
+            1 => PlayerId(0),
+            _ => PlayerId(1),
         };
-        for cy in low(pos.y, self.height_cells)..=high(pos.y, self.height_cells) {
-            for cx in low(pos.x, self.width_cells)..=high(pos.x, self.width_cells) {
-                let idx = cy * self.width_cells + cx;
-                if let Some(bucket) = self.buckets.get(idx) {
-                    out.extend_from_slice(bucket);
-                }
+        let mut next = 0;
+        for y in -1..=10 {
+            for x in -1..=16 {
+                let id = EntityId(next);
+                grid.insert(id, owner(id), point(x, y));
+                next += 1;
+            }
+        }
+        let (mut all, mut others) = (Vec::new(), Vec::new());
+        for (centre, radius) in [
+            (point(7, 4), 3),
+            (point(0, 0), 2),
+            (point(15, 9), 0),
+            (point(40, -40), 1),
+            (point(7, 4), 100),
+        ] {
+            let radius = SimScalar::from_num(radius);
+            grid.query_radius_unordered(centre, radius, &mut all);
+            assert!(!all.is_empty(), "a bucket holds units");
+            for player in [PlayerId(0), PlayerId(1), PlayerId::NEUTRAL] {
+                grid.query_radius_of_others(player, centre, radius, &mut others);
+                let expected: Vec<_> = all
+                    .iter()
+                    .copied()
+                    .filter(|&id| owner(id) != player)
+                    .collect();
+                assert_eq!(others, expected);
             }
         }
     }

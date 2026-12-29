@@ -756,7 +756,7 @@ impl SimWorld {
         self.transport.garrison_threats.clear();
         for (id, entity) in &self.entities {
             if !entity.is_hidden() {
-                self.spatial_hash.insert(*id, entity.position);
+                self.spatial_hash.insert(*id, entity.owner, entity.position);
             } else if let Some(entry) = Self::cargo_threat_entry(&self.catalog, entity) {
                 self.transport.garrison_threats.push(entry);
             }
@@ -1597,7 +1597,8 @@ impl SimWorld {
         candidates: &mut Vec<(TargetPriorityKey, EntityId)>,
     ) -> ScanResult {
         // The ranking key ends in the entity ID, so visiting order cannot change the winner.
-        self.spatial_hash.query_radius_unordered(
+        self.spatial_hash.query_radius_of_others(
+            entity.owner,
             entity.position,
             self.scan_extent(entity, arch) + entity.firing_radius(arch) + scope.largest_radius,
             neighbors,
@@ -1609,8 +1610,7 @@ impl SimWorld {
             let Some(neighbor) = self.entities.get(&neighbor_id) else {
                 continue;
             };
-            if neighbor.owner == entity.owner
-                || entity.movement.abandoned_target == Some(neighbor_id)
+            if entity.movement.abandoned_target == Some(neighbor_id)
                 || !Self::is_entity_targetable(neighbor, &self.map, &self.vision_maps, entity.owner)
             {
                 continue;
