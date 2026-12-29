@@ -72,6 +72,11 @@ impl SpawnOccupancy {
     pub(crate) fn forget_reserved(&mut self) {
         self.reserved.clear();
     }
+
+    /// Centre and collision radius of the bodies the latest search listed.
+    pub(super) fn bodies(&self) -> &[(SimVec2, SimScalar)] {
+        &self.bodies
+    }
 }
 
 /// Whether discs of radius `a_radius` at `a` and `b_radius` at `b` overlap; touching discs do
@@ -138,25 +143,7 @@ impl SimWorld {
             return Ok(None);
         };
         let body = if range > SimScalar::ZERO {
-            if !occupancy.ready {
-                self.rebuild_production_occupancy()?;
-                occupancy.ready = true;
-            }
-            let arch = self.catalog.get(unit.unit_type_id).map_err(|_| {
-                ProductionInvariant::MissingArchetype {
-                    entity: unit.id,
-                    unit_type: unit.unit_type_id,
-                }
-            })?;
-            Some((
-                arch.collision_radius,
-                collision_class_of(
-                    (&self.catalog, self.stance_research()),
-                    unit,
-                    arch,
-                    policy.layer,
-                ),
-            ))
+            Some(self.placed_body(&policy, unit)?)
         } else {
             None
         };
@@ -205,22 +192,7 @@ impl SimWorld {
         else {
             return Ok(false);
         };
-        self.rebuild_production_occupancy()?;
-        let arch = self.catalog.get(unit.unit_type_id).map_err(|_| {
-            ProductionInvariant::MissingArchetype {
-                entity: unit.id,
-                unit_type: unit.unit_type_id,
-            }
-        })?;
-        let body = (
-            arch.collision_radius,
-            collision_class_of(
-                (&self.catalog, self.stance_research()),
-                unit,
-                arch,
-                policy.layer,
-            ),
-        );
+        let body = self.placed_body(&policy, unit)?;
         let mut occupancy = SpawnOccupancy::default();
         self.list_bodies(&mut occupancy, body, point, SimScalar::ZERO)?;
         Ok(self.spawn_point_free(&policy, body.0, &occupancy.bodies, point))
@@ -243,38 +215,51 @@ impl SimWorld {
         else {
             return Ok(());
         };
+        let (radius, class) = self.placed_body(&policy, unit)?;
+        occupancy.reserved.push((point, radius, class));
+        Ok(())
+    }
+
+    /// Collision radius (world units) and class of the not yet committed `unit`, which moves by
+    /// `policy`.
+    ///
+    /// # Errors
+    /// [`ProductionInvariant::MissingArchetype`] when the unit's archetype is missing.
+    pub(super) fn placed_body(
+        &self,
+        policy: &MotionPolicy,
+        unit: &Entity,
+    ) -> Result<(SimScalar, CollisionClass), ProductionInvariant> {
         let arch = self.catalog.get(unit.unit_type_id).map_err(|_| {
             ProductionInvariant::MissingArchetype {
                 entity: unit.id,
                 unit_type: unit.unit_type_id,
             }
         })?;
-        occupancy.reserved.push((
-            point,
-            arch.collision_radius,
-            collision_class_of(
-                (&self.catalog, self.stance_research()),
-                unit,
-                arch,
-                policy.layer,
-            ),
-        ));
-        Ok(())
+        let research = (&self.catalog, self.stance_research());
+        let class = collision_class_of(research, unit, arch, policy.layer);
+        Ok((arch.collision_radius, class))
     }
 
     /// Lists in `occupancy` the bodies a unit of collision `radius` and `class` could overlap at any
     /// point within `range` world units of `centre`: the units of the world's occupancy and the
-    /// reserved places, of the classes `class` touches.
+    /// reserved places, of the classes `class` touches. Rebuilds the world's occupancy on the
+    /// batch's first call.
     ///
     /// # Errors
-    /// Those of [`Self::occupancy_bodies`].
-    fn list_bodies(
+    /// A [`ProductionInvariant`] when the occupancy cannot be rebuilt, and those of
+    /// [`Self::occupancy_bodies`].
+    pub(super) fn list_bodies(
         &mut self,
         occupancy: &mut SpawnOccupancy,
         (radius, class): (SimScalar, CollisionClass),
         centre: SimVec2,
         range: SimScalar,
     ) -> Result<(), ProductionInvariant> {
+        if !occupancy.ready {
+            self.rebuild_production_occupancy()?;
+            occupancy.ready = true;
+        }
         let SpawnOccupancy {
             reserved, bodies, ..
         } = occupancy;

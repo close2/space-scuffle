@@ -382,6 +382,16 @@ impl UnitCatalog {
                 ));
             }
         }
+        if spec
+            .hatch_crowd_range
+            .is_some_and(|wide| spec.hatch_range.is_none_or(|range| wide <= range))
+        {
+            return Err(invalid(
+                slug,
+                "hatch_crowd_range",
+                "must be above the `hatch_range` of a hatching morph",
+            ));
+        }
         if let Some(via) = &spec.via {
             let cocoon = self.get_by_slug(via).ok_or_else(|| {
                 invalid(
@@ -660,6 +670,7 @@ mod tests {
             back_morph: false,
             requires_upgrades: Vec::new(),
             hatch_range: None,
+            hatch_crowd_range: None,
             count: 1,
             disables_autocast_ticks: None,
             random_delay_max_ticks: SimScalar::ZERO,
@@ -794,6 +805,30 @@ mod tests {
             "morphs.count",
             "two targets' cost overflows"
         );
+        Ok(())
+    }
+
+    /// The range past a crowd widens a hatch: it needs one, and lies above it.
+    #[test]
+    fn a_crowd_range_lies_above_a_hatch_range() -> TestResult {
+        let base = without_morphs()?;
+        let cast = cast(&base)?;
+        let [source, target, cocoon] = cast.units;
+        let mut catalog = base.clone();
+        for (range, wide, fits) in [(Some(4), 5, true), (Some(4), 4, false), (None, 5, false)] {
+            let spec = MorphSpec {
+                via: Some(base.get(cocoon)?.slug.clone()),
+                hatch_range: range.map(SimScalar::from_i32),
+                hatch_crowd_range: Some(SimScalar::from_i32(wide)),
+                ..spec_into(&base, target)?
+            };
+            author(&mut catalog, source, spec)?;
+            if fits {
+                catalog.validate_morphs()?;
+            } else {
+                assert_eq!(refused(&catalog), "morphs.hatch_crowd_range");
+            }
+        }
         Ok(())
     }
 

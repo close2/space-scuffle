@@ -680,6 +680,60 @@ fn an_egg_hatches_on_time_on_the_rally() -> TestResult {
     Ok(())
 }
 
+/// An egg whose own army stands shoulder to shoulder round it and its hall hatches on time all the
+/// same: past the crowd, further out than its hatch range (seen in two matches: eggs that waited
+/// for minutes until the army left).
+#[test]
+fn an_egg_amid_its_own_army_hatches_on_time() -> TestResult {
+    let mut field = Field::new(9)?;
+    let hatchery = field.hatchery;
+    field.fill(hatchery, 1)?;
+    let drone = field.id("Drone")?;
+    let egg = field
+        .produce(hatchery, drone)?
+        .map_err(|e| e.to_string())?
+        .producer;
+    let admitted = field.world.current_tick;
+    let at = field.world.entities[&egg].position;
+    let hall = field.world.entities[&hatchery].position;
+    let radius = field.world.catalog.get(drone)?.collision_radius;
+    let quarters = |x, y| SimVec2::from_i32(x, y) * SimScalar::from_num(0.25);
+    // A drone at every quarter of a world unit that is clear of the hall and of the drones before.
+    let mut army: Vec<SimVec2> = Vec::new();
+    for (x, y) in (-20..=20).flat_map(|x| (-20..=20).map(move |y| (x, y))) {
+        let spot = at + quarters(x, y);
+        let clear = SimScalar::from_num(2.5) + radius;
+        let (x, y) = ((spot - hall).x.abs(), (spot - hall).y.abs());
+        // The hall's corners are cut.
+        if (x >= clear || y >= clear || x + y >= SimScalar::from_num(3.95))
+            && army.iter().all(|&other| spot.distance(other) >= radius * 2)
+        {
+            field.unit("Drone", spot)?;
+            army.push(spot);
+        }
+    }
+    let last = field.world.entities.keys().next_back().copied();
+    let larva = field.world.catalog.get(field.id("Larva")?)?;
+    let spec = field
+        .world
+        .catalog
+        .morph_spec(larva, drone)
+        .ok_or("a morph")?;
+    let (range, ticks) = (spec.hatch_range.ok_or("a hatch")?, spec.whole_ticks());
+    field.idle(ticks - 1)?;
+    assert_eq!(field.world.current_tick - admitted, ticks - 1);
+    assert!(!field.world.entities.contains_key(&egg), "hatched on time");
+    let child = field
+        .world
+        .entities
+        .values()
+        .find(|e| e.unit_type_id == drone && Some(e.id) > last)
+        .ok_or("the hatched unit")?;
+    let away = child.position.distance(at);
+    assert!(away > range && away < SimScalar::from_i32(8), "{away:?}");
+    Ok(())
+}
+
 /// Amendment 1, D-9 (V2): cancelling an egg returns the whole price and the supply, the egg
 /// dies, and no larva comes back.
 #[test]

@@ -1801,6 +1801,7 @@ impl References for MorphSpec {
             back_morph: _,
             requires_upgrades,
             hatch_range: _,
+            hatch_crowd_range: _,
             disables_autocast_ticks: _,
             count: _,
             random_delay_max_ticks: _,
