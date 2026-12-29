@@ -21,7 +21,7 @@
 //! hint goes when it has done its work. A notice takes no input, so a click on it lands in the world.
 //!
 //! The sign of a match that is paused or interrupted has the same place. Where the two would meet, the
-//! notices stand below it.
+//! notices stand right above it, or below it if there is no room above.
 //!
 //! # Invariants
 //! - The notices follow the presented snapshot, so they agree with the clock and the result window.
@@ -405,7 +405,8 @@ fn draw_lines(
     area.inner
 }
 
-/// Where in `world` notices of `size` stand: near its top, or right below `sign` if that is in the way.
+/// Where in `world` notices of `size` stand: near its top, or beside `sign` if that is in the way:
+/// above it if they fit there, because below it they would cover the middle of the view, else below it.
 /// `None` if the sign leaves no room; it is what the player must read then.
 fn notice_place(
     world: egui::Rect,
@@ -420,6 +421,10 @@ fn notice_place(
     let Some(sign) = sign.filter(|sign| sign.expand(SIGN_GAP).intersects(usual)) else {
         return Some(usual);
     };
+    let above = at(sign.top() - SIGN_GAP - size.y);
+    if above.top() >= world.top() {
+        return Some(above);
+    }
     let below = at(sign.bottom() + SIGN_GAP);
     (below.bottom() <= world.bottom()).then_some(below)
 }

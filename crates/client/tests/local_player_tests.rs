@@ -350,6 +350,40 @@ fn a_match_opens_on_the_hall_the_workers_and_the_whole_field() {
     assert!(hidden.is_empty(), "{}", hidden.join("\n"));
 }
 
+/// The sign of a pause moves the hint only as far as it must, and with the sign gone the hint is back in
+/// its usual place.
+#[test]
+fn a_hint_makes_room_for_the_sign_of_a_pause_and_returns_after_it() {
+    let map = assets().join("maps/twin_terraces.scmap.ron");
+    let mut harness = battle_on(&map, GUEST);
+    set_window(&mut harness, WINDOWS[0]);
+    run_ticks(&mut harness, HINT_TICKS);
+    let places = |harness: &Harness| {
+        let hud = harness.app.world().resource::<HudGeometry>();
+        (hud.match_notices.expect("a hint"), hud.paused)
+    };
+    let (beside, sign) = places(&harness);
+    let sign = sign.expect("the sign of the pause");
+    assert!(beside.bottom() < sign.top(), "{beside:?}, {sign:?}");
+
+    harness.resume();
+    // The HUD is drawn from the model of the frame before.
+    harness.step(2);
+    let (usual, sign) = places(&harness);
+    assert_eq!(sign, None);
+    let top = harness
+        .app
+        .world()
+        .resource::<UiGeometry>()
+        .world
+        .unwrap()
+        .top();
+    assert!((usual.top() - top - 52.0).abs() < 1.0, "{usual:?}");
+
+    harness.pause();
+    assert_eq!(places(&harness).0, beside);
+}
+
 // --- The way back to a base ----------------------------------------------------------------------
 
 /// The match on Twin Terraces of the player who starts in the south, in a window of 1280 by 720.
