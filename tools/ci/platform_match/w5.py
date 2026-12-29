@@ -241,7 +241,9 @@ PER = 1.0
 def match_relay():
     "match 1, through the relay: after Accept nothing is touched, both windows stay open"
     global PER
-    step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(2); draw('j'); fill('j', 640, 333, f'127.0.0.1:{a.port + 1}'); enter('j'); W(2); t0 = accept(); told = set()
+    draw('h'); W(1)
+    if gold_at('h', *GO): step('h', *GO, lambda: not gold_at('h', *GO), 'Host')
+    W(2); draw('j'); fill('j', 640, 333, f'127.0.0.1:{a.port + 1}'); enter('j'); W(2); t0 = accept(); told = set()
     while time.time() < t0 + 300 and len(told) < 3:
         until('', lambda: True, 1); time.sleep(.2)
         for s, side in (('h', t1.h), ('j', t1.j)):
@@ -279,7 +281,7 @@ def back_again(tp=None, host=True):
     if not g: return say('NO OFFER')
     step('j', g[0], g[1], lambda: not offered(), 'Back into the match'); k = time.time(); n = 0
     while time.time() < k + 420:
-        if n >= 4: watch('h', lambda: 'Orders take' in log('j'), 90); say('PLAYS AGAIN %.0f s after Back' % (time.time() - k)); watch('h', lambda: False, 14); break
+        if n >= 1: rest('j'); watch('h', lambda: 'Orders take' in log('j'), 200); say('PLAYS AGAIN %.0f s after Back' % (time.time() - k)); watch('h', lambda: False, 25); break
         w = 'h' if n % 3 == 2 else 'j'; n += 1; back.focus(wins[w]); sync(w, 1); shot('back-%03.0f' % (time.time() - k), w)
         if 'Orders take' in log('j'): say('PLAYS AGAIN %.0f s after Back' % (time.time() - k)); break
         if offered() and time.time() > k + 25: say('OFFERED AGAIN'); shot('x-offered-again', 'j'); return
@@ -375,6 +377,27 @@ def names():
         if join_name(x, tag): decline()
     for x, tag in (('no-such-pc', 'nosuch'), ('no-such-pc.local', 'nosuch-local'), ('nosuch.example', 'nosuch-dns')) + ((('two.example', 'two'), ('owt.example', 'owt')) if back.OS == 'win' else ()):
         if join_name(x, tag, 40): decline()
+CARD_PS = r'''
+$PSStyle.OutputRendering = 'PlainText'; $n = $env:COMPUTERNAME
+"vSwitch: $((Get-Command New-VMSwitch -ErrorAction SilentlyContinue).Name), docker: $((Get-Service docker -ErrorAction SilentlyContinue).Status)"
+try { New-VMSwitch -Name friends -SwitchType Internal -ErrorAction Stop | Out-String } catch { "  New-VMSwitch: $($_.Exception.Message)" }
+if (-not (Get-NetAdapter -Name 'vEthernet*' -ErrorAction SilentlyContinue)) { try { Start-Service docker -ErrorAction Stop; Start-Sleep 15 } catch { "  docker: $($_.Exception.Message)" } }
+try { New-NetIPAddress -InterfaceAlias 'vEthernet (friends)' -IPAddress 192.168.77.1 -PrefixLength 24 -ErrorAction Stop | Out-Null } catch { "  address: $($_.Exception.Message)" }
+Start-Sleep 12
+Get-NetIPInterface | Sort-Object InterfaceMetric | Format-Table InterfaceAlias,AddressFamily,InterfaceMetric,ConnectionState -AutoSize | Out-String -Width 160
+Get-NetIPAddress | Format-Table InterfaceAlias,IPAddress,PrefixLength,AddressState,SkipAsSource -AutoSize | Out-String -Width 160
+foreach ($q in $n, "$n.local") { "--- Resolve-DnsName $q"; try { Resolve-DnsName $q -ErrorAction Stop | Format-Table Name,Type,IPAddress -AutoSize | Out-String -Width 160 } catch { "  $($_.Exception.Message)" } }
+'''
+def card():
+    "a virtual network card like that of Hyper-V, and what the computer's name stands for then"
+    n = computer(); say('before'); [resolve(x) for x in (n, n + '.local')]
+    if back.OS == 'win':
+        (OUT / 'card.ps1').write_text(CARD_PS); r = sp.run(['pwsh', '-NoProfile', '-File', str(OUT / 'card.ps1')], capture_output=True, text=True, errors='replace', timeout=240); (OUT / 'card.txt').write_text(r.stdout + r.stderr, encoding='utf-8'); print(r.stdout[-6000:], r.stderr[-1500:], flush=True)
+    say('after'); [resolve(x) for x in (n, n + '.local')]
+    if back.OS == 'win': asked_by_others(n)
+    draw('h'); W(1); step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(3); shot('hosting', 'h')
+    for x, tag in ((n, 'card-own'), (n + '.local', 'card-local')):
+        if join_name(x, tag): decline()
 def match_name(suffix=os.environ.get('SUFFIX', '.local'), kill=True):
     "a match joined by the computer's name, without a relay; Ben killed and back by the name; then he gives up"
     draw('h'); W(1)
@@ -392,7 +415,7 @@ threading.Thread(target=sample, daemon=True).start()
 HALL, SITE, DEPOT = (634, 260), (300, 420), (312, 408)
 t1 = tap.Tap(('127.0.0.1', a.port + 1), ('127.0.0.1', a.port), OUT / 'ticks.csv'); t = t1; t2 = t3 = None; loads()
 import traceback
-for name, f in (('names', names), ('one', match_relay), ('pause', pause_scene), ('end', ending), ('byname', match_name), ('byname2', lambda: match_name('', False))):
+for name, f in (('names', names), ('card', card), ('one', match_relay), ('pause', pause_scene), ('end', ending), ('byname', match_name), ('byname2', lambda: match_name('', False))):
     if name in SC:
         say('SCENE', name)
         try: f()
