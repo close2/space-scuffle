@@ -259,4 +259,38 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn probe() -> TestResult {
+        for (all, client, owns) in [
+            ("0.0.0.0:0", "127.0.0.1:0", vec!["127.0.0.1", "127.0.0.2", "127.0.0.3"]),
+            ("0.0.0.0:0", "10.77.0.1:0", vec!["10.77.0.1", "10.77.0.2", "10.77.0.3", "192.0.2.1"]),
+            ("[::]:0", "[fd77::1]:0", vec!["fd77::1", "fd77::2", "fd77::3", "2001:db8::1"]),
+        ] {
+            for own in owns {
+                let own: IpAddr = own.parse()?;
+                let mut port = Port::new(UdpSocket::bind(all)?)?;
+                let number = port.local_address()?.port();
+                let socket = match UdpSocket::bind(client) {
+                    Ok(socket) => socket,
+                    Err(error) => { println!("PROBE {client}: bind {error}"); continue; }
+                };
+                socket.set_read_timeout(Some(Duration::from_millis(500)))?;
+                let sent = socket.send_to(b"ask", (own, number));
+                let mut buffer = [0; 8];
+                let heard = read(&mut port, &mut buffer);
+                let peer = socket.local_addr()?;
+                let (state, _) = port.ways.as_deref().ok_or("no ways")?;
+                let transmit = Transmit { destination: peer, ecn: None, contents: b"yes", segment_size: None, src_ip: Some(own) };
+                let raw = state.try_send((&port.socket).into(), &transmit);
+                let pinned = socket.recv_from(&mut buffer);
+                let plain = port.socket.send_to(b"yes", peer);
+                let chosen = socket.recv_from(&mut buffer);
+                let bound = UdpSocket::bind((own, 0)).and_then(|it| it.send_to(b"yes", peer));
+                let from_bound = socket.recv_from(&mut buffer);
+                println!("PROBE {client} -> {own}: sent {sent:?}; heard {heard:?}; pinned {raw:?} from {pinned:?}; plain {plain:?} from {chosen:?}; bound {bound:?} from {from_bound:?}");
+            }
+        }
+        Ok(())
+    }
 }
