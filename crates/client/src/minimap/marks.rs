@@ -20,7 +20,7 @@
 //!    `snapshot_alpha`, for exactly as long as the view lists it (D-6, closes B-204);
 //! 7. **rally lines** of the selected own structures: from the structure through each slot's
 //!    waypoints in `(slot, index)` order, in `rally_color` (D-12);
-//! 8. **rings**: alert and player pings, which the shader animates from the presented tick (D-13).
+//! 8. **rings**: alert and player pings and those on revealed buildings, which the shader animates from the presented tick (D-13).
 //!
 //! One rule decides which units are listed, the world's own: [`presence_of`] must say
 //! [`Presence::Shown`] and the archetype must be selectable and order-targetable, the capability
@@ -32,7 +32,8 @@
 //! A square's half-width is half the larger side of a structure's footprint, or a unit's radius,
 //! in world units, at least `min_dot_px / 2` pixels (`MinUnitDotSize`, `core` `GameUIData:696`),
 //! with a `border_px` border in `border_color` (`:691`, `:693`). Centres snap to pixel centres,
-//! so a square and its border are symmetric. [`ColorMode::Player`] colours each owner from the
+//! so a square and its border are symmetric. A structure of a revealed opponent is at least
+//! `alerts.revealed.min_px` wide, so that the last one is not taken for a mineral node. [`ColorMode::Player`] colours each owner from the
 //! player palette; [`ColorMode::Team`] uses `StarCraft` II's team colours (`OverrideColors`,
 //! `:561–590`): the viewer's units `self`, selected ones `selected`, every other player
 //! `hostile` (no teams exist), neutral `neutral`. In both modes a unit of the viewer struck within
@@ -205,7 +206,7 @@ fn push_bubbles(
 ) {
     for bubble in sources.bubbles {
         let footprint = bubble.shape.footprint();
-        if footprint.is_some() != structures || !listed(sources, bubble) {
+        if footprint.is_some() != structures || !listed(sources.fog, sources.catalog, bubble) {
             continue;
         }
         let Some(mut color) = color_of(sources, bubble) else {
@@ -218,7 +219,13 @@ fn push_bubbles(
         if flashing {
             color = sources.style.attacked.linear;
         }
-        out.push(bubble_square(sources, bubble, color));
+        let mut mark = bubble_square(sources, bubble, color);
+        let revealed = |alerts: &AlertLog| alerts.revealed().is_revealed(bubble.owner);
+        if structures && sources.alerts.is_some_and(revealed) {
+            let least = sources.style.alerts.revealed.min_px * 0.5;
+            mark.b = mark.b.map(|half| half.max(least));
+        }
+        out.push(mark);
         subjects.push(MarkSubject::Bubble(bubble.entity_id));
     }
 }
@@ -425,9 +432,13 @@ fn segment(
 
 /// Whether `bubble` is drawn on the minimap: shown by the world's own rule, and a unit a player
 /// can pick.
-fn listed(sources: &MarkSources<'_>, bubble: &BubbleRenderInstance) -> bool {
-    presence_of(sources.fog, bubble) == Presence::Shown
-        && sources.catalog.is_some_and(|catalog| {
+pub(super) fn listed(
+    fog: Option<&BattleFog>,
+    catalog: Option<&UnitCatalog>,
+    bubble: &BubbleRenderInstance,
+) -> bool {
+    presence_of(fog, bubble) == Presence::Shown
+        && catalog.is_some_and(|catalog| {
             catalog
                 .get(bubble.unit_type)
                 .is_ok_and(|archetype| archetype.selectable && archetype.order_targetable)
