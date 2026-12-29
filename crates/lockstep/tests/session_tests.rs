@@ -10,8 +10,8 @@ mod network;
 use lockstep::{
     CallError, EndReason, GoneHint, GuestConfig, LastGuest, Lockstep, Phase, Refusal, RulesDigest,
     Step, SubmitError, Turn, Wait, LOADING_LIMIT, LOADING_SILENCE, MAX_COMMANDS_PER_TURN,
-    MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT, PAUSE_ALLOWANCE, PROTOCOL_VERSION,
-    RESUME_COUNTDOWN,
+    MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT, OUTAGE_NOTICE, PAUSE_ALLOWANCE,
+    PROTOCOL_VERSION, RESUME_COUNTDOWN,
 };
 use network::{
     guest_config, host_config, identity, label, machine, offered, play_due, Pair, TestResult,
@@ -104,6 +104,93 @@ fn a_match_over_a_poor_network_runs_at_full_speed() -> TestResult {
     // Both directions together, headers of the network not counted.
     let rate = pair.network.sent.0 / 70;
     assert!(rate < 12_000, "{rate} bytes a second");
+    Ok(())
+}
+
+/// Milliseconds between two frames of the host and of the guest: programs that draw one to three
+/// pictures a second, or fewer, against one of the same kind and against a quick one.
+const SLOW_FRAMES: [[u64; 2]; 14] = [
+    [300, 300],
+    [500, 500],
+    [1_000, 1_000],
+    [3_000, 3_000],
+    [300, 1_000],
+    [3_000, 500],
+    [15, 300],
+    [300, 15],
+    [15, 500],
+    [500, 15],
+    [15, 1_000],
+    [1_000, 15],
+    [15, 3_000],
+    [3_000, 15],
+];
+
+/// Ticks the slower side of `frame` can run in a minute: it catches up with at most a quarter of a
+/// second in each of its frames.
+fn most_ticks_a_minute(frame: [u64; 2]) -> u64 {
+    60_000 / frame[0].max(frame[1]) * (250 / 40)
+}
+
+/// A side that reads what arrived once in a long frame does not take the frame for the silence of the
+/// peer, or both would only say that they are there and wait for each other's turns.
+#[test]
+fn a_match_starts_and_goes_on_however_slowly_a_side_draws() -> TestResult {
+    for weather in [Weather::CLEAR, Weather::ROUGH] {
+        for frame in SLOW_FRAMES {
+            let is_poor = weather.loss > 0;
+            // A side that speaks every 3 s is silent for 6 s when one datagram is lost, which is an
+            // interruption.
+            if is_poor && frame.contains(&3_000) {
+                continue;
+            }
+            let mut pair = pair(weather)?;
+            pair.frame = frame;
+            let mut ledgers = <[Ledger; 2]>::default();
+            play(&mut pair, &mut ledgers, 60 * SECOND)?;
+            let before = ledgers.each_ref().map(|ledger| ledger.ticks);
+            play(&mut pair, &mut ledgers, 60 * SECOND)?;
+            let share = if is_poor { 70 } else { 95 };
+            let least = most_ticks_a_minute(frame) * share / 100;
+            for (ledger, before) in ledgers.iter().zip(before) {
+                let ran = ledger.ticks - before;
+                let is_enough = before > 0 && u64::from(ran) >= least;
+                assert!(is_enough, "{frame:?}: {before}, then {ran} of {least}");
+            }
+            assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+        }
+    }
+    Ok(())
+}
+
+/// Long frames of this side do not hide a peer that is gone: it is noticed a frame or two after the
+/// time that a quick side takes.
+#[test]
+fn a_side_that_draws_slowly_still_misses_a_silent_peer_in_time() -> TestResult {
+    // A frame counts as a second at most, so the slowest ones here are of that length.
+    for frame in SLOW_FRAMES.into_iter().filter(|it| !it.contains(&3_000)) {
+        let mut pair = pair(Weather::CLEAR)?;
+        pair.frame = frame;
+        let mut ledgers = <[Ledger; 2]>::default();
+        play(&mut pair, &mut ledgers, 30 * SECOND)?;
+        pair.network.weather.cut = true;
+        let heard = pair.network.sent.0;
+        let slack = Duration::from_millis(2 * frame[0].max(frame[1]));
+        play(&mut pair, &mut ledgers, OUTAGE_NOTICE + slack)?;
+        let is_missed = |side: &Lockstep| side.outage_left().is_some();
+        assert!(pair.sides.iter().all(is_missed), "{frame:?}");
+        // Little is said to it meanwhile: its socket may have to keep that.
+        play(&mut pair, &mut ledgers, 60 * SECOND)?;
+        let said = pair.network.sent.0 - heard;
+        assert!(said < 20_000, "{frame:?}: {said} bytes");
+        play(
+            &mut pair,
+            &mut ledgers,
+            OUTAGE_LIMIT.saturating_sub(60 * SECOND),
+        )?;
+        let lost = Some(&EndReason::TimedOut);
+        assert_eq!(pair.sides.each_ref().map(end), [lost, lost], "{frame:?}");
+    }
     Ok(())
 }
 

@@ -217,8 +217,8 @@ const fn title(step: LoadStep, is_back: bool) -> &'static str {
 }
 
 /// Said under every step that comes before the first picture: the screen stands still while that
-/// is drawn, for most of a minute on a computer without a graphics card.
-const PATIENCE: &str = "This can take a minute the first time.";
+/// is drawn. A first match took up to 2.7 minutes to show on a computer without a graphics card.
+const PATIENCE: &str = "This can take a minute or two the first time.";
 
 /// What the player reads about `step`, and of a past that is run again how long that still takes, if
 /// that can be told.

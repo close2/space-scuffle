@@ -204,7 +204,7 @@ impl Lockstep {
                 // One that asked and fell silent is gone again.
                 None => link
                     .asked_at
-                    .filter(|&at| self.silence.saturating_sub(at) < QUESTION_SILENCE)
+                    .filter(|&at| self.silence.length().saturating_sub(at) < QUESTION_SILENCE)
                     .map(|_| ReturnStage::Asks),
             },
             Stage::Open | Stage::Ended { .. } => None,
@@ -294,7 +294,7 @@ impl Lockstep {
             (Message::Offer { .. }, Some(_)) => {}
             (Message::Piece(piece), Some(link)) => {
                 link.answered = true;
-                self.silence = Duration::ZERO;
+                self.silence.end();
                 self.take_piece(piece);
             }
             // The partner tells how it is. While the record is missing, that does not help this side:
@@ -302,7 +302,7 @@ impl Lockstep {
             (Message::Update(update), Some(link)) => {
                 link.newest = link.newest.max(update.sequence);
                 if back.replay.is_some() {
-                    self.silence = Duration::ZERO;
+                    self.silence.end();
                 }
                 if let Some(reason) = update.goodbye.and_then(super::reason_of) {
                     self.end(reason, Some(Goodbye::Heard));
@@ -332,7 +332,7 @@ impl Lockstep {
             link.key = back.key;
             link.answered = false;
             back.link = Some(Box::new(link));
-            self.silence = Duration::ZERO;
+            self.silence.end();
             self.due = true;
         }
     }
@@ -406,7 +406,7 @@ impl Lockstep {
         if !can_return(link) {
             return Some(Message::Over(link.outcome).encode(token));
         }
-        link.asked_at = Some(self.silence);
+        link.asked_at = Some(self.silence.length());
         let offer = Message::Offer {
             token: renewed(self.token, token),
             setup: link.setup.clone(),
@@ -452,9 +452,9 @@ impl Lockstep {
     /// Partner: whether `datagram`, which came from an unknown address, shows that the player who gets
     /// the record is there now.
     pub(super) fn follow_return(&mut self, datagram: &[u8]) -> bool {
-        let is_there = self.silence >= PLACE_SILENCE && self.repeats_return(datagram);
+        let is_there = self.silence.length() >= PLACE_SILENCE && self.repeats_return(datagram);
         if is_there {
-            self.silence = Duration::ZERO;
+            self.silence.end();
             self.due = true;
         }
         is_there
@@ -465,7 +465,7 @@ impl Lockstep {
     pub(super) fn hear_return_again(&mut self, datagram: &[u8]) -> bool {
         let is_heard = self.repeats_return(datagram);
         if is_heard {
-            self.silence = Duration::ZERO;
+            self.silence.end();
         }
         is_heard
     }
@@ -477,7 +477,7 @@ impl Lockstep {
             if let Some(shipment) = &mut link.shipment {
                 shipment.confirm(coming);
                 link.suspicion = Suspicion::default();
-                self.silence = Duration::ZERO;
+                self.silence.end();
             }
         }
         true
