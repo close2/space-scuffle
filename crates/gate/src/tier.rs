@@ -19,7 +19,8 @@ use std::fmt;
 /// One gate tier, from the cheapest to the complete suite (blueprint §3.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Tier {
-    /// Optional inner loop: fmt, clippy on the changed crates, their `fast` targets.
+    /// Before a push: fmt, clippy on the changed crates, their `fast` targets and the `slow`
+    /// targets the change triggers.
     Quick,
     /// Required once per implementation package: the catalog's selection for the change.
     Package,

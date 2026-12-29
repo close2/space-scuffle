@@ -32,7 +32,8 @@ pub const USAGE: &str = "\
 usage:
   cargo gate explain [<base> | <from>..<to>] [--tier quick|package|full]
                                   print the selection and the rule behind each target; run nothing
-  cargo gate quick                optional inner loop: fmt, clippy on changed crates, their fast tests
+  cargo gate quick                before a push: fmt, clippy on changed crates, their fast tests and
+                                  the slow tests whose triggers the change matches
   cargo gate package              required once before hand-back; writes a stamp
                                   (every tier also takes --resume after a red run)
   cargo gate merge <branch>       orchestrator, on main after `git merge --no-ff <branch>`

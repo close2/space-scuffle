@@ -7,7 +7,8 @@
 //! executables at once, each writing only its own log; a target's peak counts a grandchild in
 //! another process group; a target past its time or memory limit is killed with its whole tree;
 //! a stop request kills what runs and skips the rest; a failed target is rerun alone after the
-//! lanes; progress lines are whole lines and `lanes.tsv` lists every target.
+//! lanes; progress lines are whole lines and `lanes.tsv` lists every target; a test sees the
+//! variables of CI's workflow, a value of the caller first.
 //!
 //! # How it fits
 //! The test executables are this test binary itself: each "target" is a small shell script that
@@ -26,7 +27,7 @@ use gate::{
     lanes_tsv, mark_flakes, plan_resume, read_process_table, rerun_alone, run_targets,
     stop_request, GateError, Job, LaneOutcome, LaneRun, MemoryLimits, MemorySource, Outcome,
     Package, RecordedOutcome, ResultRecord, ResumeKey, Scheduler, Target, TargetId, TestClass,
-    Tier, Workspace,
+    Tier, Workspace, CI_TEST_ENV,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -106,6 +107,9 @@ fn fake_entry() {
     };
     let fake = Fake::parse(&spec);
     println!("fake {} running", fake.name);
+    for (name, _) in CI_TEST_ENV {
+        println!("sees {name}={}", std::env::var(name).unwrap_or_default());
+    }
     let mut held: Vec<u8> = Vec::new();
     if fake.alloc_mib > 0 {
         // `vec![1; n]` writes every byte, so every page is resident.
@@ -834,4 +838,67 @@ fn every_executable_receives_the_run_ledger() -> Result<(), GateError> {
         "{block}"
     );
     Ok(())
+}
+
+/// Set, with the value the fake must see in [`VIRTUAL_GPU_VAR`], to make
+/// [`a_started_test_sees_the_variables_of_ci_and_a_value_of_the_caller_wins`] run its lanes.
+const SEES_VAR: &str = "GATE_LANE_SEES";
+
+/// The variable whose absence hid a failure of `net_session_tests` from the local gate.
+const VIRTUAL_GPU_VAR: &str = "SPACE_SCUFFLE_VIRTUAL_GPU";
+
+#[test]
+fn a_started_test_sees_the_variables_of_ci_and_a_value_of_the_caller_wins() {
+    if let Ok(expected) = std::env::var(SEES_VAR) {
+        let sandbox = Sandbox::new(&[fake("seeing", 0)]);
+        let jobs = vec![job("seeing", 1, None)];
+        let run = sandbox.lane_run(None);
+        let outcome = run_targets(&run, Scheduler::new(1, jobs, MemoryLimits::UNLIMITED));
+        let log = std::fs::read_to_string(&result_of(&outcome, "seeing").log)
+            .expect("invariant: every target writes a log");
+        let line = format!("sees {VIRTUAL_GPU_VAR}={expected}\n");
+        assert!(log.contains(&line), "{log}");
+        return;
+    }
+    // The gate reads its own environment, so each case is a process of its own.
+    for (caller, expected) in [(None, "1"), (Some("of-the-caller"), "of-the-caller")] {
+        let exe = std::env::current_exe().expect("invariant: a running binary has a path");
+        let mut command = Command::new(exe);
+        command
+            .args([
+                "a_started_test_sees_the_variables_of_ci_and_a_value_of_the_caller_wins",
+                "--exact",
+                "--test-threads=1",
+            ])
+            .env(SEES_VAR, expected)
+            .env_remove(VIRTUAL_GPU_VAR);
+        if let Some(value) = caller {
+            command.env(VIRTUAL_GPU_VAR, value);
+        }
+        let status = command
+            .status()
+            .expect("invariant: this binary can start itself");
+        assert!(status.success(), "a caller's value of {caller:?}");
+    }
+}
+
+/// The workflow's variables that concern only the runner: the colour of its log, and the graphics
+/// driver of a machine without a GPU.
+const RUNNER_ONLY: [&str; 2] = ["CARGO_TERM_COLOR", "SPACE_SCUFFLE_GPU_TEST_DRIVER"];
+
+#[test]
+fn the_gate_names_every_variable_the_ci_workflow_sets_for_a_test() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml");
+    let workflow = std::fs::read_to_string(path).expect("invariant: the workflow is committed");
+    let set: BTreeMap<&str, &str> = workflow
+        .lines()
+        .skip_while(|line| *line != "env:")
+        .skip(1)
+        .take_while(|line| line.starts_with("  "))
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .filter_map(|line| line.trim().split_once(": "))
+        .filter(|(name, _)| !RUNNER_ONLY.contains(name))
+        .map(|(name, value)| (name, value.trim_matches('"')))
+        .collect();
+    assert_eq!(set, BTreeMap::from(CI_TEST_ENV));
 }
