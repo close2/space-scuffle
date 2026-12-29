@@ -56,14 +56,16 @@ pub const MOVED_NOTICE: Duration = Duration::from_secs(30);
 /// How much shorter than [`OUTAGE_LIMIT`] an interruption may have been that is told as that long.
 const OUTAGE_ROUNDING: Duration = Duration::from_secs(30);
 
-/// How the search for a lost host at an address that this player typed stands.
+/// How the search for a lost host at an address beside the one it had stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Search {
     /// It is looked up, or asked, and has not answered.
     Asked,
     /// It is a name for which no address was found.
     Unknown,
-    /// The host is there.
+    /// It stands for nothing but the place where the host was before.
+    SamePlace,
+    /// The host is there, and heard.
     Found,
 }
 
@@ -105,8 +107,9 @@ pub struct SessionReport<'a> {
     pub question: Option<Question<'a>>,
     /// What became of the last guest that got no match with this host.
     pub last_guest: Option<&'a LastGuest>,
-    /// How the search for the host at a typed address stands, if there is one.
-    pub search: Option<Search>,
+    /// How the search for the lost host beside the address it had stands, and where it is looked for,
+    /// if there is one.
+    pub search: Option<(Search, &'a JoinAddress)>,
     /// Whether the other player is in this home network.
     pub peer_is_near: bool,
     /// Whether the agreed map is here, but is not the one the host has.
@@ -829,13 +832,20 @@ pub(super) fn unknown_name(host: &str) -> String {
     )
 }
 
-/// How the search for `peer` at `address` stands, for the player who typed it.
+/// How the search for `peer` at `address` stands.
 pub(super) fn search_line(search: Search, peer: &str, address: &JoinAddress) -> Option<String> {
     match search {
         Search::Asked => Some(format!(
             "Looking for {peer} at {address} too, and still where they were before."
         )),
         Search::Unknown => Some(unknown_name(&address.host)),
+        Search::SamePlace if address.is_name() => Some(format!(
+            "The name {} still leads to the address where {peer} was before. Nobody answers there yet.",
+            address.host
+        )),
+        Search::SamePlace => Some(format!(
+            "{address} is the address where {peer} was before. Nobody answers there yet."
+        )),
         Search::Found => None,
     }
 }

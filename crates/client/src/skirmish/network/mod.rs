@@ -38,6 +38,7 @@ pub mod link;
 pub mod names;
 pub mod pace;
 pub mod parting;
+mod seeking;
 pub mod shown_addresses;
 pub mod ticket;
 pub mod view;
@@ -151,10 +152,8 @@ pub struct NetScreens {
     pub host_address: String,
     /// The match of the ticket that was typed for.
     typed_for: Option<MatchKey>,
-    /// Where the lost host is looked for beside the address it had.
-    sought: Option<JoinAddress>,
-    /// How that stands.
-    search: Option<Search>,
+    /// How the search for the lost host beside the address it had stands, and where it is looked for.
+    search: Option<(Search, JoinAddress)>,
     /// What is wrong with the address typed over a running match.
     address_fault: Option<EntryError>,
     /// Whether the other player is in this home network.
@@ -347,7 +346,6 @@ impl NetScreens {
         self.stood = None;
         self.coming_back = false;
         self.parting = None;
-        self.sought = None;
         self.search = None;
         self.address_fault = None;
         self.requests.push_back(request);

@@ -17,7 +17,7 @@ use lockstep::{Label, LabelError, MatchKey, Slug};
 use sim_types::PlayerSlot;
 
 use crate::content_identity::map_slug;
-use crate::net_match::look_up::LookUp;
+use crate::net_match::look_up::{LookUp, NameServer};
 use crate::skirmish::content::{MapChoice, SkirmishContent};
 use crate::skirmish::Choices;
 
@@ -183,9 +183,9 @@ impl JoinAddress {
             .filter(Self::is_name)
     }
 
-    /// Begins to find out where this is.
-    pub(super) fn look_up(&self) -> LookUp {
-        LookUp::new(&self.host, self.port, self.is_name())
+    /// Begins to ask `names` where this is.
+    pub(super) fn look_up(&self, names: &NameServer) -> LookUp {
+        names.look_up(&self.host, self.port, self.is_name())
     }
 
     /// Whether this is a name, which may stand for another address each time it is looked up.

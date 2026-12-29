@@ -40,7 +40,7 @@ mod carrier;
 pub mod farewells;
 pub mod hidden_window;
 mod interruption;
-pub(crate) mod look_up;
+pub mod look_up;
 pub mod trial;
 
 use std::io;
@@ -231,6 +231,12 @@ impl NetMatch {
     #[must_use]
     pub fn outage_left(&self) -> Option<Duration> {
         self.session.outage_left()
+    }
+
+    /// Whether the other player is not heard, so that they may be anywhere. See
+    /// [`Lockstep::is_peer_lost`].
+    pub(crate) fn is_peer_lost(&self) -> bool {
+        self.session.is_peer_lost()
     }
 
     /// Whether the match has begun here: its first tick has run, in this game or in the one that was closed.

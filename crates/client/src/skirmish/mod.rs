@@ -55,6 +55,7 @@ use crate::minimap::picture::MinimapPicture;
 use crate::net_match::farewells::Farewells;
 use crate::net_match::hang_up_at_exit;
 use crate::net_match::hidden_window::rest_hidden_window;
+use crate::net_match::look_up::NameServer;
 use crate::net_match::trial::NetTrial;
 use crate::runtime_battle::loading::{finish_match_load, LoadConditions, MatchLoad, MatchSource};
 use crate::runtime_battle::preload::{preload_textures, TexturePreload};
@@ -286,6 +287,7 @@ impl Plugin for SkirmishPlugin {
             .init_resource::<network::link::SessionLink>()
             .init_resource::<network::back::WayBack>()
             .init_resource::<NetTrial>()
+            .init_resource::<NameServer>()
             .init_resource::<Farewells>()
             .init_resource::<screen::SetupGeometry>()
             .init_resource::<faces::FactionFaces>()

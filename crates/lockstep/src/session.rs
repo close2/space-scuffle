@@ -460,6 +460,18 @@ impl Lockstep {
         (outage >= OUTAGE_NOTICE).then(|| OUTAGE_LIMIT.saturating_sub(outage))
     }
 
+    /// Whether the other player of a match that has begun is not heard, so that they may be anywhere:
+    /// for [`OUTAGE_NOTICE`] in a running match, and on the way back into one until they let this
+    /// side in.
+    #[must_use]
+    pub fn is_peer_lost(&self) -> bool {
+        match &self.stage {
+            Stage::Returning(back) => !back.is_heard(),
+            Stage::Linked(link) => link.play.tick() > 0 && self.silence.length() >= OUTAGE_NOTICE,
+            Stage::Open | Stage::Ended { .. } => false,
+        }
+    }
+
     /// Time until a match goes on whose interruption is over, or `None` while none is counted. A
     /// pause goes before it.
     #[must_use]

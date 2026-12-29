@@ -324,10 +324,9 @@ impl NetScreens {
             }
         }
         let view = NetView::Returning(ReturnStage::Asks);
-        self.begin(role, view, NetRequest::Return(sought.clone()));
+        self.begin(role, view, NetRequest::Return(sought));
         self.players = players;
         self.coming_back = true;
-        self.sought = sought;
         Ok(())
     }
 
@@ -357,28 +356,27 @@ impl NetScreens {
         let typed = JoinAddress::parse_at(&self.host_address, self.address.port);
         self.address_fault = typed.as_ref().err().cloned();
         if let (Ok(address), true) = (typed, self.is_on()) {
-            self.sought = Some(address.clone());
-            self.search = Some(Search::Asked);
+            self.search = Some((Search::Asked, address.clone()));
             self.requests.push_back(NetRequest::Seek(address));
         }
     }
 
-    /// Takes in how the search for the host stands. Where it was found is its address from then on, also
-    /// for the next match with the same player.
-    pub(super) fn follow_search(&mut self, search: Option<Search>, is_heard: bool) {
-        self.search = search;
-        if search == Some(Search::Found) {
-            if let Some(address) = self.sought.take() {
-                self.host_address = address.to_string();
-                self.entry.address.clone_from(&self.host_address);
-                if let Some(joined) = &mut self.joined {
-                    joined.address = address.clone();
-                }
-                self.address = address;
+    /// Takes in how the search for the host stands, and where. Where it was found is its address from
+    /// then on, also for the next match with the same player.
+    pub(super) fn follow_search(&mut self, search: Option<(Search, &JoinAddress)>, is_heard: bool) {
+        let before = self.search.as_ref().map(|(stage, at)| (*stage, at));
+        if search != before {
+            self.search = search.map(|(stage, at)| (stage, at.clone()));
+        }
+        if let Some((Search::Found, address)) = search {
+            self.host_address = address.to_string();
+            self.entry.address.clone_from(&self.host_address);
+            if let Some(joined) = &mut self.joined {
+                joined.address = address.clone();
             }
+            self.address = address.clone();
         }
         if is_heard {
-            self.sought = None;
             self.address_fault = None;
         }
     }
@@ -392,10 +390,10 @@ impl NetScreens {
         let peer = self.peer();
         match self.role {
             Some(Role::Guest) => {
-                let search = self.search.zip(self.sought.as_ref());
+                let search = self.search.as_ref();
                 let fault = self.address_fault.as_ref().map(ToString::to_string);
                 sign.lines.extend(fault.or_else(|| {
-                    search.and_then(|(search, at)| view::search_line(search, peer, at))
+                    search.and_then(|(search, at)| view::search_line(*search, peer, at))
                 }));
                 // The field follows.
                 sign.lines.push(view::host_move_line(peer));

@@ -17,7 +17,7 @@ use std::net::{SocketAddr, UdpSocket};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bevy::input::keyboard::Key;
@@ -36,6 +36,7 @@ use client::command_log::MatchRecord;
 use client::command_replay::{replay, Outcome};
 use client::content_identity::{build_label, identity};
 use client::net_match::farewells::Farewells;
+use client::net_match::look_up::NameServer;
 use client::net_match::trial::NetTrial;
 use client::net_match::{NetMatch, RanTick};
 use client::runtime_battle::loading::MatchLoad;
@@ -1614,6 +1615,11 @@ impl MovingHome {
     fn move_away(&self) {
         self.now.store(1, Ordering::Relaxed);
     }
+
+    /// Has it again at the address it had at first.
+    fn move_back(&self) {
+        self.now.store(0, Ordering::Relaxed);
+    }
 }
 
 impl Drop for MovingHome {
@@ -1700,6 +1706,61 @@ fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
     go_back(&mut ada, &mut ben);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
     assert_equal_worlds(&ran, 40);
+}
+
+/// The name the guest knows the host's home by.
+const NAME: &str = "ada.example:7250";
+
+/// Has `client` ask a name server that answers with `numbers` as they are then.
+fn name_server(client: &mut Harness, numbers: &Arc<Mutex<Vec<SocketAddr>>>) {
+    let numbers = Arc::clone(numbers);
+    let names = NameServer::of(move |_, _| Ok(numbers.lock().unwrap().clone()));
+    client.app.insert_resource(names);
+}
+
+/// Two clients in a match whose guest has joined by [`NAME`], and what that stands for.
+fn playing_by_name(
+    homes: &[tempfile::TempDir; 2],
+) -> ([Harness; 2], MovingHome, Arc<Mutex<Vec<SocketAddr>>>) {
+    let [mut ada, mut ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let home = MovingHome::new(host(&mut ada));
+    let numbers = Arc::new(Mutex::new(vec![home.addresses[0]]));
+    name_server(&mut ben, &numbers);
+    ask(&mut ben, Pane::Join, "Ben", NAME);
+    until(&mut [&mut ada, &mut ben], "a question", |all| {
+        net(all[0]).question().is_some()
+    });
+    press(&mut ada, NetButton::Accept);
+    play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    ([ada, ben], home, numbers)
+}
+
+/// The host is cut off, and the name stands for where it was: nobody is found there before it is heard
+/// again.
+#[test]
+fn a_guest_reads_that_a_name_still_leads_to_the_old_address() {
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let ([mut ada, mut ben], home, _) = playing_by_name(&homes);
+    home.cut_off();
+    until(&mut [&mut ada, &mut ben], "the field", |all| {
+        let sign = net(all[1]).match_sign();
+        sign.is_some_and(|sign| sign.buttons.contains(&NetButton::Seek))
+    });
+    assert_eq!(net(&ben).host_address, NAME);
+    press(&mut ben, NetButton::Seek);
+    let line = "The name ada.example still leads to the address where Ada was before.";
+    until(&mut [&mut ada, &mut ben], "how it stands", |all| {
+        standing_words(all[1]).contains(line)
+    });
+    ben.step(25);
+    assert!(standing_words(&ben).contains(line), "and nobody is found");
+    home.move_back();
+    until(&mut [&mut ada, &mut ben], "the match again", |all| {
+        all.iter().all(|it| standing_words(it).is_empty())
+    });
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 40);
+    assert_eq!(net(&ben).host_address, NAME);
 }
 
 #[test]

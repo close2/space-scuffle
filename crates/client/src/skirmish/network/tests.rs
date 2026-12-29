@@ -1002,7 +1002,7 @@ fn a_guest_goes_back_to_the_address_that_is_typed_and_a_name_is_looked_up_again(
     assert_eq!(asked(&net), Some(last), "nobody has answered there");
     let agreed = setup("pit")?;
     net.observe(&SessionReport {
-        search: Some(Search::Found),
+        search: Some((Search::Found, &moved)),
         ..report(Phase::Replaying(&agreed), None)
     });
     assert_eq!(asked(&net), Some(moved.to_string()), "to play again there");
@@ -1079,16 +1079,20 @@ fn a_guest_looks_for_a_silent_host_at_a_new_address_without_leaving_the_match() 
     net.host_address = "ada.example.org".into();
     net.seek();
     let name = JoinAddress::parse("ada.example.org")?;
-    assert_eq!(net.take_request(), Some(NetRequest::Seek(name)));
+    assert_eq!(net.take_request(), Some(NetRequest::Seek(name.clone())));
     for (search, part) in [
         (Search::Asked, "Looking for Ada at ada.example.org:7250 too"),
         (
             Search::Unknown,
             "No computer was found by the name ada.example.org.",
         ),
+        (
+            Search::SamePlace,
+            "The name ada.example.org still leads to the address where Ada was before. Nobody answers",
+        ),
     ] {
         net.observe(&SessionReport {
-            search: Some(search),
+            search: Some((search, &name)),
             ..silent_for(&agreed, 40)
         });
         let words = words(&net)?;
@@ -1097,7 +1101,7 @@ fn a_guest_looks_for_a_silent_host_at_a_new_address_without_leaving_the_match() 
         assert!(!words.contains("not an address"), "{words}");
     }
     net.observe(&SessionReport {
-        search: Some(Search::Found),
+        search: Some((Search::Found, &name)),
         ..report(Phase::Playing(&agreed), None)
     });
     assert_eq!(net.address.to_string(), "ada.example.org:7250");
