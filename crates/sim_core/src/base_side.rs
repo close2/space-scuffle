@@ -98,6 +98,15 @@ impl BaseSide {
         }
     }
 
+    /// The offset that [`Self::turn`] turns into `offset`.
+    #[must_use]
+    pub fn turn_back(self, offset: SimVec2) -> SimVec2 {
+        match self {
+            Self::South | Self::North => self.turn(offset),
+            Self::East | Self::West => self.opposite().turn(offset),
+        }
+    }
+
     /// The cells of [`ring_perimeter`], walked counter-clockwise from the first corner of this
     /// side: this side's whole edge first, then the others round the hall.
     pub fn ring(self, x0: i32, x1: i32, y0: i32, y1: i32) -> impl Iterator<Item = (i32, i32)> {
@@ -166,6 +175,7 @@ mod tests {
         for side in SIDES {
             assert_eq!(BaseSide::towards(side.turn(SimVec2::from_i32(0, -3))), side);
             let offset = SimVec2::from_i32(2, -5);
+            assert_eq!(side.turn_back(side.turn(offset)), offset);
             assert_eq!(
                 side.opposite().turn(offset),
                 SimVec2::ZERO - side.turn(offset)

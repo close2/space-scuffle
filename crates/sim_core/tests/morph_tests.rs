@@ -127,10 +127,8 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
     let [source, target, cocoon] = units[..] else {
         return Err("three plain ground units".into());
     };
-    let structures: Vec<&sim_core::UnitArchetype> = catalog
-        .archetypes()
-        .filter(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }))
-        .collect();
+    let domes = |a: &&sim_core::UnitArchetype| matches!(a.shape, ShapeKind::BuildingDome { .. });
+    let structures: Vec<_> = catalog.archetypes().filter(domes).collect();
     let (hall, hall_target) = structures
         .iter()
         .enumerate()
@@ -168,9 +166,10 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
     unit(catalog, target, 100, 100, 3, 200)?;
     unit(catalog, cocoon, 25, 0, 1, 50)?;
     let slug = |catalog: &UnitCatalog, id| catalog.get(id).map(|a| a.slug.clone());
+    let cocoon_slug = slug(catalog, cocoon)?;
     let spec = MorphSpec {
         into: slug(catalog, target)?,
-        via: Some(slug(catalog, cocoon)?),
+        via: Some(cocoon_slug.clone()),
         ticks: SimScalar::from_num(MORPH_TICKS),
         refund_percent: 75,
         requires_structures: Vec::new(),
@@ -181,13 +180,13 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
         back_morph: false,
         requires_upgrades: Vec::new(),
         hatch_range: None,
+        hatch_crowd_range: None,
         disables_autocast_ticks: None,
         count: 1,
         random_delay_max_ticks: SimScalar::ZERO,
         to_selection: false,
     };
     catalog.get_mut(source)?.capabilities.morphs = vec![spec.clone()];
-    let product_slug = slug(catalog, cocoon)?;
     let hall_spec = MorphSpec {
         into: slug(catalog, hall_target)?,
         via: None,
@@ -203,7 +202,7 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
     h.max_energy = SimScalar::ZERO;
     h.start_energy = SimScalar::ZERO;
     h.hp_regen_per_tick = SimScalar::ZERO;
-    h.trains_units = vec![product_slug];
+    h.trains_units = vec![cocoon_slug];
     h.researches_upgrades.clear();
     h.capabilities.morphs = vec![hall_spec];
     let t = catalog.get_mut(hall_target)?;

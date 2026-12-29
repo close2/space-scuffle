@@ -401,10 +401,15 @@ fn a_cancelled_egg_returns_the_pairs_price() -> TestResult {
 /// Held Zergling analogues (radius 0.375, so two overlap closer than 0.75) stand on each of the
 /// eight rays at 1.0, 1.75, 2.5, 3.25 and 4.0: every ring point is covered and the centre is
 /// free. The first product takes the centre, which then covers the 0.5 ring, so the second finds
-/// no place. Removing the blocker at 1.0 on one ray frees that ring point for the second.
+/// no place. Removing the blocker at 1.0 on one ray frees that ring point for the second. The
+/// larva's morphs look no further here: the shipped ones find both places past so thin a crowd.
 #[test]
 fn a_crowded_egg_hatches_both_or_none() -> TestResult {
     let mut field = Field::new(6)?;
+    let larva = field.id("Larva")?;
+    for spec in &mut field.world.catalog.get_mut(larva)?.capabilities.morphs {
+        spec.hatch_crowd_range = None;
+    }
     field.unit("Overlord")?;
     let egg = field.produce()?.map_err(|e| e.to_string())?.producer;
     let egg_at = field.world.entities[&egg].position;

@@ -97,6 +97,12 @@ pub struct MorphSpec {
     /// morphs through a cocoon only; the range is positive.
     #[serde(default)]
     pub hatch_range: Option<SimScalar>,
+    /// How far from the egg, in world units, a hatching unit may appear when units stand on
+    /// every place within [`Self::hatch_range`]: the nearest free place it can be walked to from
+    /// the egg without going further away than this. `None` keeps the egg waiting for a place
+    /// within the hatch range. Above the hatch range, on a hatching morph only.
+    #[serde(default)]
+    pub hatch_crowd_range: Option<SimScalar>,
     /// The units one morph makes (5.0.14 `LarvaTrain` `Train2` lists the Zergling twice; plan
     /// `2026-12-05-half-unit-supply` D-5): the increment is `count` times the target's totals
     /// less the source's, and a hatching morph creates `count` units at once. At least 1, and
@@ -177,6 +183,7 @@ mod tests {
             back_morph: false,
             requires_upgrades: Vec::new(),
             hatch_range: None,
+            hatch_crowd_range: None,
             disables_autocast_ticks: None,
             count: 1,
             random_delay_max_ticks: SimScalar::ZERO,
