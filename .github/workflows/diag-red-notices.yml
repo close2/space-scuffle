@@ -23,9 +23,7 @@ jobs:
           cargo test -p client --locked --test net_session_tests --no-run
           bin=$(cargo test -p client --locked --test net_session_tests --no-run --message-format=json 2>/dev/null | jq -r 'select(.executable != null and .target.name == "net_session_tests") | .executable')
           cd crates/client
-          "$bin" --nocapture a_comeback_into_a_pause 2>&1 | grep -a "DIAG\|STEP\|test result" || true
-          echo "== traced"
-          strace -f -tt -y -e trace=sendto,sendmsg,recvfrom,recvmsg,bind,connect,close -e signal=none -o /tmp/trace "$bin" --nocapture a_comeback_into_a_pause 2>&1 | grep -a "DIAG\|STEP\|test result" || true
-          grep -a "UDP" /tmp/trace | grep -a " = -1 " | grep -av EAGAIN | tail -30 | cut -c1-600
-          echo "== last calls"
-          grep -a "UDP" /tmp/trace | tail -40 | cut -c1-400
+          "$bin" --nocapture a_comeback_into_a_pause > /tmp/out 2>&1 || true
+          grep -a "STEP" -m1 -B40 /tmp/out | cut -c1-300 || true
+          echo "== from the first step"
+          sed -n '/STEP/,$p' /tmp/out | cut -c1-300 | head -400

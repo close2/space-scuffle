@@ -1374,6 +1374,11 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
 /// comes back into it can leave.
 #[test]
 fn a_comeback_into_a_pause_is_told_beside_the_sign_of_the_pause() {
+    let _ = bevy::log::tracing_subscriber::fmt()
+        .with_max_level(bevy::log::Level::INFO)
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .try_init();
     let home = tempfile::tempdir().unwrap();
     let boots = [(); 2].map(|()| boot_with_tickets(home.path()));
     let [ada, ben] = boots;

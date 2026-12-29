@@ -629,6 +629,11 @@ impl Lockstep {
     /// before it goes on ([`Self::resumes_in`]): the peer is told so when the line is back. Whoever leaves on the way back into a match ([`Self::coming_back`])
     /// gives it up, and the partner is told so with the proof of the match even if it was not heard yet.
     pub fn leave(&mut self) {
+        eprintln!(
+            "LEAVE outage {:?}\n{}",
+            self.outage_left(),
+            std::backtrace::Backtrace::force_capture()
+        );
         if self.give_up() {
             return;
         }
