@@ -42,8 +42,8 @@ use client::runtime_battle::{BattleDefinition, DEFAULT_BATTLE_SCENARIO, SKIRMISH
 use client::vfx::CombatVisualEvent;
 use client::{ClientMode, LabState, LabTab};
 use lockstep::{
-    EndReason, GuestConfig, HostConfig, Identity, Label, Lockstep, Phase, RulesDigest, Seat, Slug,
-    Wait,
+    EndReason, GuestConfig, HostConfig, Identity, Label, Lockstep, Phase, ReturnStage, RulesDigest,
+    Seat, Slug, Wait,
 };
 use memory_link::{memory_links, Weather, WeatherControl};
 use sim_core::SimWorld;
@@ -72,6 +72,8 @@ struct Client {
     ran: Vec<RanTick>,
     notices: Vec<CommandNotice>,
     rejected: Vec<RejectedSubmission>,
+    /// Whether the client was on its way back into the match when its last frame ended.
+    is_returning: bool,
 }
 
 fn label(text: &str) -> Label {
@@ -84,12 +86,8 @@ fn slug(text: &str) -> Slug {
 
 /// The host's session and the guest's.
 fn sessions(seed: u64) -> [Lockstep; 2] {
-    let identity = Identity {
-        build: label("test"),
-        rules: RulesDigest(1),
-    };
     let host = HostConfig {
-        identity: identity.clone(),
+        identity: identity(),
         seat: Seat {
             slot: PlayerSlot::ALL[0],
             name: label("Ann"),
@@ -101,15 +99,27 @@ fn sessions(seed: u64) -> [Lockstep; 2] {
         map_digest: RulesDigest(2),
         seed,
     };
-    let guest = GuestConfig {
-        identity,
-        name: label("Ben"),
-        loadout: slug("battle_automaton"),
-    };
     [
         Lockstep::host(host, 1_111).expect("two slots"),
-        Lockstep::join(guest, 2_222),
+        Lockstep::join(guest_config(), 2_222),
     ]
+}
+
+/// What the guest brings.
+fn guest_config() -> GuestConfig {
+    GuestConfig {
+        identity: identity(),
+        name: label("Ben"),
+        loadout: slug("battle_automaton"),
+    }
+}
+
+/// What both clients are.
+fn identity() -> Identity {
+    Identity {
+        build: label("test"),
+        rules: RulesDigest(1),
+    }
 }
 
 impl Client {
@@ -161,6 +171,7 @@ impl Client {
             ran: Vec::new(),
             notices: Vec::new(),
             rejected: Vec::new(),
+            is_returning: false,
         }
     }
 
@@ -171,7 +182,13 @@ impl Client {
         self.notices.extend(battle.notices.iter().cloned());
         self.rejected.extend(battle.rejected.iter().cloned());
         if let Some(net) = world.get_resource::<NetMatch>() {
-            assert!(net.ran().len() <= TICKS_PER_FRAME, "one frame's work");
+            // The past is run on a thread, as fast as that can.
+            let is_past = self.is_returning || net.is_returning();
+            assert!(
+                is_past || net.ran().len() <= TICKS_PER_FRAME,
+                "one frame's work"
+            );
+            self.is_returning = net.is_returning();
             self.ran.extend_from_slice(net.ran());
         }
     }
@@ -237,6 +254,14 @@ impl Client {
     }
 }
 
+/// The shipped default battle.
+fn default_battle() -> BattleDefinition {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let root = client::ResolvedAssetsRoot::from_directory(&assets).expect("the assets");
+    BattleDefinition::load(root.as_path(), DEFAULT_BATTLE_SCENARIO.as_ref())
+        .expect("the default battle")
+}
+
 /// Both clients and what lies between them.
 struct Duel {
     clients: [Client; 2],
@@ -246,10 +271,7 @@ struct Duel {
 impl Duel {
     /// Two clients whose match runs.
     fn begin(weather: Weather) -> Self {
-        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-        let root = client::ResolvedAssetsRoot::from_directory(&assets).expect("the assets");
-        let definition = BattleDefinition::load(root.as_path(), DEFAULT_BATTLE_SCENARIO.as_ref())
-            .expect("the default battle");
+        let definition = default_battle();
         let mut clients = [PlayerId(0), PlayerId(1)].map(|player| Client::new(&definition, player));
         let (links, control) = memory_links(weather, 77);
         let sessions = sessions(definition.scenario.seed);
@@ -293,6 +315,31 @@ impl Duel {
         for client in &mut self.clients {
             client.frame();
         }
+    }
+
+    /// Closes the guest's game as a crash does, starts it again and lets its past begin.
+    fn restart_guest(&mut self, weather: Weather) {
+        let key = self.clients[1].net().match_key().expect("a match");
+        self.weather.set(Weather {
+            cut: true,
+            ..weather
+        });
+        let definition = default_battle();
+        self.clients[1] = Client::new(&definition, PlayerId(1));
+        self.weather.set(weather);
+        let link = self.weather.end_again(1);
+        let client = &mut self.clients[1];
+        let session = Lockstep::join(guest_config(), 3_333).coming_back(key);
+        client.app.insert_resource(NetMatch::new(session, link));
+        for _ in 0..200 {
+            self.frame();
+            if matches!(self.clients[1].net().phase(), Phase::Replaying(_)) {
+                assert_eq!(self.clients[1].start(), Ok(()));
+                self.clients[1].lab().battle_paused = false;
+                return;
+            }
+        }
+        panic!("no way back: {:?}", self.clients[1].net().phase());
     }
 
     fn frames(&mut self, count: usize) {
@@ -591,6 +638,75 @@ fn a_peer_that_leaves_ends_the_match_and_the_battle_stands() {
     assert_eq!(refused.reason, SubmissionError::MatchOver);
     assert_eq!(host.battle().commands.pending_len(), 0);
     assert!(host.lab().battle_failure.is_none());
+}
+
+/// Ticks of its past that a client says it has done, on its way back.
+fn replayed(client: &Client) -> Option<u32> {
+    match client.net().coming_back_stage()? {
+        ReturnStage::Replays { done, .. } => Some(done.0),
+        ReturnStage::Asks | ReturnStage::Receives => None,
+    }
+}
+
+/// The past runs beside the frames and not in them: each frame shows a little more of it, and the match
+/// goes on in the world the other side has.
+#[test]
+fn the_past_is_run_beside_the_frames_and_ends_in_the_same_world() {
+    let mut duel = Duel::begin(FAR);
+    for x in [20, 40, 30] {
+        for client in &mut duel.clients {
+            let target = point(x, 32);
+            let given = client.order(client.army(), UnitOrder::Move { target });
+            given.expect("an order");
+        }
+        duel.frames(200);
+    }
+    let before = duel.clients[1].ran.len();
+    duel.restart_guest(FAR);
+    let mut shown = Vec::new();
+    for _ in 0..5_000 {
+        duel.frame();
+        let guest = &duel.clients[1];
+        let Some(done) = replayed(guest) else {
+            break;
+        };
+        assert!(guest.battle().has_battle() && guest.battle().world().is_none());
+        assert_eq!(guest.battle().frames.current().tick.0, 0, "nothing to draw");
+        // What both players read may be ahead of the world by what the thread needs, not by more.
+        let ran = guest.ran.len();
+        assert!(done as usize <= 3 * ran + 16, "{done} said, {ran} run");
+        shown.push(done);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(shown[0] <= 16, "the first frame did not wait: {shown:?}");
+    assert!(shown.len() > 3 && shown.is_sorted(), "{shown:?}");
+    assert!(duel.clients[1].world().current_tick as usize >= before);
+    // The countdown takes five seconds.
+    duel.frames(500);
+    duel.assert_playing();
+    assert!(duel.common_ticks() > before + 50);
+    assert!(duel.clients[1].notices.is_empty(), "the past is no news");
+}
+
+#[test]
+fn a_player_leaves_while_the_past_is_run() {
+    let mut duel = Duel::begin(FAR);
+    duel.frames(200);
+    duel.restart_guest(FAR);
+    duel.frame();
+    assert!(replayed(&duel.clients[1]).is_some());
+    duel.clients[1].net_mut().leave();
+    duel.frames(20);
+    let reasons = duel.clients.each_ref().map(|c| c.net().end_reason());
+    assert_eq!(
+        reasons,
+        [Some(&EndReason::PeerGaveUp), Some(&EndReason::Left)]
+    );
+    let guest = &mut duel.clients[1];
+    assert!(guest.lab().battle_failure.is_none());
+    let mut battle = guest.app.world_mut().resource_mut::<BattleSession>();
+    battle.end().expect("another generation");
+    assert!(!battle.has_battle());
 }
 
 #[test]

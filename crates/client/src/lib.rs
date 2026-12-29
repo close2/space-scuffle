@@ -318,7 +318,7 @@ fn render_readiness(
         return RenderReadiness::Failed;
     }
     let battle_loading = in_battle.is_some()
-        && (session.is_none_or(|session| session.world().is_none())
+        && (session.is_none_or(|session| !session.has_battle())
             || !map_presentation.is_some_and(|presentation| {
                 images.is_some_and(|images| {
                     presentation
