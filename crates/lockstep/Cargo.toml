@@ -12,6 +12,9 @@ description = "Deterministic lockstep for two players: wire format, handshake, t
 workspace = true
 
 [dependencies]
+# The address of this computer that a datagram was sent to, which the standard library does not tell,
+# and answers from there (`port`). By the Quinn project, MIT or Apache-2.0.
+quinn-udp.workspace = true
 # A keyed one-way function for the pass of a guest's address (`door`).
 rand_chacha.workspace = true
 sim_types.workspace = true
