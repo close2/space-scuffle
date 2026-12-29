@@ -1585,6 +1585,8 @@ fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
     let first = MovingHome::new(target);
     agree(&mut ada, &mut ben, first.addresses[0]);
     play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    let at_start = kept_files(homes[1].path(), "ticket");
+    assert_eq!(at_start.len(), 1);
     first.move_away();
     let asks = |all: &[&mut Harness]| {
         let sign = net(all[1]).match_sign();
@@ -1601,17 +1603,13 @@ fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
     assert_equal_worlds(&ran, 40);
 
-    // The ticket is written anew with the address of now and then.
-    let knows_new = |_: &[&mut Harness]| {
-        let paths = kept_files(homes[1].path(), "ticket");
-        let port = new.port().to_le_bytes();
-        let address = [&[4, 127, 0, 0, 1][..], &port].concat();
-        paths.iter().any(|path| {
-            let content = std::fs::read(path).unwrap_or_default();
-            content.windows(address.len()).any(|it| it == address)
-        })
+    // The ticket is written anew with the address of now, as another file. The running game locks it,
+    // which on Windows keeps everybody else from reading it: what it says shows after the crash.
+    let is_anew = |_: &[&mut Harness]| {
+        let now = kept_files(homes[1].path(), "ticket");
+        now.len() == 1 && now != at_start
     };
-    until(&mut [&mut ada, &mut ben], "another ticket", knows_new);
+    until(&mut [&mut ada, &mut ben], "another ticket", is_anew);
     crash(ben);
     drop(first);
     let second = MovingHome::new(target);
