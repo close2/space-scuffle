@@ -53,9 +53,9 @@ use diagonal::{abyss, ground, ramp_cell};
 use mesh_laws::{check_mesh_laws, check_runs};
 use sim_map::{
     CellFlags, GameMap, MapCell, MapError, NavMesh, PathRequestWithVision, Pathfinder, RampDir,
-    TerrainClass, TriangleKind,
+    StructureFootprint, TerrainClass, TriangleKind,
 };
-use sim_types::{SimScalar, SimVec2};
+use sim_types::{EntityId, SimScalar, SimVec2};
 
 /// The classes of the shipped catalog (plan D-1): ground, the cliff walker's step and the cliff
 /// jumper's.
@@ -494,6 +494,55 @@ fn the_pathfinder_holds_one_mesh_per_class() {
         version.wrapping_add(1),
         "one bump per rebuild"
     );
+}
+
+/// A mesh is built when it is first read, but describes the map of the last
+/// `recompute_clearance`: two changes with no read between them, a change of the map after it
+/// that nobody announced, and a pathfinder made from a copy of the map between the change and
+/// the read all give the mesh an eager build of that state gives.
+#[test]
+fn a_mesh_read_late_describes_the_last_announced_map() {
+    let mut map = class_fixture();
+    let mut pathfinder = Pathfinder::with_classes(&map, &CLASSES);
+    let version = pathfinder.nav_version();
+    let site = StructureFootprint::square(2, 2);
+    let digests = |pathfinder: &Pathfinder| {
+        CLASSES.map(|class| {
+            let mesh = pathfinder.navmesh_for(class).expect("a held class");
+            mesh.map(NavMesh::digest)
+        })
+    };
+    let eager = |map: &GameMap| {
+        CLASSES.map(|class| {
+            NavMesh::build_for(map, class)
+                .ok()
+                .map(|mesh| mesh.digest())
+        })
+    };
+    let bare = eager(&map);
+    assert_eq!(digests(&pathfinder), bare, "the first state");
+
+    map.place_structure(EntityId(1), (12, 10), site)
+        .expect("open ground");
+    pathfinder.recompute_clearance(&map);
+    let one = eager(&map);
+    map.place_structure(EntityId(2), (15, 10), site)
+        .expect("open ground");
+    pathfinder.recompute_clearance(&map);
+    assert_eq!(pathfinder.nav_version(), version.wrapping_add(2));
+    let two = eager(&map);
+    assert!(one != two && one != bare, "each change shows in the mesh");
+
+    let copy = map.clone();
+    map.remove_structure(EntityId(1)).expect("placed above");
+    // Ground's mesh is read now, the others after the next unannounced change.
+    assert_eq!(pathfinder.navmesh().map(NavMesh::digest), two[0]);
+    map.remove_structure(EntityId(2)).expect("placed above");
+    assert_eq!(digests(&pathfinder), two);
+    assert_eq!(digests(&Pathfinder::with_classes(&copy, &CLASSES)), two);
+
+    pathfinder.recompute_clearance(&map);
+    assert_eq!(digests(&pathfinder), bare, "the read meshes are replaced");
 }
 
 /// A class walks straight over a cliff it may step and has no way over one it may not; ground

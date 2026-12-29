@@ -9,9 +9,8 @@
 //! (`search.rs`) and the segment predicate (`segment.rs`) read it.
 //!
 //! # How it fits
-//! [`crate::Pathfinder`] builds a [`NavMesh`] with its clearance fields and rebuilds it on every
-//! structure change (D-8). Until the switch (WP9) nothing in the simulation reads it: it is
-//! derived, unhashed state, so results stay bit-identical.
+//! [`crate::Pathfinder`] builds a [`NavMesh`] when it is first read after a structure change
+//! (D-8), from the map state it kept at that change. The mesh is derived, unhashed state.
 //!
 //! # Invariants
 //! - Every vertex is a point of the quarter-cell lattice (`predicates.rs`, plan
