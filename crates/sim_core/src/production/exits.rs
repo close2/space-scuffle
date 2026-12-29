@@ -50,7 +50,9 @@ impl SimWorld {
                 });
             }
             self.production.max_radius = self.production.max_radius.max(arch.collision_radius);
-            self.production.occupancy.insert(entity.id, entity.position);
+            self.production
+                .occupancy
+                .insert(entity.id, entity.owner, entity.position);
         }
         Ok(())
     }

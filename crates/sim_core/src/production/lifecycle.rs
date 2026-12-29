@@ -204,7 +204,7 @@ impl SimWorld {
         // no domain error can occur between these writes.
         source.production_queue.remove(position);
         let child = self.commit_spawn(prepared);
-        self.production.occupancy.insert(child, place);
+        self.production.occupancy.insert(child, owner, place);
         self.production.max_radius = self.production.max_radius.max(radius);
         // The new unit takes its rally's order in this tick, so it moves in this tick's movement
         // phase (plan `2026-11-23-production-queue` D-4).

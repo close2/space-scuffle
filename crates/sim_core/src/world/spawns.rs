@@ -273,11 +273,11 @@ impl SimWorld {
         occupancy: &SpawnOccupancy,
         prepared: PreparedSpawn,
     ) -> EntityId {
-        let position = prepared.entity.position;
+        let (owner, position) = (prepared.entity.owner, prepared.entity.position);
         let radius = prepared.radius;
         let id = self.commit_spawn(prepared);
         if occupancy.ready {
-            self.production.occupancy.insert(id, position);
+            self.production.occupancy.insert(id, owner, position);
             self.production.max_radius = self.production.max_radius.max(radius);
         }
         id
