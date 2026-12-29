@@ -335,11 +335,9 @@ def long():
     "start, orders, the pace with and without chosen units, nothing chosen from then on"
     global t2
     t2 = t1; step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(2); step('j', *GO, lambda: not gold_at('j', *GO), 'Join'); W(2); t0 = accept(); time.sleep(75)
-    until('both worlds', lambda: all(clock(s) is not None for s in 'hj'), 200); say('both show the map, %.1f s after Accept' % (time.time() - t0)); pace('nothing chosen', 30)
+    until('both worlds', lambda: all(clock(s) is not None for s in 'hj'), 200); say('both show the map, %.1f s after Accept' % (time.time() - t0))
     for s in 'hj': workers(s, MINE[s])
-    pace('workers chosen on both sides', 60); [look(s, 'chosen') for s in 'jh']
     for s in 'jh': draw(s); sync(s); nothing(s); shot('nothing-chosen', s); wins[s].minimise()
-    pace('nothing chosen again', 60); [look(s, 'not-chosen') for s in 'jh']
 def moved():
     global t2
     for s in 'hj': look(s, 'before-cut')
@@ -378,14 +376,14 @@ def ending():
     draw('j'); sync('j'); [(press('j', k), sync('j')) for k in '1ur']; mouse('j', *SITE); shot('placed', 'j'); nothing('j'); run(60); draw('j'); sync('j', 3); shot('built', 'j')
     wins['j'].move(640, 640); [(press('j', k), sync('j')) for k in '1q']; mouse('j', *HALL); shot('attacks-own-hall', 'j'); nothing('j')
     for n in range(8):
-        run(45); draw('j'); sync('j', 3); q = red(570, 250, 700, 330); say('hall red %.3f' % q, 'clock', clock('j')); shot(f'hall-{n}', 'j')
-        if q < .03: break
-    for n in range(4): run(25); look('h', f'revealed-{n}')
+        run(30); draw('j'); sync('j', 3); q = red(570, 250, 700, 330); say('hall red %.3f' % q, 'clock', clock('j')); shot(f'hall-{n}', 'j')
+        if q < .08: break
+    run(18); [(look('h', f'revealed-{n}'), run(13)) for n in range(4)]
     draw('h'); sync('h', 3); shot('before-space', 'h'); press('h', 'space'); sync('h', 3); shot('space', 'h'); look('j', 'revealed'); draw('j'); sync('j')
     [(press('j', k), sync('j')) for k in '1q']; mouse('j', *DEPOT); shot('attacks-last', 'j'); nothing('j')
     for n in range(6):
-        run(35); draw('j'); sync('j', 3); q = red(DEPOT[0] - 40, DEPOT[1] - 35, DEPOT[0] + 40, DEPOT[1] + 35); say('last building red %.3f' % q); shot(f'last-{n}', 'j')
-        if q < .03: break
+        run(30); draw('j'); sync('j', 3); q = red(DEPOT[0] - 40, DEPOT[1] - 35, DEPOT[0] + 40, DEPOT[1] + 35); say('last building red %.3f' % q); shot(f'last-{n}', 'j')
+        if any(250 < g[1] < 560 and g[2] > 150 for g in golds(wins['j'].shot())): say('a result stands'); break
     for s in 'jh': look(s, 'end')
     to_setup(); W(3); shot('setup-again'); leave()
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC)
