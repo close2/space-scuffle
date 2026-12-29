@@ -36,7 +36,7 @@ use sim_map::{
     CellFlags, CliffLevel, FootprintOccupant, GameMap, MapCell, MapError, MapFile,
     MapValidationError, NavMesh, PathRequest, PathRequestWithVision, Pathfinder,
     PlacementFailureReason, PlayerVisionMap, ResourceFootprint, ResourceFootprintFailure,
-    ResourceFootprints, ResourceKind, ResourceNode, StructureFootprint, TriangleKind,
+    ResourceFootprints, ResourceKind, ResourceNode, StructureFootprint, TerrainClass, TriangleKind,
 };
 use sim_types::{EntityId, FootprintShape, QuarterOutline, ResourceNodeId, SimScalar, SimVec2};
 
@@ -295,7 +295,7 @@ fn a_node_is_closed_to_every_request() {
         vision,
         block_unexplored_ramps: false,
         known_structures: known,
-        class: sim_map::TerrainClass::GROUND,
+        class: TerrainClass::GROUND,
     };
     let mut open = Pathfinder::new(&map);
     assert!(way_exists(&mut open, &map, request(None, None)));
@@ -733,6 +733,72 @@ fn plateau(side: u32) -> GameMap {
     map
 }
 
+/// The terrain classes the tests of the kept terrain read.
+const CLASSES: [TerrainClass; 2] = [TerrainClass::GROUND, TerrainClass::with_step(2)];
+
+/// The meshes of `kept` equal those built from `map` with nothing kept.
+fn assert_kept_meshes_are_whole(kept: &Pathfinder, map: &GameMap, what: &str) {
+    for class in CLASSES {
+        let whole = NavMesh::build_for(map, class).expect("invariant: small maps build");
+        let mesh = kept.navmesh_for(class).expect("a class of the pathfinder");
+        assert!(mesh == Some(&whole), "{what}, {class:?}");
+    }
+}
+
+/// Through a match's changes on two shipped maps the pathfinder's meshes stay those of a whole
+/// build, and the same changes in another order end in the same meshes.
+#[test]
+fn meshes_through_a_match_equal_whole_builds_in_any_order() {
+    for name in ["default_arena", "showcase_canyon"] {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../assets/maps/{name}.scmap.ron"));
+        let mut start = MapFile::load(&path)
+            .and_then(|file| file.decode())
+            .and_then(|document| document.to_game_map())
+            .expect("invariant: the shipped map loads");
+        start.place_resource_footprints(&table()).expect("open");
+        // The first sites that take a structure, spread over the map; every third one goes again.
+        let site = StructureFootprint::square(3, 3);
+        let mut probe = start.clone();
+        let sites: Vec<(EntityId, (u32, u32))> = (0..start.width() * start.height())
+            .step_by(7)
+            .map(|at| (EntityId(at), (at % start.width(), at / start.width())))
+            .filter(|&(id, cell)| probe.place_structure(id, cell, site).is_ok())
+            .step_by(9)
+            .take(12)
+            .collect();
+        assert_eq!(sites.len(), 12, "{name}");
+        let play = |reversed: bool| {
+            let mut map = start.clone();
+            let mut kept = Pathfinder::with_classes(&map, &CLASSES);
+            let mut order = sites.clone();
+            let mut nodes = [ResourceNodeId(0), ResourceNodeId(3)];
+            if reversed {
+                order.reverse();
+                nodes.reverse();
+            }
+            let mut check = |map: &GameMap, what: &str| {
+                kept.recompute_clearance(map);
+                assert_kept_meshes_are_whole(&kept, map, &format!("{name}: {what}"));
+            };
+            for &(id, cell) in &order {
+                map.place_structure(id, cell, site).expect("a free site");
+                check(&map, "a foundation");
+            }
+            for node in nodes {
+                map.remove_resource_footprint(node).expect("stands");
+                check(&map, "a node mined out");
+            }
+            for &(id, _) in order.iter().filter(|(id, _)| id.0 % 3 == 0) {
+                map.remove_structure(id).expect("placed");
+                check(&map, "a structure gone");
+            }
+            CLASSES.map(|class| NavMesh::build_for(&map, class).expect("a small map"))
+        };
+        assert!(play(false) == play(true), "{name}: another order");
+    }
+}
+
 /// The pathfinder keeps what the terrain alone decides, and the wall mask of the terrain takes
 /// what stands on it as a stamp: after every kind of footprint change both equal a whole build.
 /// So they do when the pathfinder is handed another map or an edited one, even one whose cell
@@ -745,6 +811,7 @@ fn what_is_kept_of_the_terrain_equals_a_whole_build() {
         assert_eq!(kept.nav_version(), version.wrapping_add(1), "{what}");
         let whole = Pathfinder::new(map);
         assert!(kept.clearance_grids() == whole.clearance_grids(), "{what}");
+        assert_kept_meshes_are_whole(kept, map, what);
         let mut stamped = terrain.clone();
         stamped.stamp_standing(map);
         assert!(
@@ -753,7 +820,7 @@ fn what_is_kept_of_the_terrain_equals_a_whole_build() {
         );
     }
     let mut map = plateau(6);
-    let mut kept = Pathfinder::new(&map);
+    let mut kept = Pathfinder::with_classes(&map, &CLASSES);
     let terrain = WallMask::terrain(&map).expect("a small map");
     assert_ne!(kept.convex_bevels(), []);
     let site = StructureFootprint::square(3, 3);

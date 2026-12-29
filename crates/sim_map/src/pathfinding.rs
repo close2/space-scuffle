@@ -55,6 +55,7 @@ use crate::fields::lattice::{for_each_footprint_wall_point, for_each_terrain_wal
 use crate::grid::{GameMap, PlacedStructure};
 use crate::navmesh::search::MeshSearch;
 use crate::navmesh::segment::WallContact;
+use crate::navmesh::terrain::MeshTerrain;
 use crate::navmesh::{self, NavMesh};
 use crate::traversal::TerrainClass;
 use crate::vision::PlayerVisionMap;
@@ -282,13 +283,16 @@ struct ClassMesh {
     /// The class's mesh of the current map state, empty until it is first read; `None` inside for
     /// a map beyond the mesh's size limit, which answers no query.
     mesh: OnceLock<Option<NavMesh>>,
+    /// What the terrain decides of the class's meshes, empty until the first one is built from
+    /// this terrain; `None` inside for a map beyond the mesh's size limit.
+    terrain: OnceLock<Option<MeshTerrain>>,
 }
 
 impl ClassMesh {
     /// The class's mesh of `source`, the map state the pathfinder keeps, built on the first call
     /// since that state was taken.
     // PERFORMANCE RATIONALE:
-    // Why: Building one class's mesh takes 15 ms on a match map. Building every class at each
+    // Why: Building one class's mesh takes several milliseconds on a match map. Building every class at each
     //      foundation and each mined-out node made those ticks longer than the 40 ms a tick has,
     //      while a match without cliff walkers and jumpers reads the ground mesh alone.
     // What: Build on the first read, from the kept map state, into a write-once cell that
@@ -296,7 +300,12 @@ impl ClassMesh {
     // Trade-off: One copy of the map per change, and the first read allocates.
     fn get(&self, source: &GameMap) -> Option<&NavMesh> {
         self.mesh
-            .get_or_init(|| NavMesh::build_for(source, self.class).ok())
+            .get_or_init(|| {
+                let terrain = self
+                    .terrain
+                    .get_or_init(|| MeshTerrain::new(source, self.class).ok());
+                NavMesh::build_on(terrain.as_ref()?, source).ok()
+            })
             .as_ref()
     }
 }
@@ -371,6 +380,7 @@ impl Pathfinder {
                 .map(|class| ClassMesh {
                     class,
                     mesh: OnceLock::new(),
+                    terrain: OnceLock::new(),
                 })
                 .collect(),
             mesh_source: map.clone(),
@@ -466,6 +476,9 @@ impl Pathfinder {
         let width = self.width as usize;
         if !map.has_terrain_of(&self.mesh_source) {
             self.recompute_static_clearance(map);
+            for entry in &mut self.meshes {
+                entry.terrain = OnceLock::new();
+            }
         }
         let workspace = &mut self.clearance_workspace;
         workspace.clear_structure_walls();
