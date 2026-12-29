@@ -14,6 +14,8 @@ agent owns:
 **What is still missing** (mode clips, damaged clips, interim placeholders and other known gaps), with names, formats and
 the hand-in for each, is listed in [`missing-media.md`](missing-media.md), the request list for the owner's media pipeline.
 
+**What is missing in sound** (the game is silent today): [`missing-audio.md`](missing-audio.md), the request list for audio effects.
+
 **Map objects as 3D models** (an idea, not decided; the sprites stay): [`map-objects-3d.md`](map-objects-3d.md).
 **3D effects** (a proposal; nothing is built): how they are stored and how units ask for them: [`effects-3d.md`](effects-3d.md).
 
