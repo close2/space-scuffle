@@ -487,7 +487,8 @@ impl NetScreens {
                     search.and_then(|(search, at)| view::search_line(*search, peer, at))
                 }));
                 // The field follows.
-                sign.lines.push(view::host_move_line(peer));
+                let is_named = search.is_some_and(|(_, at)| at.is_name());
+                sign.lines.push(view::host_move_line(peer, is_named));
                 sign.field = Some(view::host_field(peer));
                 sign.buttons = if sign.buttons.contains(&NetButton::Resume) {
                     &[NetButton::Resume, NetButton::Seek, NetButton::Leave]
@@ -729,8 +730,8 @@ fn way_back_words(
 ) -> String {
     let moved = match role {
         Some(Role::Host) => format!(
-            "If your internet address has changed, tell {peer} the new one: they can type it into their \
-             game."
+            "If your internet address has changed and {peer} joined by a number, tell {peer} the new one: \
+             they can type it into their game."
         ),
         _ => format!("If {peer}'s address has changed, ask {peer} for the new one and type it into the field."),
     };

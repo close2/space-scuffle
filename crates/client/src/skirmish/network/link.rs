@@ -17,7 +17,8 @@
 //!                      behind the loading screen, which the replay of the past keeps up
 //! NetRequest::Seek     the lost host is asked for at one more address ([`UdpLink::look_at`]). Once it has
 //!                      answered from there, that is its address, and the ticket and the screens have it
-//!                      ([`super::seeking`])
+//!                      ([`super::seeking`]). A guest who knows the host's computer by a name has that
+//!                      looked up without a request, whenever the host is lost
 //! ```
 //!
 //! # Invariants
@@ -283,18 +284,33 @@ impl SessionLink {
         }
     }
 
-    /// Begins to look for the lost host at `address` too, in place of any before.
+    /// Begins to look for the lost host at `address` too, in place of any other. Looks it up at once if
+    /// that is where it is looked for already.
     fn seek(&mut self, address: JoinAddress, names: &NameServer) {
-        self.seeking = Some(Seeking::new(address, names));
+        match &mut self.seeking {
+            Some(seeking) if *seeking.address() == address => seeking.look_again(names),
+            _ => self.seeking = Some(Seeking::new(address, names)),
+        }
     }
 
-    /// Has `net` ask for its lost host at the sought address once it is looked up. Says how the search
-    /// stands and where, and that the host is there once it is heard from there.
-    fn follow_search(&mut self, net: &mut NetMatch) -> Option<(Search, JoinAddress)> {
+    /// Has `net` ask for its lost host at the sought address whenever that has been looked up, after a
+    /// frame that took `elapsed`. That is the name of the host's computer, if it has one, until the player
+    /// types another address. Says how the search stands and where, and that the host is there once it is
+    /// heard from there.
+    fn follow_search(
+        &mut self,
+        net: &mut NetMatch,
+        elapsed: Duration,
+        names: &NameServer,
+    ) -> Option<(Search, JoinAddress)> {
         let peer = net.peer_address();
         if net.is_peer_lost() {
+            if self.seeking.is_none() {
+                let name = self.host_name.clone();
+                self.seeking = name.map(|name| Seeking::new(name, names));
+            }
             let seeking = self.seeking.as_mut()?;
-            if let Some(places) = seeking.follow(peer) {
+            if let Some(places) = seeking.follow(elapsed, peer, names) {
                 net.look_at(places);
             }
             return Some((seeking.stage(), seeking.address().clone()));
@@ -774,7 +790,7 @@ pub(in crate::skirmish) fn report_session(
     mut load: ResMut<'_, MatchLoad>,
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
     folder: Option<Res<'_, TicketFolder>>,
-    time: Res<'_, Time<Real>>,
+    (time, names): (Res<'_, Time<Real>>, Res<'_, NameServer>),
 ) {
     let Some(mut net) = net else {
         if link.opening.is_none() && link.detail.is_some() {
@@ -803,7 +819,7 @@ pub(in crate::skirmish) fn report_session(
     };
     cover_the_past(&net, &mut load);
     link.record(&net, &battle, &trial);
-    let search = link.follow_search(&mut net);
+    let search = link.follow_search(&mut net, time.delta(), &names);
     let waits_left = link.follow_wait(&mut net);
     link.follow_ticket(&mut net, &battle, folder.as_deref(), time.delta());
     if matches!(net.phase(), Phase::Waiting) {

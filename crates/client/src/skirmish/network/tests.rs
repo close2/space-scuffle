@@ -1124,7 +1124,7 @@ fn a_guest_looks_for_a_silent_host_at_a_new_address_without_leaving_the_match() 
     let name = JoinAddress::parse("ada.example.org")?;
     assert_eq!(net.take_request(), Some(NetRequest::Seek(name.clone())));
     for (search, part) in [
-        (Search::Asked, "Looking for Ada at ada.example.org:7250 too"),
+        (Search::Asked, "Looking for Ada at ada.example.org too"),
         (
             Search::Unknown,
             "No computer was found by the name ada.example.org.",
@@ -1169,7 +1169,11 @@ fn a_host_reads_after_a_while_that_its_own_address_may_have_changed() -> TestRes
         });
         let sign = net.match_sign().ok_or("a sign")?;
         let words = sign.lines.join("\n");
-        assert_eq!(words.contains("Tell Ben the new one"), tells, "{words}");
+        assert_eq!(
+            words.contains("If Ben joined by a number, tell Ben the new one"),
+            tells,
+            "{words}"
+        );
         assert_eq!((sign.field, sign.buttons), (None, &[NetButton::Leave][..]));
     }
     Ok(())

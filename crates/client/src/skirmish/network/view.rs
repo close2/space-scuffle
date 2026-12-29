@@ -806,14 +806,20 @@ fn outage_lines(
 /// What a host reads whose guest `peer` may look for it at an address it does not have any more.
 pub(super) fn own_move_line(peer: &str) -> String {
     format!(
-        "If your router was started again, your internet address may have changed, and {peer}'s game cannot \
-         find yours. Tell {peer} the new one: they can type it into their game. A web search for \
-         \"what is my IP\" on this computer shows it."
+        "If your router was started again, your internet address may have changed. If {peer} joined by a \
+         number, tell {peer} the new one: they can type it into their game. A web search for \"what is my \
+         IP\" on this computer shows it. A name is looked up again by itself."
     )
 }
 
-/// What a guest reads whose host `peer` may have a new address, above the field for that.
-pub(super) fn host_move_line(peer: &str) -> String {
+/// What a guest reads whose host `peer` may have a new address, above the field for that. While the host
+/// is looked for by a name (`is_named`), nothing needs typing yet.
+pub(super) fn host_move_line(peer: &str, is_named: bool) -> String {
+    if is_named {
+        return format!(
+            "If that does not find {peer}, ask {peer} for their address in numbers and type it here:"
+        );
+    }
     format!(
         "If {peer}'s router was started again, their address may have changed. Ask {peer} for the new \
          one and type it here:"
@@ -838,12 +844,22 @@ pub(super) fn unknown_name(host: &str) -> String {
 /// How the search for `peer` at `address` stands.
 pub(super) fn search_line(search: Search, peer: &str, address: &JoinAddress) -> Option<String> {
     match search {
+        Search::Asked if address.is_name() => Some(format!(
+            "Looking for {peer} at {} too, and still where they were before. The name is looked up again \
+             every 15 seconds.",
+            address.host
+        )),
         Search::Asked => Some(format!(
             "Looking for {peer} at {address} too, and still where they were before."
         )),
-        Search::Unknown => Some(unknown_name(&address.host)),
+        Search::Unknown => Some(format!(
+            "No computer was found by the name {}. Check the name. If it is right, just wait: it is looked up \
+             again every 15 seconds.",
+            address.host
+        )),
         Search::SamePlace if address.is_name() => Some(format!(
-            "The name {} still leads to the address where {peer} was before. Nobody answers there yet.",
+            "The name {} still leads to the address where {peer} was before. Nobody answers there \
+             yet. The name is looked up again every 15 seconds.",
             address.host
         )),
         Search::SamePlace => Some(format!(

@@ -97,7 +97,9 @@ tried this on a person's Mac yet; `README.txt` says what else there is.
   minutes. The guest's router may restart and a computer may sleep meanwhile. If the host's router restarts, the host's
   internet address may be another one afterwards. (A further IPv6 address, which computers give themselves from time to
   time, does not interrupt a match: the host's game goes on answering from the one the guest typed, as long as the
-  computer keeps it.) The guest's game cannot find the new one by itself: the host tells it by phone or chat (a web
+  computer keeps it.) A guest who joined by a name need not do anything: the game looks the name up again every 15
+  seconds and says so, and goes on once the name stands for the new address. The new number of a host joined by a number
+  cannot be found that way: the host tells it by phone or chat (a web
   search for "what is my IP" on the host's computer shows it), and the guest types it into the field that appears after
   half a minute and presses *Look there too* or Enter. The
   same match goes on. A wrong address does no harm: the old one is still asked, and another can be typed. For IPv6, the

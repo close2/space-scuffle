@@ -1801,6 +1801,40 @@ fn a_guest_reads_that_a_name_still_leads_to_the_old_address() {
     assert_eq!(net(&ben).host_address, NAME);
 }
 
+/// The host moves in the middle of a match, and once more while the guest's game is closed. Each time the
+/// name lags behind it and nobody types or presses anything over the standing match.
+#[test]
+fn a_guest_who_joined_by_a_name_finds_a_host_that_moved_by_itself() {
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let ([mut ada, mut ben], home, numbers) = playing_by_name(&homes);
+    home.move_away();
+    let lags = |all: &[&mut Harness]| standing_words(all[1]).contains("still leads to the address");
+    until(&mut [&mut ada, &mut ben], "how it stands", lags);
+    *numbers.lock().unwrap() = vec![home.addresses[1]];
+    until(&mut [&mut ada, &mut ben], "the match again", |all| {
+        all.iter().all(|it| standing_words(it).is_empty())
+    });
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 40);
+    assert_eq!(net(&ben).host_address, NAME);
+
+    crash(ben);
+    home.move_back();
+    let mut ben = restart(&mut ada, homes[1].path());
+    name_server(&mut ben, &numbers);
+    press(&mut ben, NetButton::GoBack);
+    until(&mut [&mut ada, &mut ben], "the search", |all| {
+        let sign = net(all[1]).lobby_sign(&setup(all[1]).content);
+        sign.is_some_and(|sign| sign.lines.join(" ").contains("ada.example"))
+    });
+    *numbers.lock().unwrap() = vec![home.addresses[0]];
+    until(&mut [&mut ada, &mut ben], "the match once more", |all| {
+        matches!(net(all[1]).view(), NetView::Playing(_))
+    });
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 40);
+}
+
 #[test]
 fn a_match_that_is_over_or_given_up_is_not_offered_again() {
     let (mut ada, [_, home]) = crashed_guest();
