@@ -1400,7 +1400,16 @@ fn a_comeback_into_a_pause_is_told_beside_the_sign_of_the_pause() {
         let mut windows = world.query::<&mut Window>();
         windows.single_mut(world).resolution.set(width, height);
         // One frame for the new size, one for the sign to know its own.
-        ada.step(3);
+        for _ in 0..3 {
+            ada.step(1);
+            let net_match = ada.app.world().resource::<NetMatch>();
+            eprintln!(
+                "STEP {:?} error {:?} view {:?}",
+                std::time::SystemTime::now(),
+                net_match.carrier_error(),
+                net(&ada).view()
+            );
+        }
         let sign = ada.app.world().resource::<NetGeometry>().sign.unwrap();
         eprintln!("DIAG {width}x{height} sign {sign:?} notices {:?} lines {:?} title {:?} world {:?} latest {:?} wait {:?}", hud(&ada).match_notices, ada.app.world().resource::<MatchNotices>().lines().collect::<Vec<_>>(), net(&ada).match_sign().map(|s| s.title), ada.app.world().resource::<client::input_policy::UiGeometry>().world, ada.app.world().resource::<NetMatch>().interruption(), ada.app.world().resource::<NetMatch>().wait());
         let notices = hud(&ada).match_notices.unwrap();
