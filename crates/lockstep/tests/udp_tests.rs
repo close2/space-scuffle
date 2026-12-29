@@ -575,16 +575,17 @@ fn a_host_that_comes_back_finds_its_guest_at_a_new_port() -> TestResult {
     Ok(())
 }
 
-/// Whether this computer has further addresses of its own to be written to. macOS has 127.0.0.1 alone.
+/// Whether every computer with this system can answer from further addresses that need no setting up.
 /// Says so if a test is left out.
 fn has_more_addresses() -> bool {
-    match UdpSocket::bind("127.0.0.3:0") {
-        Ok(_) => true,
-        Err(error) => {
-            println!("left out: this computer has no address 127.0.0.3 ({error})");
-            false
-        }
+    if cfg!(target_os = "linux") {
+        return true;
     }
+    println!(
+        "left out: Windows takes what is sent to 127.0.0.2 and refuses to send from there, and macOS \
+         has 127.0.0.1 alone"
+    );
+    false
 }
 
 /// The guest writes to an address that the host's system would not choose, and a stranger to a third.

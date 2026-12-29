@@ -14,6 +14,8 @@
 //! - An address of this computer that is gone holds nothing up: the system chooses then, for each
 //!   datagram anew, so the address is used again once it is back.
 //! - Where the system does not tell the address, a way has none, and the system chooses.
+//! - macOS tells the address in both families and heeds it in IPv6 alone (measured on macOS 15). In IPv4
+//!   it chooses by itself, without an error. Linux and Windows heed it in both.
 //! - One read gives one datagram. Linux hands several of one sender over at once when `quinn-udp` has
 //!   opened the socket, and they are taken apart here.
 
