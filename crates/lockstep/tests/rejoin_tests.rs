@@ -405,6 +405,43 @@ fn crashes_at_any_moment_of_the_way_back_are_survived() -> TestResult {
     Ok(())
 }
 
+/// The partner's long frames are not the silence of the player who comes back, who would get no part of
+/// the record then, and the other way round.
+#[test]
+fn a_player_comes_back_however_slowly_a_side_draws() -> TestResult {
+    for frame in [
+        [300, 300],
+        [500, 500],
+        [1_000, 1_000],
+        [3_000, 3_000],
+        [15, 1_000],
+        [1_000, 15],
+        [15, 3_000],
+        [3_000, 15],
+    ] {
+        for lost in 0..2 {
+            let mut game = ToyMatch::running(3, Weather::CLEAR, 30_000)?;
+            game.replayed = 200;
+            game.pair.frame = frame;
+            game.run(12_000)?;
+            let tick = game.toys[lost].record.len();
+            game.restart(lost, game.pair.address[lost])?;
+            let mut waited = 0;
+            while game.toys.iter().any(|toy| toy.record.len() < tick + 20) {
+                assert!(
+                    waited < 240,
+                    "{frame:?}, side {lost}: {:?}",
+                    game.pair.sides
+                );
+                game.run(3_000)?;
+                waited += 3;
+            }
+            game.common();
+        }
+    }
+    Ok(())
+}
+
 /// The seeds of [`everything_at_once_is_survived`]: a few, or those of `LOCKSTEP_MIX=first..end`.
 fn mixed_seeds() -> Result<Range<u64>, AnyError> {
     let Ok(range) = std::env::var("LOCKSTEP_MIX") else {

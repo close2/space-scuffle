@@ -565,7 +565,9 @@ fn an_outage_stops_both_and_a_hidden_tab_neither() {
     duel.frames(100);
     duel.assert_playing();
     let after = duel.common_ticks();
-    assert!(after > stopped + 40, "{after} ticks after {stopped}");
+    // Of the 50 ticks of these two seconds the line's delay and the wait for the next word to a peer
+    // that was silent, 0.3 s at most after three seconds, cost 4 to 13, by where the cut ends between two.
+    assert!(after > stopped + 35, "{after} ticks after {stopped}");
     let [notice] = &duel.clients[0].notices[..] else {
         panic!("one answer: {:?}", duel.clients[0].notices);
     };

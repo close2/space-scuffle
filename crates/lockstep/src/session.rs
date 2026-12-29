@@ -40,7 +40,7 @@ use crate::again::{MatchKey, Whereabouts};
 use crate::countdown::COUNTED_SILENCE;
 use crate::door::{pass_of, Answer, Asking, Door, LastGuest, Question};
 use crate::farewell::{Farewell, Reception};
-use crate::gone::{GoneHint, Suspicion};
+use crate::gone::{GoneHint, Silence, Suspicion};
 use crate::identity::{Identity, Label, MatchSetup, RulesDigest, Seat, Slug};
 use crate::link::Link;
 use crate::message::{
@@ -271,8 +271,8 @@ pub struct Lockstep {
     /// Whether something is to be sent without waiting for the next repeat.
     due: bool,
     since_sent: Duration,
-    /// Time since the peer was heard, or since a guest began to ask.
-    silence: Duration,
+    /// The peer's, or the host's since a guest began to ask.
+    silence: Silence,
     /// Position in the running second, and the datagrams read in it.
     second: (Duration, u32),
     dropped: u64,
@@ -314,7 +314,7 @@ impl Lockstep {
             outbox: VecDeque::new(),
             due: true,
             since_sent: Duration::ZERO,
-            silence: Duration::ZERO,
+            silence: Silence::default(),
             second: (Duration::ZERO, 0),
             dropped: 0,
         }
@@ -454,9 +454,9 @@ impl Lockstep {
     pub fn outage_left(&self) -> Option<Duration> {
         let play = self.play().filter(|play| play.tick() > 0)?;
         if self.awaits_return() {
-            return Some(OUTAGE_LIMIT.saturating_sub(self.silence));
+            return Some(OUTAGE_LIMIT.saturating_sub(self.silence.length()));
         }
-        let outage = self.silence.max(play.waited());
+        let outage = self.silence.length().max(play.waited());
         (outage >= OUTAGE_NOTICE).then(|| OUTAGE_LIMIT.saturating_sub(outage))
     }
 
@@ -733,8 +733,7 @@ impl Lockstep {
             Stage::Linked(link) if !link.answered => HANDSHAKE_REPEAT,
             _ => REPEAT,
         };
-        self.silence += elapsed;
-        let silence = self.silence;
+        let silence = self.silence.pass(elapsed);
         self.due |= self.since_sent >= repeat_to_silent(repeat, silence);
         match &mut self.stage {
             Stage::Open => {
@@ -830,14 +829,14 @@ impl Lockstep {
             Stage::Returning(back) => {
                 self.outbox.push_back(back.speak(self.token));
                 self.outbox
-                    .extend(back.show_place(self.token, self.silence));
+                    .extend(back.show_place(self.token, self.silence.length()));
             }
             Stage::Linked(link) => {
                 let quiet_after = match link.shipment {
                     Some(_) => QUIET_AFTER_RECORD,
                     None => QUIET_AFTER,
                 };
-                let is_quiet = self.silence >= quiet_after;
+                let is_quiet = self.silence.length() >= quiet_after;
                 // A silent peer gets only a sign: once it answers, it gets the rest.
                 // At a low frame rate some part of the record is always due, and the rest must not wait
                 // for that: a partner who has crashed again finds this side by it.
@@ -850,7 +849,7 @@ impl Lockstep {
                 // question to that host's player, and the host of this match knows its token. One
                 // that comes back finds this side by it, wherever it is now.
                 if let Role::Guest(guest, _) = &self.role {
-                    if link.play.tick() > 0 && link.suspicion.asks(self.silence) {
+                    if link.play.tick() > 0 && link.suspicion.asks(self.silence.length()) {
                         let waits = Some(waiting_proof(link.key, self.token));
                         self.outbox.push_back(hello(self.token, 0, waits, guest));
                     }
@@ -1045,11 +1044,11 @@ impl Lockstep {
                 if asking.setup.as_deref() != Some(&setup) {
                     asking.setup = Some(Box::new(setup));
                 }
-                self.silence = Duration::ZERO;
+                self.silence.end();
             }
             Ok(Message::Busy) => {
                 asking.busy = true;
-                self.silence = Duration::ZERO;
+                self.silence.end();
             }
             Ok(Message::Offer { token, setup }) => {
                 let ours = is_ours(&setup);
@@ -1068,7 +1067,7 @@ impl Lockstep {
         self.stage = Stage::Linked(Box::new(link));
         self.outbox.clear();
         self.due = true;
-        self.silence = Duration::ZERO;
+        self.silence.end();
     }
 
     /// Either side with a peer: its updates, and repeats of the handshake.
@@ -1096,7 +1095,7 @@ impl Lockstep {
         let Stage::Linked(link) = &mut self.stage else {
             return false;
         };
-        let silence = std::mem::take(&mut self.silence);
+        let silence = self.silence.end();
         link.suspicion = Suspicion::default();
         link.answered = true;
         // Whoever was on the way back plays again.
