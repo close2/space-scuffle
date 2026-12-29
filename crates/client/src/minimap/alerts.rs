@@ -13,6 +13,10 @@
 //! - **struck**: each of the viewer's units struck within `flash_ticks`, sorted by entity, so its
 //!   square flashes `attacked_color` (`GameUIData:654 UnitDamageFlashDuration`).
 //!
+//! Beside them it keeps the [`Revealed`] buildings of the opponents. They get rings of their own,
+//! now and again for as long as they stand revealed, and Space looks at one after the other once
+//! no newer alert waits to be looked at.
+//!
 //! # The overlap rule
 //! 5.0.14's `Attack` alert (`core` `AlertData:22–35`) is not raised again while, among the
 //! alerts raised within `overlap_ticks`, at least `overlap_global` exist anywhere, or at least
@@ -39,6 +43,7 @@
 use bevy::prelude::*;
 use sim_types::EntityId;
 
+use super::revealed::{Place, Revealed};
 use super::style::{AlertStyle, MinimapStyle};
 
 /// Which "under attack" alert a strike raised.
@@ -85,6 +90,8 @@ pub struct Alert {
     pub at: Vec2,
     /// Presented tick the alert was raised on.
     pub tick: u32,
+    /// Whether Space has shown it.
+    pub looked_at: bool,
 }
 
 /// One ring on the minimap.
@@ -98,6 +105,8 @@ pub struct Ping {
     pub ticks: u32,
     /// Linear RGBA.
     pub color: [f32; 4],
+    /// The revealed building it points at; the ring goes when the building does.
+    pub on: Option<EntityId>,
 }
 
 /// The viewer's alerts, pings and struck units (see the module docs).
@@ -112,6 +121,7 @@ pub struct AlertLog {
     alerts: Vec<Alert>,
     pings: Vec<Ping>,
     struck: Vec<(EntityId, u32)>,
+    revealed: Revealed,
     /// The alert Space jumps to next, counted back from the newest.
     cursor: Option<usize>,
     /// Armed by the ping key: the next minimap left press pings.
@@ -165,6 +175,7 @@ impl AlertLog {
         self.alerts.clear();
         self.pings.clear();
         self.struck.clear();
+        self.revealed.clear();
         self.cursor = None;
         self.ping_armed = false;
         self.generation += 1;
@@ -200,15 +211,26 @@ impl AlertLog {
         if global >= attack.overlap_global || local >= attack.overlap_local {
             return false;
         }
-        self.alerts.push(Alert { kind, at, tick });
+        self.push_alert(kind, at, tick);
         self.pings.push(Ping {
             at,
             tick: shown.max(tick),
             ticks: attack.ping_ticks,
             color: attack.color.linear,
+            on: None,
+        });
+        true
+    }
+
+    /// Adds an alert Space has not shown yet, which it shows first.
+    fn push_alert(&mut self, kind: AlertKind, at: Vec2, tick: u32) {
+        self.alerts.push(Alert {
+            kind,
+            at,
+            tick,
+            looked_at: false,
         });
         self.cursor = None;
-        true
     }
 
     /// Records the completion of an enemy structure that alerts on completion, standing at `at`,
@@ -216,12 +238,7 @@ impl AlertLog {
     /// Space can jump to, and no ping, as 5.0.14's `NydusDetect` sets no `Flags Ping`. The
     /// attack alerts' overlap rule does not hold it back (`NydusDetect` has none of its own).
     pub fn record_completion(&mut self, at: Vec2, tick: u32) {
-        self.alerts.push(Alert {
-            kind: AlertKind::Completion,
-            at,
-            tick,
-        });
-        self.cursor = None;
+        self.push_alert(AlertKind::Completion, at, tick);
         self.generation += 1;
     }
 
@@ -235,24 +252,14 @@ impl AlertLog {
         if known {
             return;
         }
-        self.alerts.push(Alert {
-            kind: AlertKind::DroppedBuild,
-            at,
-            tick,
-        });
-        self.cursor = None;
+        self.push_alert(AlertKind::DroppedBuild, at, tick);
         self.ping(style, at, tick);
     }
 
     /// Records that the viewer's structure at `at` lost power on tick `tick`: an alert Space
     /// can jump to, and a ping that looks as the player's own does.
     pub fn record_power_loss(&mut self, style: &AlertStyle, at: Vec2, tick: u32) {
-        self.alerts.push(Alert {
-            kind: AlertKind::PowerLost,
-            at,
-            tick,
-        });
-        self.cursor = None;
+        self.push_alert(AlertKind::PowerLost, at, tick);
         self.ping(style, at, tick);
     }
 
@@ -268,12 +275,7 @@ impl AlertLog {
         if known {
             return;
         }
-        self.alerts.push(Alert {
-            kind: AlertKind::TaskGivenUp,
-            at,
-            tick,
-        });
-        self.cursor = None;
+        self.push_alert(AlertKind::TaskGivenUp, at, tick);
         self.ping(style, at, tick);
     }
 
@@ -284,8 +286,46 @@ impl AlertLog {
             tick,
             ticks: style.ping.ping_ticks,
             color: style.ping.color.linear,
+            on: None,
         });
         self.generation += 1;
+    }
+
+    /// The opponents whose buildings are revealed, and where to look for them.
+    #[must_use]
+    pub const fn revealed(&self) -> &Revealed {
+        &self.revealed
+    }
+
+    /// Takes the opponents revealed to the viewer, `owners` with one bit per player, and those of
+    /// their structures the minimap draws, in entity order, as of presented tick `tick`. Rings the
+    /// first `rings` places when they are due, and drops the ring of a building that is gone.
+    pub fn follow_revealed(
+        &mut self,
+        style: &AlertStyle,
+        owners: u64,
+        structures: impl Iterator<Item = Place> + Clone,
+        tick: u32,
+    ) {
+        let before = self.pings.len();
+        self.pings.retain(|ping| {
+            ping.on
+                .is_none_or(|id| structures.clone().any(|structure| structure.id == id))
+        });
+        let mut changed = self.pings.len() != before;
+        let look = &style.revealed;
+        if self.revealed.follow(look, owners, structures, tick) {
+            let places = self.revealed.places().iter().take(look.rings);
+            self.pings.extend(places.map(|place| Ping {
+                at: place.at,
+                tick,
+                ticks: look.ring_ticks,
+                color: look.color.linear,
+                on: Some(place.id),
+            }));
+            changed = true;
+        }
+        self.generation += u64::from(changed);
     }
 
     /// Drops what ended by presented tick `tick`: alerts older than their kind's `life_ticks`,
@@ -315,8 +355,18 @@ impl AlertLog {
     }
 
     /// Where Space jumps: the newest live alert, then each older one on further presses,
-    /// wrapping (S10). `None` when no alert lives.
+    /// wrapping (S10). While buildings of an opponent are revealed, it is instead the newest alert
+    /// since the reveal that Space has not shown, and without one the next of those buildings.
+    /// `None` when there is neither.
     pub fn next_jump(&mut self) -> Option<Vec2> {
+        if let Some(since) = self.revealed.since() {
+            let waiting = |alert: &&mut Alert| alert.tick >= since && !alert.looked_at;
+            if let Some(alert) = self.alerts.iter_mut().rev().find(waiting) {
+                alert.looked_at = true;
+                return Some(alert.at);
+            }
+            return self.revealed.next_place();
+        }
         let count = self.alerts.len();
         if count == 0 {
             return None;
@@ -345,6 +395,11 @@ impl AlertLog {
                 "alerts.struck",
                 self.struck.as_ptr().addr(),
                 self.struck.capacity(),
+            ),
+            (
+                "alerts.revealed",
+                self.revealed.buffer().as_ptr().addr(),
+                self.revealed.buffer().capacity(),
             ),
         ]
         .into_iter()
@@ -478,5 +533,102 @@ mod tests {
         assert_eq!(log.alerts().len(), 1);
         log.prune(&style, 10 + style.alerts.attack.life_ticks);
         assert_eq!(log.alerts(), []);
+    }
+
+    fn at_places(places: &[(u32, f32)]) -> Vec<Place> {
+        let place = |&(id, x): &(u32, f32)| Place {
+            id: EntityId(id),
+            at: Vec2::new(x, 20.0),
+        };
+        places.iter().map(place).collect()
+    }
+
+    /// Follows opponent 1's `places` from tick `from` to `to`, and returns the entities ringed on
+    /// each tick a ring began.
+    fn rings_over(
+        log: &mut AlertLog,
+        style: &MinimapStyle,
+        places: &[Place],
+        (from, to): (u32, u32),
+    ) -> Vec<(u32, Vec<u32>)> {
+        let mut begun = Vec::new();
+        for tick in from..to {
+            log.follow_revealed(&style.alerts, 0b10, places.iter().copied(), tick);
+            log.prune(style, tick);
+            let new = log.pings().iter().filter(|ping| ping.tick == tick);
+            let new: Vec<u32> = new.filter_map(|ping| ping.on).map(|id| id.0).collect();
+            if !new.is_empty() {
+                begun.push((tick, new));
+            }
+        }
+        begun
+    }
+
+    #[test]
+    fn revealed_buildings_are_ringed_soon_and_again_one_ring_a_group() {
+        let style = style();
+        let look = &style.alerts.revealed;
+        let mut log = AlertLog::default();
+        let near = look.group_radius - 1.0;
+        let places = at_places(&[(4, 10.0), (5, 10.0 + near), (9, 100.0)]);
+        let begun = rings_over(&mut log, &style, &places, (50, 60 + look.repeat_ticks));
+        assert_eq!(begun.len(), 2, "{begun:?}");
+        assert!(begun[0].0 <= 60, "soon after the reveal");
+        assert_eq!(begun[1].0 - begun[0].0, look.repeat_ticks);
+        assert!(begun.iter().all(|(_, ringed)| *ringed == [4, 9]));
+
+        // Buildings everywhere: only a few rings.
+        let mut log = AlertLog::default();
+        let many: Vec<(u32, f32)> = (0_u8..20)
+            .map(|n| (u32::from(n), f32::from(n) * 2.0 * look.group_radius))
+            .collect();
+        let begun = rings_over(&mut log, &style, &at_places(&many), (0, 20));
+        assert_eq!(begun[0].1.len(), look.rings);
+    }
+
+    #[test]
+    fn a_building_that_falls_loses_its_ring_and_the_others_keep_theirs() {
+        let style = style();
+        let mut log = AlertLog::default();
+        let places = at_places(&[(4, 10.0), (9, 100.0)]);
+        rings_over(&mut log, &style, &places, (0, 10));
+        log.ping(&style.alerts, Vec2::ZERO, 10);
+        assert_eq!(log.pings().len(), 3);
+        let generation = log.generation();
+        log.follow_revealed(&style.alerts, 0b10, places[1..].iter().copied(), 11);
+        let on: Vec<_> = log.pings().iter().map(|ping| ping.on).collect();
+        assert_eq!(on, [Some(EntityId(9)), None], "the player's ping stays");
+        assert!(log.generation() > generation, "the marks are drawn anew");
+        // A new town hall hides them again.
+        log.follow_revealed(&style.alerts, 0, std::iter::empty(), 12);
+        assert_eq!(log.pings().len(), 1);
+        assert_eq!(log.next_jump(), None);
+    }
+
+    #[test]
+    fn space_goes_round_the_revealed_buildings_and_prefers_a_newer_attack() {
+        let style = style();
+        let alerts = &style.alerts;
+        let mut log = AlertLog::default();
+        let strike = |log: &mut AlertLog, id, x, tick| {
+            let at = Vec2::new(x, 90.0);
+            assert!(log.record_strike(alerts, EntityId(id), AlertKind::Unit, at, (tick, tick)));
+            at
+        };
+        strike(&mut log, 1, 0.0, 5);
+        let places = at_places(&[(4, 10.0), (7, 50.0), (9, 100.0)]);
+        rings_over(&mut log, &style, &places, (10, 20));
+        let [a, b, c] = [places[0].at, places[1].at, places[2].at];
+        assert_eq!(log.next_jump(), Some(a), "the attack was before the reveal");
+        assert_eq!(log.next_jump(), Some(b));
+
+        let attack = strike(&mut log, 2, 60.0, 20);
+        assert_eq!(log.next_jump(), Some(attack));
+        assert_eq!(log.next_jump(), Some(c), "then on where it was");
+        assert_eq!(log.next_jump(), Some(a), "and round");
+
+        // The one shown last falls: the next one follows it all the same.
+        log.follow_revealed(alerts, 0b10, places[1..].iter().copied(), 21);
+        assert_eq!(log.next_jump(), Some(b));
     }
 }

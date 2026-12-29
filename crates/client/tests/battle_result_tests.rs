@@ -43,11 +43,13 @@ use client::battle_input::command_mode::CommandMode;
 use client::battle_input::order_marker::ORDER_MARKER_SECONDS;
 use client::battle_pipeline::commands::SubmissionError;
 use client::battle_pipeline::session::BattleSession;
-use client::input_bindings::{CONTROL_GROUP_KEYS, HOLD_POSITION_KEY, STOP_KEY};
+use client::input_bindings::{ALERT_JUMP_KEY, CONTROL_GROUP_KEYS, HOLD_POSITION_KEY, STOP_KEY};
 use client::input_policy::{InputOwnership, UiGeometry};
 use client::minimap::alerts::AlertLog;
+use client::minimap::marks::MarkSubject;
+use client::minimap::MinimapFrame;
 use client::runtime_battle::{BattleDefinition, BattleInitialOrder, SKIRMISH_SCENARIO};
-use client::{ClientMode, LabState};
+use client::{ClientMode, LabState, RtsCamera};
 use sim_core::catalog::{MatchRules, StalemateRule};
 use sim_types::{
     EntityId, ForceView, MatchResult, PlayerId, PlayerSlot, ShapeKind, SimScalar, Tick, UnitOrder,
@@ -335,11 +337,9 @@ fn a_stalemate_counts_down_and_says_why_it_is_a_draw() {
     assert!(!notice.intersects(window), "{notice:?} covers {window:?}");
 }
 
-/// The opponent loses the town hall and keeps another structure: once the rule reveals it, the
-/// viewer is told, and shown the structure through the fog.
-#[test]
-fn a_revealed_opponent_is_announced_and_shown() {
-    let mut harness = skirmish();
+/// Takes the town hall of `owner` and leaves one structure of two cells, which it returns, under
+/// a rule that reveals it a few ticks later.
+fn leave_one_small_structure(harness: &mut Harness, owner: PlayerId) -> EntityId {
     let world = harness.world_mut();
     world.catalog.set_match_rules(MatchRules {
         reveal_ticks: NonZeroU32::new(5),
@@ -348,9 +348,9 @@ fn a_revealed_opponent_is_announced_and_shown() {
     let hall = world
         .entities
         .values()
-        .find(|unit| unit.owner == ENEMY && unit.is_immobile)
+        .find(|unit| unit.owner == owner && unit.is_immobile)
         .map(|unit| (unit.id, unit.position))
-        .expect("the enemy has a hall");
+        .expect("the player has a hall");
     let small = world
         .catalog
         .archetypes()
@@ -362,25 +362,76 @@ fn a_revealed_opponent_is_announced_and_shown() {
     let last = (3..12)
         .find_map(|d| {
             world
-                .spawn_structure(small, ENEMY, x.checked_sub(d)?, y)
+                .spawn_structure(small, owner, x.checked_sub(d)?, y)
                 .ok()
         })
         .expect("room beside the hall");
     world.entities.get_mut(&hall.0).unwrap().hp = SimScalar::ZERO;
+    last
+}
 
+/// The buildings the minimap has a ring on.
+fn ringed(harness: &Harness) -> Vec<EntityId> {
+    let log = harness.app.world().resource::<AlertLog>();
+    log.pings().iter().filter_map(|ping| ping.on).collect()
+}
+
+/// The opponent loses the town hall and keeps another structure: once the rule reveals it, the
+/// viewer is told, and shown the structure through the fog. The minimap draws it larger than a
+/// mineral node, with a ring until it falls, and Space looks at it.
+#[test]
+fn a_revealed_opponent_is_announced_shown_and_pointed_at() {
+    let mut harness = skirmish();
+    let last = leave_one_small_structure(&mut harness, ENEMY);
     let revealed = |harness: &Harness| harness.world().match_state.is_revealed(ENEMY);
     run_until(&mut harness, revealed);
+    assert_eq!(ringed(&harness), [], "nothing hidden is pointed at");
     run_until(&mut harness, |harness| {
         let frame = session(harness).frames.presented();
         frame.players[1].revealed
     });
     assert_eq!(
         match_notices(&harness),
-        ["An opponent has no town hall: their buildings are revealed"]
+        ["An opponent has no town hall: their buildings are revealed. Space looks there"]
     );
     let mut view = ForceView::default();
     harness.world().write_force_view(LOCAL_PLAYER, &mut view);
     assert!(view.others.iter().any(|unit| unit.entity == last));
+
+    run_until(&mut harness, |harness| !ringed(harness).is_empty());
+    assert_eq!(ringed(&harness), [last]);
+    let frame = harness.app.world().resource::<MinimapFrame>();
+    let half = |wanted: fn(&MarkSubject, EntityId) -> bool| {
+        let index = frame.subjects().iter().position(|s| wanted(s, last));
+        frame.marks()[index.expect("drawn")].b[0]
+    };
+    let building = half(|subject, last| *subject == MarkSubject::Bubble(last));
+    assert!(building > half(|subject, _| matches!(subject, MarkSubject::Node(_))));
+
+    let at = harness.simulated_position(last);
+    harness.tap_key(ALERT_JUMP_KEY);
+    let world = harness.app.world_mut();
+    let camera = world.query::<&RtsCamera>().single(world);
+    assert!(camera.target.distance(at) < 1.0, "{} {at}", camera.target);
+
+    harness.world_mut().entities.get_mut(&last).unwrap().hp = SimScalar::ZERO;
+    run_until(&mut harness, |harness| ringed(harness).is_empty());
+}
+
+#[test]
+fn the_owner_of_revealed_buildings_gets_no_rings() {
+    let mut harness = skirmish();
+    leave_one_small_structure(&mut harness, LOCAL_PLAYER);
+    run_until(&mut harness, |harness| {
+        session(harness).frames.presented().players[0].revealed
+    });
+    harness.resume();
+    for _ in 0..60 {
+        harness.step(1);
+        assert_eq!(ringed(&harness), []);
+    }
+    let own = "Your buildings are revealed";
+    assert!(match_notices(&harness)[0].starts_with(own));
 }
 
 #[test]

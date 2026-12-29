@@ -41,6 +41,11 @@
         // NydusDetect sets no Life and no Flags Ping, so it lives the root default Life 8 s = 143 ticks (core
         // AlertData:14) and draws no ring; only the observers' twin pings (evidence R-2).
         completion: (life_ticks: 143),
+        // The buildings of an opponent revealed for want of a town hall: at most `rings` rings a round, one for all
+        // within group_radius world units, every 20 s; their squares are at least min_px wide, because a building of
+        // two cells is otherwise as small as a mineral node. Ours: 5.0.14 only shows the buildings.
+        revealed: (ring_ticks: 107, repeat_ticks: 500, rings: 4, group_radius: 12.0, min_px: 7.0,
+                   color: (1.0, 1.0, 0.0)),
         ring_radius_px: (4.0, 14.0), ring_px: 2.0,
         text_town: "Your base is under attack.",
         text_unit: "Your forces are under attack.",

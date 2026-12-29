@@ -157,7 +157,8 @@ pub const MINIMAP_COLOR_KEY: KeyCode = KeyCode::KeyF;
 pub const MINIMAP_PING_KEY: KeyCode = KeyCode::KeyG;
 
 /// Jumps the camera to the latest "under attack" alert, and on further presses to each older one
-/// (`StarCraft` II's Space; plan `2026-12-01-minimap` D-13, S10).
+/// (`StarCraft` II's Space; plan `2026-12-01-minimap` D-13, S10). While an opponent's buildings
+/// are revealed it goes round them once no newer alert waits.
 pub const ALERT_JUMP_KEY: KeyCode = KeyCode::Space;
 
 /// Selects the next worker with nothing to do and centres the camera on it; with
@@ -241,7 +242,7 @@ pub const PLAYER_CONTROLS: [(&str, &str); 18] = [
     ("Shift + 0–9", "Add the selection to a control group"),
     ("I, Ctrl + I", "Next idle worker, or all of them"),
     ("Backspace", "Look at your base; again for the next one"),
-    ("Space", "Look at the latest alert"),
+    ("Space", "Look at the latest alert or a revealed building"),
     ("Shift", "Queue an order after the current one"),
     (
         "O, P, M",
