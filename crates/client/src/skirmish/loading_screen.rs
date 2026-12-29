@@ -17,6 +17,7 @@ use bevy_egui::{egui, EguiContexts};
 
 use super::faces::FactionFaces;
 use super::network::draw::{draw_sign, NetGeometry};
+use super::network::pace::TimeLeft;
 use super::network::parting::Parting;
 use super::network::view::NetButton;
 use super::network::{back_out, NetScreens};
@@ -143,7 +144,7 @@ pub(super) fn match_loading_screen(
                         }
                         ui.add_space(forms.points(8.0));
                         forms.bar(ui, BAR_SIZE, progress.fraction);
-                        ui.label(step_words(progress.step));
+                        ui.label(step_words(progress.step, net.catch_up_left()));
                         ui.add_space(forms.points(12.0));
                         if let Some(sign) = &question {
                             (geometry.back, geometry.exit) = (None, None);
@@ -219,8 +220,9 @@ const fn title(step: LoadStep, is_back: bool) -> &'static str {
 /// is drawn, for most of a minute on a computer without a graphics card.
 const PATIENCE: &str = "This can take a minute the first time.";
 
-/// What the player reads about `step`.
-fn step_words(step: LoadStep) -> String {
+/// What the player reads about `step`, and of a past that is run again how long that still takes, if
+/// that can be told.
+fn step_words(step: LoadStep, catch_up: Option<TimeLeft>) -> String {
     let words = match step {
         LoadStep::Map => "Preparing the map".into(),
         LoadStep::Units { received, total } => format!("Loading units: {received} of {total}"),
@@ -230,6 +232,10 @@ fn step_words(step: LoadStep) -> String {
             write_clock(&mut words, clock_seconds(done));
             words.push_str(" of ");
             write_clock(&mut words, clock_seconds(of));
+            if let Some(left) = catch_up {
+                words.push_str(". ");
+                words.push_str(&left.words());
+            }
             return words;
         }
     };
@@ -253,12 +259,12 @@ mod tests {
             (units, "Loading units: 3 of 8"),
             (LoadStep::Picture, "Preparing the picture"),
         ] {
-            assert_eq!(step_words(step), format!("{first}\n{PATIENCE}"));
+            assert_eq!(step_words(step, None), format!("{first}\n{PATIENCE}"));
         }
         let catch_up = LoadStep::CatchUp {
             done: Tick(0),
             of: Tick(25),
         };
-        assert!(!step_words(catch_up).contains(PATIENCE));
+        assert!(!step_words(catch_up, None).contains(PATIENCE));
     }
 }

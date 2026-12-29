@@ -36,6 +36,7 @@ pub mod entry;
 pub(super) mod kept_view;
 pub mod link;
 pub mod names;
+pub mod pace;
 pub mod parting;
 pub mod shown_addresses;
 pub mod ticket;
@@ -55,6 +56,7 @@ use again::LastMatch;
 use back::Offer;
 use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
 use names::{Named, Players};
+use pace::{CatchUpPace, TimeLeft};
 use parting::Parting;
 use shown_addresses::ShownAddresses;
 use ticket::OtherVersion;
@@ -177,6 +179,8 @@ pub struct NetScreens {
     /// The address a guest asked.
     address: JoinAddress,
     pause_left: Duration,
+    /// How fast whoever comes back catches up with the match.
+    pace: CatchUpPace,
     /// The match a closed game was in, while the setup screen offers it.
     offer: Option<Box<Offer>>,
     /// Whether this session is the way back into a match, until that goes on.
@@ -216,6 +220,13 @@ impl NetScreens {
     #[must_use]
     pub fn players(&self) -> Option<&Players> {
         self.players.as_ref().filter(|_| self.is_on())
+    }
+
+    /// How long the player who comes back into the match, on this side or the other, still needs to catch
+    /// up with it. `None` while nobody does or it cannot be told.
+    #[must_use]
+    pub fn catch_up_left(&self) -> Option<TimeLeft> {
+        self.pace.left()
     }
 
     /// The other player's name.
@@ -448,6 +459,11 @@ impl NetScreens {
         self.peer_is_near = report.peer_is_near;
         let is_heard = matches!(report.phase, Phase::Playing(_)) && report.outage_left.is_none();
         self.follow_search(report.search, is_heard);
+        let progress = match report.coming_back {
+            Some(ReturnStage::Replays { done, of }) => Some((done, of)),
+            _ => None,
+        };
+        self.pace.follow(progress, report.since);
         if self.is_over() {
             return;
         }
@@ -624,7 +640,7 @@ impl NetScreens {
     pub fn match_sign(&self) -> Option<Sign> {
         match &self.view {
             NetView::Playing(stand) => {
-                let mut sign = view::stand_sign(*stand, self.peer())?;
+                let mut sign = view::stand_sign(*stand, self.peer(), self.catch_up_left())?;
                 if self.surrender_waits {
                     sign.lines.push(view::SURRENDER_WAITS_NOTE.into());
                 }
