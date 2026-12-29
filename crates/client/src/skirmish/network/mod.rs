@@ -46,7 +46,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use bevy::prelude::*;
-use lockstep::{EndReason, MatchKey, Phase, Question, ReturnStage, Seat};
+use lockstep::{EndReason, MatchKey, Phase, Question, ReturnStage, Seat, OUTAGE_LIMIT};
 
 use super::content::SkirmishContent;
 use super::{Choices, Notice, SetupPhase, SkirmishSetup};
@@ -191,6 +191,8 @@ pub struct NetScreens {
     /// What the player wants to host or join in place of the offered match, while they are asked
     /// about giving that up.
     next: Option<NetRequest>,
+    /// How long the match had been interrupted at the latest report, once its first tick has run here.
+    stood: Option<Duration>,
     /// Whether the local player's surrender waits for its tick.
     surrender_waits: bool,
     requests: VecDeque<NetRequest>,
@@ -342,6 +344,7 @@ impl NetScreens {
         self.players = None;
         self.pause_left = Duration::ZERO;
         self.surrender_waits = false;
+        self.stood = None;
         self.coming_back = false;
         self.parting = None;
         self.sought = None;
@@ -383,7 +386,7 @@ impl NetScreens {
         if self.lost_its_guest() {
             let why = match &self.view {
                 NetView::Ended { reason, .. } => {
-                    view::end_words(reason, None, self.peer(), &self.address, None).0
+                    view::end_words(reason, (None, None), self.peer(), &self.address, None).0
                 }
                 _ => return,
             };
@@ -477,6 +480,10 @@ impl NetScreens {
             (is_news, report.phase)
         {
             self.players = Some(Players::of(setup, role));
+        }
+        if matches!(report.phase, Phase::Playing(_)) {
+            let left = report.outage_left.unwrap_or(OUTAGE_LIMIT);
+            self.stood = report.has_ticked.then(|| OUTAGE_LIMIT.saturating_sub(left));
         }
         match (report.phase, &mut self.view) {
             (Phase::Waiting, _) => self.observe_guests(report),
@@ -707,7 +714,8 @@ impl NetScreens {
         let players = self.players.as_ref().filter(|_| *played);
         let winner = players.map(|players| players.own.shown());
         let detail = detail.as_deref();
-        let words = view::end_words(reason, winner, peer, &self.address, detail);
+        let begun = (winner, self.stood);
+        let words = view::end_words(reason, begun, peer, &self.address, detail);
         Some(words)
     }
 }

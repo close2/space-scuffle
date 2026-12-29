@@ -12,6 +12,8 @@ For two readers: the owner (section 1), and the agent that models with the kit o
   tips of the three shooters that have a 3D model lie 1.0 to 2.5 bubble radii from the middle, to the side and higher up.
 - **Partly: 3D projectiles.** They are in the air for only 0.03 to 0.36 seconds (full range, top
   speed). Rockets, a grenade and spines are worth a small model; balls of acid, spores and plasma would look as they do now.
+- **Yes: the model says where it smokes, burns or drips, and which effect it means** (the owner's idea of 2026-12-29). When, how
+  much and how it looks is decided in the game: section 4.1.
 - **No: 3D fire, smoke, sparks, beams and shock rings.** They stay as they are. Solid pieces are worth it: wreckage, spines.
 - **No: an effect must not decide damage.** Its size, place and time come from the match, never from the model file.
 
@@ -22,6 +24,8 @@ For two readers: the owner (section 1), and the agent that models with the kit o
 | Which effect a unit uses | `assets/catalog/units.ron`, `structures.ron`: `effects` | game | `travel: Some("grenade_lob")` | exists |
 | What an effect looks like | `assets/catalog/effects.ron` | game | `grenade_lob` | exists |
 | Where a weapon's tip is | the unit's own `.glb`, as a bone | modelling agent | `fx_muzzle.L` | proposed |
+| Where a unit smokes, burns or drips | the unit's own `.glb`, as a bone | modelling agent | `fx_emit.jaw` | proposed |
+| Which lasting effect belongs there | a suggestion: `<slug>.fx.json` beside the `.glb`; what counts: `unit_models.ron`, `lasting` | modelling agent; game | `drip_ooze` | proposed |
 | When a strike falls | `assets/catalog/unit_models.ron`: `attack` | game | `strike: 0.38` | exists |
 | The shape of a solid piece | `effects/<slug>/<slug>.glb` in the models repository | modelling agent | `effects/grenade/grenade.glb` | proposed |
 | The same, reduced for the game | `assets/models/effects/` | game's tool | `grenade.unitmodel` | proposed |
@@ -47,7 +51,11 @@ The kit exports only the mesh and its skeleton, so an empty object would be lost
 | `fx_muzzle` | Where a shot leaves: gun tip, mouth, stinger, casting hand | the 33 units whose weapon names a `travel` effect; units that cast |
 | `fx_muzzle.L`, `fx_muzzle.R`, `fx_muzzle.0.L` ... | Several tips. The game takes them in turn, in the order of their names | twin guns, batteries |
 | `fx_trail_a.L`, `fx_trail_b.L` | Inner and outer end of a blade or claw that draws a trail | melee units, later (section 6, step 7) |
+| `fx_emit.<place>`, also with `.L`, `.R` | Where something comes out all the time or when damaged: smoke, fire, drops, steam. `<place>` is a plain word: `chimney`, `jaw`, `back` | any unit or building; at most 4 each |
 
+- **`fx_emit` points where the stuff leaves**: up from a chimney, down from a jaw. Its parent is the part it leaves from, so that it
+  moves along. Place marks for damage too (`fx_emit.hurt_a`, `fx_emit.hurt_b`) where a hull would break open: a machine's
+  engine, a building's roof, not its feet.
 - **No mark for hits.** A hit shows on the side that faces the attacker, which one fixed point cannot say.
 - **No mark for engine glow.** A glowing material of the unit's own model does that already.
 
@@ -63,6 +71,16 @@ The kit exports only the mesh and its skeleton, so an empty object would be lost
 - **No skeleton, no clips; no flame, smoke, trail or shadow.** The game adds these and flies, spins and throws the piece.
 - **Seen how large:** at the opening zoom on a 1080p screen (calculated), a cell is about 59 pixels, a rocket 27, a grenade 12.
   Shape and one strong colour count, not detail.
+
+### 3.3 The suggestion file for lasting effects
+
+`<slug>.fx.json` lies beside `<slug>.glb` and has one entry for each `fx_emit` bone. It holds no colours, speeds or
+lifetimes: the names are those of section 4.1, and the game's side may choose otherwise. A name that is missing there may
+be proposed with one sentence in `note`.
+```json
+[{ "bone": "fx_emit.jaw", "effect": "drip_ooze", "when": "always", "amount": 0.6, "note": "thick, slow drops" },
+ { "bone": "fx_emit.hurt_a", "effect": "smoke_dark", "when": "health_below_0.5", "amount": 1.0 }]
+```
 
 ## 4. Data format
 
@@ -99,6 +117,39 @@ effects: (weapons: [(weapon: Primary, travel: Some("grenade_lob"), impact: Some(
   target that moves away. Only the missile of a spell (`fungal_missile`) is followed from tick to tick.
 - **Selectable:** the match menu gets "Effects: flat / 3D", flat at first. Nothing is replaced or deleted.
 
+### 4.1 Lasting effects: smoking, burning, dripping (proposed)
+
+The model gives the place, `unit_models.ron` the choice, `effects.ron` the look. Smoke is thus tuned once for all units, without
+a new export, and is judged in the game's light and not in Blender's.
+```ron
+// unit_models.ron, a new optional field of a model.
+lasting: [
+    (bone: "fx_emit.jaw", effect: "drip_ooze", when: Always, amount: 0.6),
+    (bone: "fx_emit.hurt_a", effect: "smoke_dark", when: HealthBelow(0.5)),
+    (bone: "fx_emit.hurt_b", effect: "fire_small", when: HealthBelow(0.25)),
+],
+
+// effects.ron: `Lasting` (an event) and `Stream` (a spawn) are proposed. Today every emitter is a `Burst`.
+"smoke_dark": (class: Ambient, event: Lasting, layers: [(block: Particles(emitter: "smoke_dark"), size: (scale: 0.3))]),
+// in `emitters`: spawn: Stream(per_second: 6.0, max: 10), and the fields that bursts have already
+```
+
+- **`when`:** `Always`, `Moving`, `Attacking`, `HealthBelow(x)`. A building under construction does not count as damaged. All of it is read
+  from what the player's own picture of the match shows already; the rules are not touched.
+- **`amount`** multiplies `per_second` and `max`. The mark's direction gives the direction, the unit's radius the size.
+- **First names:** `smoke_dark`, `smoke_light`, `steam`, `fire_small`, `sparks_loose`, `drip_ooze`, `drip_blood`, `spores_drift`.
+- **Damage:** smoke below half, fire below a quarter of the health are proposals. Models already turn redder below 35 %; both
+  together may be too much, which has to be looked at. Machines and buildings smoke and burn, living units bleed.
+- **Drops that hit the ground** may leave a small spot that fades within 2 seconds. No puddle: it would look like creep, or like
+  an acid pool that hurts. Today a particle lands at the height it started from; a drop from a jaw needs the ground's height.
+- **Nothing is given away:** nothing new comes out of a unit that is cloaked, burrowed or in the fog, or of a building that is only
+  remembered, and what is still in the air there is not drawn. The owner's own cloaked units give off nothing either.
+- **The fight stays readable:** `Ambient` goes first when there is too much. Its cap is 128 effects at a time today; damage comes before
+  `Always`, and the units nearest to the middle of the screen come first. Zoomed out, a mark smaller than `min_screen_px` draws nothing.
+  Nothing may cover a health bar or a selection ring.
+- **Only for the 3D look.** The flat bubbles have no bones and stay as they are.
+- **Cost (estimate, not measured):** 128 marks with 10 particles each are 1,280 of the 30,000 particles allowed.
+
 ## 5. First list
 Order 1 is the trial; the owner looks at it in the game before the rest is made. Sizes, triangles and variants are proposals.
 
@@ -110,6 +161,10 @@ Order 1 is the trial; the owner looks at it in the game before the rest is made.
 | 3 | `rocket` | Slim rocket with fins | `rocket_trail`: `colossus_mech`, `vector_interceptor`, `sky_bastion`, `cloak_gunship`, `flak_array_dome` | 0.45 long | 150 |
 | 4 | `ground_spine` | Curved spine breaking out of the ground, three variants | `spine_line`: `burrow_scorpion`, `grave_burrower`; `impaler_strike`: `thorn_lasher_dome`, `bone_turret` | 1 high | 100 |
 | 5 | `needle` | Thin barbed spine | `needle_volley`: `thorn_viper`, `hive_matron`, `blood_spitter`, `vampire_matriarch` | 0.35 long | 40 |
+
+For lasting effects the trial is one mark for each kind, on units that have a model in the game: smoke when damaged on `shock_golem`,
+drops from the jaw on `razor_mantis`. The owner looks at both before more is made. New models can get their `fx_emit` bones at once:
+a mark that the game does not read yet does no harm.
 
 **Needs no model:**
 
@@ -130,6 +185,7 @@ Order 1 is the trial; the owner looks at it in the game before the rest is made.
 | 5 | `in_3d`, the choice in the match menu, and `grenade_lob_3d` as the trial | 250 |
 | 6 | `throw`; the wreckage; a default death for each faction (`defaults` has only one for all) | 250 |
 | 7 | Later: trails between `fx_trail_a` and `fx_trail_b`; tethers from the caster's muzzle | 350 |
+| 8 | Lasting effects (section 4.1): `lasting`, `Stream`, streams that follow a bone in the pose shown, the conditions, fog and cloak, drops that land on the ground, the order under the cap. Needs step 1 only | 600 |
 
 Steps 1 and 2 show something without a single new model. Steps 4 to 6 need step 3.
 **Cost (estimate, not measured):** the cap of 512 small effects, all of them rockets, makes 77,000 triangles; 200 units with
@@ -137,6 +193,7 @@ models of 4,000 make 800,000. What a new draw costs in milliseconds has to be me
 
 ## 7. Open
 
+- **Lasting effects:** how much of them is right with 200 units in a fight can only be seen in the trial.
 - **Turrets:** the match does not tell the client where a turret points, and the models do not turn theirs. For the eight units
   with a turret, the shot leaves on the right side, but the barrel drawn may point elsewhere.
 - **Hits on tall models:** hits are placed on the bubble's outline, and the models are 1.4 to 4.1 radii high in their strike.

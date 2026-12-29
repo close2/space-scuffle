@@ -233,6 +233,12 @@ impl NetMatch {
         self.session.outage_left()
     }
 
+    /// Whether the match has begun here: its first tick has run, in this game or in the one that was closed.
+    #[must_use]
+    pub fn has_ticked(&self) -> bool {
+        self.session.tick().is_some_and(|next| next.0 > 0)
+    }
+
     /// What speaks for the other player's game having been closed, in which case an interrupted
     /// match goes on only if they come back into it. See [`Lockstep::gone_hint`].
     #[must_use]

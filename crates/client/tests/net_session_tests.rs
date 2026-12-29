@@ -1370,6 +1370,50 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
     }
 }
 
+/// The news of the comeback and the sign of the pause that stands then are both to be read, and whoever
+/// comes back into it can leave.
+#[test]
+fn a_comeback_into_a_pause_is_told_beside_the_sign_of_the_pause() {
+    let home = tempfile::tempdir().unwrap();
+    let boots = [(); 2].map(|()| boot_with_tickets(home.path()));
+    let [ada, ben] = boots;
+    let (mut ada, ben) = playing_from(ada, ben);
+    crash(ben);
+    until(&mut [&mut ada], "an interruption", |all| {
+        session(all[0]).unwrap().outage_left().is_some()
+    });
+    let mut screens = ada.app.world_mut().resource_mut::<NetScreens>();
+    screens.set_paused(true);
+    let mut ben = restart(&mut ada, home.path());
+    go_back(&mut ada, &mut ben);
+    let is_paused = |client: &Harness| {
+        let sign = net(client).match_sign();
+        sign.is_some_and(|sign| sign.title == "Paused")
+    };
+    until(&mut [&mut ada, &mut ben], "the notice", |all| {
+        let notices = all[0].app.world().resource::<MatchNotices>();
+        let told = notices.lines().any(|line| line.starts_with("Ben is back."));
+        told && is_paused(all[0])
+    });
+    for (width, height) in [(1280.0, 720.0), (1024.0, 768.0), (640.0, 480.0)] {
+        let world = ada.app.world_mut();
+        let mut windows = world.query::<&mut Window>();
+        windows.single_mut(world).resolution.set(width, height);
+        // One frame for the new size, one for the sign to know its own.
+        ada.step(3);
+        let sign = ada.app.world().resource::<NetGeometry>().sign.unwrap();
+        let notices = hud(&ada).match_notices.unwrap();
+        assert!(!notices.intersects(sign), "{notices:?} covers {sign:?}");
+        let panel = hud(&ada).bottom.unwrap();
+        assert!(!notices.intersects(panel), "{notices:?} covers {panel:?}");
+    }
+    until(&mut [&mut ada, &mut ben], "a button to leave", |all| {
+        let geometry = all[1].app.world().resource::<NetGeometry>();
+        geometry.ready && geometry.buttons[NetButton::Leave as usize].is_some()
+    });
+    assert!(is_paused(&ben));
+}
+
 /// The host opens both families as in play, and Ben comes over IPv6. After Ada's crash her port is open
 /// in that family alone, so the next match has to open the other one again.
 #[test]

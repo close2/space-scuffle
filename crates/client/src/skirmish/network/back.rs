@@ -40,7 +40,7 @@ use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::Mutex;
 
 use bevy::prelude::*;
-use lockstep::{EndReason, NoWinner, Outcome, ReturnStage, Side, Slug, WonBy, OUTAGE_LIMIT};
+use lockstep::{EndReason, NoWinner, Outcome, ReturnStage, Side, Slug, WonBy};
 
 use super::entry::{EntryError, HostRequest, JoinAddress, JoinRequest};
 use super::names::Players;
@@ -620,7 +620,6 @@ fn outcome_words(outcome: Outcome, peer: &str) -> String {
         (Side::Peer, WonBy::Surrender) => format!("{peer} won the match. You surrendered."),
         (Side::Peer, WonBy::Leaving) => format!("{peer} won the match. You left it."),
     };
-    let minutes = OUTAGE_LIMIT.as_secs() / 60;
     match outcome {
         Outcome::Won { winner, by } => won(winner, by),
         Outcome::Nobody(why) => match why {
@@ -638,9 +637,10 @@ fn outcome_words(outcome: Outcome, peer: &str) -> String {
             NoWinner::GaveUp(Side::Own) => {
                 format!("You left the match with {peer} while it was interrupted. It has no winner.")
             }
+            // Their game does not say for how long: one that had not run the first tick waited less than
+            // [`lockstep::OUTAGE_LIMIT`].
             NoWinner::Outage => format!(
-                "The match with {peer} is over and has no winner. It was interrupted for more than \
-                 {minutes} minutes."
+                "The match with {peer} is over and has no winner. It was interrupted for too long."
             ),
             NoWinner::Apart => format!(
                 "The match with {peer} is over and has no winner. The two games no longer agreed."
