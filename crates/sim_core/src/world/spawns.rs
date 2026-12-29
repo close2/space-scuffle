@@ -627,10 +627,10 @@ mod tests {
             .expect("a structure");
         let quarter = |raw: i32| SimScalar::from_i32(raw) / SimScalar::from_i32(4);
         for _ in 0..260 {
-            let kind = [small, large, flyer][world.rng.gen_range(0..3)];
+            let kind = [small, large, flyer][usize::from(world.rng.gen_range::<u8, _>(0..3))];
             let at = SimVec2::new(
-                quarter(world.rng.gen_range(2..80)),
-                quarter(world.rng.gen_range(2..80)),
+                quarter(world.rng.gen_range::<i32, _>(2..80)),
+                quarter(world.rng.gen_range::<i32, _>(2..80)),
             );
             // Where the ground refuses a unit there is simply one fewer.
             if let Ok(id) = world.spawn_unit(kind, PlayerId(1), at) {
