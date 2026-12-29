@@ -678,7 +678,7 @@ pub fn manage_battle_scene(
     mut stage: BattleStage<'_, '_>,
 ) {
     if stage.lab.current_tab != LabTab::LiveBattle
-        || ((stage.session.world().is_some() || stage.lab.battle_failure.is_some())
+        || ((stage.session.has_battle() || stage.lab.battle_failure.is_some())
             && !stage.lab.battle_reset_requested)
     {
         return;
