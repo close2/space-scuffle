@@ -16,9 +16,9 @@ use lockstep::UdpLink;
 pub(crate) enum Found {
     /// Nothing yet: ask again next frame.
     Pending,
-    /// The first address of each family.
+    /// Every address it is asked at, at most [`lockstep::MAX_PLACES`].
     At(Vec<SocketAddr>),
-    /// The name stands for no address.
+    /// No address was found: there is no such name, or nobody could be asked.
     Nowhere,
 }
 

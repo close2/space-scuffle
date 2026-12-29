@@ -61,7 +61,7 @@ const OUTAGE_ROUNDING: Duration = Duration::from_secs(30);
 pub enum Search {
     /// It is looked up, or asked, and has not answered.
     Asked,
-    /// It is a name that stands for no address.
+    /// It is a name for which no address was found.
     Unknown,
     /// The host is there.
     Found,
@@ -819,16 +819,23 @@ pub(super) fn host_field(peer: &str) -> String {
     format!("Address of {peer}'s game")
 }
 
+/// What a player reads if no address was found for the name `host`. No system tells reliably whether there
+/// is no such name or nobody could be asked: the standard library gives words and no code for it on Linux
+/// and macOS, and Windows calls a name unknown in either case. So this is true and of use in both.
+pub(super) fn unknown_name(host: &str) -> String {
+    format!(
+        "No computer was found by the name {host}. Check the name. If it is right, try again in a moment, \
+         or type the number, like 192.168.1.20."
+    )
+}
+
 /// How the search for `peer` at `address` stands, for the player who typed it.
 pub(super) fn search_line(search: Search, peer: &str, address: &JoinAddress) -> Option<String> {
     match search {
         Search::Asked => Some(format!(
             "Looking for {peer} at {address} too, and still where they were before."
         )),
-        Search::Unknown => Some(format!(
-            "{} stands for no address now. Check it, or type the address itself.",
-            address.host
-        )),
+        Search::Unknown => Some(unknown_name(&address.host)),
         Search::Found => None,
     }
 }

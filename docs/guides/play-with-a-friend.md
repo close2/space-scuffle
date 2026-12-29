@@ -42,7 +42,7 @@ friend outside your home needs one setting in the host's router (step 4). Matche
    3. outside the host's home, UDP port 7250 in the host's router: forwarded for IPv4, allowed for IPv6.
 
 If the router can do neither, let the other player host. A name in place of the address, as a dynamic name service gives
-it, may stand for an address of each kind: the game asks at both and takes the one that answers.
+it, may stand for several addresses: the game asks at up to four of each kind and takes the one that answers.
 
 The *Menu* of a match also sets how it looks, for you alone: the *Bubbles*, and the *Haze behind units* that move (off at
 first, pale dust, or coloured).

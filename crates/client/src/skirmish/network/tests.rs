@@ -1082,7 +1082,10 @@ fn a_guest_looks_for_a_silent_host_at_a_new_address_without_leaving_the_match() 
     assert_eq!(net.take_request(), Some(NetRequest::Seek(name)));
     for (search, part) in [
         (Search::Asked, "Looking for Ada at ada.example.org:7250 too"),
-        (Search::Unknown, "ada.example.org stands for no address"),
+        (
+            Search::Unknown,
+            "No computer was found by the name ada.example.org.",
+        ),
     ] {
         net.observe(&SessionReport {
             search: Some(search),

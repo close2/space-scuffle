@@ -23,8 +23,8 @@
 //!   last spoken to, on either side.
 //! - While the match is interrupted a host writes from the system's choice too: its old address may
 //!   still be there and lead nowhere, such as that of a cable just pulled.
-//! - A guest that knows its host by an address of each family asks at both until one answers, and
-//!   writes to that one alone from then on.
+//! - A guest that knows its host by several addresses asks at all of them until one shows that the host
+//!   is there, and writes to that one alone from then on. Nonsense from another one settles nothing.
 //! - A peer that is not heard may be asked for at further addresses, which its player has told in another
 //!   way ([`UdpLink::look_at`]). They get what the known address gets, and none of them takes its place
 //!   before the peer has proved to be there, so a wrong one costs nothing.
@@ -65,11 +65,19 @@ use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
+/// Most addresses of one family that a name is taken to stand for. A computer with a VPN or a virtual
+/// network card answers to its name with the numbers of all of them.
+const PLACES_PER_FAMILY: usize = 4;
+
+/// Most addresses that [`UdpLink::look_up`] finds.
+pub const MAX_PLACES: usize = 2 * PLACES_PER_FAMILY;
+
 /// Most datagrams read in one call, so that a flood cannot hold up the frame.
 const MAX_READS: usize = 256;
 
-/// Most farewells kept on one socket; the oldest goes first.
-const MAX_FAREWELLS: usize = 8;
+/// Most farewells kept on one socket; the oldest goes first. One match can need [`MAX_PLACES`] and one
+/// more, if its player gives it up at a name and at the address known before.
+const MAX_FAREWELLS: usize = 16;
 
 /// How long a port of a closed game may still be held by it: while the system writes down a crash,
 /// or a program that hangs is being ended. The port is free as soon as the program is gone.
@@ -106,9 +114,9 @@ pub struct UdpLink {
     is_interrupted: bool,
     /// Whether anything has come from `peer`.
     is_heard: bool,
-    /// The host's IPv6 address beside the IPv4 one in `peer`, until one of them answers.
-    other: Option<SocketAddr>,
-    /// Where the lost peer may be now, at most one address of each family. Written to beside `peer`.
+    /// The host's further addresses beside the one in `peer`, until one of them all answers.
+    others: Vec<SocketAddr>,
+    /// Where the lost peer may be now. Written to beside `peer`.
     sought: Vec<SocketAddr>,
     /// What earlier sessions still say, and where their peers were last heard.
     farewells: Vec<(Way, Farewell)>,
@@ -138,7 +146,7 @@ struct Knock {
 
 impl Knock {
     fn new(peer: SocketAddr) -> io::Result<Self> {
-        let socket = UdpSocket::bind((unspecified_for(peer), 0))?;
+        let socket = UdpSocket::bind((unspecified_for(&[peer], peer.is_ipv6()), 0))?;
         socket.set_nonblocking(true)?;
         socket.connect(peer)?;
         Ok(Self {
@@ -182,14 +190,15 @@ fn is_near(address: IpAddr) -> bool {
     }
 }
 
-/// The address a socket that speaks to `peer` is opened on. One that speaks within this machine
-/// opens nothing to the network.
-const fn unspecified_for(peer: SocketAddr) -> IpAddr {
-    match (peer.is_ipv4(), peer.ip().is_loopback()) {
-        (true, true) => IpAddr::V4(Ipv4Addr::LOCALHOST),
-        (true, false) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-        (false, true) => IpAddr::V6(Ipv6Addr::LOCALHOST),
-        (false, false) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+/// The address a socket that speaks to those of `peers` in one family is opened on. One that speaks
+/// within this machine alone opens nothing to the network, and reaches nobody there.
+fn unspecified_for(peers: &[SocketAddr], in_ipv6: bool) -> IpAddr {
+    let mut family = peers.iter().filter(|peer| peer.is_ipv6() == in_ipv6);
+    match (in_ipv6, family.all(|peer| peer.ip().is_loopback())) {
+        (false, true) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        (false, false) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        (true, true) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        (true, false) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
     }
 }
 
@@ -211,38 +220,44 @@ impl UdpLink {
         Err(refusal)
     }
 
-    /// Opens a socket to the host at `address`. A name may have addresses of both families, and
-    /// nobody knows which one leads to the host: its IPv4 router may forward nothing, or this side
-    /// may have no IPv6. The first of each is asked then, and the one that answers is kept.
+    /// Opens a socket to the host at `address`. A name may have several addresses, and nobody knows
+    /// which one leads to the host: its IPv4 router may forward nothing, this side may have no IPv6, or
+    /// one belongs to a virtual network card. All that [`Self::look_up`] finds are asked then, and
+    /// the one that answers is kept.
     ///
     /// # Errors
     /// Fails when `address` names no host, or propagates the operating system's refusal.
     pub fn join(address: impl ToSocketAddrs) -> io::Result<Self> {
         let known = Self::look_up(address)?;
-        let &[peer, ref rest @ ..] = &known[..] else {
+        let &[peer, ref others @ ..] = &known[..] else {
             return Err(no_host());
         };
-        let other = rest.first().copied();
-        let sockets = if other.is_some() {
+        let in_ipv6 = peer.is_ipv6();
+        let sockets = if others.iter().any(|other| other.is_ipv6() != in_ipv6) {
             Sockets::open((Ipv6Addr::UNSPECIFIED, 0).into())?
         } else {
-            Sockets::open_towards((unspecified_for(peer), 0).into(), peer)?
+            Sockets::open_towards((unspecified_for(&known, in_ipv6), 0).into(), peer)?
         };
         Ok(Self {
-            other,
+            others: others.to_vec(),
             ..Self::over(sockets, Some(Way::to(peer)))
         })
     }
 
-    /// The addresses that `address` stands for: the first of each family, IPv4 before IPv6. Looking up a
-    /// name can take seconds.
+    /// The addresses that `address` stands for, IPv4 before IPv6: the first few of each family in the
+    /// system's order, at most [`MAX_PLACES`] together. Looking up a name can take seconds.
     ///
     /// # Errors
     /// Fails when `address` names no host.
     pub fn look_up(address: impl ToSocketAddrs) -> io::Result<Vec<SocketAddr>> {
-        let known: Vec<_> = address.to_socket_addrs()?.map(settled).collect();
-        let first = |in_ipv6| known.iter().copied().find(|it| it.is_ipv6() == in_ipv6);
-        let places: Vec<_> = [first(false), first(true)].into_iter().flatten().collect();
+        let mut families = [Vec::new(), Vec::new()];
+        for place in address.to_socket_addrs()?.map(settled) {
+            let family = &mut families[usize::from(place.is_ipv6())];
+            if family.len() < PLACES_PER_FAMILY && !family.contains(&place) {
+                family.push(place);
+            }
+        }
+        let places = families.concat();
         if places.is_empty() {
             return Err(no_host());
         }
@@ -264,7 +279,7 @@ impl UdpLink {
                 continue;
             }
             if !self.sockets.has_family(place.is_ipv6()) {
-                let own = (unspecified_for(place), 0).into();
+                let own = (unspecified_for(places, place.is_ipv6()), 0).into();
                 if let Ok(sockets) = Sockets::open_towards(own, place) {
                     self.sockets.absorb(sockets);
                 }
@@ -325,7 +340,7 @@ impl UdpLink {
             peer,
             is_interrupted: false,
             is_heard: false,
-            other: None,
+            others: Vec::new(),
             sought: Vec::new(),
             farewells: Vec::new(),
             knock: None,
@@ -414,9 +429,14 @@ impl UdpLink {
                 Way::to(sender)
             };
             let peer = self.peer_address();
-            if self.other.is_some() && (self.other == Some(sender) || peer == Some(sender)) {
-                self.peer = Some(kept);
-                self.other = None;
+            if !self.others.is_empty() && (peer == Some(sender) || self.others.contains(&sender)) {
+                // Whoever has one of the numbers may say anything. Only the host can read the question.
+                if session.receive(sender.ip(), &buffer[..length]) {
+                    self.peer = Some(kept);
+                    self.is_heard = true;
+                    self.others.clear();
+                }
+                continue;
             }
             let is_elsewhere = self.peer_address().map_or_else(
                 || matches!(session.phase(), Phase::Returning),
@@ -426,6 +446,7 @@ impl UdpLink {
                 if session.receive_from_elsewhere(&buffer[..length]) {
                     self.peer = Some(kept);
                     self.is_heard = true;
+                    self.others.clear();
                     self.sought.clear();
                 } else if let Some(answer) = session.answer_elsewhere(&buffer[..length]) {
                     // That a stranger cannot be answered is no fault of this session's socket.
@@ -540,7 +561,7 @@ impl UdpLink {
     /// Parts from the current session, whose `farewell` goes on from here if there is one. The
     /// socket is then free for a host's next session.
     pub fn part(&mut self, farewell: Option<Farewell>) {
-        self.other = None;
+        self.others.clear();
         self.sought.clear();
         self.is_heard = false;
         self.is_interrupted = false;
@@ -670,7 +691,7 @@ impl UdpLink {
         let sent = self.sockets.send(datagram, peer);
         // One way may be barred and another open.
         let is_doubtful = self.is_interrupted && peer.own.is_some();
-        let places = self.other.iter().chain(&self.sought).copied();
+        let places = self.others.iter().chain(&self.sought).copied();
         let others = is_doubtful.then_some(peer.peer).into_iter().chain(places);
         let sent = others.fold(sent, |sent, place| {
             self.sockets.send(datagram, Way::to(place)).or(sent)

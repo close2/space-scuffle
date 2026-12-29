@@ -53,10 +53,16 @@ pub enum EntryError {
     NoAddress,
     /// The address is neither a number nor a name of a computer.
     #[error(
-        "This is not an address. It looks like 192.168.1.20, 192.168.1.20:{DEFAULT_PORT} or \
-         [2001:db8::1]:{DEFAULT_PORT}."
+        "This is not an address. It looks like 192.168.1.20, 192.168.1.20:{DEFAULT_PORT}, \
+         [2001:db8::1]:{DEFAULT_PORT} or a name like ada-pc.local."
     )]
     Address,
+    /// The address has a letter that is not looked up here, such as an umlaut.
+    #[error(
+        "The address may have only the letters a to z, without accents. Type the host's number, like \
+         192.168.1.20."
+    )]
+    Letters,
     /// The address is written like one of a web page.
     #[error(
         "Type the address without \"http://\", like 192.168.1.20 or 192.168.1.20:{DEFAULT_PORT}."
@@ -152,8 +158,16 @@ impl JoinAddress {
                 Some((host, port)) => (host, Some(port)),
                 None => (text, None),
             };
+            // A name may end in a dot, which says that it is whole. A number may not.
+            let whole = host.strip_suffix('.').filter(|name| is_host_name(name));
+            let host = whole.unwrap_or(host);
             if host.parse::<Ipv4Addr>().is_err() && !is_host_name(host) {
-                return Err(EntryError::Address);
+                let is_foreign = |letter: char| letter.is_alphabetic() && !letter.is_ascii();
+                return Err(if host.contains(is_foreign) {
+                    EntryError::Letters
+                } else {
+                    EntryError::Address
+                });
             }
             (host.to_owned(), port)
         };
@@ -365,6 +379,9 @@ mod tests {
             (" 192.168.1.20:99 ", "192.168.1.20:99"),
             ("bens-pc.local", "bens-pc.local:7250"),
             ("bens-pc:8000", "bens-pc:8000"),
+            ("ada.example.", "ada.example:7250"),
+            ("ada.example.:99", "ada.example:99"),
+            ("ada-pc.", "ada-pc:7250"),
             ("[2001:db8::1]:99", "[2001:db8::1]:99"),
             ("[2001:db8::1]", "[2001:db8::1]:7250"),
             (" 2001:0DB8:0::1 ", "[2001:db8::1]:7250"),
@@ -417,6 +434,12 @@ mod tests {
             ("[2001:db8::1]:0", EntryError::Port),
             ("192.168.1.300:80", EntryError::Address),
             ("a..b", EntryError::Address),
+            ("a..", EntryError::Address),
+            (".", EntryError::Address),
+            ("1.2.3.4.", EntryError::Address),
+            ("jörgs-pc", EntryError::Letters),
+            ("jörgs-pc.local.:80", EntryError::Letters),
+            ("пк", EntryError::Letters),
             (":80", EntryError::Address),
             ("ben:", EntryError::Port),
             ("ben:0", EntryError::Port),

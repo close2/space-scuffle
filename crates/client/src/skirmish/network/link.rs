@@ -36,13 +36,13 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use lockstep::{
     Desync, EndReason, GuestConfig, HostConfig, Identity, Lockstep, MatchKey, Phase, ReopenError,
-    ReturnStage, RulesDigest, Seat, Slug, UdpLink,
+    ReturnStage, RulesDigest, Seat, Slug, UdpLink, MAX_PLACES,
 };
 
 use super::back::WayBack;
 use super::entry::JoinAddress;
 use super::ticket::{Course, HeldTicket, OtherVersion, ReturnTicket, TicketFolder, TicketKeeper};
-use super::view::{Role, Search, SessionReport};
+use super::view::{unknown_name, Role, Search, SessionReport};
 use super::{NetRequest, NetScreens};
 use crate::battle_pipeline::session::BattleSession;
 use crate::command_log::{log_directory, CommandLog, MatchHeader};
@@ -105,6 +105,8 @@ enum OpenError {
     Port(u16, #[source] io::Error),
     #[error("{0} cannot be reached: {1}.")]
     Address(String, #[source] io::Error),
+    #[error("{0}")]
+    UnknownName(String),
     #[error(transparent)]
     Session(#[from] lockstep::CallError),
     #[error("The map \"{0}\" is missing here, or is not the one the match is played on.")]
@@ -200,8 +202,16 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
                 loadout: request.loadout,
             };
             let address = &request.address;
-            let socket = UdpLink::join((address.host.as_str(), address.port))
-                .map_err(|error| OpenError::Address(address.to_string(), error))?;
+            let unreachable = |error| OpenError::Address(address.to_string(), error);
+            let places = UdpLink::look_up((address.host.as_str(), address.port));
+            let places = places.map_err(|error| {
+                if !address.is_name() {
+                    return unreachable(error);
+                }
+                warn!("{} was not found: {error}", address.host);
+                OpenError::UnknownName(unknown_name(&address.host))
+            })?;
+            let socket = UdpLink::join(&places[..]).map_err(unreachable)?;
             Ok(Opened {
                 session: after(Lockstep::join(config, fresh_seed()), request.last_match),
                 place: Place::Joined(socket),
@@ -307,7 +317,7 @@ impl SessionLink {
             .seeking
             .as_ref()
             .filter(|it| it.stage == Search::Unknown);
-        let unknown = unknown.map(|it| format!("{} stands for no address now.", it.address.host));
+        let unknown = unknown.map(|it| unknown_name(&it.address.host));
         self.port_note.take().or(unknown)
     }
 
@@ -577,9 +587,8 @@ fn tell_given_up(ticket: &ReturnTicket, farewells: &mut Farewells) {
 
 /// Has a host who may have moved to `address` told the same there.
 fn tell_given_up_at(ticket: &ReturnTicket, address: &JoinAddress, farewells: &mut Farewells) {
-    if let Some(both) = ticket.giving_up().zip(ticket.giving_up()) {
-        farewells.give_up_at([ticket.own, ticket.peer], address.look_up(), both.into());
-    }
+    let each = (0..MAX_PLACES).filter_map(|_| ticket.giving_up()).collect();
+    farewells.give_up_at([ticket.own, ticket.peer], address.look_up(), each);
 }
 
 /// Gives up the match of a ticket that only another version of the game can use, and returns why

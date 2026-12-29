@@ -49,7 +49,7 @@ struct Sought {
     known: SocketAddr,
     looking: LookUp,
     /// One for each place there may be.
-    farewells: [Farewell; 2],
+    farewells: Vec<Farewell>,
 }
 
 /// A farewell that waits for its socket.
@@ -83,12 +83,12 @@ impl Farewells {
     }
 
     /// As [`Self::give_up`], for a player who may have moved from `known` to what `looking` finds: at most
-    /// one address of each family, and each is told by one of `farewells`. Finding none changes nothing.
+    /// [`lockstep::MAX_PLACES`], and each is told by one of `farewells`. Finding none changes nothing.
     pub(crate) fn give_up_at(
         &mut self,
         [own, known]: [SocketAddr; 2],
         looking: LookUp,
-        farewells: [Farewell; 2],
+        farewells: Vec<Farewell>,
     ) {
         self.sought.push(Sought {
             own,
