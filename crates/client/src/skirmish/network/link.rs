@@ -730,6 +730,7 @@ pub(in crate::skirmish) fn report_session(
             screens.observe(&SessionReport {
                 phase: Phase::Ended(&EndReason::Left),
                 wait: None,
+                has_ticked: false,
                 outage_left: None,
                 gone_hint: None,
                 coming_back: None,
@@ -781,6 +782,7 @@ pub(in crate::skirmish) fn report_session(
     screens.observe(&SessionReport {
         phase: net.phase(),
         wait: net.wait(),
+        has_ticked: net.has_ticked(),
         outage_left: net.outage_left(),
         gone_hint: net.gone_hint(),
         coming_back: net.coming_back_stage(),

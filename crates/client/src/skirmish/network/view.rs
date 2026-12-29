@@ -53,6 +53,9 @@ pub const QUIET_NOTICE: Duration = Duration::from_secs(30);
 /// mends itself, and about as long as a router takes to start again.
 pub const MOVED_NOTICE: Duration = Duration::from_secs(30);
 
+/// How much shorter than [`OUTAGE_LIMIT`] an interruption may have been that is told as that long.
+const OUTAGE_ROUNDING: Duration = Duration::from_secs(30);
+
 /// How the search for a lost host at an address that this player typed stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Search {
@@ -80,6 +83,8 @@ pub struct SessionReport<'a> {
     pub phase: Phase<'a>,
     /// Why no further tick ran on this frame, if one of these is why.
     pub wait: Option<Wait>,
+    /// Whether the first tick of the match has run here.
+    pub has_ticked: bool,
     /// How long an interrupted match still waits for the other side.
     pub outage_left: Option<Duration>,
     /// What speaks for the other side's game having been closed.
@@ -911,8 +916,12 @@ pub(super) fn stand_sign(stand: Stand, peer: &str, catch_up: Option<TimeLeft>) -
     })
 }
 
-/// Why a match against `peer` that was interrupted for too long is over.
-fn waited_words(peer: &str) -> String {
+/// Why a match against `peer` is over that had stood interrupted for `stood` here when it ended. The
+/// other side may have stopped waiting before this one, whose player then has not waited so long.
+fn waited_words(peer: &str, stood: Duration) -> String {
+    if stood + OUTAGE_ROUNDING < OUTAGE_LIMIT {
+        return format!("{peer}'s game heard nothing from this one and stopped waiting.");
+    }
     let minutes = OUTAGE_LIMIT.as_secs() / 60;
     format!("The match waited {minutes} minutes for {peer}, but they did not come back.")
 }
@@ -935,11 +944,11 @@ fn checks(address: &JoinAddress) -> String {
 }
 
 /// The words for the end of a session: a short title and what follows from it. `own` is this
-/// player's name if the match had begun, `address` the one a guest asked, and `detail` whatever
-/// else is known.
+/// player's name if the match had begun on screen, `stood` how long it was interrupted when it ended, if
+/// its first tick had run, `address` the one a guest asked, and `detail` whatever else is known.
 pub(super) fn end_words(
     reason: &EndReason,
-    own: Option<&str>,
+    (own, stood): (Option<&str>, Option<Duration>),
     peer: &str,
     address: &JoinAddress,
     detail: Option<&str>,
@@ -982,16 +991,24 @@ pub(super) fn end_words(
         EndReason::NoMatch(outcome) => outcome_sign(*outcome, peer),
         EndReason::NotLoaded => {
             let minutes = LOADING_LIMIT.as_secs() / 60;
-            let why = format!("One of the two games was still loading after {minutes} minutes.");
+            // A pause before the first tick counts too.
+            let why = format!(
+                "After {minutes} minutes it was still loading, or paused before it began."
+            );
             return ("The match did not start".into(), vec![why]);
         }
         EndReason::TimedOut => {
             if own.is_none() {
                 return (format!("The connection to {peer} was lost"), Vec::new());
             }
-            let mut lines = vec![waited_words(peer)];
-            lines.extend(no_winner());
-            ("Connection lost", lines)
+            if let Some(stood) = stood {
+                let mut lines = vec![waited_words(peer, stood)];
+                lines.extend(no_winner());
+                ("Connection lost", lines)
+            } else {
+                let why = format!("The connection to {peer} was lost before it began.");
+                ("The match did not start", vec![why])
+            }
         }
         EndReason::NoAnswer => ("Nobody answers at this address", vec![checks(address)]),
         EndReason::Refused(Refusal::Build(version)) => (

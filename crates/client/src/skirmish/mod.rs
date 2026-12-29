@@ -317,7 +317,8 @@ impl Plugin for SkirmishPlugin {
                         .in_set(BattleSet::CollectIntent),
                     network::draw::match_sign_system
                         .after(crate::battle_hud::result::battle_result_system)
-                        .after(crate::battle_hud::match_notices::draw_match_notices)
+                        // They keep clear of the sign.
+                        .before(crate::battle_hud::match_notices::draw_match_notices)
                         .after(screen::skirmish_setup_screen)
                         .before(screen::match_menu_system)
                         .before(crate::lab_ui_system)

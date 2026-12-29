@@ -75,6 +75,7 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
     SessionReport {
         phase,
         wait,
+        has_ticked: true,
         outage_left: None,
         gone_hint: None,
         coming_back: None,
@@ -273,7 +274,7 @@ fn a_host_nobody_reaches_and_its_guest_read_the_same_causes() -> TestResult {
         "{after:?}"
     );
     let address = JoinAddress::parse("192.168.1.20")?;
-    let (_, guest) = end_words(&EndReason::NoAnswer, None, "", &address, None);
+    let (_, guest) = end_words(&EndReason::NoAnswer, (None, None), "", &address, None);
     for line in [&after[before.len()], &guest[0]] {
         let places: Vec<_> = [
             "1. the address",
@@ -291,7 +292,7 @@ fn a_host_nobody_reaches_and_its_guest_read_the_same_causes() -> TestResult {
     // A guest in the host's home may have been given the address for one elsewhere.
     for elsewhere in ["198.51.100.10", "ada.example.org", "[2001:db8::20]"] {
         let address = JoinAddress::parse(elsewhere)?;
-        let (_, guest) = end_words(&EndReason::NoAnswer, None, "", &address, None);
+        let (_, guest) = end_words(&EndReason::NoAnswer, (None, None), "", &address, None);
         assert!(guest[0].ends_with("join the home address instead."));
     }
     // Whoever was turned away got through, so nothing is in the way.
@@ -1235,7 +1236,7 @@ fn a_way_back_into_an_ended_match_says_how_it_ended() -> TestResult {
             "no winner",
             "You left",
         ),
-        (Outcome::Nobody(NoWinner::Outage), "no winner", "10 minutes"),
+        (Outcome::Nobody(NoWinner::Outage), "no winner", "too long"),
         (
             Outcome::Nobody(NoWinner::Apart),
             "no winner",
@@ -1306,7 +1307,7 @@ fn a_session_that_ends_in_its_match_says_so_over_it() -> TestResult {
             assert!(text.contains(part), "{text}");
         }
         if reason == EndReason::TimedOut {
-            assert!(text.contains("waited 10 minutes for Ben"), "{text}");
+            assert!(text.contains("stopped waiting"), "{text}");
         }
         if matches!(
             reason,
@@ -1318,6 +1319,52 @@ fn a_session_that_ends_in_its_match_says_so_over_it() -> TestResult {
             assert!(text.contains("no winner"), "{text}");
             assert!(text.ends_with("Written to a file."), "{text}");
         }
+    }
+    Ok(())
+}
+
+/// The words name ten minutes only to a player who has waited for so long, and no winner of a match that
+/// never began: one that is paused before its first tick ends sooner.
+#[test]
+fn a_lost_player_was_waited_for_as_long_as_the_words_say() -> TestResult {
+    let agreed = setup("pit")?;
+    let paused = Some(Wait::Paused {
+        by_us: true,
+        by_peer: false,
+    });
+    let late = Some(Wait::Peer(Duration::from_secs(80)));
+    let cases = [
+        (
+            (false, paused, None),
+            "The match did not start",
+            "The connection to Ben was lost before it began.",
+        ),
+        (
+            (true, late, Some(Duration::from_millis(16))),
+            "Connection lost",
+            "The match waited 10 minutes for Ben, but they did not come back.\n\
+             The match has no winner.",
+        ),
+        (
+            (
+                true,
+                late,
+                Some(OUTAGE_LIMIT.saturating_sub(Duration::from_secs(80))),
+            ),
+            "Connection lost",
+            "Ben's game heard nothing from this one and stopped waiting.\nThe match has no winner.",
+        ),
+    ];
+    for ((has_ticked, wait, outage_left), title, words) in cases {
+        let mut net = hosting()?;
+        net.observe(&SessionReport {
+            has_ticked,
+            outage_left,
+            ..report(Phase::Playing(&agreed), wait)
+        });
+        net.observe(&report(Phase::Ended(&EndReason::TimedOut), None));
+        let sign = net.match_sign().ok_or("a sign")?;
+        assert_eq!((&*sign.title, &*sign.lines.join("\n")), (title, words));
     }
     Ok(())
 }

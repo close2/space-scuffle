@@ -154,6 +154,7 @@ fn observe_outage(
     net_mut(harness).observe(&SessionReport {
         phase,
         wait,
+        has_ticked: true,
         outage_left,
         gone_hint: None,
         coming_back: None,
@@ -651,6 +652,7 @@ fn a_hosts_answer_takes_a_press_only_after_a_moment() {
     net_mut(&mut harness).observe(&SessionReport {
         phase: Phase::Waiting,
         wait: None,
+        has_ticked: true,
         outage_left: None,
         gone_hint: None,
         coming_back: None,
