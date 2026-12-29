@@ -6907,6 +6907,7 @@
                 // Its one command is LarvaTrain (its morphs below); it takes no move, stop, hold or attack, and wanders
                 // only by LarvaWander (B-298; Liquipedia Larva (LotV): "Larvae cannot be directly controlled").
                 morph_orders_only: true,
+                // hatch_crowd_range is ours: LarvaTrain's Range 4 left eggs waiting for minutes inside their own army.
                 morphs: [
                     // LarvaTrain Train1 Drone (liberty AbilData:2481-2484): Time 17 Normal s = 303.571428571 ticks.
                     (
@@ -6915,6 +6916,7 @@
                         ticks: 303.571428571,
                         refund_percent: 100,
                         cancel_kills: true,
+                        hatch_crowd_range: Some(12.0),
                         hatch_range: Some(4.0),
                     ),
                     // LarvaTrain Train3 Overlord (liberty AbilData:2490-2493): Time 25 Normal s = 446.428571429 ticks.
@@ -6924,6 +6926,7 @@
                         ticks: 446.428571429,
                         refund_percent: 100,
                         cancel_kills: true,
+                        hatch_crowd_range: Some(12.0),
                         hatch_range: Some(4.0),
                     ),
                     // LarvaTrain Train2 Zergling, HaveSpawningPool (liberty AbilData:2485-2489): its unit list names the Zergling twice, so one egg hatches two (count 2, Q0178 (b), plan 2026-12-05-half-unit-supply D-5); Time 24 Normal s = 428.571428571 ticks.
@@ -6934,6 +6937,7 @@
                         refund_percent: 100,
                         requires_structures: ["spawning_hollow_dome"],
                         cancel_kills: true,
+                        hatch_crowd_range: Some(12.0),
                         hatch_range: Some(4.0),
                         count: 2,
                     ),
@@ -6945,6 +6949,7 @@
                         refund_percent: 100,
                         requires_structures: ["carapace_mound_dome"],
                         cancel_kills: true,
+                        hatch_crowd_range: Some(12.0),
                         hatch_range: Some(4.0),
                     ),
                     // LarvaTrain Train4 Hydralisk, HaveHydraliskDen (liberty AbilData:2494-2497): Time 33 Normal s = 589.285714286 ticks.
@@ -6955,6 +6960,7 @@
                         refund_percent: 100,
                         requires_structures: ["spine_den_dome"],
                         cancel_kills: true,
+                        hatch_crowd_range: Some(12.0),
                         hatch_range: Some(4.0),
                     ),
                     // LarvaTrain Train5 Mutalisk, HaveSpire (liberty AbilData:2498-2501): Time 33 Normal s = 589.285714286 ticks.
@@ -6965,6 +6971,7 @@
                         refund_percent: 100,
                         requires_structures: ["chitin_spire_dome"],
                         cancel_kills: true,
+                        hatch_crowd_range: Some(12.0),
                         hatch_range: Some(4.0),
                     ),
                     // LarvaTrain Train12 Corruptor, HaveSpire (liberty AbilData:2518-2521): Time 40 Normal s = 714.285714286 ticks.
@@ -6975,6 +6982,7 @@
                         refund_percent: 100,
                         requires_structures: ["chitin_spire_dome"],
                         cancel_kills: true,
+                        hatch_crowd_range: Some(12.0),
                         hatch_range: Some(4.0),
                     ),
                     // LarvaTrain Train11 Infestor, HaveInfestationPit (liberty AbilData:2514-2517): Time 50 Normal s = 892.857142857 ticks.
@@ -6985,6 +6993,7 @@
                         refund_percent: 100,
                         requires_structures: ["infestation_nursery_dome"],
                         cancel_kills: true,
+                        hatch_crowd_range: Some(12.0),
                         hatch_range: Some(4.0),
                     ),
                     // LarvaTrain Train7 Ultralisk, HaveUltraliskCavern (liberty :2502-2505, Time 55 in libertymulti AbilData:163): Time 55 Normal s = 982.142857143 ticks.
@@ -6995,6 +7004,7 @@
                         refund_percent: 100,
                         requires_structures: ["behemoth_den_dome"],
                         cancel_kills: true,
+                        hatch_crowd_range: Some(12.0),
                         hatch_range: Some(4.0),
                     ),
                     // LarvaTrain Train13 Viper, HaveHive (swarm AbilData:1312-1315): Time 40 Normal s = 714.285714286 ticks.
@@ -7005,6 +7015,7 @@
                         refund_percent: 100,
                         requires_structures: ["primal_world_tree_dome"],
                         cancel_kills: true,
+                        hatch_crowd_range: Some(12.0),
                         hatch_range: Some(4.0),
                     ),
                 ],

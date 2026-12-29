@@ -227,6 +227,7 @@ fn queued_morph(into: &str, ticks: i32, back_morph: bool) -> MorphSpec {
         back_morph,
         requires_upgrades: Vec::new(),
         hatch_range: None,
+        hatch_crowd_range: None,
         disables_autocast_ticks: None,
         count: 1,
         random_delay_max_ticks: SimScalar::ZERO,

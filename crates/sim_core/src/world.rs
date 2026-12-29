@@ -29,6 +29,7 @@ pub mod autocast;
 mod casts;
 pub mod channels;
 mod commands;
+pub(crate) mod crowd_place;
 pub mod death_spawns;
 pub(crate) mod footprint_switch;
 mod garrison_orders;

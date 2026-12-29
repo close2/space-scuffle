@@ -32,7 +32,7 @@ use super::card::CardAction;
 use super::card_panel::{is_whole, socket};
 use super::card_words::MapObjectWords;
 use super::look::{self, HudArt};
-use super::model::{FocusedUnit, HudModel, MapObjectLook, NodeAmount, TowerHolder};
+use super::model::{FocusedUnit, HudModel, MapObjectLook, MorphFocus, NodeAmount, TowerHolder};
 use super::panels::{panel_top, visible, CommandSurfaces};
 use super::queue::{item_label, QueuePanel};
 use super::square_clicks::Square;
@@ -659,7 +659,7 @@ fn draw_focus_work(
         } else {
             look::PROGRESS
         };
-        let state = if focus.unpowered { PAUSED_TEXT } else { "" };
+        let state = morph_standstill(focus.unpowered, morph).unwrap_or("");
         let bar = stack.bar(morph.progress, color, [&model.morph_line, state]);
         geometry.morph_line = Some(bar);
     }
@@ -674,6 +674,21 @@ fn draw_focus_work(
 
 /// What a bar says that stands still for want of power.
 const PAUSED_TEXT: &str = "Paused";
+
+/// What a queue or an egg says that is done and has no room to put its unit.
+const EXIT_BLOCKED_TEXT: &str = "Exit blocked";
+
+/// Why a unit's or structure's morph stands still, if it does: it has no power, or it is an egg
+/// that has run its time and is still there, which only want of room does.
+fn morph_standstill(unpowered: bool, morph: MorphFocus) -> Option<&'static str> {
+    if unpowered {
+        Some(PAUSED_TEXT)
+    } else if morph.hatches && morph.progress >= 1.0 {
+        Some(EXIT_BLOCKED_TEXT)
+    } else {
+        None
+    }
+}
 
 /// Draws what the selected structure is making, how far a foundation has come, or how much of a
 /// salvage is left, into `room` at the foot of the panel.
@@ -723,7 +738,7 @@ const fn standstill(panel: &QueuePanel) -> Option<&'static str> {
     if panel.unpowered {
         Some(PAUSED_TEXT)
     } else if panel.exit_blocked {
-        Some("Exit blocked")
+        Some(EXIT_BLOCKED_TEXT)
     } else if panel.supply_blocked {
         Some("Needs supply")
     } else {
@@ -912,6 +927,23 @@ mod tests {
                 assert!(others.iter().all(|other| !place.intersects(*other)));
             }
         }
+    }
+
+    /// An egg that has run its time and still lies there says why; one that grows, a cocoon at its
+    /// last tick and a structure's morph do not.
+    #[test]
+    fn a_ripe_egg_says_that_it_has_no_room() {
+        let morph = |hatches, progress| MorphFocus {
+            target: sim_types::UnitTypeId(0),
+            progress,
+            count: 1,
+            hatches,
+        };
+        let says = |unpowered, morph| morph_standstill(unpowered, morph);
+        assert_eq!(says(false, morph(true, 1.0)), Some(EXIT_BLOCKED_TEXT));
+        assert_eq!(says(false, morph(true, 0.99)), None);
+        assert_eq!(says(false, morph(false, 1.0)), None);
+        assert_eq!(says(true, morph(false, 0.5)), Some(PAUSED_TEXT));
     }
 
     /// Playtest 9, F7: a hall with a queue said "Raises your supply limit by 15....".
