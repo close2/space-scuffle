@@ -11,7 +11,8 @@
 //! battle input's one order path, issues orders at an aim picked on the minimap ([`pick`],
 //! [`crate::battle_input::minimap_orders`]). The camera's view is drawn as its ground trapezoid
 //! ([`frustum`]). Damage to the viewer's units raises "under attack" alerts with red pings, the
-//! player pings with Alt + left click, and Space jumps to the latest alert ([`alerts`]). The look
+//! player pings with Alt + left click, and Space jumps to the latest alert ([`alerts`]) or
+//! to the buildings of a revealed opponent, which get rings too ([`revealed`]). The look
 //! is data, `assets/catalog/minimap.ron` ([`style`]). The same renderer draws a map that no battle
 //! is played on yet, for the setup screen ([`picture`]).
 //!
@@ -50,6 +51,7 @@ pub mod panel;
 pub mod pick;
 pub mod picture;
 pub mod render;
+pub mod revealed;
 pub mod style;
 pub mod terrain;
 
@@ -518,7 +520,8 @@ fn minimap_image(side: u32) -> Image {
 }
 
 /// Alt+T toggles the terrain, Alt+F the colour mode and Alt+G arms a ping, and Space jumps the
-/// camera to the latest alert, then to each older one (S10), while the world owns the keyboard.
+/// camera to the latest alert, then to each older one (S10), or to the revealed buildings of an
+/// opponent ([`alerts::AlertLog::next_jump`]), while the world owns the keyboard.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -831,8 +834,47 @@ pub fn collect_alerts(
         record_given_up_tasks(&inputs.session, &mut log, (style, viewer), tick);
     }
     if let Some(style) = style {
+        follow_revealed(
+            &inputs.session,
+            inputs.fog.as_deref(),
+            &mut log,
+            (style, viewer),
+            tick,
+        );
         log.prune(style, tick);
     }
+}
+
+/// Tells `log` which opponents of `viewer` are revealed for want of a town hall, and which of
+/// their structures the minimap draws. Without a viewer, or once the match is decided, none are.
+fn follow_revealed(
+    session: &BattleSession,
+    fog: Option<&BattleFog>,
+    log: &mut alerts::AlertLog,
+    (style, viewer): (&MinimapStyle, Option<PlayerId>),
+    tick: u32,
+) {
+    let frame = session.frames.presented();
+    let owners = viewer.map_or(0, |viewer| {
+        crate::battle_hud::match_notices::revealed_opponents(frame, viewer)
+    });
+    let catalog = session.world().map(|world| &world.catalog);
+    let bubbles = if owners == 0 {
+        &[]
+    } else {
+        frame.bubbles.as_slice()
+    };
+    let structures = bubbles.iter().filter(|bubble| {
+        let owner = 1_u64.checked_shl(u32::from(bubble.owner.0));
+        owner.is_some_and(|bit| owners & bit != 0)
+            && bubble.shape.footprint().is_some()
+            && marks::listed(fog, catalog, bubble)
+    });
+    let places = structures.map(|bubble| revealed::Place {
+        id: bubble.entity_id,
+        at: Vec2::new(bubble.world_pos[0], bubble.world_pos[1]),
+    });
+    log.follow_revealed(&style.alerts, owners, places, tick);
 }
 
 /// Marks on the minimap the site of each building order of `viewer`'s that the frame's ticks
