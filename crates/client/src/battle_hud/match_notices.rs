@@ -717,7 +717,7 @@ mod tests {
             }
         }
         // Only a window that is itself hardly higher than the sign has no room for both.
-        assert!(!hidden.is_empty());
+        assert_ne!(hidden.len(), 0);
         for (window, sign_height) in hidden {
             assert!(
                 window[1] < 400.0 && sign_height > 100.0,
