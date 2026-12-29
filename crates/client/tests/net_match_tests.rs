@@ -21,6 +21,8 @@
 mod battle_harness;
 #[path = "support/memory_link.rs"]
 mod memory_link;
+#[path = "support/named_sounds.rs"]
+mod named_sounds;
 
 use std::time::Duration;
 
@@ -580,6 +582,34 @@ fn an_outage_stops_both_and_a_hidden_tab_neither() {
             "{interruption:?}"
         );
     }
+}
+
+/// The line's news is heard while nobody sees the window, when a frame may take a second.
+#[test]
+fn a_player_whose_window_is_hidden_hears_that_the_other_is_back() {
+    let names = ["alert_player_away", "alert_player_back", "match_start"];
+    let mut duel = Duel::begin(FAR);
+    let (send, commands) = std::sync::mpsc::sync_channel(64);
+    let hidden = &mut duel.clients[1].app;
+    client::sound::install(hidden, named_sounds::sounds(&names), send);
+    duel.frames(200);
+    let begun = named_sounds::started(&commands, &names);
+    assert_eq!(begun, ["match_start"]);
+    duel.weather.set(Weather { cut: true, ..FAR });
+    duel.frames(200);
+    let away = named_sounds::started(&commands, &names);
+    assert_eq!(away, ["alert_player_away"]);
+    duel.weather.set(FAR);
+    let slow = TimeUpdateStrategy::ManualDuration(Duration::from_secs(1));
+    duel.clients[1].app.insert_resource(slow);
+    for _ in 0..4 {
+        for _ in 0..50 {
+            duel.clients[0].frame();
+        }
+        duel.clients[1].app.update();
+    }
+    let back = named_sounds::started(&commands, &names);
+    assert_eq!(back, ["alert_player_back"]);
 }
 
 #[test]

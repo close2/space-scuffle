@@ -229,6 +229,12 @@ impl SkirmishSetup {
         }
     }
 
+    /// How far the menu of the running match is open: 0 closed, 1 open, 2 with a question.
+    #[must_use]
+    pub(crate) fn menu_depth(&self) -> u8 {
+        u8::from(self.menu_open) + u8::from(self.asked.is_some())
+    }
+
     /// Closes the menu of the running match, and forgets the question it was asking.
     fn close_menu(&mut self) {
         self.menu_open = false;

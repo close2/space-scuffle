@@ -529,6 +529,13 @@ SuiteCatalog(
             targets: ["workspace_checks/@fast"],
         ),
         (
+            // The tool that takes sound clips in. Its own tests need no build and run in CI's last shard;
+            // what it wrote is checked by `asset_baker`'s test of origins.
+            name: "sound intake tool",
+            paths: ["tools/sounds/**"],
+            targets: ["workspace_checks/@fast", "asset_baker/sound_origin_tests"],
+        ),
+        (
             // The tool that packs the game for a player without the repository. Its own tests need no
             // build and run in CI's last shard; that a package agrees with the checkout is proved here.
             name: "packaging tool",

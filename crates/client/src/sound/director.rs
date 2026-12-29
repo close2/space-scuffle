@@ -12,6 +12,10 @@
 //! its `repeat`, and where its `at_once` or the voices are used up, it replaces the weakest there, if it is
 //! clearly stronger ([`TAKES_OVER`]).
 //!
+//! What is not of the battle is told apart: it is always heard whole, it takes the place of the weakest
+//! sound of the battle when the voices are used up, and no sound of the battle takes its place. The units'
+//! own answers ([`Place::Unit`]) come one at a time: while one sounds, the next is dropped.
+//!
 //! # Invariants
 //! - Nothing here reaches the simulation, and the random choices come from a source of its own.
 //! - No sound is asked for twice by one event, and what could not be heard at its moment is not
@@ -33,6 +37,10 @@ use crate::effects::pool::EffectHandle;
 /// The most asked sounds that wait for their moment, and the most effects followed.
 const MOST_WAITING: usize = 512;
 
+/// The most asked sounds beside those of the battle, which have their room even when a battle asks for
+/// more than [`MOST_WAITING`].
+const MOST_BESIDE: usize = 32;
+
 /// How much stronger than the weakest voice a sound must be to take its place.
 const TAKES_OVER: f32 = 1.25;
 
@@ -47,8 +55,29 @@ const AUDIBLE_CHANGE: f32 = 0.01;
 pub enum Place {
     /// The interface: heard whole, wherever the camera is.
     Interface,
+    /// The answer of a unit the player selects or commands: heard as the interface is, but only one
+    /// at a time.
+    Unit,
     /// A point of the battle, in world space.
     At(Vec3),
+}
+
+impl Place {
+    const fn role(self) -> Role {
+        match self {
+            Self::Interface => Role::Interface,
+            Self::Unit => Role::Unit,
+            Self::At(_) => Role::Battle,
+        }
+    }
+}
+
+/// Which sounds a voice competes with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Battle,
+    Interface,
+    Unit,
 }
 
 /// A sound asked for whose moment has not come.
@@ -73,6 +102,7 @@ struct Followed {
 struct Voice {
     number: u32,
     sound: SoundId,
+    role: Role,
     /// How loud it arrives.
     loudness: f32,
     /// How strongly it was chosen.
@@ -93,6 +123,7 @@ struct Last {
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     sound: SoundId,
+    role: Role,
     hearing: Hearing,
     /// How loud it would arrive.
     loudness: f32,
@@ -135,10 +166,10 @@ impl GameSounds {
     #[must_use]
     pub fn new(sounds: Sounds, commands: SyncSender<Command>) -> Self {
         Self {
-            waiting: Vec::with_capacity(MOST_WAITING),
+            waiting: Vec::with_capacity(MOST_WAITING + MOST_BESIDE),
             followed: Vec::with_capacity(MOST_WAITING),
             voices: Vec::with_capacity(MOST_VOICES),
-            candidates: Vec::with_capacity(2 * MOST_WAITING),
+            candidates: Vec::with_capacity(2 * MOST_WAITING + MOST_BESIDE),
             last: vec![None; sounds.len()],
             next_voice: 0,
             new_volume: None,
@@ -164,7 +195,11 @@ impl GameSounds {
 
     /// Asks for `sound` as [`Self::ask`] does for its name.
     pub fn ask_for(&mut self, sound: SoundId, place: Place, due: f64) {
-        if !self.sounds.sound(sound).looped && self.waiting.len() < MOST_WAITING {
+        let room = match place.role() {
+            Role::Battle => MOST_WAITING,
+            Role::Interface | Role::Unit => MOST_WAITING + MOST_BESIDE,
+        };
+        if !self.sounds.sound(sound).looped && self.waiting.len() < room {
             self.waiting.push(Waiting { sound, place, due });
         }
     }
@@ -190,7 +225,7 @@ impl GameSounds {
     /// skipped, or in a battle that is over.
     pub fn forget_battle(&mut self) {
         self.waiting
-            .retain(|waiting| waiting.place == Place::Interface);
+            .retain(|waiting| waiting.place.role() != Role::Battle);
     }
 
     /// Picks what is heard from `now` on, in seconds of a clock that runs with real time.
@@ -252,7 +287,7 @@ impl GameSounds {
                 self.voices[at].strength = loudness;
             } else {
                 self.followed[index].voice = None;
-                self.add_candidate(sound, hearing, Some(index));
+                self.add_candidate((sound, Role::Battle), hearing, Some(index));
             }
             index += 1;
         }
@@ -269,21 +304,27 @@ impl GameSounds {
             }
             self.waiting.swap_remove(index);
             let hearing = match place {
-                Place::Interface => Some(Hearing::INTERFACE),
+                Place::Interface | Place::Unit => Some(Hearing::INTERFACE),
                 Place::At(point) => hear(point),
             };
             if let Some(hearing) = hearing {
-                self.add_candidate(sound, hearing, None);
+                self.add_candidate((sound, place.role()), hearing, None);
             }
         }
     }
 
-    fn add_candidate(&mut self, sound: SoundId, hearing: Hearing, followed: Option<usize>) {
+    fn add_candidate(
+        &mut self,
+        (sound, role): (SoundId, Role),
+        hearing: Hearing,
+        followed: Option<usize>,
+    ) {
         #[expect(clippy::cast_precision_loss, reason = "a few dozen voices")]
         let alike = self.voices.iter().filter(|v| v.sound == sound).count() as f32;
         let loudness = hearing.loudness * self.sounds.sound(sound).gain;
         self.candidates.push(Candidate {
             sound,
+            role,
             hearing,
             loudness,
             strength: loudness / (1.0 + alike),
@@ -295,11 +336,15 @@ impl GameSounds {
     fn consider(&mut self, candidate: &Candidate, now: f64) {
         let &Candidate {
             sound: id,
+            role,
             loudness,
             strength,
             followed,
             ..
         } = candidate;
+        if role == Role::Unit && self.voices.iter().any(|voice| voice.role == Role::Unit) {
+            return;
+        }
         let sound = self.sounds.sound(id);
         let too_soon = |last: Last| now - last.started < sound.repeat;
         if followed.is_none() && self.last[id.0].is_some_and(too_soon) {
@@ -312,7 +357,12 @@ impl GameSounds {
             let ranks = kind.filter(|(_, voice)| voice.sound == id);
             Some((loudness, lowest(ranks.map(|(at, v)| (at, v.loudness)))))
         } else if self.voices.len() >= self.sounds.voices() {
-            let ranks = self.voices.iter().enumerate();
+            let battle = self.voices.iter().enumerate();
+            let ranks = battle.filter(|(_, voice)| voice.role == Role::Battle);
+            let strength = match role {
+                Role::Battle => strength,
+                Role::Interface | Role::Unit => f32::INFINITY,
+            };
             Some((strength, lowest(ranks.map(|(at, v)| (at, v.strength)))))
         } else {
             None
@@ -370,6 +420,7 @@ impl GameSounds {
         self.voices.push(Voice {
             number,
             sound: id,
+            role: candidate.role,
             loudness: candidate.loudness,
             strength: candidate.strength,
             ends,
