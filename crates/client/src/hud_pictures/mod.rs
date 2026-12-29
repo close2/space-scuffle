@@ -14,7 +14,8 @@
 //!
 //! # Invariants
 //! - A cell is drawn again only when its identity's atlas changes (another session or tier). The
-//!   portrait is drawn on every frame whose picture differs from the last one.
+//!   portrait is drawn on every frame whose picture differs from the last one, but not while the
+//!   window is hidden ([`Unseen`]): it stands still then, and the match goes on faster.
 //! - The portrait shows the same layers as the bubble at the same clock time: both use
 //!   [`battle_lanes`] and [`flipbook_sample`].
 //! - Nothing here allocates once every identity of the session has its still.
@@ -40,6 +41,7 @@ use crate::battle_presentation::BattleProfile;
 use crate::battle_selection::{BattleSelection, MapObjectId};
 use crate::bubble_shader::{frame_index_at, BubbleInstance, FlipbookRegistry};
 use crate::flipbook_clock::{battle_lanes, flipbook_sample, FlipbookClock, FlipbookPhase};
+use crate::net_match::hidden_window::Unseen;
 use crate::render_pool::RenderEntityMap;
 use crate::runtime_battle::MapObject;
 use crate::CatalogResource;
@@ -263,7 +265,12 @@ impl Plugin for HudPicturesPlugin {
                 ensure_images
                     .before(crate::battle_hud::panels::battle_hud_system)
                     .in_set(BattleSet::CollectIntent),
-                (refresh_stills, refresh_portrait, refresh_map_object).in_set(BattleSet::Present),
+                (
+                    refresh_stills,
+                    refresh_portrait.run_if(not(any_with_component::<Unseen>)),
+                    refresh_map_object,
+                )
+                    .in_set(BattleSet::Present),
             ),
         );
         render::build_render(app);
