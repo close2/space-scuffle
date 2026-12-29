@@ -58,7 +58,6 @@ use crate::again::{MatchKey, Whereabouts};
 use crate::farewell::{Farewell, Reception};
 use crate::message::{Message, MAX_DATAGRAM, OPEN_KEY};
 use crate::port::Way;
-use crate::rejoin::ReturnStage;
 use crate::session::{Lockstep, Phase};
 use crate::sockets::{is_barred, is_final, settled, Sockets, System};
 use std::io::{self, ErrorKind};
@@ -290,13 +289,8 @@ impl UdpLink {
 
     /// Whether the peer needs no looking for: it is heard, or there is no match to find it for.
     fn is_found(session: &Lockstep) -> bool {
-        match session.phase() {
-            Phase::Returning => session.coming_back_stage() != Some(ReturnStage::Asks),
-            Phase::Playing(_) => session.outage_left().is_none(),
-            // A goodbye may still reach it.
-            Phase::Ended(_) => false,
-            _ => true,
-        }
+        // A goodbye may still reach it.
+        !session.is_peer_lost() && !matches!(session.phase(), Phase::Ended(_))
     }
 
     /// Opens `own`, the [`Self::local_address`] this player had in a match, to come back into it

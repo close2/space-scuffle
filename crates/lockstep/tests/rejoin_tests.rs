@@ -550,21 +550,29 @@ fn a_host_that_comes_back_finds_a_guest_that_has_moved() -> TestResult {
     Ok(())
 }
 
-/// The line carries the short datagrams and not the parts of the record. The player who comes back reads
-/// that they can try again, so the partner has to wait on.
+/// The line carries the short datagrams and not the parts of the record. The player who comes back looks
+/// on for 40 seconds, or stops and tries again, so the partner has to wait on.
 #[test]
 fn a_way_back_that_nobody_answered_does_not_end_the_match() -> TestResult {
-    let mut game = ToyMatch::running(3, Weather::ROUGH, 30_000)?;
-    game.pair.network.weather.longest = 200;
-    game.restart(1, 101)?;
-    game.run_until_let_in(1)?;
-    game.run(20_000)?;
-    assert_eq!(game.end(1), Some(&EndReason::NoAnswer));
-    assert_eq!(game.end(0), None);
-    game.pair.network.weather.longest = usize::MAX;
-    game.restart(1, 201)?;
-    game.run(20_000)?;
-    game.common();
+    for stops in [false, true] {
+        let mut game = ToyMatch::running(3, Weather::ROUGH, 30_000)?;
+        let tick = game.toys[0].record.len();
+        game.pair.network.weather.longest = 200;
+        game.restart(1, 101)?;
+        game.run_until_let_in(1)?;
+        game.run(40_000)?;
+        assert_eq!([game.end(0), game.end(1)], [None; 2]);
+        if stops {
+            game.pair.sides[1].stop_looking();
+            assert_eq!(game.end(1), Some(&EndReason::TimedOut));
+            game.run(5_000)?;
+            assert_eq!(game.end(0), None, "it was told nothing");
+            game.restart(1, 201)?;
+        }
+        game.pair.network.weather.longest = usize::MAX;
+        game.run(20_000)?;
+        assert!(game.common() > tick + 100, "stops: {stops}");
+    }
     Ok(())
 }
 
@@ -1017,9 +1025,11 @@ fn a_stranger_without_the_proof_learns_and_changes_nothing() -> TestResult {
     game.run(10_000)?;
     assert_eq!(game.pair.sides[0].coming_back_stage(), None);
     assert!(matches!(game.pair.sides[1].phase(), Phase::Returning));
-    game.run(6_000)?;
-    assert_eq!(game.end(1), Some(&EndReason::NoAnswer));
+    game.run(30_000)?;
+    assert!(matches!(game.pair.sides[1].phase(), Phase::Returning));
     assert!(matches!(game.pair.sides[0].phase(), Phase::Playing(_)));
+    game.run(570_000)?;
+    assert_eq!(game.end(1), Some(&EndReason::NoAnswer));
     Ok(())
 }
 

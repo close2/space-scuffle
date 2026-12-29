@@ -13,7 +13,9 @@
 //! Phase::Replaying       view Agreed: the match loads like any other. The loading screen stays until
 //!                        the battle has run the match's past again (`battle_pipeline::driver`)
 //! Phase::Playing         as in any match over a network
-//! nobody answers         the ticket stays, and the match is offered again with the reason
+//! nobody answers         this side looks on until the other player's game cannot wait any longer, by the time
+//!                        the ticket was last touched. The sign says how long that is ([`Looking`])
+//! Cancel                 the ticket stays, and the match is offered again. The other player hears nothing
 //! another address typed  a guest's game asks there too, beside the address it knows ([`super::link`]). A name
 //!                        is looked up again in any case. A wrong one costs nothing: the ticket keeps the old
 //!                        address until the host has answered from another one
@@ -38,6 +40,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use bevy::prelude::*;
 use lockstep::{EndReason, NoWinner, Outcome, ReturnStage, Side, Slug, WonBy};
@@ -46,8 +49,9 @@ use super::entry::{EntryError, HostRequest, JoinAddress, JoinRequest};
 use super::names::Players;
 use super::parting::Parting;
 use super::ticket::{HeldTicket, OtherVersion, ReturnTicket, TicketFolder};
-use super::view::{self, find_map, NetButton, NetView, Outage, Role, Search, Sign};
+use super::view::{self, find_map, NetButton, NetView, Outage, Role, Search, SessionReport, Sign};
 use super::{NetRequest, NetScreens};
+use crate::battle_hud::model::write_clock;
 use crate::content_identity::{build_label, identity};
 use crate::skirmish::content::SkirmishContent;
 use crate::skirmish::{Notice, SetupPhase, SkirmishSetup};
@@ -69,6 +73,11 @@ impl WayBack {
     /// Has the folder looked into again: a try has just left its ticket there.
     pub(super) fn look_again(&mut self) {
         self.is_due = true;
+    }
+
+    /// Has `held` offered again, which was [taken](Self::take) for a try.
+    pub(super) fn put_back(&mut self, held: HeldTicket) {
+        self.held = Some(held);
     }
 
     /// The offered ticket, which is the caller's from now on.
@@ -123,6 +132,31 @@ enum Place {
     Here(Box<ReturnTicket>),
     /// Only in the version of the game it was played with.
     OtherVersion(OtherVersion),
+}
+
+/// How long nobody answers before the screen says what may keep the two apart.
+const UNANSWERED_NOTICE: Duration = Duration::from_secs(15);
+
+/// What the player reads while this side looks for the other one, besides how far it is.
+#[derive(Debug, Default)]
+pub(super) struct Looking {
+    /// How long nobody has answered.
+    lasts: Duration,
+    /// Longest time the other player's game may still wait.
+    left: Option<Duration>,
+    /// What else the player should know.
+    note: Option<String>,
+}
+
+impl Looking {
+    /// Takes in what the session says on a frame.
+    pub(super) fn follow(&mut self, report: &SessionReport<'_>) {
+        self.lasts += report.since;
+        self.left = report.waits_left;
+        if self.note.as_deref() != report.detail {
+            self.note = report.detail.map(str::to_owned);
+        }
+    }
 }
 
 /// Looks for a ticket whenever the setup screen has opened or a way back has failed, and offers it
@@ -324,11 +358,67 @@ impl NetScreens {
             }
         }
         let view = NetView::Returning(ReturnStage::Asks);
-        self.begin(role, view, NetRequest::Return(sought.clone()));
+        self.begin(role, view, NetRequest::Return(sought));
         self.players = players;
         self.coming_back = true;
-        self.sought = sought;
         Ok(())
+    }
+
+    /// Ends the search for the other player of the match this player wants back into, which is offered
+    /// again.
+    pub fn stop_looking(&mut self) {
+        if self.is_coming_back() {
+            self.close(NetRequest::StopLooking);
+        }
+    }
+
+    /// The sign of a player on the way back into a match, who is at `stage` of it.
+    pub(super) fn returning_sign(&self, stage: ReturnStage) -> Sign {
+        let peer = self.peer();
+        if stage != ReturnStage::Asks {
+            // Once it is here, the loading screen comes at once.
+            return Sign {
+                title: "Fetching the match".into(),
+                lines: vec![format!(
+                    "{peer}'s game tells yours what has happened so far."
+                )],
+                buttons: &[NetButton::Leave],
+                ..Sign::default()
+            };
+        }
+        let Looking { lasts, left, note } = &self.looking;
+        let mut lines = vec![format!(
+            "Asking {peer}'s game to let you back into the match."
+        )];
+        if let Some(left) = left {
+            let mut wait = format!("If {peer}'s game is still open, it waits for you for up to ");
+            write_clock(&mut wait, view::whole_seconds(*left));
+            wait.push_str(" more. This one looks for it until then, or until you cancel.");
+            lines.push(wait);
+        }
+        let search = self.search.as_ref();
+        lines.extend(search.and_then(|(search, at)| view::search_line(*search, peer, at)));
+        if *lasts >= UNANSWERED_NOTICE {
+            lines.push(format!(
+                "Nobody has answered yet. The line may be down, or {peer} has closed the game: if theirs \
+                 was closed too, the match cannot go on."
+            ));
+            match self.role {
+                Some(Role::Host) if !self.peer_is_near => lines.push(view::own_move_line(peer)),
+                Some(Role::Guest) => lines.push(format!(
+                    "If {peer}'s address has changed, ask {peer} for the new one, press \"Cancel\" and type it \
+                     into the field."
+                )),
+                _ => {}
+            }
+        }
+        lines.extend(note.clone());
+        Sign {
+            title: format!("Looking for {peer}"),
+            lines,
+            buttons: &[NetButton::Cancel],
+            ..Sign::default()
+        }
     }
 
     /// Where to look for the host of the offered match besides the place of its ticket, by what the
@@ -357,28 +447,27 @@ impl NetScreens {
         let typed = JoinAddress::parse_at(&self.host_address, self.address.port);
         self.address_fault = typed.as_ref().err().cloned();
         if let (Ok(address), true) = (typed, self.is_on()) {
-            self.sought = Some(address.clone());
-            self.search = Some(Search::Asked);
+            self.search = Some((Search::Asked, address.clone()));
             self.requests.push_back(NetRequest::Seek(address));
         }
     }
 
-    /// Takes in how the search for the host stands. Where it was found is its address from then on, also
-    /// for the next match with the same player.
-    pub(super) fn follow_search(&mut self, search: Option<Search>, is_heard: bool) {
-        self.search = search;
-        if search == Some(Search::Found) {
-            if let Some(address) = self.sought.take() {
-                self.host_address = address.to_string();
-                self.entry.address.clone_from(&self.host_address);
-                if let Some(joined) = &mut self.joined {
-                    joined.address = address.clone();
-                }
-                self.address = address;
+    /// Takes in how the search for the host stands, and where. Where it was found is its address from
+    /// then on, also for the next match with the same player.
+    pub(super) fn follow_search(&mut self, search: Option<(Search, &JoinAddress)>, is_heard: bool) {
+        let before = self.search.as_ref().map(|(stage, at)| (*stage, at));
+        if search != before {
+            self.search = search.map(|(stage, at)| (stage, at.clone()));
+        }
+        if let Some((Search::Found, address)) = search {
+            self.host_address = address.to_string();
+            self.entry.address.clone_from(&self.host_address);
+            if let Some(joined) = &mut self.joined {
+                joined.address = address.clone();
             }
+            self.address = address.clone();
         }
         if is_heard {
-            self.sought = None;
             self.address_fault = None;
         }
     }
@@ -392,13 +481,14 @@ impl NetScreens {
         let peer = self.peer();
         match self.role {
             Some(Role::Guest) => {
-                let search = self.search.zip(self.sought.as_ref());
+                let search = self.search.as_ref();
                 let fault = self.address_fault.as_ref().map(ToString::to_string);
                 sign.lines.extend(fault.or_else(|| {
-                    search.and_then(|(search, at)| view::search_line(search, peer, at))
+                    search.and_then(|(search, at)| view::search_line(*search, peer, at))
                 }));
                 // The field follows.
-                sign.lines.push(view::host_move_line(peer));
+                let is_named = search.is_some_and(|(_, at)| at.is_name());
+                sign.lines.push(view::host_move_line(peer, is_named));
                 sign.field = Some(view::host_field(peer));
                 sign.buttons = if sign.buttons.contains(&NetButton::Resume) {
                     &[NetButton::Resume, NetButton::Seek, NetButton::Leave]
@@ -569,27 +659,6 @@ fn other_version_sign(title: String, other: &OtherVersion, peer: &str) -> Sign {
     }
 }
 
-/// The sign of a player on the way back into the match with `peer`.
-pub(super) fn returning_sign(stage: ReturnStage, peer: &str) -> Sign {
-    let (title, line) = match stage {
-        ReturnStage::Asks => (
-            format!("Looking for {peer}"),
-            format!("Asking {peer}'s game to let you back into the match."),
-        ),
-        // Once it is here, the loading screen comes at once.
-        ReturnStage::Receives | ReturnStage::Replays { .. } => (
-            "Fetching the match".into(),
-            format!("{peer}'s game tells yours what has happened so far."),
-        ),
-    };
-    Sign {
-        title,
-        lines: vec![line],
-        buttons: &[NetButton::Leave],
-        ..Sign::default()
-    }
-}
-
 /// The title and the lines over a match with `peer` that is over for them and not yet here, with how it
 /// ended if their game has told.
 pub(super) fn outcome_sign(outcome: Option<Outcome>, peer: &str) -> (&'static str, Vec<String>) {
@@ -661,8 +730,8 @@ fn way_back_words(
 ) -> String {
     let moved = match role {
         Some(Role::Host) => format!(
-            "If your internet address has changed, tell {peer} the new one: they can type it into their \
-             game."
+            "If your internet address has changed and {peer} joined by a number, tell {peer} the new one: \
+             they can type it into their game."
         ),
         _ => format!("If {peer}'s address has changed, ask {peer} for the new one and type it into the field."),
     };

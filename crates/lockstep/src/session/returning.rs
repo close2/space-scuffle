@@ -24,7 +24,7 @@
 //!   back is no worse than the first. A way back that ends before any of the record has come says no
 //!   goodbye, so that there can be another.
 
-use super::{EndReason, Lockstep, Phase, Role, Stage, JOIN_LIMIT, MAX_REPLIES, OUTAGE_LIMIT};
+use super::{EndReason, Lockstep, Phase, Role, Stage, MAX_REPLIES, OUTAGE_LIMIT};
 use crate::again::{renewed, MatchKey};
 use crate::door::QUESTION_SILENCE;
 use crate::farewell::Farewell;
@@ -93,11 +93,13 @@ impl Returning {
     /// Why the way back ends once the partner has been silent for `silence`, if it does, and what the
     /// partner is told. Before any of the record has come it is told nothing: it may have let this
     /// session in all the same, and a goodbye would end the match that the player may ask for again.
+    /// Until then this side asks for as long as any partner waits. A caller that knows since when this
+    /// one does ends that sooner ([`Lockstep::stop_looking`]).
     pub(super) fn ending(&self, silence: Duration) -> Option<(EndReason, Option<Goodbye>)> {
         let (limit, reason, goodbye) = if self.is_heard() {
             (OUTAGE_LIMIT, EndReason::TimedOut, Some(Goodbye::TimedOut))
         } else {
-            (JOIN_LIMIT, EndReason::NoAnswer, None)
+            (OUTAGE_LIMIT, EndReason::NoAnswer, None)
         };
         (silence >= limit).then_some((reason, goodbye))
     }
@@ -188,6 +190,15 @@ impl Lockstep {
             replay: None,
         }));
         self
+    }
+
+    /// Returning side: looks for the partner no longer, with [`EndReason::TimedOut`]. The partner is told
+    /// nothing and waits on, so this side may ask again with another session. Does nothing once this
+    /// side plays again.
+    pub fn stop_looking(&mut self) {
+        if matches!(self.stage, Stage::Returning(_)) {
+            self.end(EndReason::TimedOut, None);
+        }
     }
 
     /// How far a player whose game was closed is on the way back: on their own side, and on the

@@ -40,7 +40,7 @@ mod carrier;
 pub mod farewells;
 pub mod hidden_window;
 mod interruption;
-pub(crate) mod look_up;
+pub mod look_up;
 pub mod trial;
 
 use std::io;
@@ -233,6 +233,12 @@ impl NetMatch {
         self.session.outage_left()
     }
 
+    /// Whether the other player is not heard, so that they may be anywhere. See
+    /// [`Lockstep::is_peer_lost`].
+    pub(crate) fn is_peer_lost(&self) -> bool {
+        self.session.is_peer_lost()
+    }
+
     /// Whether the match has begun here: its first tick has run, in this game or in the one that was closed.
     #[must_use]
     pub fn has_ticked(&self) -> bool {
@@ -251,6 +257,18 @@ impl NetMatch {
     #[must_use]
     pub fn coming_back_stage(&self) -> Option<ReturnStage> {
         self.session.coming_back_stage()
+    }
+
+    /// Whether this side looks for the other player of the match its game was closed in, who has not
+    /// answered yet.
+    #[must_use]
+    pub fn is_looking(&self) -> bool {
+        self.is_returning() && self.coming_back_stage() == Some(ReturnStage::Asks)
+    }
+
+    /// Ends that search and tells the other player nothing. See [`Lockstep::stop_looking`].
+    pub(crate) fn stop_looking(&mut self) {
+        self.session.stop_looking();
     }
 
     /// Whether this side is on the way back into the match its game was closed in.

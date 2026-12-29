@@ -87,6 +87,7 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
         question: None,
         last_guest: None,
         search: None,
+        waits_left: None,
         peer_is_near: false,
         map_differs: false,
         detail: None,
@@ -927,9 +928,13 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
     net.go_back(&content())?;
     assert_eq!(net.take_request(), Some(NetRequest::Return(None)));
     let agreed = setup("pit")?;
-    for (stage, title) in [
-        (ReturnStage::Asks, "Looking for Ben"),
-        (ReturnStage::Receives, "Fetching the match"),
+    for (stage, title, button) in [
+        (ReturnStage::Asks, "Looking for Ben", NetButton::Cancel),
+        (
+            ReturnStage::Receives,
+            "Fetching the match",
+            NetButton::Leave,
+        ),
     ] {
         net.observe(&SessionReport {
             coming_back: Some(stage),
@@ -937,7 +942,7 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
         });
         let sign = net.lobby_sign(&content()).ok_or("a sign")?;
         assert_eq!(sign.title, title);
-        assert_eq!(sign.buttons, [NetButton::Leave]);
+        assert_eq!(sign.buttons, [button]);
     }
     net.observe(&report(Phase::Replaying(&agreed), None));
     assert!(matches!(net.view(), NetView::Agreed { .. }));
@@ -953,6 +958,44 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
     assert_eq!(net.take_request(), Some(NetRequest::Leave));
     net.resume_hosting();
     assert!(matches!(net.take_request(), Some(NetRequest::Host(it)) if it.port == 7250));
+    Ok(())
+}
+
+#[test]
+fn a_player_who_looks_for_the_other_one_reads_how_long_that_makes_sense() -> TestResult {
+    let mut sides = [offered()?, offered_to_guest(None)?];
+    for (net, moved) in sides
+        .iter_mut()
+        .zip(["what is my IP", "press \"Cancel\" and type it"])
+    {
+        net.go_back(&content())?;
+        let asks = SessionReport {
+            coming_back: Some(ReturnStage::Asks),
+            ..report(Phase::Returning, None)
+        };
+        let mut words = |waits_left, since, detail| {
+            net.observe(&SessionReport {
+                waits_left,
+                since: Duration::from_secs(since),
+                detail,
+                ..asks
+            });
+            let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+            Ok::<_, &str>(sign.lines.join("\n"))
+        };
+        let early = words(Some(Duration::from_millis(492_300)), 14, None)?;
+        assert!(early.contains("for up to 8:13 more"), "{early}");
+        assert!(!early.contains("Nobody has answered yet"), "{early}");
+        let late = words(None, 1, Some("The port is taken."))?;
+        assert!(!late.contains("for up to"), "it is not known: {late}");
+        for part in ["Nobody has answered yet", moved, "The port is taken."] {
+            assert!(late.contains(part), "{late}");
+        }
+        net.stop_looking();
+        assert!(matches!(net.take_request(), Some(NetRequest::Return(None))));
+        assert_eq!(net.take_request(), Some(NetRequest::StopLooking));
+        assert!(!net.is_on());
+    }
     Ok(())
 }
 
@@ -1002,7 +1045,7 @@ fn a_guest_goes_back_to_the_address_that_is_typed_and_a_name_is_looked_up_again(
     assert_eq!(asked(&net), Some(last), "nobody has answered there");
     let agreed = setup("pit")?;
     net.observe(&SessionReport {
-        search: Some(Search::Found),
+        search: Some((Search::Found, &moved)),
         ..report(Phase::Replaying(&agreed), None)
     });
     assert_eq!(asked(&net), Some(moved.to_string()), "to play again there");
@@ -1079,16 +1122,20 @@ fn a_guest_looks_for_a_silent_host_at_a_new_address_without_leaving_the_match() 
     net.host_address = "ada.example.org".into();
     net.seek();
     let name = JoinAddress::parse("ada.example.org")?;
-    assert_eq!(net.take_request(), Some(NetRequest::Seek(name)));
+    assert_eq!(net.take_request(), Some(NetRequest::Seek(name.clone())));
     for (search, part) in [
-        (Search::Asked, "Looking for Ada at ada.example.org:7250 too"),
+        (Search::Asked, "Looking for Ada at ada.example.org too"),
         (
             Search::Unknown,
             "No computer was found by the name ada.example.org.",
         ),
+        (
+            Search::SamePlace,
+            "The name ada.example.org still leads to the address where Ada was before. Nobody answers",
+        ),
     ] {
         net.observe(&SessionReport {
-            search: Some(search),
+            search: Some((search, &name)),
             ..silent_for(&agreed, 40)
         });
         let words = words(&net)?;
@@ -1097,7 +1144,7 @@ fn a_guest_looks_for_a_silent_host_at_a_new_address_without_leaving_the_match() 
         assert!(!words.contains("not an address"), "{words}");
     }
     net.observe(&SessionReport {
-        search: Some(Search::Found),
+        search: Some((Search::Found, &name)),
         ..report(Phase::Playing(&agreed), None)
     });
     assert_eq!(net.address.to_string(), "ada.example.org:7250");
@@ -1122,7 +1169,11 @@ fn a_host_reads_after_a_while_that_its_own_address_may_have_changed() -> TestRes
         });
         let sign = net.match_sign().ok_or("a sign")?;
         let words = sign.lines.join("\n");
-        assert_eq!(words.contains("Tell Ben the new one"), tells, "{words}");
+        assert_eq!(
+            words.contains("If Ben joined by a number, tell Ben the new one"),
+            tells,
+            "{words}"
+        );
         assert_eq!((sign.field, sign.buttons), (None, &[NetButton::Leave][..]));
     }
     Ok(())

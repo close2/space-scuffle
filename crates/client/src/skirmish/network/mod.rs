@@ -38,6 +38,7 @@ pub mod link;
 pub mod names;
 pub mod pace;
 pub mod parting;
+mod seeking;
 pub mod shown_addresses;
 pub mod ticket;
 pub mod view;
@@ -53,7 +54,7 @@ use super::{Choices, Notice, SetupPhase, SkirmishSetup};
 use crate::runtime_battle::loading::MatchLoad;
 use addresses::host_addresses;
 use again::LastMatch;
-use back::Offer;
+use back::{Looking, Offer};
 use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
 use names::{Named, Players};
 use pace::{CatchUpPace, TimeLeft};
@@ -132,6 +133,8 @@ pub enum NetRequest {
     SetPaused(bool),
     /// End the session because its match cannot be played here.
     Decline,
+    /// Look no longer for the other player of the match this player wants back into, whose ticket stays.
+    StopLooking,
     /// End the session.
     Leave,
 }
@@ -151,10 +154,8 @@ pub struct NetScreens {
     pub host_address: String,
     /// The match of the ticket that was typed for.
     typed_for: Option<MatchKey>,
-    /// Where the lost host is looked for beside the address it had.
-    sought: Option<JoinAddress>,
-    /// How that stands.
-    search: Option<Search>,
+    /// How the search for the lost host beside the address it had stands, and where it is looked for.
+    search: Option<(Search, JoinAddress)>,
     /// What is wrong with the address typed over a running match.
     address_fault: Option<EntryError>,
     /// Whether the other player is in this home network.
@@ -183,6 +184,8 @@ pub struct NetScreens {
     pace: CatchUpPace,
     /// The match a closed game was in, while the setup screen offers it.
     offer: Option<Box<Offer>>,
+    /// How the search for the other player of the match this player wants back into stands.
+    looking: Looking,
     /// Whether this session is the way back into a match, until that goes on.
     coming_back: bool,
     /// The way out of an interrupted match the player is asked about, if it is still open
@@ -347,8 +350,8 @@ impl NetScreens {
         self.stood = None;
         self.coming_back = false;
         self.parting = None;
-        self.sought = None;
         self.search = None;
+        self.looking = Looking::default();
         self.address_fault = None;
         self.requests.push_back(request);
     }
@@ -489,6 +492,7 @@ impl NetScreens {
             (Phase::Waiting, _) => self.observe_guests(report),
             (Phase::Joining, _) => {}
             (Phase::Returning, view) => {
+                self.looking.follow(report);
                 if let Some(stage) = report.coming_back {
                     *view = NetView::Returning(stage);
                 }
@@ -621,12 +625,12 @@ impl NetScreens {
                 let expected = self.expected_host_sign();
                 Some(expected.unwrap_or_else(|| view::busy_sign(host)))
             }
-            NetView::Returning(stage) => Some(back::returning_sign(*stage, self.peer())),
+            NetView::Returning(stage) => Some(self.returning_sign(*stage)),
             NetView::Off => self.offer_sign(content),
             // Shown until the match loads, which it does at once.
             NetView::Agreed { .. } if self.coming_back => {
                 let there = ReturnStage::Receives;
-                Some(back::returning_sign(there, self.peer()))
+                Some(self.returning_sign(there))
             }
             NetView::Agreed { .. } => Some(Sign {
                 title: format!("{} joins", self.peer()),
