@@ -4,10 +4,11 @@
 //! ```text
 //! sounds.ron + audio/   catalog, clip   what sounds there are, by name
 //! effects born          this file       a battle effect asks for the sound of its own name
+//! news, answers         cues, interface what the player is told and what answers them
 //! asks                  director        what of it is heard, by hearing, rarity and the caps
 //! commands              mixer, device   the thread that plays it
 //! ```
-//! Everything else that sounds (the interface, alerts, units) asks [`GameSounds::ask`] by name.
+//! Everything that sounds asks [`GameSounds::ask`] by name.
 //!
 //! # What is heard of the battle
 //! Only what is drawn: an effect exists where the fog admits its event, and one the fog cuts sounds
@@ -28,9 +29,11 @@ use bevy::prelude::*;
 
 pub mod catalog;
 pub mod clip;
+pub mod cues;
 mod device;
 pub mod director;
 pub mod hearing;
+mod interface;
 pub mod mixer;
 pub mod volume;
 
@@ -91,9 +94,11 @@ pub fn start(app: &mut App, assets_root: &Path) -> Result<(), SoundsError> {
 pub fn install(app: &mut App, sounds: Sounds, commands: SyncSender<Command>) {
     app.insert_resource(GameSounds::new(sounds, commands))
         .init_resource::<SoundVolume>()
+        .init_resource::<BattleClock>()
         .add_systems(
             PostUpdate,
-            sound_effects
+            (follow_battle, interface::sound_interface, sound_effects)
+                .chain()
                 .after(crate::effects::systems::build_effect_frame)
                 .after(TransformSystem::TransformPropagate),
         );
@@ -107,18 +112,20 @@ fn is_past(real: f64, battle: f64) -> bool {
 }
 
 /// The battle's clock over the last frames.
-#[derive(Debug, Default)]
+#[derive(Resource, Debug, Default)]
 struct BattleClock {
     battle: Option<SessionGeneration>,
     /// Battle seconds shown last.
     shown: f64,
     /// Real seconds since it last moved.
     still: f64,
+    /// See [`Self::is_heard`].
+    heard: bool,
 }
 
 impl BattleClock {
     /// Takes in a frame that took `real` seconds and shows `battle` at `shown` seconds. Returns
-    /// whether what it brought is heard.
+    /// [`Self::is_heard`].
     fn advance(&mut self, real: f64, battle: Option<SessionGeneration>, shown: f64) -> bool {
         let moved = shown - self.shown;
         let same = self.battle == battle;
@@ -128,7 +135,13 @@ impl BattleClock {
             0.0
         };
         (self.battle, self.shown) = (battle, shown);
-        same && !is_past(real, moved)
+        self.heard = same && !is_past(real, moved);
+        self.heard
+    }
+
+    /// Whether what this frame brought happens now, and is not a past that is caught up with.
+    const fn is_heard(&self) -> bool {
+        self.heard
     }
 
     fn stands_still(&self) -> bool {
@@ -141,21 +154,33 @@ fn is_open(effect: &EffectInstance, fog: Option<&BattleFog>) -> bool {
     effect.fog_clip == NO_CLIP || fog.is_none_or(|fog| fog.sees(effect.anchor.x, effect.anchor.z))
 }
 
+/// Keeps the [`BattleClock`], and drops what the battle asked for when its moment was skipped.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn follow_battle(
+    mut clock: ResMut<'_, BattleClock>,
+    mut sounds: ResMut<'_, GameSounds>,
+    session: Res<'_, BattleSession>,
+    time: Res<'_, Time<Real>>,
+) {
+    let shown = crate::effects::beams::battle_seconds(session.frames.presented_instant());
+    if !clock.advance(time.delta_secs_f64(), session.frames.generation(), shown) {
+        sounds.forget_battle();
+    }
+}
+
 /// Asks for the sounds of the effects born in this frame and has the choice made.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each Bevy system parameter is a separate declared data dependency"
-)]
 fn sound_effects(
-    mut clock: Local<'_, BattleClock>,
+    clock: Res<'_, BattleClock>,
     (mut sounds, volume): (ResMut<'_, GameSounds>, Res<'_, SoundVolume>),
     runtime: Option<ResMut<'_, EffectRuntime>>,
     catalog: Option<Res<'_, EffectCatalog>>,
-    session: Res<'_, BattleSession>,
     fog: Option<Res<'_, BattleFog>>,
     (time, effect_time): (Res<'_, Time<Real>>, Res<'_, Time<Virtual>>),
     cameras: Query<'_, '_, (&Camera, &GlobalTransform), With<crate::RtsCamera>>,
@@ -164,11 +189,7 @@ fn sound_effects(
         sounds.set_volume(volume.factor());
     }
     let now = time.elapsed_secs_f64();
-    let shown = crate::effects::beams::battle_seconds(session.frames.presented_instant());
-    let heard = clock.advance(time.delta_secs_f64(), session.frames.generation(), shown);
-    if !heard {
-        sounds.forget_battle();
-    }
+    let heard = clock.is_heard();
     let camera = cameras.get_single().ok();
     let hear = |place: Vec3| {
         let (camera, transform) = camera?;

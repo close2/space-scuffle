@@ -225,6 +225,25 @@ fn write_production_reason(output: &mut String, error: &ProductionAdmissionError
     output.push_str(reason);
 }
 
+/// Whether `outcome` is the refusal of an order for want of supply.
+#[must_use]
+pub const fn lacks_supply(outcome: &AdmissionOutcome) -> bool {
+    match outcome {
+        AdmissionOutcome::Production(outcome) => {
+            matches!(outcome.result, Err(ProductionAdmissionError::Supply { .. }))
+        }
+        AdmissionOutcome::Game(outcome) => matches!(
+            outcome.result,
+            Err(
+                GameCommandError::Production(ProductionAdmissionError::Supply { .. })
+                    | GameCommandError::Morph(MorphAdmissionError::Supply { .. })
+                    | GameCommandError::WarpIn(WarpInAdmissionError::Supply { .. })
+            )
+        ),
+        AdmissionOutcome::Movement(_) => false,
+    }
+}
+
 const fn placement_reason(reason: PlacementFailureReason) -> &'static str {
     match reason {
         PlacementFailureReason::UnbuildableTerrain => "the ground there cannot be built on",

@@ -36,6 +36,7 @@ use sim_types::{BubbleRenderInstance, EntityId, PlayerId, PlayerView, ResourceNo
 
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::input_bindings::CONTROL_GROUP_COUNT;
+use crate::sound::cues::{Cue, Cues};
 
 /// A thing of the map that is no entity, and so can be looked at but never ordered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +63,8 @@ pub struct BattleSelection {
     /// See [`Self::choices`].
     choices: u64,
     groups: [Vec<EntityId>; CONTROL_GROUP_COUNT],
+    /// The groups set, for their sound.
+    cues: Cues,
 }
 
 impl BattleSelection {
@@ -140,6 +143,12 @@ impl BattleSelection {
     #[must_use]
     pub const fn choices(&self) -> u64 {
         self.choices
+    }
+
+    /// How often a control group was set, for its sound.
+    #[must_use]
+    pub const fn cues(&self) -> &Cues {
+        &self.cues
     }
 
     /// Removes the selection and keeps control groups.
@@ -292,6 +301,7 @@ impl BattleSelection {
         }
         if let Some(group) = self.groups.get_mut(index) {
             group.clone_from(&self.selected);
+            self.cues.give(Cue::Group);
         }
     }
 
@@ -299,7 +309,11 @@ impl BattleSelection {
     ///
     /// An `index` of [`CONTROL_GROUP_COUNT`] or more does nothing.
     pub fn join_group(&mut self, index: usize) {
+        if self.selected.is_empty() {
+            return;
+        }
         if let Some(group) = self.groups.get_mut(index) {
+            self.cues.give(Cue::Group);
             group.extend_from_slice(&self.selected);
             group.sort_unstable();
             group.dedup();

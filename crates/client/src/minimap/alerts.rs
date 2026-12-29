@@ -45,6 +45,7 @@ use sim_types::EntityId;
 
 use super::revealed::{Place, Revealed};
 use super::style::{AlertStyle, MinimapStyle};
+use crate::sound::cues::{Cue, Cues};
 
 /// Which "under attack" alert a strike raised.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +69,16 @@ impl AlertKind {
     /// Whether the alert is an "under attack" one, which the overlap rule counts.
     const fn is_attack(self) -> bool {
         matches!(self, Self::Town | Self::Unit)
+    }
+
+    /// What the alert sounds like, if it has a sound.
+    const fn cue(self) -> Option<Cue> {
+        match self {
+            Self::Town => Some(Cue::BaseAttack),
+            Self::Unit => Some(Cue::UnitAttack),
+            Self::Completion => None,
+            Self::DroppedBuild | Self::PowerLost | Self::TaskGivenUp => Some(Cue::Trouble),
+        }
     }
 
     /// How many presented ticks an alert of this kind stays in the list (`Life`).
@@ -128,6 +139,8 @@ pub struct AlertLog {
     ping_armed: bool,
     /// Bumped whenever a list changed, so the marks rebuild.
     generation: u64,
+    /// What of it has a sound.
+    cues: Cues,
 }
 
 impl AlertLog {
@@ -135,6 +148,12 @@ impl AlertLog {
     #[must_use]
     pub fn alerts(&self) -> &[Alert] {
         &self.alerts
+    }
+
+    /// What was raised so far that has a sound.
+    #[must_use]
+    pub const fn cues(&self) -> &Cues {
+        &self.cues
     }
 
     /// The live pings, oldest first.
@@ -224,6 +243,9 @@ impl AlertLog {
 
     /// Adds an alert Space has not shown yet, which it shows first.
     fn push_alert(&mut self, kind: AlertKind, at: Vec2, tick: u32) {
+        if let Some(cue) = kind.cue() {
+            self.cues.give(cue);
+        }
         self.alerts.push(Alert {
             kind,
             at,
@@ -253,14 +275,14 @@ impl AlertLog {
             return;
         }
         self.push_alert(AlertKind::DroppedBuild, at, tick);
-        self.ping(style, at, tick);
+        self.ring(style, at, tick);
     }
 
     /// Records that the viewer's structure at `at` lost power on tick `tick`: an alert Space
     /// can jump to, and a ping that looks as the player's own does.
     pub fn record_power_loss(&mut self, style: &AlertStyle, at: Vec2, tick: u32) {
         self.push_alert(AlertKind::PowerLost, at, tick);
-        self.ping(style, at, tick);
+        self.ring(style, at, tick);
     }
 
     /// Records that a unit of the viewer's standing at `at` gave up its task on tick `tick`, because
@@ -276,11 +298,17 @@ impl AlertLog {
             return;
         }
         self.push_alert(AlertKind::TaskGivenUp, at, tick);
-        self.ping(style, at, tick);
+        self.ring(style, at, tick);
     }
 
     /// Adds the player's own ping at `at` on tick `tick`.
     pub fn ping(&mut self, style: &AlertStyle, at: Vec2, tick: u32) {
+        self.cues.give(Cue::Ping);
+        self.ring(style, at, tick);
+    }
+
+    /// Adds a ring that looks as the player's own ping does.
+    fn ring(&mut self, style: &AlertStyle, at: Vec2, tick: u32) {
         self.pings.push(Ping {
             at,
             tick,

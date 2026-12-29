@@ -26,7 +26,7 @@
 //!   copied once per session generation ([`CommandCatalog::label_placeholders`]), so drawing it
 //!   allocates nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sim_core::catalog::EffectNode;
 use sim_core::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABILITY_SLUG};
@@ -321,6 +321,8 @@ pub struct CommandCatalog {
     /// The targets of the mobile units' morphs, each with its number within its faction
     /// ([`unit_morphs`]).
     unit_morphs: BTreeMap<UnitTypeId, usize>,
+    /// See [`Self::is_ordered_unit`].
+    ordered_units: BTreeSet<UnitTypeId>,
     /// What the commands that are no authored ability do.
     commands: CommandWords,
     /// What a click on a thing of the map says of it.
@@ -339,6 +341,14 @@ pub struct AutocastLabels {
     pub toggle: Option<ToggleNames>,
 }
 
+/// The mobile units of `archetypes` that one of them makes on an order.
+fn ordered_units(archetypes: &BTreeMap<UnitTypeId, ArchetypeCommands>) -> BTreeSet<UnitTypeId> {
+    let sources = archetypes.values();
+    let products = sources.flat_map(|source| [&source.trains, &source.morphs, &source.warps]);
+    let is_mobile = |unit: &UnitTypeId| archetypes.get(unit).is_some_and(|unit| unit.mobile);
+    products.flatten().copied().filter(is_mobile).collect()
+}
+
 impl CommandCatalog {
     /// Derives the catalog of one session.
     ///
@@ -352,24 +362,26 @@ impl CommandCatalog {
     ) -> Self {
         let modes = intern_modes(units);
         let casts = intern_casts(units, &CardWords::default());
+        let archetypes: BTreeMap<_, _> = units
+            .archetypes()
+            .map(|archetype| {
+                let id = archetype.unit_type_id;
+                let mut commands = commands_of(archetype, units, upgrades, unpresentable(id));
+                commands.summary = summary_of(archetype, units, upgrades, &commands);
+                let larva = archetype.capabilities.larva.as_ref();
+                commands.larva_products = larva
+                    .and_then(|spec| units.get(spec.larva).ok())
+                    .map_or_else(Vec::new, |larva| hatching_of(larva, units));
+                commands.larva = larva_words(archetype, units);
+                commands.modes = mode_commands(archetype, upgrades, &modes);
+                commands.casts =
+                    cast_commands(archetype, units, upgrades, (&casts, &CardWords::default()));
+                (id, commands)
+            })
+            .collect();
         Self {
-            archetypes: units
-                .archetypes()
-                .map(|archetype| {
-                    let id = archetype.unit_type_id;
-                    let mut commands = commands_of(archetype, units, upgrades, unpresentable(id));
-                    commands.summary = summary_of(archetype, units, upgrades, &commands);
-                    let larva = archetype.capabilities.larva.as_ref();
-                    commands.larva_products = larva
-                        .and_then(|spec| units.get(spec.larva).ok())
-                        .map_or_else(Vec::new, |larva| hatching_of(larva, units));
-                    commands.larva = larva_words(archetype, units);
-                    commands.modes = mode_commands(archetype, upgrades, &modes);
-                    commands.casts =
-                        cast_commands(archetype, units, upgrades, (&casts, &CardWords::default()));
-                    (id, commands)
-                })
-                .collect(),
+            ordered_units: ordered_units(&archetypes),
+            archetypes,
             upgrades: upgrades
                 .upgrades()
                 .map(|upgrade| {
@@ -493,6 +505,13 @@ impl CommandCatalog {
                 commands.short.clone_from(short);
             }
         }
+    }
+
+    /// Whether `unit_type` is a mobile unit that something trains, hatches into, warps in or morphs
+    /// into: one a player orders and waits for.
+    #[must_use]
+    pub fn is_ordered_unit(&self, unit_type: UnitTypeId) -> bool {
+        self.ordered_units.contains(&unit_type)
     }
 
     /// What to tell a player who lacks the larva that hatches `product`; `None` for a product no

@@ -490,7 +490,24 @@ pub fn pressable(ui: &mut egui::Ui, rect: Rect, enabled: bool) -> egui::Response
     if !enabled {
         place.disable();
     }
-    place.allocate_rect(rect, egui::Sense::click())
+    let response = place.allocate_rect(rect, egui::Sense::click());
+    if response.clicked() {
+        ui.data_mut(|data| data.insert_temp(press_note(), true));
+    }
+    response
+}
+
+/// Where [`pressable`] notes a press for [`take_press`].
+fn press_note() -> egui::Id {
+    egui::Id::new("look_pressed")
+}
+
+/// Whether something [`pressable`] was pressed since this was last asked. Every button of the match and
+/// of the start screen is, so their sound needs no other place.
+#[must_use]
+pub fn take_press(ctx: &egui::Context) -> bool {
+    let note = ctx.data_mut(|data| data.remove_temp::<bool>(press_note()));
+    note.unwrap_or(false)
 }
 
 /// Greatest width of a tooltip's words, in egui points.

@@ -36,13 +36,16 @@
 
 use bevy::prelude::*;
 use sim_core::economy::{GameCommandReceipt, TaskEvent, TaskEventKind, TaskPlace};
+use sim_core::production::WarpInAdmissionError;
 use sim_types::{BuildSite, EntityId, PlayerId};
 
 use super::model::HudModel;
+use crate::battle_pipeline::commands::SubmissionError;
 use crate::battle_pipeline::driver::AdmissionOutcome;
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::status;
 use crate::skirmish::network::NetScreens;
+use crate::sound::cues::{Cue, Cues};
 
 /// Most lines shown at once.
 pub const FEED_LINES: usize = 5;
@@ -199,6 +202,8 @@ pub struct BattleFeed {
     seen_tick: Option<u32>,
     /// Serial of the latest queue refusal read.
     seen_refusal: u64,
+    /// What of the news has a sound.
+    cues: Cues,
 }
 
 impl BattleFeed {
@@ -233,6 +238,12 @@ impl BattleFeed {
             .map(|(name, line)| (name, line.text.as_ptr().addr(), line.text.capacity()))
     }
 
+    /// What was told so far that has a sound.
+    #[must_use]
+    pub const fn cues(&self) -> &Cues {
+        &self.cues
+    }
+
     /// Removes every line and forgets what was read, for a new session.
     pub fn clear(&mut self) {
         self.lines.clear();
@@ -260,8 +271,9 @@ impl BattleFeed {
     }
 
     /// Writes a line refusing `error` at application time `now`, which replaces a live line
-    /// saying the same with other numbers.
-    fn refuse(&mut self, now: f32, write: impl FnOnce(&mut String)) {
+    /// saying the same with other numbers. `cue` is what it sounds like.
+    fn refuse(&mut self, now: f32, cue: Cue, write: impl FnOnce(&mut String)) {
+        self.cues.give(cue);
         write(self.begin_line(FeedTone::Refusal, now));
         self.lines.supersede();
     }
@@ -272,7 +284,7 @@ impl BattleFeed {
         if let Some((serial, refusal)) = session.commands.latest_refusal() {
             if serial != self.seen_refusal {
                 self.seen_refusal = serial;
-                self.refuse(now, |line| {
+                self.refuse(now, submission_cue(refusal), |line| {
                     status::write_submission_rejection(line, refusal);
                 });
             }
@@ -285,7 +297,7 @@ impl BattleFeed {
         let mut previous = None;
         for rejected in session.rejected.iter().filter(|r| r.player == viewer) {
             if previous != Some(&rejected.reason) {
-                self.refuse(now, |line| {
+                self.refuse(now, submission_cue(&rejected.reason), |line| {
                     status::write_submission_rejection(line, &rejected.reason);
                 });
             }
@@ -298,7 +310,10 @@ impl BattleFeed {
         {
             match outcome_tone(&notice.outcome) {
                 Some(FeedTone::Refusal) => {
-                    self.refuse(now, |line| status::write_outcome(line, &notice.outcome));
+                    let cue = refusal_cue(status::lacks_supply(&notice.outcome));
+                    self.refuse(now, cue, |line| {
+                        status::write_outcome(line, &notice.outcome);
+                    });
                 }
                 Some(tone) => {
                     status::write_outcome(self.begin_line(tone, now), &notice.outcome);
@@ -310,6 +325,11 @@ impl BattleFeed {
             if let Some(build) = event.build {
                 self.drop_order(session, build, &event.kind, now);
                 continue;
+            }
+            match event.kind {
+                TaskEventKind::StructureCompleted { .. } => self.cues.give(Cue::Complete),
+                TaskEventKind::ResourceExhausted => self.cues.give(Cue::Depleted),
+                _ => {}
             }
             let line = self.begin_line(task_tone(&event.kind), now);
             status::write_task_event(line, &event.kind, task_names(session, event));
@@ -412,6 +432,23 @@ fn outcome_tone(outcome: &AdmissionOutcome) -> Option<FeedTone> {
         },
     };
     refused.then_some(FeedTone::Refusal)
+}
+
+/// What a refusal sounds like, by whether supply is what the order lacked.
+const fn refusal_cue(lacks_supply: bool) -> Cue {
+    if lacks_supply {
+        Cue::Supply
+    } else {
+        Cue::Refusal
+    }
+}
+
+/// What the refusal `error` of an order that never reached the simulation sounds like.
+const fn submission_cue(error: &SubmissionError) -> Cue {
+    refusal_cue(matches!(
+        error,
+        SubmissionError::WarpInRefused(WarpInAdmissionError::Supply { .. })
+    ))
 }
 
 const fn task_tone(kind: &TaskEventKind) -> FeedTone {
@@ -518,7 +555,7 @@ mod tests {
     fn a_refusal_replaces_the_live_one_that_differs_only_in_a_number() {
         let mut feed = BattleFeed::default();
         let refuse = |feed: &mut BattleFeed, text: &str, now: f32| {
-            feed.refuse(now, |line| line.push_str(text));
+            feed.refuse(now, Cue::Refusal, |line| line.push_str(text));
         };
         refuse(&mut feed, "not enough minerals (need 75, have 62)", 0.0);
         refuse(&mut feed, "not enough gas (need 75, have 62)", 1.0);
@@ -543,9 +580,9 @@ mod tests {
         for index in 0..FEED_LINES + 2 {
             push(&mut feed, &format!("notice {index}"), 0.0);
         }
-        feed.refuse(0.0, |line| line.push_str("have 1"));
+        feed.refuse(0.0, Cue::Refusal, |line| line.push_str("have 1"));
         push(&mut feed, "last", 0.0);
-        feed.refuse(0.0, |line| line.push_str("have 2"));
+        feed.refuse(0.0, Cue::Refusal, |line| line.push_str("have 2"));
         assert_eq!(texts(&feed), ["notice 5", "notice 6", "last", "have 2"]);
     }
 

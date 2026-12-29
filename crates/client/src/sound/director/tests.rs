@@ -226,3 +226,53 @@ fn variants_are_all_used_and_never_twice_in_a_row() {
     assert!(used.iter().all(|&times| times > 200), "{used:?}");
     assert_eq!(random.variant(1, Some(0)), 0);
 }
+
+#[test]
+fn the_interface_has_its_place_in_a_battle_and_keeps_it() {
+    let (mut sounds, commands) = sounds(2);
+    sounds.ask("shot", at(1.0), 0.0);
+    sounds.ask("bang", at(0.9), 0.0);
+    direct(&mut sounds, 0.0);
+    assert_eq!(started(&commands).len(), 2);
+    // All voices are taken by louder sounds, and more are asked for than can wait.
+    for _ in 0..2 * MOST_WAITING {
+        sounds.ask("bang", at(0.8), 0.01);
+    }
+    sounds.ask("bang", Place::Interface, 0.0);
+    sounds.voices[0].loudness = 5.0;
+    direct(&mut sounds, 0.005);
+    let told: Vec<_> = commands.try_iter().collect();
+    assert!(
+        matches!(
+            told[..],
+            [Command::Stop { voice: 1 }, Command::Start { .. }]
+        ),
+        "{told:?}"
+    );
+    sounds.forget_battle();
+    sounds.voices[0].strength = 9.0;
+    let interface = sounds.voices.iter().find(|v| v.role == Role::Interface);
+    let interface = interface.unwrap().number;
+    for loudness in [3.0, 100.0] {
+        sounds.ask("shot", at(loudness), 0.0);
+        direct(&mut sounds, 0.06);
+        assert!(sounds.voices.iter().any(|voice| voice.number == interface));
+    }
+}
+
+#[test]
+fn units_answer_one_at_a_time() {
+    let (mut sounds, commands) = sounds(8);
+    sounds.ask("shot", Place::Unit, 0.0);
+    sounds.ask("bang", Place::Unit, 0.0);
+    direct(&mut sounds, 0.0);
+    assert_eq!(started(&commands).len(), 1);
+    sounds.ask("bang", Place::Unit, 0.0);
+    sounds.ask("bang", Place::Interface, 0.0);
+    direct(&mut sounds, 0.06);
+    assert_eq!(started(&commands).len(), 1, "the interface alone");
+    // The clips last a tenth of a second.
+    sounds.ask("bang", Place::Unit, 0.0);
+    direct(&mut sounds, 0.3);
+    assert_eq!(started(&commands).len(), 1);
+}

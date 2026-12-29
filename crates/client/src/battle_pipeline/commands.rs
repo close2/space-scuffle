@@ -17,6 +17,7 @@ use sim_types::{
 };
 
 use crate::battle_input::context_order::SmartPlan;
+use crate::sound::cues::{Cue, Cues};
 
 /// Successful session-commit identity, independent of ticks and recycled entity IDs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -298,6 +299,55 @@ pub struct RejectedSubmission {
     pub reason: SubmissionError,
 }
 
+/// What the interface sounds like when `order` is admitted; `None` for one that sends nobody anywhere.
+const fn order_cue(order: &UnitOrder) -> Option<Cue> {
+    match order {
+        UnitOrder::Move { .. }
+        | UnitOrder::Harvest { .. }
+        | UnitOrder::ReturnCargo
+        | UnitOrder::Construct { .. }
+        | UnitOrder::Load { .. }
+        | UnitOrder::LoadUnit { .. }
+        | UnitOrder::UnloadAt { .. }
+        | UnitOrder::SetRally { .. }
+        | UnitOrder::Follow {
+            kind: FollowKind::Move,
+            ..
+        } => Some(Cue::OrderMove),
+        UnitOrder::AttackMove { .. }
+        | UnitOrder::AttackTarget { .. }
+        | UnitOrder::Follow {
+            kind: FollowKind::AcquireMove,
+            ..
+        } => Some(Cue::OrderAttack),
+        UnitOrder::Build { .. } | UnitOrder::WarpIn { .. } => Some(Cue::Place),
+        _ => None,
+    }
+}
+
+/// Whether a unit carries `order` out itself. The others switch or cancel something, are for what a
+/// structure makes, or name no unit.
+const fn is_unit_order(order: &UnitOrder) -> bool {
+    !matches!(
+        order,
+        UnitOrder::Idle
+            | UnitOrder::Produce { .. }
+            | UnitOrder::Research { .. }
+            | UnitOrder::CancelConstruction
+            | UnitOrder::CancelProduction { .. }
+            | UnitOrder::CancelMorph
+            | UnitOrder::CancelChannel
+            | UnitOrder::SetRally { .. }
+            | UnitOrder::HangarBuild
+            | UnitOrder::HangarCancelLast
+            | UnitOrder::SetHangarAutoBuild { .. }
+            | UnitOrder::SetCreepGeneration { .. }
+            | UnitOrder::SetAutocast { .. }
+            | UnitOrder::WarpIn { .. }
+            | UnitOrder::Surrender
+    )
+}
+
 /// Persistent pending commands and cached human-readable submission status.
 #[derive(Resource, Default)]
 pub struct BattleCommandQueue {
@@ -311,6 +361,10 @@ pub struct BattleCommandQueue {
     /// How many submissions [`Self::reject`] has recorded this session.
     refusals: u64,
     latest_refusal: Option<SubmissionError>,
+    /// The orders admitted that have a sound of the interface.
+    cues: Cues,
+    /// How many orders to units were admitted.
+    unit_orders: u64,
 }
 
 impl BattleCommandQueue {
@@ -342,6 +396,18 @@ impl BattleCommandQueue {
         self.pending
             .iter()
             .map(|pending| (pending.sequence, &pending.command))
+    }
+
+    /// The orders admitted so far that have a sound of the interface.
+    #[must_use]
+    pub const fn cues(&self) -> &Cues {
+        &self.cues
+    }
+
+    /// How many orders were admitted that a unit carries out itself, and answers.
+    #[must_use]
+    pub const fn unit_orders(&self) -> u64 {
+        self.unit_orders
     }
 
     /// Returns the pending count without consuming intent on paused/no-tick frames.
@@ -444,6 +510,11 @@ impl BattleCommandQueue {
             .checked_add(1)
             .ok_or(SubmissionError::SequenceExhausted)?;
         let sequence = SubmissionSequence(next);
+        let order = &command.order;
+        self.unit_orders += u64::from(is_unit_order(order));
+        if let Some(cue) = order_cue(order) {
+            self.cues.give(cue);
+        }
         self.pending.push_back(PendingCommand {
             generation,
             sequence,

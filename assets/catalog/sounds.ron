@@ -2,7 +2,9 @@
 // in it. Read by the client at startup; editing it needs no rebuild (charter §3.3).
 //
 // An entry exists only for clips that exist under `assets/audio/`; one whose file is missing stops the start of
-// the game. A battle effect of `effects.ron` plays the sound of its own name.
+// the game. A battle effect of `effects.ron` plays the sound of its own name;
+// the interface and the alerts play the names of part 3 of docs/media/missing-audio.md (`ui_click`), and a unit
+// answers with `units/<slug>/select` and `units/<slug>/order`.
 //
 // To add a clip, make it from the WAV file of the media repository (docs/media/missing-audio.md):
 //   ffmpeg -i gauss_tracer_01.wav -map_metadata -1 -c:a libvorbis -q:a 5 assets/audio/battle/gauss_tracer_01.ogg

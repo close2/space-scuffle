@@ -1732,6 +1732,15 @@ struct Listener {
     started: u64,
 }
 
+/// Sets a control group on every frame, which sounds, and shows the listener a new tick of the viewer.
+fn keep_the_interface_busy(
+    mut selection: ResMut<'_, client::battle_selection::BattleSelection>,
+    mut model: ResMut<'_, client::battle_hud::model::HudModel>,
+) {
+    selection.assign_group(0);
+    model.view.tick.0 += 1;
+}
+
 /// Has the stream's effects sound, a loop among them, in a view that holds the whole battle.
 fn add_sounds(app: &mut App) -> TestResult {
     let directory = tempfile::tempdir()?.keep();
@@ -1751,6 +1760,8 @@ fn add_sounds(app: &mut App) -> TestResult {
         ("bolt", false),
         ("hit", false),
         ("beam", true),
+        ("ui_group", false),
+        ("alert_unit_ready", false),
     ];
     let entries = entries.map(|(name, looped)| entry(name, looped)).join(", ");
     let text = format!("(format_version: 1, voices: 8, sounds: [{entries}])");
@@ -1758,6 +1769,16 @@ fn add_sounds(app: &mut App) -> TestResult {
     let (send, commands) = std::sync::mpsc::sync_channel(256);
     let sounds = client::sound::catalog::Sounds::load(&directory)?;
     client::sound::install(app, sounds, send);
+    let mut selection = client::battle_selection::BattleSelection::default();
+    selection.select_only(sim_types::EntityId(1));
+    let mut model = client::battle_hud::model::HudModel::default();
+    model.viewer = Some(sim_types::PlayerId(0));
+    let units = app.world().resource::<client::CatalogResource>().0.clone();
+    let upgrades = sim_core::upgrades::UpgradeCatalog::default();
+    model.catalog = client::battle_hud::catalog::CommandCatalog::build(&units, &upgrades, |_| None);
+    app.insert_resource(selection)
+        .insert_resource(model)
+        .add_systems(Update, keep_the_interface_busy);
     // Without a projection the view is a cube of the world's units, here of 200 each way.
     let view = Transform::from_scale(Vec3::splat(200.0));
     app.world_mut().spawn((

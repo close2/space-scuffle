@@ -1,0 +1,55 @@
+//! Sounds that can be told apart by what the mixer is told: every name has a clip of its own length.
+
+use std::fmt::Write as _;
+use std::sync::mpsc::Receiver;
+
+use client::sound::catalog::Sounds;
+use client::sound::mixer::Command;
+
+/// Frames of the first name's clip, three tenths of a second; each further name has one more.
+const SHORTEST: usize = 14_400;
+
+/// A steady level of `frames` frames as a mono WAV file of 16 bits.
+fn clip(frames: usize) -> Vec<u8> {
+    let (rate, data) = (48_000_u32, 2 * u32::try_from(frames).expect("a short clip"));
+    let mut bytes = b"RIFF".to_vec();
+    bytes.extend((36 + data).to_le_bytes());
+    bytes.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    bytes.extend(rate.to_le_bytes());
+    bytes.extend((2 * rate).to_le_bytes());
+    bytes.extend(b"\x02\0\x10\0data");
+    bytes.extend(data.to_le_bytes());
+    bytes.extend([0, 0x20].repeat(frames));
+    bytes
+}
+
+/// A sound for each of `names`.
+pub fn sounds(names: &[&str]) -> Sounds {
+    let root = tempfile::tempdir().expect("a directory");
+    let path = |part: &str| root.path().join(part);
+    std::fs::create_dir(path("catalog")).expect("a directory");
+    std::fs::create_dir(path("audio")).expect("a directory");
+    let mut entries = String::new();
+    for (index, name) in names.iter().enumerate() {
+        std::fs::write(path(&format!("audio/{index}.wav")), clip(SHORTEST + index))
+            .expect("a clip");
+        let numbers = "gain: 1.0, repeat: 0.0, at_once: 4";
+        writeln!(
+            entries,
+            r#"(name: "{name}", files: ["{index}.wav"], {numbers}),"#
+        )
+        .expect("a string takes everything");
+    }
+    let catalog = format!("(format_version: 1, voices: 32, sounds: [{entries}])");
+    std::fs::write(path("catalog/sounds.ron"), catalog).expect("a catalog");
+    Sounds::load(root.path()).expect("the catalog is valid")
+}
+
+/// Which of `names` have started since this was last asked, in order.
+pub fn started<'a>(commands: &Receiver<Command>, names: &[&'a str]) -> Vec<&'a str> {
+    let name = |command| match command {
+        Command::Start { clip, .. } => Some(names[clip.frames() - SHORTEST]),
+        _ => None,
+    };
+    commands.try_iter().filter_map(name).collect()
+}
