@@ -467,6 +467,13 @@ impl Lockstep {
         self.play()?.resumes_in()
     }
 
+    /// What is left of the countdown after an interruption, under a pause too. A pause counts only
+    /// from its end on.
+    #[must_use]
+    pub fn countdown_left(&self) -> Option<Duration> {
+        self.play()?.countdown.left()
+    }
+
     /// What speaks for the other player's game having been closed, in which case the interrupted
     /// match goes on only if they come back into it. `None` while it is not interrupted or nothing is
     /// known, and while they come back.
@@ -743,7 +750,11 @@ impl Lockstep {
                 }
             }
             Stage::Linked(link) => {
-                link.play.advance(elapsed, silence < OUTAGE_NOTICE);
+                // Whoever is on the way back is heard, but does not play yet. Before the first tick
+                // there is nothing to interrupt (`outage_left`), and a pause counts.
+                let is_interrupted =
+                    link.play.tick() > 0 && (silence >= OUTAGE_NOTICE || link.shipment.is_some());
+                link.play.advance(elapsed, is_interrupted);
                 if let Some(shipment) = &mut link.shipment {
                     shipment.advance(elapsed);
                 }

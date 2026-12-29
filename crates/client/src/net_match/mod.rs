@@ -283,6 +283,13 @@ impl NetMatch {
         self.session.peer_pause_left()
     }
 
+    /// What is left of the countdown after an interruption, under a pause too. A pause counts only
+    /// from its end on.
+    #[must_use]
+    pub fn countdown_left(&self) -> Option<Duration> {
+        self.session.countdown_left()
+    }
+
     /// Pauses the match for both players, or ends the local player's pause.
     ///
     /// # Errors

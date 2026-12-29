@@ -613,6 +613,149 @@ fn a_crash_in_a_pause_does_not_spend_the_pause() -> TestResult {
     Ok(())
 }
 
+/// What `[own, peer]` may still pause by the count of `session`.
+fn allowances(session: &Lockstep) -> Result<[Duration; 2], AnyError> {
+    let own = session.pause_left().ok_or("a match")?;
+    Ok([own, session.peer_pause_left().ok_or("a match")?])
+}
+
+/// Runs until both sides play and nothing counts down. Asserts that no pause got shorter meanwhile.
+fn run_past_the_countdown(game: &mut ToyMatch, stayed: usize) -> TestResult {
+    let before = allowances(&game.pair.sides[stayed])?;
+    let mut has_counted = [false; 2];
+    for _ in 0..2_000 {
+        let left = game.pair.sides.each_ref().map(Lockstep::countdown_left);
+        for side in 0..2 {
+            has_counted[side] |= left[side].is_some();
+        }
+        if has_counted == [true; 2] && left == [None; 2] {
+            let after = allowances(&game.pair.sides[stayed])?;
+            for (before, after) in before.into_iter().zip(after) {
+                assert!(
+                    before.abs_diff(after) < SECOND,
+                    "{before:?}, then {after:?}"
+                );
+            }
+            return Ok(());
+        }
+        game.run(35)?;
+    }
+    Err("the match does not go on".into())
+}
+
+/// Asserts that both sides count the pauses alike but for `margin`.
+fn assert_count_alike(game: &ToyMatch, margin: Duration) -> TestResult {
+    let [host, [own, peer]] = [
+        allowances(&game.pair.sides[0])?,
+        allowances(&game.pair.sides[1])?,
+    ];
+    for (host, guest) in host.into_iter().zip([peer, own]) {
+        assert!(host.abs_diff(guest) < margin, "{host:?} and {guest:?}");
+    }
+    Ok(())
+}
+
+/// Asserts that the pause of `side` stands and counts on both sides, and that the match goes on once
+/// it is ended.
+fn assert_pause_counts_and_ends(game: &mut ToyMatch, side: usize) -> TestResult {
+    let ticks = game.common();
+    let before = allowances(&game.pair.sides[side])?;
+    game.run(10_000)?;
+    assert_eq!(game.common(), ticks, "it stands");
+    let step = game.pair.sides[other(side)].next_tick();
+    let (by_us, by_peer) = (false, true);
+    assert_eq!(step, Step::Wait(Wait::Paused { by_us, by_peer }));
+    let after = allowances(&game.pair.sides[side])?;
+    assert!(before[0].abs_diff(after[0]).abs_diff(10 * SECOND) < SECOND);
+    assert_eq!(before[1], after[1]);
+    game.pair.sides[side].set_paused(false)?;
+    game.run(5_000)?;
+    assert!(game.common() > ticks + 80);
+    Ok(())
+}
+
+/// The player who stayed pauses while nobody answers, while the other one runs the past again, or in
+/// the countdown.
+#[test]
+fn a_pause_costs_nothing_while_the_other_player_is_not_back() -> TestResult {
+    for (stayed, moment) in (0..2).flat_map(|side| (0..3).map(move |moment| (side, moment))) {
+        let lost = other(stayed);
+        let mut game = ToyMatch::running(5, Weather::ROUGH, 5_000)?;
+        game.pair.asleep[lost] = true;
+        game.run(10_000)?;
+        if moment == 0 {
+            game.pair.sides[stayed].set_paused(true)?;
+        }
+        game.run(200_000)?;
+        game.pair.asleep[lost] = false;
+        game.replayed = 0;
+        game.restart(lost, 101)?;
+        game.run_until(stayed, |stage| matches!(stage, ReturnStage::Replays { .. }))?;
+        if moment == 1 {
+            game.pair.sides[stayed].set_paused(true)?;
+        }
+        game.run(200_000)?;
+        game.replayed = 20;
+        if moment == 2 {
+            while game.pair.sides[stayed].countdown_left().is_none() {
+                game.run(5)?;
+            }
+            game.pair.sides[stayed].set_paused(true)?;
+        }
+        run_past_the_countdown(&mut game, stayed)?;
+        let [own, _] = allowances(&game.pair.sides[stayed])?;
+        assert!(own + SECOND > PAUSE_ALLOWANCE, "{own:?} at {moment}");
+        assert_count_alike(&game, SECOND)?;
+        assert_pause_counts_and_ends(&mut game, stayed)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pause_from_before_an_interruption_goes_on_with_what_it_had_left() -> TestResult {
+    for stayed in 0..2 {
+        let lost = other(stayed);
+        let mut game = ToyMatch::running(6, Weather::ROUGH, 5_000)?;
+        game.pair.sides[stayed].set_paused(true)?;
+        game.run(60_000)?;
+        game.pair.asleep[lost] = true;
+        game.run(200_000)?;
+        game.pair.asleep[lost] = false;
+        game.restart(lost, 101)?;
+        run_past_the_countdown(&mut game, stayed)?;
+        let [own, _] = allowances(&game.pair.sides[stayed])?;
+        // The silence is an interruption only after a while.
+        let spent = PAUSE_ALLOWANCE.abs_diff(own);
+        assert!(spent > 59 * SECOND && spent < 65 * SECOND, "{spent:?}");
+        assert_count_alike(&game, SECOND)?;
+        assert_pause_counts_and_ends(&mut game, stayed)?;
+    }
+    Ok(())
+}
+
+/// The line breaks just before the other side can hear of the pause, so only one side counts the time
+/// until it is noticed.
+#[test]
+fn a_pause_that_the_line_swallows_stands_once_it_is_back() -> TestResult {
+    for side in 0..2 {
+        let mut game = ToyMatch::running(8, Weather::CLEAR, 5_000)?;
+        game.pair.sides[side].set_paused(true)?;
+        game.pair.network.weather.cut = true;
+        game.run(200_000)?;
+        game.pair.network.weather.cut = false;
+        run_past_the_countdown(&mut game, side)?;
+        assert_count_alike(&game, OUTAGE_NOTICE + SECOND)?;
+        assert_pause_counts_and_ends(&mut game, side)?;
+        // Spent on one side first, it ends on both.
+        let ticks = game.common();
+        game.pair.sides[side].set_paused(true)?;
+        game.run(u64::try_from(PAUSE_ALLOWANCE.as_millis())?)?;
+        assert!(game.common() > ticks + 100);
+        assert_eq!([game.end(0), game.end(1)], [None, None]);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_slow_replay_is_waited_for_and_both_sides_see_how_far_it_is() -> TestResult {
     let mut game = ToyMatch::running(3, Weather::ROUGH, 120_000)?;

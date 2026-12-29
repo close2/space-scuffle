@@ -1431,10 +1431,15 @@ fn a_player_who_comes_back_has_the_control_groups_and_the_camera_of_before() {
     // Nearer than a match opens with, as the wheel does.
     (camera.target, camera.distance) = (place, 14.0);
     ben.step(1);
+    let saved = view(&mut ben);
+    ben.with_key_held(KeyCode::ControlLeft, |ben| ben.tap_key(KeyCode::F3));
+    let mut camera = cameras.single_mut(ben.app.world_mut());
+    camera.target = place + Vec2::new(6.0, 4.0);
+    ben.step(1);
     let before = view(&mut ben);
-    assert!(before.0.distance(place) < 1.0, "{before:?}");
-    // A fixed part, a count for each group and the four units.
-    let full = 9 + 12 + 10 * 2 + 4 * 4 + 8;
+    assert!(before.0.distance(saved.0) > 3.0, "{before:?}");
+    // A fixed part, a count for each group, the four units and one saved place of four.
+    let full = 9 + 12 + 10 * 2 + 4 * 4 + 4 + 12 + 8;
     until(&mut [&mut ada, &mut ben], "the groups' file", |_| {
         let files = kept_files(home, "groups");
         files.iter().any(|it| it.metadata().unwrap().len() == full)
@@ -1455,6 +1460,8 @@ fn a_player_who_comes_back_has_the_control_groups_and_the_camera_of_before() {
     assert_eq!(ben.selection().ids(), &own[..1]);
     ben.tap_key(KeyCode::Digit7);
     assert_eq!(ben.selection().ids(), &own[1..]);
+    ben.tap_key(KeyCode::F3);
+    assert_eq!(view(&mut ben), saved);
     assert_eq!(kept_files(home, "groups").len(), 1, "for another crash");
 
     decide(&mut ada, &mut ben);

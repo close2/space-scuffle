@@ -160,6 +160,7 @@ fn observe_outage(
         since: Duration::ZERO,
         pause_left: Duration::from_secs(180),
         peer_pause_left: Duration::from_secs(180),
+        countdown_left: Duration::ZERO,
         waited: Duration::ZERO,
         question: None,
         last_guest: None,
@@ -656,6 +657,7 @@ fn a_hosts_answer_takes_a_press_only_after_a_moment() {
         since: Duration::ZERO,
         pause_left: Duration::ZERO,
         peer_pause_left: Duration::ZERO,
+        countdown_left: Duration::ZERO,
         waited: Duration::ZERO,
         question: Some(Question {
             id: 3,
