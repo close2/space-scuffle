@@ -13,7 +13,7 @@ if OS == 'win':
         getattr(u, f).argtypes = {'SetWindowPos': [wt.HWND, wt.HWND] + [ctypes.c_int] * 4 + [wt.UINT], 'ShowWindow': [wt.HWND, ctypes.c_int], 'ClientToScreen': [wt.HWND, ctypes.c_void_p],
             'GetClientRect': [wt.HWND, ctypes.c_void_p], 'GetWindowThreadProcessId': [wt.HWND, ctypes.c_void_p]}.get(f, [wt.HWND])
     u.GetForegroundWindow.restype = wt.HWND
-    VK = dict(ctrl=0x11, shift=0x10, alt=0x12, Escape=0x1B, BackSpace=8, Return=13, **{f'F{i}': 0x6F + i for i in range(1, 13)})
+    VK = dict(ctrl=0x11, shift=0x10, alt=0x12, Escape=0x1B, BackSpace=8, Return=13, space=32, **{f'F{i}': 0x6F + i for i in range(1, 13)})
     def screen(): return u.GetSystemMetrics(0), u.GetSystemMetrics(1)
     class Win:
         def __init__(s, pid): s.pid = pid; s.h = None
@@ -44,7 +44,7 @@ if OS == 'win':
 elif OS == 'mac':
     import Quartz as Q
     KC = dict(zip('asdfhgzxcv', range(10)), b=11, q=12, w=13, e=14, r=15, y=16, t=17, o=31, u=32, i=34, p=35, l=37, j=38, k=40, n=45, m=46, ctrl=59, shift=56, alt=58,
-              Escape=53, BackSpace=51, Return=36, F1=122, F2=120, F3=99, F4=118, F5=96, F6=97, F7=98, F8=100, F9=101, F10=109,
+              Escape=53, BackSpace=51, Return=36, space=49, F1=122, F2=120, F3=99, F4=118, F5=96, F6=97, F7=98, F8=100, F9=101, F10=109,
               **{'1': 18, '2': 19, '3': 20, '4': 21, '5': 23, '6': 22, '7': 26, '8': 28, '9': 25, '0': 29})
     MODS = dict(ctrl=Q.kCGEventFlagMaskControl, shift=Q.kCGEventFlagMaskShift, alt=Q.kCGEventFlagMaskAlternate)
     def screen(): b = Q.CGDisplayBounds(Q.CGMainDisplayID()); return int(b.size.width), int(b.size.height)
