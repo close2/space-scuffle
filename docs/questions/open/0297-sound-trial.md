@@ -1,0 +1,23 @@
+# Q0297: Do the first twelve sound effects sound right?
+
+- **Asked:** 2026-12-29
+- **Blocking:** no
+- **Default until answered:** the direction is right, and each sound is made by the way that suits it: Flow for glass, creatures, blades and
+  machines; CC0 recordings for rifles; synthesis for the interface and alerts. The media agent goes on with part 1 (the battle)
+
+## Question
+
+The media agent made the trial of `docs/media/missing-audio.md`: twelve sounds, two takes each (media repository, `audio/trial/`, commit
+`817315e1`). Take 1 is cut from Google Flow clips, take 2 is built from CC0 recordings and synthesis. No person has listened to them: they were
+judged by their spectrum and level only.
+
+1. Is the direction right: glass bubbles, no words, short and dry?
+2. Which sounds are wrong, and what is wrong with them?
+3. Take 1 or take 2 for a sound, where you prefer one clearly.
+
+To listen, on the development server: `~/scratch/audio/mix.wav` (a small fight, 20 s), `take-1.wav` and `take-2.wav`. In both takes a new sound
+comes every 2 s, in this order: rifle, siege gun, plasma bolt, acid spit, claws, rocket hit, bubble breaking, base under attack, click, and the
+selection of Aegis Pulse Bot, Razor Mantis and Feral Ghoul.
+
+## Answer
+
