@@ -33,6 +33,7 @@ use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::view::ExtractedWindows;
 use bevy::render::RenderApp;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderSet};
+use bevy::window::RawHandleWrapper;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -127,7 +128,9 @@ const VIRTUAL_GPU_VAR: &str = "SPACE_SCUFFLE_VIRTUAL_GPU";
 /// the size it asked for, from the first frame on.
 ///
 /// The requested size is the window's logical size when it was spawned, times its current scale
-/// factor (1 on the harness's virtual displays). Outside the harness, a person may resize a window
+/// factor (1 on the harness's virtual displays). Only a window that the system shows can be changed by a
+/// display; one without a native handle, as in the tests without `winit`, has the size its program gives
+/// it and is not checked. Outside the harness, a person may resize a window
 /// freely, so the plugin adds nothing. [`RenderCompatibilityPlugin`] installs it; apps without
 /// that plugin, such as the map editor, add it themselves.
 pub struct WindowSizeCheckPlugin;
@@ -171,7 +174,7 @@ fn record_requested_window_sizes(
     reason = "Bevy passes system parameters by value"
 )]
 fn check_window_sizes(
-    windows: Query<'_, '_, (&Window, &RequestedWindowSize)>,
+    windows: Query<'_, '_, (&Window, &RequestedWindowSize), With<RawHandleWrapper>>,
     frames: Res<'_, bevy::core::FrameCount>,
     mut exit: EventWriter<'_, AppExit>,
     mut reported: Local<'_, bool>,
@@ -464,5 +467,22 @@ mod tests {
         assert!(!driver_stalls_on_anisotropic_hex_tiling(
             "driverInfo = 535.183.01"
         ));
+    }
+
+    /// Its program alone gives such a window its size, and an exit would end a network match in it.
+    #[test]
+    fn a_window_without_a_native_one_may_change_its_size() {
+        let mut app = App::new();
+        app.init_resource::<bevy::core::FrameCount>()
+            .add_systems(First, record_requested_window_sizes)
+            .add_systems(Last, check_window_sizes);
+        app.world_mut().spawn(Window::default());
+        app.update();
+        app.world_mut().resource_mut::<bevy::core::FrameCount>().0 = 1;
+        let mut windows = app.world_mut().query::<&mut Window>();
+        let mut shown = windows.single_mut(app.world_mut());
+        shown.resolution.set(640.0, 480.0);
+        app.update();
+        assert_eq!(app.should_exit(), None);
     }
 }
