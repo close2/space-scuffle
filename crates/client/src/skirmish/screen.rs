@@ -434,6 +434,7 @@ impl Screen<'_> {
                 self.net.put_offer_aside();
             }
             Some(NetButton::YesExit) => return true,
+            Some(NetButton::Cancel) if self.net.is_coming_back() => self.net.stop_looking(),
             Some(_) => self.net.leave(),
             None => {}
         }

@@ -87,6 +87,7 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
         question: None,
         last_guest: None,
         search: None,
+        waits_left: None,
         peer_is_near: false,
         map_differs: false,
         detail: None,
@@ -927,9 +928,13 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
     net.go_back(&content())?;
     assert_eq!(net.take_request(), Some(NetRequest::Return(None)));
     let agreed = setup("pit")?;
-    for (stage, title) in [
-        (ReturnStage::Asks, "Looking for Ben"),
-        (ReturnStage::Receives, "Fetching the match"),
+    for (stage, title, button) in [
+        (ReturnStage::Asks, "Looking for Ben", NetButton::Cancel),
+        (
+            ReturnStage::Receives,
+            "Fetching the match",
+            NetButton::Leave,
+        ),
     ] {
         net.observe(&SessionReport {
             coming_back: Some(stage),
@@ -937,7 +942,7 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
         });
         let sign = net.lobby_sign(&content()).ok_or("a sign")?;
         assert_eq!(sign.title, title);
-        assert_eq!(sign.buttons, [NetButton::Leave]);
+        assert_eq!(sign.buttons, [button]);
     }
     net.observe(&report(Phase::Replaying(&agreed), None));
     assert!(matches!(net.view(), NetView::Agreed { .. }));
@@ -953,6 +958,44 @@ fn a_host_that_goes_back_into_its_match_can_wait_for_a_guest_after_it() -> TestR
     assert_eq!(net.take_request(), Some(NetRequest::Leave));
     net.resume_hosting();
     assert!(matches!(net.take_request(), Some(NetRequest::Host(it)) if it.port == 7250));
+    Ok(())
+}
+
+#[test]
+fn a_player_who_looks_for_the_other_one_reads_how_long_that_makes_sense() -> TestResult {
+    let mut sides = [offered()?, offered_to_guest(None)?];
+    for (net, moved) in sides
+        .iter_mut()
+        .zip(["what is my IP", "press \"Cancel\" and type it"])
+    {
+        net.go_back(&content())?;
+        let asks = SessionReport {
+            coming_back: Some(ReturnStage::Asks),
+            ..report(Phase::Returning, None)
+        };
+        let mut words = |waits_left, since, detail| {
+            net.observe(&SessionReport {
+                waits_left,
+                since: Duration::from_secs(since),
+                detail,
+                ..asks
+            });
+            let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+            Ok::<_, &str>(sign.lines.join("\n"))
+        };
+        let early = words(Some(Duration::from_millis(492_300)), 14, None)?;
+        assert!(early.contains("for up to 8:13 more"), "{early}");
+        assert!(!early.contains("Nobody has answered yet"), "{early}");
+        let late = words(None, 1, Some("The port is taken."))?;
+        assert!(!late.contains("for up to"), "it is not known: {late}");
+        for part in ["Nobody has answered yet", moved, "The port is taken."] {
+            assert!(late.contains(part), "{late}");
+        }
+        net.stop_looking();
+        assert!(matches!(net.take_request(), Some(NetRequest::Return(None))));
+        assert_eq!(net.take_request(), Some(NetRequest::StopLooking));
+        assert!(!net.is_on());
+    }
     Ok(())
 }
 

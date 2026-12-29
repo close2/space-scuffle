@@ -223,6 +223,7 @@ fn open(
         | NetRequest::GiveUpOther(_)
         | NetRequest::SetPaused(_)
         | NetRequest::Decline
+        | NetRequest::StopLooking
         | NetRequest::Leave => return None,
     })
 }
@@ -310,14 +311,19 @@ impl SessionLink {
         Some((Search::Found, address))
     }
 
+    /// What a returning host should know while it looks for its guest with `net`.
+    fn port_note(&self, net: &NetMatch) -> Option<&str> {
+        self.port_note.as_deref().filter(|_| net.is_looking())
+    }
+
     /// What a player should know whose way back has met no answer.
-    fn unanswered_note(&mut self) -> Option<String> {
+    fn unanswered_note(&self) -> Option<String> {
         let unknown = self
             .seeking
             .as_ref()
             .filter(|it| it.stage() == Search::Unknown);
         let unknown = unknown.map(|it| unknown_name(&it.address().host));
-        self.port_note.take().or(unknown)
+        self.port_note.clone().or(unknown)
     }
 
     /// Runs `open` on a thread of its own.
@@ -362,6 +368,25 @@ impl SessionLink {
         if let Some((held, seeking)) = sought.filter(|_| is_lost) {
             tell_given_up_at(held.ticket(), (seeking.address(), names), farewells);
         }
+    }
+
+    /// Has the setup screen offer the match again that this side has looked for.
+    fn hand_back(&mut self, back: &mut WayBack) {
+        match self.ticket.give_back() {
+            Some(held) => back.put_back(held),
+            None => back.look_again(),
+        }
+    }
+
+    /// How long the other player's game may still wait for this side, which looks for it. Ends the search
+    /// of `net` once that time is over.
+    fn follow_wait(&self, net: &mut NetMatch) -> Option<Duration> {
+        let held = self.ticket.held().filter(|_| net.is_looking())?;
+        let left = held.time_left()?;
+        if left.is_zero() {
+            net.stop_looking();
+        }
+        Some(left)
     }
 
     /// Ends whatever is there, and writes the match down if every match is recorded.
@@ -668,6 +693,16 @@ pub(in crate::skirmish) fn serve_requests(
                     warn!("The match goes on: {error}");
                 }
             }
+            NetRequest::StopLooking => {
+                if let Some(net) = &mut net {
+                    net.stop_looking();
+                }
+                link.hand_back(&mut back);
+                link.close(&trial);
+                commands.queue(part_from_match);
+                net = None;
+                is_parting = true;
+            }
             NetRequest::Decline | NetRequest::Leave => {
                 if let (NetRequest::Decline, Some(net)) = (&request, &mut net) {
                     net.decline();
@@ -758,6 +793,7 @@ pub(in crate::skirmish) fn report_session(
                 question: None,
                 last_guest: None,
                 search: None,
+                waits_left: None,
                 peer_is_near: false,
                 map_differs: false,
                 detail: link.detail.as_deref(),
@@ -768,6 +804,7 @@ pub(in crate::skirmish) fn report_session(
     cover_the_past(&net, &mut load);
     link.record(&net, &battle, &trial);
     let search = link.follow_search(&mut net);
+    let waits_left = link.follow_wait(&mut net);
     link.follow_ticket(&mut net, &battle, folder.as_deref(), time.delta());
     if matches!(net.phase(), Phase::Waiting) {
         link.waited += time.delta();
@@ -810,12 +847,13 @@ pub(in crate::skirmish) fn report_session(
         question: net.question(),
         last_guest: net.last_guest(),
         search: search.as_ref().map(|(search, at)| (*search, at)),
+        waits_left,
         peer_is_near,
         map_differs: link
             .compared
             .as_ref()
             .is_some_and(|(_, _, differs)| *differs),
-        detail: link.detail.as_deref(),
+        detail: link.detail.as_deref().or_else(|| link.port_note(&net)),
     });
 }
 

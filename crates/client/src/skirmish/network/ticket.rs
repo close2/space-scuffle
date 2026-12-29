@@ -530,13 +530,15 @@ fn claim(path: PathBuf, now: SystemTime) -> Option<Claimed> {
     })
 }
 
-/// Whether the other player may still wait at `now` for a game that ran at `seen`. The clock may
-/// have been set back a little meanwhile.
+/// Whether the other player may still wait at `now` for a game that ran at `seen`.
 fn is_recent(seen: SystemTime, now: SystemTime) -> bool {
-    let apart = now
-        .duration_since(seen)
-        .unwrap_or_else(|error| error.duration());
-    apart < USEFUL
+    apart(seen, now) < USEFUL
+}
+
+/// The time between `seen` and `now`. The clock may have been set back a little meanwhile.
+fn apart(seen: SystemTime, now: SystemTime) -> Duration {
+    now.duration_since(seen)
+        .unwrap_or_else(|error| error.duration())
 }
 
 /// Reads `file`, if it holds a whole ticket of any format.
@@ -581,11 +583,13 @@ impl HeldTicket {
     /// Whether the other player may still wait. No failure to find out counts against it.
     #[must_use]
     pub fn is_useful(&self) -> bool {
-        let seen = self
-            .file
-            .metadata()
-            .and_then(|metadata| metadata.modified());
-        seen.map_or(true, |seen| is_recent(seen, SystemTime::now()))
+        self.time_left().is_none_or(|left| !left.is_zero())
+    }
+
+    /// The longest time for which the other player's game may still wait, if that can be told.
+    pub(super) fn time_left(&self) -> Option<Duration> {
+        let seen = self.file.metadata().and_then(|it| it.modified()).ok()?;
+        Some(USEFUL.saturating_sub(apart(seen, SystemTime::now())))
     }
 
     /// Removes the file, because the match is over for this player.
@@ -745,6 +749,14 @@ impl TicketKeeper {
     pub(super) fn discard(&mut self) {
         if let Keeping::Held(held) = std::mem::replace(&mut self.keeping, Keeping::Done) {
             held.discard();
+        }
+    }
+
+    /// Gives the ticket out of the match's keeping, for another try.
+    pub(super) fn give_back(&mut self) -> Option<HeldTicket> {
+        match std::mem::replace(&mut self.keeping, Keeping::Done) {
+            Keeping::Held(held) => Some(*held),
+            Keeping::Before | Keeping::Done => None,
         }
     }
 

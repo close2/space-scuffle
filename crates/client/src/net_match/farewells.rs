@@ -101,7 +101,7 @@ impl Farewells {
 
     /// Has the players told whose new addresses are known by now.
     fn follow_sought(&mut self) {
-        for mut sought in std::mem::take(&mut self.sought) {
+        for sought in std::mem::take(&mut self.sought) {
             match sought.looking.found() {
                 Found::Pending => self.sought.push(sought),
                 Found::Nowhere => {}

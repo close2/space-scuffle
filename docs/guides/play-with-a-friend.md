@@ -116,7 +116,8 @@ tried this on a person's Mac yet; `README.txt` says what else there is.
   within a second or two of the crash; the selection and the saved views do not. If the match ended before you were
   back, your game says who won and why, as long as your friend's game is still open, whatever it shows (only if you had closed
   the window yourself while the line was down: until your friend hosts or joins the next match). If
-  "…'s game does not answer", check the line and try again; if your friend's game was closed too, the match is over,
+  "Nobody has answered yet", check the line: your game looks on until the other one cannot wait any longer, and says how
+  long that is at the most. *Cancel* goes back to the offer, with the match as it was. If your friend's game was closed too, the match is over,
   because it lives only while one of the two games stays open. A host whose friend is outside the home needs the same UDP
   port as before; the game opens it by itself. After closing the window yourself there is no way back: that counts as
   leaving.

@@ -110,6 +110,9 @@ pub struct SessionReport<'a> {
     /// How the search for the lost host beside the address it had stands, and where it is looked for,
     /// if there is one.
     pub search: Option<(Search, &'a JoinAddress)>,
+    /// How long the other player's game may still wait at the most for this side, which looks for it to
+    /// come back into the match, if that can be told.
+    pub waits_left: Option<Duration>,
     /// Whether the other player is in this home network.
     pub peer_is_near: bool,
     /// Whether the agreed map is here, but is not the one the host has.
@@ -246,7 +249,7 @@ impl Stand {
 }
 
 /// `time` in seconds, rounded up, so that a countdown reaches zero when the time is over.
-fn whole_seconds(time: Duration) -> u64 {
+pub(super) fn whole_seconds(time: Duration) -> u64 {
     time.as_millis().div_ceil(1000).try_into().unwrap_or(0)
 }
 

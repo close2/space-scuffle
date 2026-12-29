@@ -259,6 +259,18 @@ impl NetMatch {
         self.session.coming_back_stage()
     }
 
+    /// Whether this side looks for the other player of the match its game was closed in, who has not
+    /// answered yet.
+    #[must_use]
+    pub fn is_looking(&self) -> bool {
+        self.is_returning() && self.coming_back_stage() == Some(ReturnStage::Asks)
+    }
+
+    /// Ends that search and tells the other player nothing. See [`Lockstep::stop_looking`].
+    pub(crate) fn stop_looking(&mut self) {
+        self.session.stop_looking();
+    }
+
     /// Whether this side is on the way back into the match its game was closed in.
     #[must_use]
     pub fn is_returning(&self) -> bool {
