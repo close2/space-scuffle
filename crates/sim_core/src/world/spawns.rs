@@ -26,10 +26,10 @@
 //!   never blocks, air and ground keep their own classes. Units created earlier in the same batch
 //!   count, because [`SimWorld::commit_placed_spawn`] adds each to the occupancy.
 //! - The occupancy is rebuilt from the live units once per batch, before the batch's first
-//!   search with placement enabled; each point then reads only the occupancy's buckets near it.
+//!   search with placement enabled; a search reads only the occupancy's buckets within its reach.
 //! - The rings are tried in a fixed order (the centre, then 0.5, 1.0, … world units, eight
-//!   directions each, counter-clockwise from +x), so the chosen point is deterministic; a point is
-//!   tested against terrain before units, and the units only decide among terrain-valid points.
+//!   directions each, counter-clockwise from +x), so the chosen point is deterministic. The tests
+//!   of one point are pure, so their order only decides what a refused point costs.
 //! - A warp-in's point (plan `2026-12-02-morphs-larva-warpin-power` D-13) is tested alone, with
 //!   placement enabled, against an occupancy rebuilt for that test.
 //! - A timed life draws exactly one integer from the world's generator when its random extra is
@@ -58,10 +58,20 @@ pub(crate) const RING_DIRECTIONS: i32 = 8;
 pub(crate) struct SpawnOccupancy {
     /// The occupancy holds every live unit of the batch's world, the batch's own included.
     ready: bool,
-    /// Places found for units of the batch that are not committed yet (a hatching pair, plan
+    /// Places found for units that are not committed yet (a hatching pair, plan
     /// `2026-12-05-half-unit-supply` D-6): centre, collision radius and class. A later search of
     /// the batch avoids them as it avoids committed units.
     reserved: Vec<(SimVec2, SimScalar, CollisionClass)>,
+    /// Scratch of one search: centre and collision radius of the bodies within its reach.
+    bodies: Vec<(SimVec2, SimScalar)>,
+}
+
+impl SpawnOccupancy {
+    /// Forgets the places reserved for units that will not be committed after all (an egg that
+    /// stays); the live units it holds are as they were.
+    pub(crate) fn forget_reserved(&mut self) {
+        self.reserved.clear();
+    }
 }
 
 /// Whether discs of radius `a_radius` at `a` and `b_radius` at `b` overlap; touching discs do
@@ -107,6 +117,13 @@ impl SimWorld {
     ///
     /// # Errors
     /// Those of [`Self::spawn_place`].
+    // PERFORMANCE RATIONALE:
+    // Why: An egg in a crowd searches all its rings every tick for minutes, and most points have a
+    // unit on them. Walking the footprint's cells there was half of the search's cost, and looking
+    // the units up anew for each point most of the rest.
+    // What: The bodies within reach of the rings are listed once, when the centre is taken, and
+    // tested first; the footprint is walked only where none stands.
+    // Trade-off: A search that ends on the first ring has listed bodies it did not need.
     pub(crate) fn spawn_place_from(
         &mut self,
         side: BaseSide,
@@ -143,8 +160,16 @@ impl SimWorld {
         } else {
             None
         };
-        if self.spawn_point_free(&policy, body, &occupancy.reserved, centre)? {
+        occupancy.bodies.clear();
+        if let Some(body) = body {
+            self.list_bodies(occupancy, body, centre, SimScalar::ZERO)?;
+        }
+        let radius = body.map_or(SimScalar::ZERO, |(radius, _)| radius);
+        if self.spawn_point_free(&policy, radius, &occupancy.bodies, centre) {
             return Ok(Some(centre));
+        }
+        if let Some(body) = body {
+            self.list_bodies(occupancy, body, centre, range)?;
         }
         let mut distance = RING_STEP;
         while distance <= range {
@@ -152,7 +177,7 @@ impl SimWorld {
                 let angle = SimAngle::from_degrees(360 / RING_DIRECTIONS * step);
                 let offset = SimVec2::new(angle.cos(), angle.sin()) * distance;
                 let point = centre + side.turn(offset);
-                if self.spawn_point_free(&policy, body, &occupancy.reserved, point)? {
+                if self.spawn_point_free(&policy, radius, &occupancy.bodies, point) {
                     return Ok(Some(point));
                 }
             }
@@ -196,7 +221,9 @@ impl SimWorld {
                 policy.layer,
             ),
         );
-        self.spawn_point_free(&policy, Some(body), &[], point)
+        let mut occupancy = SpawnOccupancy::default();
+        self.list_bodies(&mut occupancy, body, point, SimScalar::ZERO)?;
+        Ok(self.spawn_point_free(&policy, body.0, &occupancy.bodies, point))
     }
 
     /// Reserves `point` for the not yet committed `unit` in `occupancy`, so the batch's later
@@ -235,17 +262,46 @@ impl SimWorld {
         Ok(())
     }
 
-    /// Whether `point` takes a created unit of motion `policy`: inside the layer's walkable area,
-    /// with a connected footprint on the ground, and, for a `body` (collision radius and class,
-    /// placement enabled), overlapping no unit of the occupancy it collides with.
-    fn spawn_point_free(
+    /// Lists in `occupancy` the bodies a unit of collision `radius` and `class` could overlap at any
+    /// point within `range` world units of `centre`: the units of the world's occupancy and the
+    /// reserved places, of the classes `class` touches.
+    ///
+    /// # Errors
+    /// Those of [`Self::occupancy_bodies`].
+    fn list_bodies(
         &mut self,
+        occupancy: &mut SpawnOccupancy,
+        (radius, class): (SimScalar, CollisionClass),
+        centre: SimVec2,
+        range: SimScalar,
+    ) -> Result<(), ProductionInvariant> {
+        let SpawnOccupancy {
+            reserved, bodies, ..
+        } = occupancy;
+        bodies.clear();
+        bodies.extend(
+            reserved
+                .iter()
+                .filter(|&&(_, _, other)| class.touches(other))
+                .map(|&(at, other, _)| (at, other)),
+        );
+        self.occupancy_bodies((centre, range), radius, class, bodies)
+    }
+
+    /// Whether `point` takes a created unit of motion `policy` and collision `radius`: inside the
+    /// layer's walkable area, overlapping none of `bodies` (centre and collision radius; empty
+    /// without placement enabled), with a connected footprint on the ground.
+    fn spawn_point_free(
+        &self,
         policy: &MotionPolicy,
-        body: Option<(SimScalar, CollisionClass)>,
-        reserved: &[(SimVec2, SimScalar, CollisionClass)],
+        radius: SimScalar,
+        bodies: &[(SimVec2, SimScalar)],
         point: SimVec2,
-    ) -> Result<bool, ProductionInvariant> {
-        let terrain = policy.contains(&self.map, point)
+    ) -> bool {
+        policy.contains(&self.map, point)
+            && !bodies
+                .iter()
+                .any(|&(at, other)| discs_overlap(point, radius, at, other))
             && (policy.layer != MovementLayer::Ground
                 || ground_footprint_connected(
                     &self.map,
@@ -254,15 +310,7 @@ impl SimWorld {
                     point,
                     policy.terrain_radius(),
                     None,
-                ));
-        match body {
-            Some((radius, class)) if terrain => {
-                Ok(!reserved.iter().any(|&(at, other, other_class)| {
-                    class.touches(other_class) && discs_overlap(point, radius, at, other)
-                }) && !self.occupancy_overlaps(point, radius, class)?)
-            }
-            _ => Ok(terrain),
-        }
+                ))
     }
 
     /// Commits `prepared` (placed by [`Self::spawn_place`]) through the production spawn
@@ -303,11 +351,12 @@ impl SimWorld {
 mod tests {
     //! Plan `2026-11-28-broodlings` D-4, D-5 (moved by plan
     //! `2026-12-01-death-spawns-and-hangar-commands` D-4): the placement search and the clock draw.
-    use super::{SpawnOccupancy, RING_DIRECTIONS, RING_STEP};
+    use super::{discs_overlap, SpawnOccupancy, RING_DIRECTIONS, RING_STEP};
     use crate::movement::geometry::ground_footprint_connected;
-    use crate::movement::{MotionPolicy, MovementLayer};
+    use crate::movement::{collision_class_of, MotionPolicy, MovementLayer};
     use crate::test_support::world;
     use crate::SimWorld;
+    use rand::Rng;
     use sim_map::{CliffLevel, GameMap, MapCell};
     use sim_types::{MoverType, PlayerId, SimAngle, SimScalar, SimVec2, TimedLifeSpec, UnitTypeId};
 
@@ -522,6 +571,107 @@ mod tests {
             world.spawn_place(&mut fresh, &probe, centre, SimScalar::ZERO),
             Ok(Some(centre)),
             "Placement 0 never reads units"
+        );
+    }
+
+    /// The definition of the search, point by point over every unit of the world: the reference
+    /// for the listed bodies and the order of the tests.
+    fn exhaustive(
+        world: &SimWorld,
+        unit: &crate::Entity,
+        centre: SimVec2,
+        range: SimScalar,
+    ) -> Option<SimVec2> {
+        let research = world.stance_research();
+        let body = |entity: &crate::Entity| {
+            let arch = world.catalog.get(entity.unit_type_id).expect("shipped");
+            let layer = MovementLayer::from_mover(entity.locomotion(arch).mover_type);
+            let class = collision_class_of((&world.catalog, research), entity, arch, layer);
+            (arch.collision_radius, class)
+        };
+        let (radius, class) = body(unit);
+        let free = |point: SimVec2| {
+            terrain_only(world, unit, point, SimScalar::ZERO).is_some()
+                && !world.entities.values().any(|other| {
+                    let (other_radius, other_class) = body(other);
+                    !world.map.structures().contains_key(&other.id)
+                        && class.touches(other_class)
+                        && discs_overlap(point, radius, other.position, other_radius)
+                })
+        };
+        let rings = (1..)
+            .map(|ring| RING_STEP * SimScalar::from_i32(ring))
+            .take_while(|&distance| distance <= range)
+            .flat_map(|distance| {
+                (0..RING_DIRECTIONS).map(move |step| {
+                    let angle = SimAngle::from_degrees(360 / RING_DIRECTIONS * step);
+                    centre + SimVec2::new(angle.cos(), angle.sin()) * distance
+                })
+            });
+        std::iter::once(centre)
+            .chain(rings)
+            .find(|&point| free(point))
+    }
+
+    /// In a crowd round a structure and at the map's edge the search finds the first point that is
+    /// free of terrain, structures and units, for ground and air: no unit in reach is missed, a
+    /// point clear of units but not of terrain is refused, and so is the reverse.
+    #[test]
+    fn in_a_crowd_the_search_finds_what_testing_every_unit_finds() {
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0))).expect("map");
+        let mut world = world(map, 8);
+        let (small, large, flyer) = ground_pair_and_air(&world);
+        let (_, dome) = ground_and_structure(&world);
+        world
+            .spawn_structure(dome, PlayerId(1), 8, 8)
+            .expect("a structure");
+        let quarter = |raw: i32| SimScalar::from_i32(raw) / SimScalar::from_i32(4);
+        for _ in 0..260 {
+            let kind = [small, large, flyer][usize::from(world.rng.gen_range::<u8, _>(0..3))];
+            let at = SimVec2::new(
+                quarter(world.rng.gen_range::<i32, _>(2..80)),
+                quarter(world.rng.gen_range::<i32, _>(2..80)),
+            );
+            // Where the ground refuses a unit there is simply one fewer.
+            if let Ok(id) = world.spawn_unit(kind, PlayerId(1), at) {
+                assert!(world.entities.contains_key(&id));
+            }
+        }
+        let (mut near, mut far, mut none) = (0, 0, 0);
+        for kind in [small, large, flyer] {
+            let probe = world
+                .prepare_spawn(
+                    kind,
+                    PlayerId(0),
+                    SimVec2::from_i32(1, 1),
+                    sim_types::Supply::ZERO,
+                )
+                .expect("a spawn")
+                .entity;
+            let mut batch = SpawnOccupancy::default();
+            for x in (0..84).step_by(5) {
+                for y in (0..84).step_by(5) {
+                    let centre = SimVec2::new(quarter(x), quarter(y));
+                    for range in [1, 4] {
+                        let range = SimScalar::from_i32(range);
+                        let expected = exhaustive(&world, &probe, centre, range);
+                        assert_eq!(
+                            world.spawn_place(&mut batch, &probe, centre, range),
+                            Ok(expected),
+                            "{kind:?} at {centre:?} within {range:?}"
+                        );
+                        match expected {
+                            Some(place) if place == centre => near += 1,
+                            Some(_) => far += 1,
+                            None => none += 1,
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            near > 20 && far > 20 && none > 20,
+            "every outcome is met: {near} at the centre, {far} on a ring, {none} nowhere"
         );
     }
 

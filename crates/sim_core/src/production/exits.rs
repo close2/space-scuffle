@@ -400,6 +400,43 @@ impl SimWorld {
         radius: SimScalar,
         class: CollisionClass,
     ) -> Result<bool, ProductionInvariant> {
+        self.query_occupancy(point, radius);
+        for &id in &self.production.neighbors {
+            let Some((at, other)) = self.occupant_body(id, class)? else {
+                continue;
+            };
+            if crate::world::spawns::discs_overlap(point, radius, at, other) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Adds to `out` the centre and collision radius of every unit of the occupancy whose
+    /// collision class `class` touches and that a body of collision `radius` could overlap at some
+    /// point within `range` of `centre`, all in world units. Units a little further off may be
+    /// among them.
+    ///
+    /// # Errors
+    /// Those of [`Self::occupancy_overlaps`]. None can arise after a rebuild that succeeded, which
+    /// looks up every archetype.
+    pub(crate) fn occupancy_bodies(
+        &mut self,
+        (centre, range): (SimVec2, SimScalar),
+        radius: SimScalar,
+        class: CollisionClass,
+        out: &mut Vec<(SimVec2, SimScalar)>,
+    ) -> Result<(), ProductionInvariant> {
+        self.query_occupancy(centre, radius.saturating_add(range));
+        for &id in &self.production.neighbors {
+            out.extend(self.occupant_body(id, class)?);
+        }
+        Ok(())
+    }
+
+    /// Fills the production workspace's neighbours with the units of the occupancy that may lie
+    /// within `radius` plus their own collision radius of `point`, in id order.
+    fn query_occupancy(&mut self, point: SimVec2, radius: SimScalar) {
         let reach_raw = i128::from(radius.raw()) + i128::from(self.production.max_radius.raw());
         let ceil = ((reach_raw + (1_i128 << 32) - 1) >> 32)
             .min(i128::from(self.map.width().max(self.map.height())));
@@ -407,37 +444,30 @@ impl SimWorld {
         self.production
             .occupancy
             .query_radius(point, query_radius, &mut self.production.neighbors);
-        for id in &self.production.neighbors {
-            let other = &self.entities[id];
-            let arch = self.catalog.get(other.unit_type_id).map_err(|_| {
-                ProductionInvariant::MissingArchetype {
-                    entity: *id,
-                    unit_type: other.unit_type_id,
-                }
-            })?;
-            let layer =
-                crate::movement::MovementLayer::from_mover(other.locomotion(arch).mover_type);
-            if !class.touches(crate::movement::collision_class_of(
-                (&self.catalog, self.stance_research()),
-                other,
-                arch,
-                layer,
-            )) {
-                continue;
+    }
+
+    /// Centre and collision radius of the occupancy's unit `id`, or `None` when `class` does not
+    /// touch the collision class it has now.
+    fn occupant_body(
+        &self,
+        id: EntityId,
+        class: CollisionClass,
+    ) -> Result<Option<(SimVec2, SimScalar)>, ProductionInvariant> {
+        let other = &self.entities[&id];
+        let arch = self.catalog.get(other.unit_type_id).map_err(|_| {
+            ProductionInvariant::MissingArchetype {
+                entity: id,
+                unit_type: other.unit_type_id,
             }
-            let dx =
-                (i128::from(point.x.raw()) - i128::from(other.position.x.raw())).unsigned_abs();
-            let dy =
-                (i128::from(point.y.raw()) - i128::from(other.position.y.raw())).unsigned_abs();
-            let sum =
-                (i128::from(radius.raw()) + i128::from(arch.collision_radius.raw())).unsigned_abs();
-            // Each term fits u128; reject by axes before adding squares so
-            // extreme setup coordinates cannot overflow the squared sum.
-            if dx < sum && dy < sum && dx * dx < sum * sum - dy * dy {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        })?;
+        let layer = crate::movement::MovementLayer::from_mover(other.locomotion(arch).mover_type);
+        let touches = class.touches(crate::movement::collision_class_of(
+            (&self.catalog, self.stance_research()),
+            other,
+            arch,
+            layer,
+        ));
+        Ok(touches.then_some((other.position, arch.collision_radius)))
     }
 
     fn egress_connected(
