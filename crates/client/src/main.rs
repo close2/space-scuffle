@@ -237,6 +237,7 @@ fn main() -> bevy::app::AppExit {
         haze: args.unit_haze,
         file: args.is_played().then(settings_file).flatten(),
         tickets: args.is_played().then(ticket_folder).flatten(),
+        sound: args.is_played() && std::env::var_os("SPACE_SCUFFLE_VIRTUAL_GPU").is_none(),
     };
     run_app_with_media_budget(
         mode,

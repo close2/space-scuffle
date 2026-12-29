@@ -1,8 +1,8 @@
-//! Shared non-editor presentation plugins and explicit current audio capability.
+//! Shared non-editor presentation plugins and whether an application may play sound.
 //!
-//! Game and capture applications use the real default renderer but never open an
-//! unused audio device. Future playback requires an owned stream lifecycle and
-//! typed device/playback failure handling, not silently restoring default audio.
+//! Game and capture applications use the real default renderer, but never Bevy's audio plugin: it
+//! opens a device whether there is a sound or not, and prints every error of it. A game that a person
+//! plays has [`crate::sound`] instead, which owns its device; everything else is silent.
 
 use bevy::app::PluginGroupBuilder;
 use bevy::audio::AudioPlugin;
@@ -12,8 +12,12 @@ use serde::Serialize;
 /// Audio capability recorded by the game and its verification artifacts.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum AudioPolicy {
-    /// No playback subsystem or sound assets are implemented; no device is opened.
-    DisabledNoPlaybackSubsystem,
+    /// Nothing is played and no device is opened: captures, tests, tools, the lab, and a game that
+    /// has no sound.
+    Disabled,
+    /// Sounds are loaded and sent to the default audio device ([`crate::sound::start`]). Whether there is
+    /// such a device, only the log says.
+    Playing,
 }
 
 /// Real Bevy presentation plugins with the game's explicit audio policy.
@@ -35,7 +39,7 @@ struct AudioPolicyPlugin;
 
 impl Plugin for AudioPolicyPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(AudioPolicy::DisabledNoPlaybackSubsystem)
+        app.insert_resource(AudioPolicy::Disabled)
             .add_systems(Startup, report_audio_policy);
     }
 }
@@ -45,10 +49,7 @@ impl Plugin for AudioPolicyPlugin {
     reason = "Bevy passes system parameters by value"
 )]
 fn report_audio_policy(policy: Res<'_, AudioPolicy>) {
-    info!(
-        "Game audio policy: {:?}; no audio output device requested because playback is not implemented",
-        *policy
-    );
+    info!("Game audio policy: {:?}", *policy);
 }
 
 #[cfg(test)]
@@ -64,8 +65,8 @@ mod tests {
         app.add_plugins(AudioPolicyPlugin);
         app.update();
         let policy = app.world().resource::<AudioPolicy>();
-        assert_eq!(*policy, AudioPolicy::DisabledNoPlaybackSubsystem);
-        assert_eq!(ron::to_string(policy)?, "DisabledNoPlaybackSubsystem");
+        assert_eq!(*policy, AudioPolicy::Disabled);
+        assert_eq!(ron::to_string(policy)?, "Disabled");
         assert!(!app.is_plugin_added::<AudioPlugin>());
         assert!(!app.world().contains_resource::<Assets<AudioSource>>());
         Ok(())

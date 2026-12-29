@@ -49,6 +49,7 @@ use crate::battle_pipeline::commands::SubmissionError;
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_look::BubbleLook;
 use crate::input_bindings::{CANCEL_KEY, PLAYER_CONTROLS};
+use crate::sound::volume::SoundVolume;
 use crate::unit_haze::UnitHaze;
 use crate::LabState;
 
@@ -821,9 +822,10 @@ pub(super) fn match_menu_system(
     mut session: ResMut<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
     mut net: ResMut<'_, NetScreens>,
-    (mut bubbles, mut haze, dress): (
+    (mut bubbles, mut haze, mut volume, dress): (
         ResMut<'_, BubbleLook>,
         ResMut<'_, UnitHaze>,
+        Option<ResMut<'_, SoundVolume>>,
         ScreenDress<'_>,
     ),
     (mouse, time): (Res<'_, ButtonInput<MouseButton>>, Res<'_, Time<Real>>),
@@ -901,6 +903,9 @@ pub(super) fn match_menu_system(
                     // moves under the pointer.
                     ui.add_space(6.0);
                     draw_view_choices(ui, &forms, (&mut bubbles, &mut haze), &mut geometry);
+                    if let Some(volume) = &mut volume {
+                        draw_volumes(ui, &forms, volume, &mut geometry);
+                    }
                     ui.add_space(6.0);
                     ui.label(forms.strong("Controls", forms::HEAD_SIZE, look::BRIGHT));
                     draw_controls_in_columns(ui, &forms, MENU_CONTROLS);
@@ -1018,6 +1023,32 @@ fn draw_view_choices(
         let title = "Haze behind units";
         if let Some(index) = draw_choice(ui, forms, (title, &captions), size, worn, places) {
             haze.set_if_neq(hazes[index]);
+        }
+    });
+}
+
+/// Draws the volumes in one line behind their title, and takes the one clicked.
+fn draw_volumes(
+    ui: &mut egui::Ui,
+    forms: &Forms<'_>,
+    volume: &mut ResMut<'_, SoundVolume>,
+    geometry: &mut HudGeometry,
+) {
+    ui.add_space(6.0);
+    ui.columns(SoundVolume::ALL.len() + 1, |columns| {
+        columns[0].allocate_ui_with_layout(
+            egui::vec2(columns[0].available_width(), OPTION_HEIGHT),
+            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+            |ui| ui.label(forms.strong("Sound", forms::HEAD_SIZE, look::BRIGHT)),
+        );
+        for (index, choice) in SoundVolume::ALL.into_iter().enumerate() {
+            let ui = &mut columns[index + 1];
+            let size = egui::vec2(ui.available_width(), OPTION_HEIGHT);
+            let option = forms.option(ui, choice.caption(), size, **volume == choice);
+            geometry.menu_volumes[index] = visible(&option, ui.clip_rect());
+            if option.clicked() {
+                volume.set_if_neq(choice);
+            }
         }
     });
 }

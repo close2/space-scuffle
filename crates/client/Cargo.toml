@@ -68,6 +68,11 @@ if-addrs = "0.15.0"
 # already locked through bevy's and egui's dependencies; nothing new is downloaded.
 fontdb = "0.16.2"
 ab_glyph = "0.2.32"
+# The sound device and the Ogg Vorbis decoder (`src/sound/`). Bevy's own audio plugin is off, because it
+# opens the device whether there is a sound or not and prints every error of it
+# (`src/presentation.rs`). Both are already locked through that plugin; nothing new is downloaded.
+cpal = "0.15.3"
+lewton = "0.10.2"
 # The renderer Bevy uses, named only to turn its memory counters on (`src/media/texture_layout.rs`).
 wgpu = { version = "23.0.1", default-features = false, features = ["counters"] }
 

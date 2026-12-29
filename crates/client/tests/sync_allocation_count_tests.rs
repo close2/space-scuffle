@@ -1722,6 +1722,62 @@ fn add_effect_stream(app: &mut App, with_effects: bool) -> TestResult {
             ),
         )
         .add_systems(PostUpdate, build_effect_frame);
+    add_sounds(app)
+}
+
+/// Takes the mixer's place and counts the sounds of the effect stream.
+#[derive(Resource)]
+struct Listener {
+    commands: std::sync::Mutex<std::sync::mpsc::Receiver<client::sound::mixer::Command>>,
+    started: u64,
+}
+
+/// Has the stream's effects sound, a loop among them, in a view that holds the whole battle.
+fn add_sounds(app: &mut App) -> TestResult {
+    let directory = tempfile::tempdir()?.keep();
+    std::fs::create_dir(directory.join("catalog"))?;
+    std::fs::create_dir(directory.join("audio"))?;
+    // One sample of a mono WAV file.
+    let clip = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xBB\0\0\0\x77\x01\0\x02\0\x10\0\
+        data\x02\0\0\0\0\x20";
+    std::fs::write(directory.join("audio/a.wav"), clip)?;
+    let entry = |name: &str, looped: bool| {
+        format!(
+            r#"(name: "{name}", files: ["a.wav", "a.wav"], gain: 1.0, repeat: 0.0, at_once: 4, loop: {looped})"#
+        )
+    };
+    let entries = [
+        ("burst", false),
+        ("bolt", false),
+        ("hit", false),
+        ("beam", true),
+    ];
+    let entries = entries.map(|(name, looped)| entry(name, looped)).join(", ");
+    let text = format!("(format_version: 1, voices: 8, sounds: [{entries}])");
+    std::fs::write(directory.join("catalog/sounds.ron"), text)?;
+    let (send, commands) = std::sync::mpsc::sync_channel(256);
+    let sounds = client::sound::catalog::Sounds::load(&directory)?;
+    client::sound::install(app, sounds, send);
+    // Without a projection the view is a cube of the world's units, here of 200 each way.
+    let view = Transform::from_scale(Vec3::splat(200.0));
+    app.world_mut().spawn((
+        client::RtsCamera::default(),
+        Camera::default(),
+        GlobalTransform::from(view),
+    ));
+    app.insert_resource(Listener {
+        commands: std::sync::Mutex::new(commands),
+        started: 0,
+    })
+    .add_systems(Last, |mut listener: ResMut<'_, Listener>| {
+        let Listener { commands, started } = &mut *listener;
+        if let Ok(commands) = commands.get_mut() {
+            let starts = |command: &client::sound::mixer::Command| {
+                matches!(command, client::sound::mixer::Command::Start { .. })
+            };
+            *started += commands.try_iter().filter(starts).count() as u64;
+        }
+    });
     Ok(())
 }
 
@@ -2217,6 +2273,11 @@ fn check_effect_stream(app: &App, frames: u32, spawned_before: u64) -> TestResul
     }
     // The instant hits and blows reached the struck-bubble path (review 3, E3-3).
     let world = app.world();
+    let sounds = world.resource::<Listener>().started;
+    // The stream fills its small effect pool, and an effect that is refused does not sound.
+    if sounds < u64::from(frames) / 8 {
+        return Err(format!("the effect stream sounded {sounds} times in {frames} frames").into());
+    }
     let catalog = world.resource::<client::effects::catalog::EffectCatalog>();
     let hits = catalog.effect_id("hit").map_or(0, |hit| {
         world

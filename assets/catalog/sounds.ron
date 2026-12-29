@@ -1,0 +1,22 @@
+// The sounds of the game: which clips an event plays and how often. Presentation only: two players may differ
+// in it. Read by the client at startup; editing it needs no rebuild (charter §3.3).
+//
+// An entry exists only for clips that exist under `assets/audio/`; one whose file is missing stops the start of
+// the game. A battle effect of `effects.ron` plays the sound of its own name.
+//
+// To add a clip, make it from the WAV file of the media repository (docs/media/missing-audio.md):
+//   ffmpeg -i gauss_tracer_01.wav -map_metadata -1 -c:a libvorbis -q:a 5 assets/audio/battle/gauss_tracer_01.ogg
+// and add its line to `sounds`:
+//   (name: "gauss_tracer", files: ["battle/gauss_tracer_01.ogg"], gain: 1.0, repeat: 0.05, at_once: 4),
+//
+//   files     variants of one sound, relative to `assets/audio/`, Ogg Vorbis or WAV, mono or stereo
+//   gain      factor on the clip's own level, above 0 and at most 4
+//   repeat    seconds that must pass before the same sound starts again
+//   at_once   how many of it may sound at the same time
+//   loop      whether it goes on for as long as its effect does (default: false)
+(
+    format_version: 1,
+    // How many sounds may be heard at the same time, 1 to 64.
+    voices: 32,
+    sounds: [],
+)

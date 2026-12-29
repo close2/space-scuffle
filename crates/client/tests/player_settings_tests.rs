@@ -46,6 +46,7 @@ fn boot(folder: &Path, look: Option<BubbleLook>, haze: Option<UnitHaze>) -> Harn
         haze,
         file: Some(SettingsFile::within(folder)),
         tickets: None,
+        sound: false,
     };
     Harness::boot_setup_with(&assets(), |app| start.apply(app))
 }

@@ -89,6 +89,7 @@ pub mod scene_controller;
 pub mod selection;
 pub mod skirmish;
 pub mod smog;
+pub mod sound;
 pub mod terrain;
 pub mod transparent_order;
 pub mod unit_haze;
@@ -801,6 +802,13 @@ pub fn run_app_with_media_budget(
     ) {
         Ok(mut app) => {
             app.insert_resource(network);
+            if start.sound {
+                let assets_root = app.world().resource::<ResolvedAssetsRoot>().clone();
+                if let Err(error) = sound::start(&mut app, assets_root.as_path()) {
+                    eprintln!("Client startup failed: {error}");
+                    return AppExit::error();
+                }
+            }
             start.apply(&mut app);
             let media_policy = app.world().resource::<media::MediaFailurePolicy>().clone();
             media_policy.final_exit(render_compatibility::run_render_app(&mut app))

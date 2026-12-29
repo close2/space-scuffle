@@ -619,7 +619,7 @@ fn production_plugin_schedule_child() -> TestResult {
     assert!(!app.is_plugin_added::<bevy::audio::AudioPlugin>());
     assert_eq!(
         *app.world().resource::<client::presentation::AudioPolicy>(),
-        client::presentation::AudioPolicy::DisabledNoPlaybackSubsystem
+        client::presentation::AudioPolicy::Disabled
     );
     app.world_mut()
         .resource_mut::<client::LabState>()

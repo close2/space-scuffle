@@ -146,6 +146,10 @@ SuiteCatalog(
         "client/battle_context_order_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
         "client/battle_flipbook_tests": (class: Slow, test_threads: Some(3), shard: Some(3)),
         "client/battle_fog_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
+        // What a battle asks the sound mixer for, without a device: whole clients on the skirmish.
+        "client/sound_tests": (class: Slow, test_threads: Some(2), triggers: [
+            "crates/client/src/sound/**",
+        ]),
         // Creep presentation without a GPU (plan 2026-12-02-creep WP8): four harness clients.
         "client/creep_presentation_tests": (class: Slow, test_threads: Some(2), triggers: [
             "crates/sim_core/src/creep/**",
@@ -475,7 +479,7 @@ SuiteCatalog(
         // Full tier only (owner, Q0252 item 4, 2026-12-19): about 50 minutes, run by `cargo gate full` on
         // `main` and by CI, not by `package` or `merge`.
         "client/sync_allocation_count_tests": (class: Valgrind, exclusive: true, full_only: true, test_threads: Some(1), shard: Some(2), triggers: [
-            "crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,effects/**,battle_hud/attack_snapshots.rs,minimap/**,fog_of_war/**,creep/**}",
+            "crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,effects/**,battle_hud/attack_snapshots.rs,minimap/**,fog_of_war/**,creep/**,sound/**}",
             "crates/client/src/{scene_controller.rs,render_pool.rs,indicators.rs,bubble_shader.rs}",
             // The doodad cover writer runs in the running live child (plan 2026-12-16-map-look T-5).
             "crates/client/src/doodads/**",
@@ -564,6 +568,12 @@ SuiteCatalog(
                 "client/minimap_tests",
                 "client/minimap_gpu_tests",
             ],
+        ),
+        (
+            // The sound catalog and its clips: a lib test loads them all.
+            name: "sounds",
+            paths: ["assets/catalog/sounds.ron", "assets/audio/**"],
+            targets: ["client/lib"],
         ),
         (
             // Creep's look (plan 2026-12-02-creep WP8): the loader's unit tests read the shipped

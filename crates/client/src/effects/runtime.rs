@@ -69,6 +69,9 @@ use bevy::prelude::Resource;
 /// Soft-step width of the erosion threshold of an element without breakup.
 const DEFAULT_SOFTNESS: f32 = 0.08;
 
+/// The most newborn effects remembered for whoever asks for them once a frame.
+const NEWBORNS: usize = 512;
+
 /// The camera the frame is built for. Made by [`CameraView::new`], which caches the tangent of
 /// half its field of view (plan `2026-11-19-retained-effect-instances` D-3).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -269,6 +272,8 @@ pub struct EffectRuntime {
     indices: SpawnIndices,
     /// The retained decal rows (D-5).
     table: DecalTable,
+    /// Effects born since [`Self::forget_newborns`], at most [`NEWBORNS`].
+    newborns: Vec<EffectHandle>,
 }
 
 /// The live effects the spawn path asks for, indexed (plan
@@ -350,6 +355,7 @@ impl EffectRuntime {
             spawned_per_effect: vec![0; catalog.effects.len()],
             indices: SpawnIndices::with_capacity(budget.effects),
             table: DecalTable::with_capacity(budget.decals, budget.effects),
+            newborns: Vec::with_capacity(NEWBORNS),
         }
     }
 
@@ -469,6 +475,18 @@ impl EffectRuntime {
         self.place(&instance, effect.event == EventKind::Line)
     }
 
+    /// The effects born since [`Self::forget_newborns`], for the sounds ([`crate::sound`]). A client
+    /// without sound never forgets them and keeps the first few.
+    #[must_use]
+    pub fn newborns(&self) -> &[EffectHandle] {
+        &self.newborns
+    }
+
+    /// Starts the list of [`Self::newborns`] again.
+    pub fn forget_newborns(&mut self) {
+        self.newborns.clear();
+    }
+
     /// The held effect `handle`, if it is still live (held or eroding out after release).
     #[must_use]
     pub fn held(&self, handle: EffectHandle) -> Option<&EffectInstance> {
@@ -489,6 +507,9 @@ impl EffectRuntime {
                 indices.lines.push(handle, pool);
             }
             self.table.mark(handle.index);
+            if self.newborns.len() < NEWBORNS {
+                self.newborns.push(handle);
+            }
             self.stats.spawned += 1;
             if let Some(count) = self.spawned_per_effect.get_mut(effect) {
                 *count = count.saturating_add(1);
@@ -799,6 +820,7 @@ impl EffectRuntime {
     /// Removes every effect and particle.
     pub fn clear(&mut self) {
         self.pool.clear();
+        self.newborns.clear();
         self.particles.clear();
         self.frame.cards.clear();
         self.frame.sorted.clear();
