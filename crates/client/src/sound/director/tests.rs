@@ -149,8 +149,8 @@ fn a_loop_follows_its_effect() {
     let (mut sounds, commands) = sounds(8);
     let heard = |loudness| Presence::Heard(hear(Vec3::X * loudness).unwrap());
     sounds.ask("hum", at(1.0), 0.0);
-    sounds.follow("shot", effect(1));
-    sounds.follow("hum", effect(1));
+    follow(&mut sounds, "shot", effect(1));
+    follow(&mut sounds, "hum", effect(1));
     sounds.direct(0.0, hear, |_| Presence::Unheard);
     assert_eq!(commands.try_iter().count(), 0, "nothing of that is heard");
     // It is heard when the camera comes to it, once, and louder as it comes nearer.
@@ -163,7 +163,7 @@ fn a_loop_follows_its_effect() {
         [Command::Turn { voice: 0, .. }]
     ));
     // A second one takes the only place when the first ends.
-    sounds.follow("hum", effect(2));
+    follow(&mut sounds, "hum", effect(2));
     sounds.direct(4.0, hear, |_| heard(0.9));
     assert_eq!(commands.try_iter().count(), 0);
     let first_gone = |handle: EffectHandle| match handle.index {
@@ -191,7 +191,7 @@ fn a_loop_follows_its_effect() {
 fn a_loop_is_ended_as_soon_as_the_mixer_takes_commands_again() {
     let (send, commands) = sync_channel(1);
     let mut sounds = GameSounds::new(load(8, SOUNDS).unwrap(), send);
-    sounds.follow("hum", effect(1));
+    follow(&mut sounds, "hum", effect(1));
     let heard = Presence::Heard(Hearing::INTERFACE);
     sounds.direct(0.0, hear, |_| heard);
     direct(&mut sounds, 1.0);
@@ -205,7 +205,7 @@ fn a_loop_is_ended_as_soon_as_the_mixer_takes_commands_again() {
     assert!(sounds.voices.is_empty());
     // And a mixer that is gone holds nothing up.
     drop(commands);
-    sounds.follow("hum", effect(1));
+    follow(&mut sounds, "hum", effect(1));
     sounds.ask("bang", at(1.0), 0.0);
     sounds.direct(3.0, hear, |_| heard);
     direct(&mut sounds, 4.0);
@@ -225,4 +225,10 @@ fn variants_are_all_used_and_never_twice_in_a_row() {
     }
     assert!(used.iter().all(|&times| times > 200), "{used:?}");
     assert_eq!(random.variant(1, Some(0)), 0);
+}
+
+/// Lets the sound called `name` follow `effect`.
+fn follow(sounds: &mut GameSounds, name: &str, effect: EffectHandle) {
+    let sound = sounds.sounds().id(name).unwrap();
+    sounds.follow(sound, effect);
 }

@@ -3,7 +3,8 @@
 //! # Responsibility
 //! [`Sounds::load`] reads the catalog and every clip of it under `assets/audio/`. Whoever wants a
 //! sound asks for it by name ([`Sounds::id`]): a battle effect by its own name in `effects.ron`, so
-//! that no code names a unit.
+//! that no code names a unit. Where a unit's mode has a shot of its own sound, the catalog says so
+//! ([`Sounds::of_shot`]).
 //!
 //! # Invariants
 //! - Loaded sounds are complete: a file that is missing or no clip is an error, never a silent
@@ -66,6 +67,9 @@ pub enum SoundsError {
         /// What is wrong with it.
         problem: &'static str,
     },
+    /// A shot is to have a sound that is not in the catalog.
+    #[error("a shot is to sound as {0:?}, which is not in the catalog")]
+    Shot(String),
     /// A clip is missing or damaged.
     #[error("the sound {name:?}: {} {source}", path.display())]
     Clip {
@@ -85,7 +89,19 @@ pub enum SoundsError {
 struct CatalogFile {
     format_version: u32,
     voices: usize,
+    #[serde(default)]
+    shots: Vec<ShotFile>,
     sounds: Vec<EntryFile>,
+}
+
+/// A shot that does not sound as its effect, as it is written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShotFile {
+    unit: String,
+    mode: String,
+    effect: String,
+    sound: String,
 }
 
 /// One entry as it is written.
@@ -149,6 +165,8 @@ pub struct Sound {
 #[derive(Debug)]
 pub struct Sounds {
     names: BTreeMap<String, SoundId>,
+    /// The shots with a sound of their own, and which.
+    shots: Vec<(ShotFile, SoundId)>,
     all: Vec<Sound>,
     voices: usize,
 }
@@ -179,12 +197,20 @@ impl Sounds {
                 return Err(SoundsError::Twice(entry.name.clone()));
             }
         }
+        let mut shots = Vec::with_capacity(file.shots.len());
+        for shot in file.shots {
+            let Some(&sound) = names.get(&shot.sound) else {
+                return Err(SoundsError::Shot(shot.sound));
+            };
+            shots.push((shot, sound));
+        }
         let directory = assets_root.join(AUDIO_DIRECTORY);
         let sounds = map_in_parallel(file.sounds, load_workers(), |entry| {
             read_sound(&directory, &entry)
         });
         Ok(Self {
             names,
+            shots,
             all: sounds.into_iter().collect::<Result<_, _>>()?,
             voices: file.voices,
         })
@@ -212,6 +238,16 @@ impl Sounds {
     #[must_use]
     pub fn id(&self, name: &str) -> Option<SoundId> {
         self.names.get(name).copied()
+    }
+
+    /// The sound of the shot `effect` that the unit `unit` fires with the weapon of its mode `mode`
+    /// (their names in the catalogs), if that is another than the effect's own.
+    #[must_use]
+    pub fn of_shot(&self, effect: &str, unit: &str, mode: &str) -> Option<SoundId> {
+        let mut shots = self.shots.iter();
+        let found =
+            shots.find(|(shot, _)| shot.effect == effect && shot.unit == unit && shot.mode == mode);
+        found.map(|&(_, sound)| sound)
     }
 
     /// The sound `id`, which is of this catalog.
@@ -247,6 +283,7 @@ fn read_sound(directory: &Path, entry: &EntryFile) -> Result<Sound, SoundsError>
 pub(super) mod tests {
     use super::super::clip::tests::wav;
     use super::*;
+    use sim_core::catalog::RuntimeCatalogs;
 
     /// Loads a catalog of `entries` beside two clips of a tenth of a second, `a.wav` and `b.wav`.
     pub fn load(voices: usize, entries: &str) -> Result<Sounds, SoundsError> {
@@ -267,6 +304,44 @@ pub(super) mod tests {
     fn the_shipped_catalog_and_all_its_clips_load() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         Sounds::load(&assets).unwrap();
+    }
+
+    /// A misspelt name in `shots` would be heard as the sound of the effect, without an error.
+    #[test]
+    fn every_shipped_shot_with_a_sound_of_its_own_exists() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let sounds = Sounds::load(&assets).unwrap();
+        let units = RuntimeCatalogs::load_from_directory(assets.join("catalog"))
+            .unwrap()
+            .units;
+        assert!(!sounds.shots.is_empty());
+        for (shot, _) in &sounds.shots {
+            let unit = units.get_by_slug(&shot.unit).unwrap();
+            let fired = unit.effects.weapons.iter().any(|weapon| {
+                weapon.mode.as_ref() == Some(&shot.mode)
+                    && weapon.travel.as_ref() == Some(&shot.effect)
+            });
+            assert!(fired, "{shot:?}");
+        }
+    }
+
+    #[test]
+    fn a_shot_of_a_mode_may_have_a_sound_of_its_own() {
+        let entry = r#"(name: "boom", files: ["a.wav"], gain: 1.0, repeat: 0.0, at_once: 1)"#;
+        let with = |sound: &str| {
+            let shot = format!(r#"(unit: "gun", mode: "up", effect: "shell", sound: "{sound}")"#);
+            load(8, &format!("{entry}], shots: [{shot}"))
+        };
+        let sounds = with("boom").unwrap();
+        assert_eq!(sounds.of_shot("shell", "gun", "up"), sounds.id("boom"));
+        for (effect, unit, mode) in [
+            ("shell", "gun", "down"),
+            ("shell", "bow", "up"),
+            ("arrow", "gun", "up"),
+        ] {
+            assert_eq!(sounds.of_shot(effect, unit, mode), None);
+        }
+        assert!(matches!(with("bang"), Err(SoundsError::Shot(_))));
     }
 
     #[test]

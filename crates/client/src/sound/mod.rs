@@ -25,6 +25,7 @@ use std::path::Path;
 use std::sync::mpsc::{sync_channel, SyncSender};
 
 use bevy::prelude::*;
+use sim_core::catalog::UnitCatalog;
 
 pub mod catalog;
 pub mod clip;
@@ -34,7 +35,7 @@ pub mod hearing;
 pub mod mixer;
 pub mod volume;
 
-use catalog::{Sounds, SoundsError};
+use catalog::{SoundId, Sounds, SoundsError};
 use director::{GameSounds, Place, Presence};
 use hearing::Hearing;
 use mixer::{Command, Mixer};
@@ -45,8 +46,9 @@ use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::session::BattleSession;
 use crate::effects::catalog::EffectCatalog;
 use crate::effects::pool::EffectInstance;
-use crate::effects::runtime::{EffectRuntime, NO_CLIP};
+use crate::effects::runtime::{EffectRuntime, Newborn, NO_CLIP};
 use crate::presentation::AudioPolicy;
+use crate::CatalogResource;
 
 /// Commands that may be under way to the mixer, which takes them every few milliseconds.
 const COMMANDS: usize = 256;
@@ -141,6 +143,23 @@ fn is_open(effect: &EffectInstance, fog: Option<&BattleFog>) -> bool {
     effect.fog_clip == NO_CLIP || fog.is_none_or(|fog| fog.sees(effect.anchor.x, effect.anchor.z))
 }
 
+/// The sound of `born`, an effect called `effect`: that of its name, unless the catalog gives the
+/// shots of the shooter's mode another.
+fn sound_of(
+    sounds: &Sounds,
+    units: Option<&UnitCatalog>,
+    born: &Newborn,
+    effect: &str,
+) -> Option<SoundId> {
+    let special = || {
+        let shooter = born.shooter?;
+        let mode = usize::from(shooter.weapon.mode?);
+        let unit = units?.get(shooter.unit_type).ok()?;
+        sounds.of_shot(effect, &unit.slug, &unit.modes.get(mode)?.mode_name)
+    };
+    special().or_else(|| sounds.id(effect))
+}
+
 /// Asks for the sounds of the effects born in this frame and has the choice made.
 #[expect(
     clippy::needless_pass_by_value,
@@ -154,7 +173,10 @@ fn sound_effects(
     mut clock: Local<'_, BattleClock>,
     (mut sounds, volume): (ResMut<'_, GameSounds>, Res<'_, SoundVolume>),
     runtime: Option<ResMut<'_, EffectRuntime>>,
-    catalog: Option<Res<'_, EffectCatalog>>,
+    (catalog, units): (
+        Option<Res<'_, EffectCatalog>>,
+        Option<Res<'_, CatalogResource>>,
+    ),
     session: Res<'_, BattleSession>,
     fog: Option<Res<'_, BattleFog>>,
     (time, effect_time): (Res<'_, Time<Real>>, Res<'_, Time<Virtual>>),
@@ -179,25 +201,22 @@ fn sound_effects(
         return;
     };
     let effects_now = effect_time.elapsed_secs_f64();
-    for &handle in runtime.newborns() {
-        let Some(effect) = runtime.pool().get(handle) else {
+    for born in runtime.newborns() {
+        let Some(effect) = runtime.pool().get(born.effect) else {
             continue;
         };
         let Some(named) = catalog.effect(effect.effect) else {
             continue;
         };
-        match sounds.is_loop(&named.name) {
-            Some(true) => sounds.follow(&named.name, handle),
-            // A stance or status that was there before it came into view began in the past.
-            Some(false)
-                if heard
-                    && is_open(effect, fog.as_deref())
-                    && effect.bursts_through == f32::NEG_INFINITY =>
-            {
-                let due = now + (effect.birth - effects_now).max(0.0);
-                sounds.ask(&named.name, Place::At(effect.anchor), due);
-            }
-            _ => {}
+        let units = units.as_ref().map(|units| &units.0);
+        let Some(sound) = sound_of(sounds.sounds(), units, born, &named.name) else {
+            continue;
+        };
+        if sounds.sounds().sound(sound).looped {
+            sounds.follow(sound, born.effect);
+        } else if heard && is_open(effect, fog.as_deref()) && !born.late {
+            let due = now + (effect.birth - effects_now).max(0.0);
+            sounds.ask_for(sound, Place::At(effect.anchor), due);
         }
     }
     if !runtime.newborns().is_empty() {

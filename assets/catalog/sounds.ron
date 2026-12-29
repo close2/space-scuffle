@@ -2,12 +2,11 @@
 // in it. Read by the client at startup; editing it needs no rebuild (charter §3.3).
 //
 // An entry exists only for clips that exist under `assets/audio/`; one whose file is missing stops the start of
-// the game. A battle effect of `effects.ron` plays the sound of its own name.
+// the game. A battle effect of `effects.ron` plays the sound of its own name, but for what `shots` says.
 //
-// To add a clip, make it from the WAV file of the media repository (docs/media/missing-audio.md):
-//   ffmpeg -i gauss_tracer_01.wav -map_metadata -1 -c:a libvorbis -q:a 5 assets/audio/battle/gauss_tracer_01.ogg
-// and add its line to `sounds`:
-//   (name: "gauss_tracer", files: ["battle/gauss_tracer_01.ogg"], gain: 1.0, repeat: 0.05, at_once: 4),
+// To add a clip, take it in from the media repository (docs/media/missing-audio.md) and enter what it prints here:
+//   python3 tools/sounds/take_in.py --media ~/scratch/media-pipeline trial/claw_rake_01.wav
+// Never copy a clip by hand: its origin would be missing (assets/audio/origins.json), and a test finds that.
 //
 //   files     variants of one sound, relative to `assets/audio/`, Ogg Vorbis or WAV, mono or stereo
 //   gain      factor on the clip's own level, above 0 and at most 4
@@ -18,5 +17,18 @@
     format_version: 1,
     // How many sounds may be heard at the same time, 1 to 64.
     voices: 32,
-    sounds: [],
+    // Shots that sound otherwise than their effect: those `unit` fires with the weapon of its mode `mode`.
+    shots: [
+        (unit: "railgun_crawler", mode: "siege_mode", effect: "cannon_tracer", sound: "railgun_siege"),
+    ],
+    sounds: [
+        // What thirty units do at once has a small gain, few voices and a pause; what is rare and matters is loud.
+        (name: "gauss_tracer", files: ["battle/gauss_tracer_02.ogg"], gain: 0.7, repeat: 0.07, at_once: 3),
+        (name: "railgun_siege", files: ["battle/railgun_siege_01.ogg"], gain: 1.0, repeat: 0.15, at_once: 2),
+        (name: "plasma_bolt", files: ["battle/plasma_bolt_02.ogg"], gain: 0.7, repeat: 0.08, at_once: 3),
+        (name: "acid_spit", files: ["battle/acid_spit_01.ogg"], gain: 0.8, repeat: 0.08, at_once: 3),
+        (name: "claw_rake", files: ["battle/claw_rake_01.ogg"], gain: 0.8, repeat: 0.06, at_once: 3),
+        (name: "rocket_hit", files: ["battle/rocket_hit_02.ogg"], gain: 0.8, repeat: 0.1, at_once: 3),
+        (name: "glass_shatter", files: ["battle/glass_shatter_01.ogg"], gain: 1.3, repeat: 0.08, at_once: 4),
+    ],
 )

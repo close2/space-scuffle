@@ -1,0 +1,160 @@
+{
+ "written_by": "tools/sounds/take_in.py",
+ "repository": "https://github.com/close2/space-scuffle-media-pipeline",
+ "clips": {
+  "battle/acid_spit_01.ogg": {
+   "ogg_sha256": "2451de7c5f56926dbaf87ce0ab79518f1a793f9188e0f8ec059608e30e13842a",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "e80afa6544830aff814dc5f56b77e893255a51060d7ec60e0af7ef756f266e28",
+   "file": "audio/trial/acid_spit_01.wav",
+   "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+   "prompt": "Plain black background, thick green slime is squirted under pressure out of a small hole in a hard shell. Sound: one short, wet, squirting splurt with a hollow pop at the start. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+   "made": "2026-12-29",
+   "source": "Flow clip acid_b; Flow clip acid_d; Flow clip acid_c",
+   "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark",
+   "edits": "A hollow pressed pop out of the shell, a squelch on it and the small wet bubbles of a spit behind: three clips. Cut to 0.4 s, 0.1 s fade-out, loudest 100 ms at -21.0 LUFS, peak -4.3 dBFS",
+   "layers": [
+    {
+     "source": "Flow clip acid_b",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, thick green slime is squirted under pressure out of a small hole in a hard shell. Sound: one short, wet, squirting splurt with a hollow pop at the start. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    },
+    {
+     "source": "Flow clip acid_d",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, a hand squeezes a slime-filled rubber shell and one thick wet glob shoots out. Sound: three separate quick gooey squelchy squirts, each a sudden wet pop and a short slurp, one second apart. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    },
+    {
+     "source": "Flow clip acid_c",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, a big slimy beetle spits a glob of goo, three separate times, one second apart. Sound: each time one very short, juicy, wet 'ptoo' spit with a gooey splat of thick saliva, under a third of a second, not a spray, not a hiss. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    }
+   ]
+  },
+  "battle/claw_rake_01.ogg": {
+   "ogg_sha256": "e5355bcb96ba7b002c52d067d1f3a64933cc73d8c43198039bfa46006f7fae51",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "90b9245613fd45bf1ce0ae09330154310c9f302c7ce773a17feda1e7197c2ede",
+   "file": "audio/trial/claw_rake_01.wav",
+   "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+   "prompt": "Plain black background, close-up of a mantis insect striking with its hard chitin blades. Sound: one quick dry rake of hard insect claws over a hard shell, short, scratchy, woody, not metallic, not bright. Three separate strikes one second apart. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+   "made": "2026-12-29",
+   "source": "Flow clip claw_a",
+   "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark",
+   "edits": "The rakes of three strikes of one clip set close together, like three blades of one claw; lowered by a third of an octave and dulled, because thirty may sound at once. Cut to 0.21 s, 0.05 s fade-out, loudest 100 ms at -24.0 LUFS, peak -9.9 dBFS",
+   "layers": [
+    {
+     "source": "Flow clip claw_a",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, close-up of a mantis insect striking with its hard chitin blades. Sound: one quick dry rake of hard insect claws over a hard shell, short, scratchy, woody, not metallic, not bright. Three separate strikes one second apart. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    }
+   ]
+  },
+  "battle/gauss_tracer_02.ogg": {
+   "ogg_sha256": "3c7e99d1644f8fddd9934fa59f1af22d9dbbbebab6ea6a50507dd06675730906",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "260a96dcd926d818fc679f73503f5c4919309f94ad5175eb3fa59085b4038823",
+   "file": "audio/trial/gauss_tracer_02.wav",
+   "tool": "audio/tools/studio.py + synth.py (own synthesis and layering; Python 3.12, NumPy 2.6.0, SciPy 1.18.1)",
+   "prompt": "",
+   "made": "2026-12-29",
+   "source": "https://opengameart.org/content/the-free-firearm-sound-library : Prepared SFX Library/Savage 10 .300 Blackout/T_27P.wav",
+   "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)",
+   "edits": "Three quick light rounds: only the reflection-free first 70 ms of a close shot, dulled, plus a coil zip. Cut to 0.26 s, 0.06 s fade-out, loudest 100 ms at -21.0 LUFS, peak -7.4 dBFS",
+   "layers": [
+    {
+     "source": "https://opengameart.org/content/the-free-firearm-sound-library : Prepared SFX Library/Savage 10 .300 Blackout/T_27P.wav",
+     "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)"
+    }
+   ]
+  },
+  "battle/glass_shatter_01.ogg": {
+   "ogg_sha256": "2670154b2d0880e3a7c7f73d0930d86218fb43d1b170e7f4a7da44a8df6eca7b",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "6acce8df7dae83d70603fe9eb214f668cf4941643ebb810e547591e732b18200",
+   "file": "audio/trial/glass_shatter_01.wav",
+   "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+   "prompt": "Extreme close-up on a plain black background: a paper-thin hollow glass sphere, like a fine Christmas ornament, bursts once at the very start of the clip. Sound: one crisp small pop of very thin glass, then tiny light glass shards tinkling for half a second, then complete silence. Dry close studio foley recording. No music, no voice, no ambience, no reverb.",
+   "made": "2026-12-29",
+   "source": "Flow clip glass_a",
+   "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark",
+   "edits": "One thin sphere bursting: the pop lowered by 5 dB, the splinters after it raised by up to 17 dB and freed of low rumble, so that they are heard in a fight. Cut to 0.72 s, 0.2 s fade-out, loudest 100 ms at -22.5 LUFS, peak -3.5 dBFS",
+   "layers": [
+    {
+     "source": "Flow clip glass_a",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Extreme close-up on a plain black background: a paper-thin hollow glass sphere, like a fine Christmas ornament, bursts once at the very start of the clip. Sound: one crisp small pop of very thin glass, then tiny light glass shards tinkling for half a second, then complete silence. Dry close studio foley recording. No music, no voice, no ambience, no reverb.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    }
+   ]
+  },
+  "battle/plasma_bolt_02.ogg": {
+   "ogg_sha256": "2f16e0dbfb51947bf60eb88c4953521a684989c277cafb58451ebe3424725540",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "a6c04ace1690eb40e7fd1617b5dfef9c119d0d081c22762840517fad83f697df",
+   "file": "audio/trial/plasma_bolt_02.wav",
+   "tool": "audio/tools/studio.py + synth.py (own synthesis and layering; Python 3.12, NumPy 2.6.0, SciPy 1.18.1)",
+   "prompt": "",
+   "made": "2026-12-29",
+   "source": "https://opengameart.org/content/40-cc0-water-splash-slime-sfx : slime_07.ogg",
+   "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)",
+   "edits": "Two gliding droplets with ring modulation, a wet pop in front and a short fizz behind. Cut to 0.42 s, 0.1 s fade-out, loudest 100 ms at -20.0 LUFS, peak -10.9 dBFS",
+   "layers": [
+    {
+     "source": "https://opengameart.org/content/40-cc0-water-splash-slime-sfx : slime_07.ogg",
+     "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)"
+    }
+   ]
+  },
+  "battle/railgun_siege_01.ogg": {
+   "ogg_sha256": "6fa15f20f7c8600c425cef547dc0b6ed0c7cb40d09e6d5dfe41d90dc544de2a3",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "7f09cda190981e1c9a079c907c5f116d84c4657d4ff0c05486837accf8852b3f",
+   "file": "audio/trial/railgun_siege_01.wav",
+   "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+   "prompt": "Plain black background, a giant electromagnetic artillery gun fires one shell. Sound: a metallic relay clack, then a massive deep cannon blast with heavy sub bass and a slowly fading low rumble. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+   "made": "2026-12-29",
+   "source": "Flow clip railgun_b",
+   "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark",
+   "edits": "The relay clack, 0.12 s of the charge, then the blast: two cuts of one clip joined, the wait between them taken out; the blast's upper mids lifted so that small loudspeakers carry it. Cut to 1.35 s, 0.45 s fade-out, loudest 100 ms at -15.0 LUFS, peak -3.5 dBFS",
+   "layers": [
+    {
+     "source": "Flow clip railgun_b",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, a giant electromagnetic artillery gun fires one shell. Sound: a metallic relay clack, then a massive deep cannon blast with heavy sub bass and a slowly fading low rumble. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    }
+   ]
+  },
+  "battle/rocket_hit_02.ogg": {
+   "ogg_sha256": "325ec5f1876201ee50100ad5bdde7c69dcde51cdd5eb28f722f1c350c2658472",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "23c9fe8ac1e407820c5cb6ac1b49ed54eca0ba3018b5fb9143a795739fe8f837",
+   "file": "audio/trial/rocket_hit_02.wav",
+   "tool": "audio/tools/studio.py + synth.py (own synthesis and layering; Python 3.12, NumPy 2.6.0, SciPy 1.18.1)",
+   "prompt": "",
+   "made": "2026-12-29",
+   "source": "https://opengameart.org/content/50-cc0-sci-fi-sfx : explosion_02.ogg; https://opengameart.org/content/25-cc0-bang-firework-sfx : bang_04.ogg; https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx : bfh1_rock_falling_02.ogg",
+   "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)",
+   "edits": "A small recorded charge, shortened, over a round low thump; grit falls behind it. Cut to 0.7 s, 0.25 s fade-out, loudest 100 ms at -17.0 LUFS, peak -6.6 dBFS",
+   "layers": [
+    {
+     "source": "https://opengameart.org/content/50-cc0-sci-fi-sfx : explosion_02.ogg",
+     "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)"
+    },
+    {
+     "source": "https://opengameart.org/content/25-cc0-bang-firework-sfx : bang_04.ogg",
+     "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)"
+    },
+    {
+     "source": "https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx : bfh1_rock_falling_02.ogg",
+     "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)"
+    }
+   ]
+  }
+ }
+}

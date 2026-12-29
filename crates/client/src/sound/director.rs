@@ -157,26 +157,27 @@ impl GameSounds {
     /// [`Self::direct`] is given; one that has passed is now). A name nobody made a sound for yet is
     /// silent, and so is a loop: that needs something to belong to ([`Self::follow`]).
     pub fn ask(&mut self, name: &str, place: Place, due: f64) {
-        let sound = self.sounds.id(name);
-        let once = sound.filter(|&id| !self.sounds.sound(id).looped);
-        if let Some(sound) = once.filter(|_| self.waiting.len() < MOST_WAITING) {
+        if let Some(sound) = self.sounds.id(name) {
+            self.ask_for(sound, place, due);
+        }
+    }
+
+    /// Asks for `sound` as [`Self::ask`] does for its name.
+    pub fn ask_for(&mut self, sound: SoundId, place: Place, due: f64) {
+        if !self.sounds.sound(sound).looped && self.waiting.len() < MOST_WAITING {
             self.waiting.push(Waiting { sound, place, due });
         }
     }
 
-    /// Whether the sound called `name` goes on for as long as what it belongs to; `None` when
-    /// nobody made it yet.
+    /// All sounds there are.
     #[must_use]
-    pub fn is_loop(&self, name: &str) -> Option<bool> {
-        let id = self.sounds.id(name)?;
-        Some(self.sounds.sound(id).looped)
+    pub const fn sounds(&self) -> &Sounds {
+        &self.sounds
     }
 
-    /// Lets the loop called `name` sound for as long as `effect` lives.
-    pub fn follow(&mut self, name: &str, effect: EffectHandle) {
-        let sound = self.sounds.id(name);
-        let looped = sound.filter(|&id| self.sounds.sound(id).looped);
-        if let Some(sound) = looped.filter(|_| self.followed.len() < MOST_WAITING) {
+    /// Lets the loop `sound` sound for as long as `effect` lives.
+    pub fn follow(&mut self, sound: SoundId, effect: EffectHandle) {
+        if self.sounds.sound(sound).looped && self.followed.len() < MOST_WAITING {
             self.followed.push(Followed {
                 sound,
                 effect,

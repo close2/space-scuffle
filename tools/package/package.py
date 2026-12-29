@@ -38,7 +38,7 @@ DEVELOPMENT_ONLY = (
 )
 
 # Files that are compressed already; deflating them again costs minutes and saves next to nothing.
-COMPRESSED = (".png", ".jpg", ".ktx2")
+COMPRESSED = (".png", ".jpg", ".ktx2", ".ogg")
 
 # Licences that ask for nothing beside a program without its source: Boost's exempts machine-executable code.
 NO_TEXT_NEEDED = ("CC0-1.0", "BSL-1.0")
@@ -265,7 +265,7 @@ Friends take their files from the same entry: then both have the same version.
 LICENCES
 The game is under the licence in LICENSE.txt. The texts for the libraries in it are in licences/, that of the
 font Barlow Semi Condensed is beside it in assets/fonts/. Where the clips, pictures and models come from is told
-by the provenance.ron files beside them.
+by the provenance.ron files beside them, and where the sounds come from by assets/audio/origins.json.
 """
 
 

@@ -4,9 +4,9 @@ The owner asked on 2026-12-29 to start with audio effects. This page is the one 
 that makes the owner's media (`close2/space-scuffle-media-pipeline`). It says for each sound what it is called, how many clips it needs,
 how long it is, when it plays and what one should hear. Pictures and videos are in [`missing-media.md`](missing-media.md).
 
-**State today: the game is silent, because it has no sound file.** It plays the sounds of battle effects (part 1) by the names below as
-soon as their clips are in: `assets/catalog/sounds.ron` says how a clip is added. The other parts still need code that asks for
-them. The names of parts 1, 2 and 5 are those of `assets/catalog/`, checked by
+**State today: the game has the trial's seven battle sounds, one take each**, and is silent otherwise. It plays the sounds of battle effects
+(part 1) by the names below as soon as their clips are in: `tools/sounds/take_in.py` checks them against this page and takes them in, and
+`assets/catalog/sounds.ron` names them. The other parts still need code that asks for them. The names of parts 1, 2 and 5 are those of `assets/catalog/`, checked by
 script on 2026-12-29, but for seven that this page adds: `railgun_siege`, `brood_launch`, `interceptor_launch`, `singularity_cannon`,
 `heal_beam`, `inject_larva` and `engineer_repair`.
 

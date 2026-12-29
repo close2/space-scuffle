@@ -19,10 +19,11 @@ use client::effects::catalog::EffectCatalog;
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::skirmish::settings::{PlayerStart, SettingsFile};
 use client::sound::catalog::Sounds;
+use client::sound::clip::Clip;
 use client::sound::mixer::Command;
 use client::sound::volume::SoundVolume;
 use client::ClientMode;
-use sim_types::PlayerId;
+use sim_types::{ModeDirection, PlayerId};
 
 #[allow(
     dead_code,
@@ -41,9 +42,15 @@ const THIRD_PARTY: PlayerId = PlayerId(2);
 /// A soldier with a weapon.
 const SOLDIER: &str = "pulse_bot";
 
-/// A tenth of a second of a steady level as a mono WAV file of 16 bits.
-fn clip() -> Vec<u8> {
-    let (rate, data) = (48_000_u32, 9_600_u32);
+/// Frames of the clip that every effect of [`sounds`] has: a tenth of a second.
+const FRAMES: u32 = 4_800;
+
+/// Frames of the clip that the sieged gun of [`sounds`] has.
+const SIEGE_FRAMES: u32 = 2_400;
+
+/// `frames` frames of a steady level as a mono WAV file of 48,000 Hz and 16 bits.
+fn clip(frames: u32) -> Vec<u8> {
+    let (rate, data) = (48_000_u32, 2 * frames);
     let mut bytes = b"RIFF".to_vec();
     bytes.extend((36 + data).to_le_bytes());
     bytes.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
@@ -51,24 +58,29 @@ fn clip() -> Vec<u8> {
     bytes.extend((2 * rate).to_le_bytes());
     bytes.extend(b"\x02\0\x10\0data");
     bytes.extend(data.to_le_bytes());
-    bytes.extend([0, 0x20].repeat(4_800));
+    bytes.extend([0, 0x20].repeat(frames as usize));
     bytes
 }
 
-/// Sounds for every effect of the shipped vocabulary.
+/// Sounds for every effect of the shipped vocabulary, and the shipped exception for the siege gun.
 fn sounds() -> Sounds {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("catalog")).unwrap();
     std::fs::create_dir(root.path().join("audio")).unwrap();
-    std::fs::write(root.path().join("audio/a.wav"), clip()).unwrap();
+    std::fs::write(root.path().join("audio/a.wav"), clip(FRAMES)).unwrap();
+    std::fs::write(root.path().join("audio/b.wav"), clip(SIEGE_FRAMES)).unwrap();
     let effects = EffectCatalog::load(&assets().join("catalog/effects.ron"), &assets()).unwrap();
     let mut entries = String::new();
+    let numbers = "gain: 1.0, repeat: 0.0, at_once: 4";
+    let shot = r#"unit: "railgun_crawler", mode: "siege_mode", effect: "cannon_tracer""#;
+    writeln!(entries, r#"(name: "siege", files: ["b.wav"], {numbers}),"#).unwrap();
     for effect in &effects.effects {
         let name = &effect.name;
-        let numbers = "gain: 1.0, repeat: 0.0, at_once: 4";
         writeln!(entries, r#"(name: "{name}", files: ["a.wav"], {numbers}),"#).unwrap();
     }
-    let catalog = format!("(format_version: 1, voices: 32, sounds: [{entries}])");
+    let catalog = format!(
+        r#"(format_version: 1, voices: 32, shots: [({shot}, sound: "siege")], sounds: [{entries}])"#
+    );
     std::fs::write(root.path().join("catalog/sounds.ron"), catalog).unwrap();
     Sounds::load(root.path()).unwrap()
 }
@@ -143,6 +155,49 @@ fn a_fight_is_heard_where_the_player_looks() {
     stage_fight(&mut harness, [LOCAL_PLAYER, ENEMY], home);
     let far = heard(&mut harness, &commands, 40);
     assert_eq!(far, 0, "nothing of a fight far outside the view is heard");
+}
+
+#[test]
+fn a_siege_gun_sounds_otherwise_than_the_same_gun_driving() {
+    let (mut harness, commands) = skirmish();
+    let army = harness.local_army();
+    let home = harness.simulated_position(army[0]);
+    harness.look_at(home);
+    let world = harness.world_mut();
+    let gun = world.catalog.id_by_slug("railgun_crawler").unwrap();
+    let gun = world
+        .spawn_unit(gun, LOCAL_PLAYER, sim_position(home))
+        .expect("open ground");
+    // How often the clip of the sieged gun starts while enemies stand in its reach.
+    let sieged_shots = |harness: &mut Harness| {
+        for offset in [-3.0, 0.0, 3.0] {
+            let place = home + Vec2::new(8.0, offset);
+            let world = harness.world_mut();
+            let soldier = world.catalog.id_by_slug(SOLDIER).unwrap();
+            let place = sim_position(place);
+            world
+                .spawn_unit(soldier, ENEMY, place)
+                .expect("open ground");
+        }
+        commands.try_iter().for_each(drop);
+        harness.resume();
+        harness.step(120);
+        let sieged = |clip: &Clip| clip.frames() == SIEGE_FRAMES as usize;
+        let starts = commands
+            .try_iter()
+            .filter(|command| matches!(command, Command::Start { clip, .. } if sieged(clip)));
+        starts.count()
+    };
+    assert_eq!(sieged_shots(&mut harness), 0, "it drives");
+    let world = harness.world_mut();
+    assert!(world.switch_mode(gun, 0, ModeDirection::Enter, None));
+    let settled = (0..40).any(|_| {
+        harness.step(10);
+        let gun = &harness.world().entities[&gun];
+        gun.active_mode.is_some() && gun.channeling_remaining_ticks == 0
+    });
+    assert!(settled, "it takes its stand");
+    assert!(sieged_shots(&mut harness) > 0, "it is sieged");
 }
 
 #[test]

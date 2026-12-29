@@ -570,10 +570,10 @@ SuiteCatalog(
             ],
         ),
         (
-            // The sound catalog and its clips: a lib test loads them all.
+            // The sound catalog and its clips: a lib test loads them all, another checks their origin.
             name: "sounds",
             paths: ["assets/catalog/sounds.ron", "assets/audio/**"],
-            targets: ["client/lib"],
+            targets: ["client/lib", "asset_baker/sound_origin_tests"],
         ),
         (
             // Creep's look (plan 2026-12-02-creep WP8): the loader's unit tests read the shipped
