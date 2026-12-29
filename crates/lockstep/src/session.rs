@@ -596,7 +596,7 @@ impl Lockstep {
         Ok(())
     }
 
-    const fn is_host(&self) -> bool {
+    pub(crate) const fn is_host(&self) -> bool {
         matches!(self.role, Role::Host(..))
     }
 
@@ -924,8 +924,8 @@ impl Lockstep {
 
     /// Takes one datagram from the network that came from the peer, or from anyone while there is
     /// no peer. `sender` is the machine it came from. [`Self::receive_from_elsewhere`] takes the
-    /// others.
-    pub fn receive(&mut self, sender: IpAddr, datagram: &[u8]) {
+    /// others. Returns whether it was understood: anything else is counted as [`Self::dropped`].
+    pub fn receive(&mut self, sender: IpAddr, datagram: &[u8]) -> bool {
         let understood = match (&mut self.stage, &self.role) {
             (Stage::Ended { farewell, .. }, _) => farewell.as_mut().is_some_and(|farewell| {
                 farewell.receive(datagram) != Reception::Foreign
@@ -941,6 +941,7 @@ impl Lockstep {
         if !understood {
             self.dropped = self.dropped.saturating_add(1);
         }
+        understood
     }
 
     /// Host without a guest: a hello, which is answered with the way its question stands, or a
