@@ -87,7 +87,8 @@ layered from several, list each with its own origin.
 to be shown or forbids commercial use. The terms of a generator must allow its output in a published game: name the terms in the manifest.
 A bare test tone or noise is not a stand-in for a missing sound: if one cannot be made well, leave it out and say so.
 
-**No money without the owner's yes.** Use free credits or free tools only. If a tool costs something, stop and ask the owner with the price.
+**Money.** Spending in Google Flow is fine (owner, 2026-12-29). Any other tool: free credits or free tools only; if it costs something, stop and ask the
+owner with the price.
 
 **Check before handing in:** format, peak and first 5 ms of every file by script; loops played three times in a row; every clip listened to, or,
 if you cannot listen, say so in the hand-in, so that somebody does. Hand in part by part, with the commit and a list of what is missing.
