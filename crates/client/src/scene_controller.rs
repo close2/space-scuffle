@@ -1126,6 +1126,7 @@ fn rebind_live_instance(
     update_live_instance(item, frame, assets);
     if let Ok(children) = children.get(entity) {
         indicators.restyle(
+            entity,
             children,
             &IndicatorPose::of(&instance, style, assets.raised_looks.as_deref()),
             &mut assets.materials,
@@ -1197,6 +1198,7 @@ fn reuse_live_instance(
     restyle_material(&mut assets.bubble_materials, &material.0, frame);
     if let Ok(children) = children.get(entity) {
         indicators.restyle(
+            entity,
             children,
             &IndicatorPose::of(&instance, style, assets.raised_looks.as_deref()),
             &mut assets.materials,
