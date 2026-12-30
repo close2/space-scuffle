@@ -12,15 +12,18 @@ screen on both.
 - Built and on `main` since 2026-12-25: hosting, joining, the match itself, pause, surrender, leaving, a lost connection
   and the result. Played between two client windows on one machine.
 
-**Untested, and what is left to do:**
+**Untested, and what is left to do** (2026-12-30):
 
-- two computers, over a home network and over the internet;
+- two people on two computers, over a home network and over the internet. This is what is left; packages for Windows and
+  macOS come from `client-platforms.yml`, started by hand;
 - a router with a forwarded port (IPv4) or an opened one (IPv6), and the system's firewall prompt;
-- the client on a real Windows or macOS computer. On GitHub's machines, without a real graphics card, it builds, passes
-  the network tests, has the same content identity as on Linux and draws the setup screen, a match and a battle, on
-  macOS with its fight (2026-12-26, `client-platforms.yml`, started by hand). Untested there: a real graphics card
-  (Vulkan on Windows; only Direct3D 12 was tried), its speed,
-  mouse and keyboard, a whole match, and a match between two systems.
+- a real Windows or macOS computer with its graphics card, sound card, mouse and keyboard. On GitHub's Windows machines, which draw
+  in software, whole matches were played to the end, over Vulkan and Direct3D 12 and between the two, joined by name, with
+  comebacks, a host whose address changed, and sound through a virtual card; their records replay equal on Linux at every tick.
+  On macOS only the build, the network tests and a staged fight were run;
+- a match between two different systems.
+
+If something goes wrong, the game keeps a log a player can send (`log-<date>-<time>.txt`, its place is on the Controls page).
 
 **Not in scope until this is done:** searching for differences from StarCraft II, new media work the owner has not asked
 for, new gate or process tooling, and other ways for two players to find each other (Q0282 leaves them for later).
