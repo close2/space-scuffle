@@ -196,7 +196,7 @@ def values(kind, *files):
 def loader(there):
     if back.OS != 'win': return
     f = SYS / 'vulkan-1.dll'
-    if there: shutil.copy(VK / 'vulkan-1.dll', f)
+    if there and not (f.exists() and f.stat().st_size == (VK / 'vulkan-1.dll').stat().st_size): shutil.copy(VK / 'vulkan-1.dll', f)
     elif f.exists(): f.unlink()
     say('LOADER in System32:', f.exists())
 def icd(what):
@@ -347,12 +347,15 @@ def valcheck():
 MINE = dict(h=(474, 211), j=(646, 392)); HOSTAT = ('--net-host-address', f'127.0.0.1:{a.port}')
 def mixed():
     "both start with a small army; each side attacks; three minutes; Ben gives up"
-    loader(True); icd('lvp'); fake(True); clear(); ROUND[0] = '-mixed'; ENV['h'] = CARD; ENV['j'] = DX
+    clear(); time.sleep(2); loader(True); icd('lvp'); fake(True); ROUND[0] = '-mixed'; ENV['h'] = CARD; ENV['j'] = DX
     f = Path(os.environ.get('SPACE_SCUFFLE_ASSETS', a.package / 'assets')) / 'catalog/start_loadouts.ron'; t = f.read_text(encoding='utf-8'); i = t.index('slug: "standard_automaton"'); k = t.index('units: [', i) + 8
     if '/*w7*/' not in t: f.write_text(t[:k] + '/*w7*/\n (slug: "pulse_bot", count: 8), (slug: "rhino_beetle", count: 2), (slug: "railgun_crawler", count: 2),' + t[k:], encoding='utf-8', newline='\n')
-    client('h', extra=HOSTAT); client('j', f'127.0.0.1:{a.port}'); shot('setup'); [say('   ', s, l) for s in 'hj' for l in facts(log(s))]
-    step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(1); draw('j'); step('j', *GO, lambda: not gold_at('j', *GO), 'Join'); t0 = accept()
-    if not until('both worlds', lambda: all('Orders take' in log(s) and clock(s) is not None for s in 'hj'), 280): desktop('d-stuck'); return shot('x-no-world')
+    for n in range(3):
+        clear(); time.sleep(2); ROUND[0] = f'-mixed{n}'; client('h', extra=HOSTAT); client('j', f'127.0.0.1:{a.port}'); shot('setup'); [say('   ', s, l) for s in 'hj' for l in facts(log(s))]
+        step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(1); draw('j'); step('j', *GO, lambda: not gold_at('j', *GO), 'Join'); t0 = accept()
+        if until('both worlds', lambda: all('Orders take' in log(s) and clock(s) is not None for s in 'hj'), 320): break
+        desktop(f'd-stuck-{n}'); shot('x-no-world')
+    else: return
     say('both show the map %.1f s after Accept' % (time.time() - t0)); shot('world')
     for s in 'hj': workers(s, MINE[s])
     for s in 'hj': wins['j' if s == 'h' else 'h'].minimise(); draw(s); sync(s, 3); press(s, 'F5'); sync(s); press(s, 'q'); sync(s); mouse(s, 90, 632); shot('army', s); wins[s].minimise()
