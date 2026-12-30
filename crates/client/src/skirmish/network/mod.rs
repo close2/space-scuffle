@@ -522,19 +522,7 @@ impl NetScreens {
                 self.coming_back = false;
             }
             (Phase::Ended(reason), view) => {
-                if let EndReason::Disputed(told) = reason {
-                    warn!(
-                        "The other player left and says that the match ended so: {told:?}. It did not in this \
-                         game, so it has no winner"
-                    );
-                }
-                let runs = matches!(view, NetView::Playing(Stand::Running));
-                if *reason == EndReason::PeerGaveUp && runs {
-                    warn!(
-                        "The other player left and says that the match was interrupted. Here it ran at that \
-                         moment. It has no winner"
-                    );
-                }
+                log_doubt(reason, view);
                 *view = NetView::Ended {
                     reason: reason.clone(),
                     // A match the other side never came to has not begun: nobody won it.
@@ -734,6 +722,23 @@ impl NetScreens {
         let begun = (winner, self.stood);
         let words = view::end_words(reason, begun, peer, &self.address, detail);
         Some(words)
+    }
+}
+
+/// Writes down that the other player left with a word that this side's match, last shown as `view`, does
+/// not bear out.
+fn log_doubt(reason: &EndReason, view: &NetView) {
+    let runs = matches!(view, NetView::Playing(Stand::Running));
+    match reason {
+        EndReason::Disputed(told) => warn!(
+            "The other player left and says that the match ended so: {told:?}. It did not in this game, so it \
+             has no winner"
+        ),
+        EndReason::PeerGaveUp if runs => warn!(
+            "The other player left and says that the match was interrupted. Here it ran at that moment. It has \
+             no winner"
+        ),
+        _ => {}
     }
 }
 

@@ -774,6 +774,7 @@ fn every_end() -> Result<Vec<End>, Box<dyn std::error::Error>> {
         ours: 1,
         theirs: 2,
     };
+    let won = |winner, by| Outcome::Won { winner, by };
     Ok(vec![
         (EndReason::PeerLeft, "Ben left the match", ""),
         (
@@ -798,26 +799,17 @@ fn every_end() -> Result<Vec<End>, Box<dyn std::error::Error>> {
         ),
         (EndReason::NoMatch(None), "The match is over", ""),
         (
-            EndReason::NoMatch(Some(Outcome::Won {
-                winner: Side::Own,
-                by: WonBy::Surrender,
-            })),
+            EndReason::NoMatch(Some(won(Side::Own, WonBy::Surrender))),
             "Victory",
             "You won the match with Ben. They surrendered.",
         ),
         (
-            EndReason::NoMatch(Some(Outcome::Won {
-                winner: Side::Peer,
-                by: WonBy::Destruction,
-            })),
+            EndReason::NoMatch(Some(won(Side::Peer, WonBy::Destruction))),
             "Defeat",
             "Ben's game says that Ben won the match: all your buildings",
         ),
         (
-            EndReason::Disputed(Outcome::Won {
-                winner: Side::Peer,
-                by: WonBy::Destruction,
-            }),
+            EndReason::Disputed(won(Side::Peer, WonBy::Destruction)),
             "The two games do not agree on the end",
             "in this game it was not",
         ),
