@@ -3,11 +3,19 @@
    old10     the device knows Vulkan 1.0 only and none of the later extensions the renderer asks for
    old11     the device knows Vulkan 1.1 only
    nodevice  making the device fails, as with a broken driver
+   hang      making the device never ends
    crash     making the device reads a forbidden address, as with a broken driver
    Without the variable nothing is changed. */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#ifdef _WIN32
+#include <windows.h>
+#define NAP() Sleep(1000)
+#else
+#include <unistd.h>
+#define NAP() sleep(1)
+#endif
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_layer.h>
 #ifdef _WIN32
@@ -48,6 +56,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL Device(VkPhysicalDevice d, const VkDeviceC
     VkLayerDeviceCreateInfo *l = (VkLayerDeviceCreateInfo *)ci->pNext;
     while (l && !(l->sType == VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO && l->function == VK_LAYER_LINK_INFO)) l = (VkLayerDeviceCreateInfo *)l->pNext;
     if (has("nodevice") || !l) return VK_ERROR_INITIALIZATION_FAILED;
+    while (has("hang")) NAP();
     if (has("crash")) *(volatile int *)8 = 1;
     PFN_vkGetInstanceProcAddr g = l->u.pLayerInfo->pfnNextGetInstanceProcAddr; next_gdpa = l->u.pLayerInfo->pfnNextGetDeviceProcAddr; l->u.pLayerInfo = l->u.pLayerInfo->pNext;
     return ((PFN_vkCreateDevice)g(the_instance, "vkCreateDevice"))(d, ci, a, out);

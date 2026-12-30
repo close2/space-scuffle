@@ -206,7 +206,7 @@ def icd(what):
     f = dict(none=[], absent=[d / 'there-is-no-such-file.json'], nothing=[d / 'nothing.json'], garbage=[d / 'garbage.json'], nodll=[d / 'nodll.json'], lvp=[VK / 'lvp_icd.x86_64.json'], dzn=[VK / 'dzn_icd.x86_64.json'])[what]
     values('Drivers', *f); say('DRIVER of the loader:', what)
 def fake(on): values('ImplicitLayers', *([VK / 'ssfake.json'] if on else []))
-def facts(t): return [re.sub(r'\x1b\[[0-9;]*m', '', l)[:420] for l in t.splitlines() if re.search(r'AdapterInfo|panicked| ERROR | WARN |ssfake|Unable to find|unwrap|Error|Instance::new|failed|called `|Media tier', l)]
+def facts(t): return [re.sub(r'\x1b\[[0-9;]*m', '', l)[:420] for l in t.splitlines() if re.search(r'AdapterInfo|panicked| ERROR | WARN |ssfake|Unable to find|Graphics:|cannot start|unwrap|Error|Instance::new|failed|called `|Media tier', l)]
 def case(name, secs=45, **env):
     "one start of the game's own start screen; what is chosen, what is said, whether the screen comes"
     clear(); ROUND[0] = '-case'; shutil.rmtree(OUT / 'home-h-case', ignore_errors=True); s = 'h'; home = OUT / 'home-h-case'; home.mkdir()
@@ -240,6 +240,21 @@ def faces():
     for f in ('card', 'card,old10', 'card,old11', 'card,nodevice', 'card,crash'): case(f.replace(',', '-'), SSFAKE=f)
     for f in ('card,nodevice', 'card,crash'): n = f.replace('card,', ''); case(n + '-dx12', SSFAKE=f, WGPU_BACKEND='dx12'); bat(n, SSFAKE=f)
     bat('nodevice-dx12', typed=True, SSFAKE='card,nodevice', WGPU_BACKEND='dx12')
+def start():
+    "start-anyway: every kind of driver, without a word from the player"
+    probe = lambda n, **e: (lambda b, r: say('PROBE', n, e, 'code 0x%X' % (r.returncode & 0xFFFFFFFF), 'after %.2f s' % (time.time() - b), r.stdout.strip().splitlines()))(time.time(), sp.run([str(a.package / 'space-scuffle.exe'), '--probe-graphics'], env=dict(os.environ, **e), capture_output=True, text=True, errors='replace', timeout=60))
+    fake(False); icd('none'); loader(False)
+    for n in range(3): probe(f'no-loader-{n}')
+    case('sa-no-loader')
+    loader(True); case('sa-no-driver'); icd('nothing'); case('sa-broken-entry'); icd('lvp'); case('sa-lvp-as-it-is'); fake(True)
+    for n in range(3): probe(f'good-{n}', SSFAKE='card')
+    for n in range(3): case(f'sa-good-{n}', SSFAKE='card'); case(f'sa-good-not-asked-{n}', SSFAKE='card', WGPU_BACKEND='vulkan')
+    for f in ('nodevice', 'crash', 'hang'): case('sa-' + f, SSFAKE='card,' + f); bat('sa-' + f, 40, SSFAKE='card,' + f)
+    case('sa-hand-dx12', SSFAKE='card,nodevice', WGPU_BACKEND='dx12'); case('sa-hand-vulkan', SSFAKE='card,nodevice', WGPU_BACKEND='vulkan'); bat('sa-hand-vulkan', SSFAKE='card,nodevice', WGPU_BACKEND='vulkan')
+    shutil.copy(VK / 'empty.dll', a.package / 'd3d12.dll')
+    try:
+        for f in ('nodevice', 'crash'): case('sa-nothing-' + f, SSFAKE='card,' + f); bat('sa-nothing-' + f, SSFAKE='card,' + f)
+    finally: (a.package / 'd3d12.dll').unlink()
 def ps(c): r = sp.run(['pwsh', '-NoProfile', '-Command', c], capture_output=True, text=True, errors='replace', timeout=60); say('PS ->', re.sub(r'\s+', ' ', r.stdout + r.stderr)[-500:])
 def dumptest():
     "a program that dies must leave a dump, or 'no dump' would say nothing"
@@ -372,7 +387,7 @@ if back.OS == 'win':
     k_ = r_.CreateKeyEx(r_.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps', 0, r_.KEY_ALL_ACCESS | r_.KEY_WOW64_64KEY); r_.SetValueEx(k_, 'DumpFolder', 0, r_.REG_EXPAND_SZ, str(OUT / 'dumps')); r_.SetValueEx(k_, 'DumpType', 0, r_.REG_DWORD, 1); (OUT / 'dumps').mkdir(exist_ok=True)
     ps("$k='HKLM:\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting'; Get-ItemProperty $k | Select Disabled,DontShowUI | Out-String; Set-ItemProperty $k Disabled 0; Remove-ItemProperty 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting' Disabled -ErrorAction SilentlyContinue; Set-Service WerSvc -StartupType Manual; Start-Service WerSvc; (Get-Service WerSvc).Status")
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC); threading.Thread(target=sample, daemon=True).start()
-for name, f in (('dumptest', dumptest), ('none', none_), ('faces', faces), ('fights', fights), ('windows', windows), ('validation', validation), ('valcheck', valcheck), ('mixed', mixed)):
+for name, f in (('start', start), ('dumptest', dumptest), ('none', none_), ('faces', faces), ('fights', fights), ('windows', windows), ('validation', validation), ('valcheck', valcheck), ('mixed', mixed)):
     if name in SC:
         say('SCENE', name)
         try: f()
