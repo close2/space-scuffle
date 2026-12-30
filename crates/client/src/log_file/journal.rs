@@ -178,10 +178,11 @@ impl Journal {
                 "The match is interrupted at tick {tick}: the other player is not heard."
             ));
         }
-        // It is news on the picture it ended with. After a computer stood still, its calendar clock tells
-        // of that on one picture and the clock of the pictures on the next, which is no second one.
+        // It is news on the picture it ended with. Its age stays zero through the countdown, in which
+        // a further stall makes it longer: the length is told again, as the notice shows it.
         let news = line.interruption.filter(|it| it.ago.is_zero());
-        if let Some(over) = news.filter(|_| self.news.is_none()) {
+        let told = self.news.map(|told| told.length);
+        if let Some(over) = news.filter(|over| told != Some(over.length)) {
             let why = if over.returned {
                 "the other player's game was closed and is back"
             } else {
@@ -430,12 +431,9 @@ mod tests {
     #[test]
     fn an_interruption_a_return_and_a_desynchronisation_are_told_once() {
         let mut journal = Journal::default();
-        // Two pictures with the same news, but the second clock has measured a little more.
-        let mut told = |mut line: LineView<'_>| {
+        // Two pictures with the same news.
+        let mut told = |line: LineView<'_>| {
             let mut lines = journal.follow(Some(at(5)), Some(line), PICTURE);
-            if let Some(over) = &mut line.interruption {
-                over.length += PICTURE;
-            }
             lines.extend(journal.follow(Some(at(6)), Some(line), PICTURE));
             lines
         };
@@ -459,6 +457,18 @@ mod tests {
         assert_eq!(
             told(back),
             ["The match goes on at tick 5 after 12.3 s: the other player's game was closed and is back."]
+        );
+        // A stall in the countdown makes it longer, and the notice says so.
+        let longer = LineView {
+            interruption: back.interruption.map(|over| Interruption {
+                length: Duration::from_millis(17_300),
+                ..over
+            }),
+            ..LINE
+        };
+        assert_eq!(
+            told(longer),
+            ["The match goes on at tick 5 after 17.3 s: the other player's game was closed and is back."]
         );
         let returning = LineView {
             is_returning: true,
