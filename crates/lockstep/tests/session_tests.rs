@@ -8,10 +8,10 @@
 mod network;
 
 use lockstep::{
-    CallError, EndReason, GoneHint, GuestConfig, LastGuest, Lockstep, Phase, Refusal, RulesDigest,
-    Step, SubmitError, Turn, Wait, LOADING_LIMIT, LOADING_SILENCE, MAX_COMMANDS_PER_TURN,
-    MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT, OUTAGE_NOTICE, PAUSE_ALLOWANCE,
-    PROTOCOL_VERSION, RESUME_COUNTDOWN,
+    CallError, EndReason, GoneHint, GuestConfig, LastGuest, Lockstep, Outcome, Phase, Refusal,
+    RulesDigest, Side, Step, SubmitError, Turn, Wait, WonBy, LOADING_LIMIT, LOADING_SILENCE,
+    MAX_COMMANDS_PER_TURN, MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT, OUTAGE_NOTICE,
+    PAUSE_ALLOWANCE, PROTOCOL_VERSION, RESUME_COUNTDOWN,
 };
 use network::{
     guest_config, host_config, identity, label, machine, offered, play_due, Pair, TestResult,
@@ -756,6 +756,32 @@ fn either_side_may_leave_while_the_match_loads_and_the_other_hears_it() -> TestR
         pair.sides[side].leave();
         pair.run(SECOND, |_, _| Ok(()))?;
         assert_eq!(end(&pair.sides[1 - side]), Some(&EndReason::PeerLeft));
+    }
+    Ok(())
+}
+
+/// What belongs to another stage of the match does not pass for the truth: a match that runs was built by
+/// both, and one that has not begun has no winner.
+#[test]
+fn a_word_out_of_its_time_is_no_more_than_leaving() -> TestResult {
+    for side in 0..2 {
+        let mut running = pair(Weather::ROUGH)?;
+        let mut ledgers = <[Ledger; 2]>::default();
+        play(&mut running, &mut ledgers, 5 * SECOND)?;
+        running.sides[side].decline();
+        play(&mut running, &mut ledgers, 2 * SECOND)?;
+        assert_eq!(end(&running.sides[1 - side]), Some(&EndReason::PeerLeft));
+
+        let mut loading = pair(Weather::ROUGH)?;
+        loading.run(3 * SECOND, |_, _| Ok(()))?;
+        assert!(offered(&loading.sides[1 - side]).is_some());
+        loading.sides[side].set_outcome(Outcome::Won {
+            winner: Side::Own,
+            by: WonBy::Destruction,
+        });
+        loading.sides[side].leave();
+        loading.run(SECOND, |_, _| Ok(()))?;
+        assert_eq!(end(&loading.sides[1 - side]), Some(&EndReason::PeerLeft));
     }
     Ok(())
 }

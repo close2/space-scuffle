@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use lockstep::{
     EndReason, GoneHint, Label, LastGuest, MatchSetup, Phase, Question, Refusal, ReturnStage, Seat,
-    Wait, LOADING_LIMIT, OUTAGE_LIMIT, PROTOCOL_VERSION, QUESTION_SILENCE,
+    Wait, LOADING_LIMIT, OUTAGE_LIMIT, OUTAGE_NOTICE, PROTOCOL_VERSION, QUESTION_SILENCE,
 };
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 use sim_types::UnitTypeId;
@@ -36,7 +36,8 @@ use crate::skirmish::content::{FactionChoice, MapChoice, SkirmishContent};
 pub const SURRENDER_WAITS_NOTE: &str = "Your surrender counts when the match goes on.";
 
 /// The line of an interrupted match about leaving it.
-pub const LEAVE_NOTE: &str = "If you leave now, the match ends for good and has no winner.";
+pub const LEAVE_NOTE: &str =
+    "If you leave now, the match ends for good and has no winner: you do not lose it.";
 
 /// What two players whose games do not simulate alike can do about it.
 pub const SAME_VERSION_NOTE: &str =
@@ -909,7 +910,12 @@ pub(super) fn stand_sign(stand: Stand, peer: &str, catch_up: Option<TimeLeft>) -
         Stand::PeerLoads => waiting(vec!["Their game is still loading.".into()]),
         Stand::Late { outage } => {
             let lines = outage.map(|outage| outage_lines(outage, peer, catch_up, false));
-            let mut sign = waiting(lines.unwrap_or_default());
+            let mut sign = waiting(lines.unwrap_or_else(|| {
+                let notice = OUTAGE_NOTICE.as_secs();
+                vec![format!(
+                    "If this lasts longer than {notice} seconds, you can leave without losing."
+                )]
+            }));
             if outage.is_some_and(|outage| outage.coming.is_some()) {
                 sign.title = format!("{peer} is coming back");
             }
@@ -956,10 +962,36 @@ pub(super) fn stand_sign(stand: Stand, peer: &str, catch_up: Option<TimeLeft>) -
 /// other side may have stopped waiting before this one, whose player then has not waited so long.
 fn waited_words(peer: &str, stood: Duration) -> String {
     if stood + OUTAGE_ROUNDING < OUTAGE_LIMIT {
-        return format!("{peer}'s game heard nothing from this one and stopped waiting.");
+        return format!(
+            "{peer}'s game says that it heard nothing from this one and stopped waiting."
+        );
     }
     let minutes = OUTAGE_LIMIT.as_secs() / 60;
     format!("The match waited {minutes} minutes for {peer}, but they did not come back.")
+}
+
+/// What is said of a player who gave an interrupted match up that had stood for `stood` here. The last word
+/// of one who is heard, or to a computer that slept, tells of an interruption that this game has not seen.
+fn interrupted_words(stood: Option<Duration>) -> &'static str {
+    if stood.is_some_and(|stood| !stood.is_zero()) {
+        "The match was interrupted when they did."
+    } else {
+        "Their game says that the match was interrupted when they did."
+    }
+}
+
+/// Why a match did not start that both sides had agreed on.
+fn not_loaded_words() -> String {
+    let minutes = LOADING_LIMIT.as_secs() / 60;
+    // A pause before the first tick counts too.
+    format!("After {minutes} minutes it was still loading, or paused before it began.")
+}
+
+/// What is said of `peer`, who left with a word of the end that this side's match does not bear out.
+fn disputed_words(peer: &str) -> String {
+    format!(
+        "{peer} left. Their game says that the match was decided before, but in this game it was not."
+    )
 }
 
 /// What a guest checks whom nobody answers at `address`, in the order of the host's own list in
@@ -1012,7 +1044,7 @@ pub(super) fn end_words(
             return (format!("{peer} does not play this match"), vec![why.into()]);
         }
         EndReason::PeerGaveUp => {
-            let mut lines = vec!["The match was interrupted when they did.".to_owned()];
+            let mut lines = vec![interrupted_words(stood).to_owned()];
             lines.extend(no_winner());
             lines.extend(detail.map(str::to_owned));
             return (format!("{peer} left the match"), lines);
@@ -1025,13 +1057,13 @@ pub(super) fn end_words(
             return (format!("{peer} declined to play"), Vec::new());
         }
         EndReason::NoMatch(outcome) => outcome_sign(*outcome, peer),
+        EndReason::Disputed(_) => {
+            let mut lines = vec![disputed_words(peer)];
+            lines.extend(no_winner());
+            ("The two games do not agree on the end", lines)
+        }
         EndReason::NotLoaded => {
-            let minutes = LOADING_LIMIT.as_secs() / 60;
-            // A pause before the first tick counts too.
-            let why = format!(
-                "After {minutes} minutes it was still loading, or paused before it began."
-            );
-            return ("The match did not start".into(), vec![why]);
+            return ("The match did not start".into(), vec![not_loaded_words()]);
         }
         EndReason::TimedOut => {
             if own.is_none() {

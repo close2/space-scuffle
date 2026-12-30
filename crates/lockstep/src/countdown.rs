@@ -67,11 +67,6 @@ impl Countdown {
         }
     }
 
-    /// Ends it at once.
-    pub(crate) const fn stop(&mut self) {
-        self.left = Duration::ZERO;
-    }
-
     pub(crate) const fn pass(&mut self, elapsed: Duration) {
         self.left = self.left.saturating_sub(elapsed);
     }
