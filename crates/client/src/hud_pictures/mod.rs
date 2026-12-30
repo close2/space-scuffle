@@ -17,11 +17,9 @@
 //!   portrait is drawn on every frame whose picture differs from the last one, but not while the
 //!   window is hidden ([`Unseen`]): it stands still then, and the match goes on faster.
 //! - The portrait shows the same layers as the bubble at the same clock time: both use
-//!   [`battle_lanes`] and [`flipbook_sample`]. Only where the bubble's action changes after a moment
-//!   does the portrait stay with the old one a little longer ([`held_pose`]).
+//!   [`battle_lanes`] and [`flipbook_sample`].
 //! - Nothing here allocates once every identity of the session has its still.
 
-mod held_pose;
 pub mod render;
 
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
@@ -31,7 +29,7 @@ use bevy::render::render_resource::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
 };
 use bevy_egui::{egui, EguiContexts};
-use sim_types::{AnimState, EntityId, Tick, UnitTypeId};
+use sim_types::{AnimState, EntityId, UnitTypeId};
 
 use asset_baker::manifest::AtlasAlpha;
 use asset_baker::FlipbookAtlasMeta;
@@ -47,7 +45,6 @@ use crate::net_match::hidden_window::Unseen;
 use crate::render_pool::RenderEntityMap;
 use crate::runtime_battle::MapObject;
 use crate::CatalogResource;
-use held_pose::{HeldPose, Pose};
 
 /// Side of a sheet cell at its finest level, in texels: twice the largest picture of the panel, so
 /// that a display scaled by two still shows it sharp.
@@ -159,8 +156,6 @@ pub struct HudPictures {
     /// Moves whenever a cell's draw changed.
     generation: u64,
     portrait_draw: Option<PictureDraw>,
-    /// What the portrait plays of the unit the panel leads with.
-    held: Option<HeldPose>,
 }
 
 impl HudPictures {
@@ -442,37 +437,23 @@ fn refresh_stills(registry: Res<'_, FlipbookRegistry>, mut pictures: ResMut<'_, 
     pictures.generation += u64::from(changed);
 }
 
-/// What the portrait plays of the presented unit whose `bubble` is in `phase`, after `before`.
-fn pose_of(
-    registry: &FlipbookRegistry,
-    presented: Tick,
-    (bubble, phase): (&BubbleInstance, FlipbookPhase),
-    before: Option<HeldPose>,
-) -> Option<HeldPose> {
-    let record = &bubble.0;
-    let (meta, _) = registry.shown_atlas(record.unit_type, phase.stance);
-    // A slice the clock cannot play already failed the presentation of its bubble.
-    let lanes = battle_lanes(meta, record, presented, phase).ok()?;
-    let pose = Pose {
-        unit: record.entity_id,
-        unit_type: record.unit_type,
-        action: phase.action,
-        stance: phase.stance,
-        lanes,
-    };
-    Some(HeldPose::next(before, pose, record.attack_swing, presented))
-}
-
-/// The picture of `pose` at the time of `clock`, framed by the still of its kind.
+/// What the portrait shows of the presented unit `id`: the layers its bubble shows now, framed by
+/// the still of its kind.
 fn portrait_of(
     registry: &FlipbookRegistry,
+    session: &BattleSession,
     clock: FlipbookClock,
-    pose: Pose,
+    bubble: &BubbleInstance,
+    phase: FlipbookPhase,
 ) -> Option<PictureDraw> {
-    let still = still_draw(registry, pose.unit_type)?;
-    let (meta, texture) = registry.shown_atlas(pose.unit_type, pose.stance);
+    let record = &bubble.0;
+    let still = still_draw(registry, record.unit_type)?;
+    let (meta, texture) = registry.shown_atlas(record.unit_type, phase.stance);
     let texture = texture?;
-    let sample = flipbook_sample(clock.now, &pose.lanes);
+    let (presented, _) = session.frames.presented_instant();
+    // A slice the clock cannot play already failed the presentation of its bubble.
+    let lanes = battle_lanes(meta, record, presented, phase).ok()?;
+    let sample = flipbook_sample(clock.now, &lanes);
     Some(PictureDraw {
         shown: texture.id(),
         shown_window: window_of(registry, &texture),
@@ -501,15 +482,11 @@ fn refresh_portrait(
     mut pictures: ResMut<'_, HudPictures>,
 ) {
     let shown = |id: EntityId| bubbles.get(entities.get(id)?).ok();
-    let pictures = pictures.bypass_change_detection();
-    let (presented, _) = session.frames.presented_instant();
-    pictures.held = model
+    let draw = model
         .lead
         .and_then(|lead| shown(lead.id))
-        .and_then(|(bubble, phase)| pose_of(&registry, presented, (bubble, *phase), pictures.held));
-    let draw = pictures
-        .held
-        .and_then(|held| portrait_of(&registry, *clock, held.pose()));
+        .and_then(|(bubble, phase)| portrait_of(&registry, &session, *clock, bubble, *phase));
+    let pictures = pictures.bypass_change_detection();
     if pictures.portrait_draw != draw {
         pictures.portrait_draw = draw;
     }

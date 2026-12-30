@@ -61,6 +61,7 @@ pub mod effects;
 pub mod flipbook_clock;
 pub mod fog_of_war;
 pub mod glass_shadow;
+pub mod held_action;
 pub mod hud_pictures;
 pub mod indicators;
 pub mod input_bindings;

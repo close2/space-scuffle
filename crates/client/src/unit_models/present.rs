@@ -227,8 +227,7 @@ pub fn pose_models(
             }
             continue;
         };
-        let moving = phase.still.motion.is_some_and(|(_, moving)| moving);
-        worn.step(&bubble.0, &shown.uniform, model, &models, moving, clock.now);
+        worn.step(&bubble.0, &shown.uniform, model, &models, phase, clock.now);
         let slot = instances.rows.len();
         let row = worn.row(&bubble.0, shown, &models, hit_units, clock.now);
         instances.rows.push(row);
@@ -261,7 +260,7 @@ impl WornModel {
         uniform: &BubbleUniformGpu,
         model: &UnitModel,
         models: &UnitModels,
-        moving: bool,
+        phase: &FlipbookPhase,
         now: u32,
     ) {
         let at = Vec2::new(record.world_pos[0], record.world_pos[1]);
@@ -272,14 +271,19 @@ impl WornModel {
             self.walked = (self.walked + (metres / model.row.travel).min(most)).fract();
         }
         (self.at, self.clock) = (at, now);
-        let act = match record.attack_swing {
-            Some(swing) => {
+        let act = match (phase.action, record.attack_swing) {
+            (AnimState::Walk, _) => Act::Walk(self.walked),
+            (_, Some(swing)) => {
                 let start = uniform_tick(now, swing.elapsed_ticks);
                 Act::Strike(swing, seconds_between(start, now))
             }
-            None if moving => Act::Walk(self.walked),
-            None if record.anim_state == AnimState::Cast => Act::Work,
-            None => Act::Rest,
+            (AnimState::Attack, None) => {
+                phase.hold.stopped_swing().map_or(Act::Rest, |(swing, _)| {
+                    Act::Strike(swing, f32::from(swing.elapsed_ticks) * TICK_SECONDS)
+                })
+            }
+            (AnimState::Cast, None) => Act::Work,
+            _ => Act::Rest,
         };
         self.since_change += elapsed;
         if self.kind != record.unit_type {

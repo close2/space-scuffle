@@ -37,8 +37,9 @@ use crate::bubble_shader::{
 use crate::damaged_look::DamagedLook;
 use crate::flipbook_clock::{
     battle_uniform, damaged_look, displayed_action, elapsed_clock, scene_lanes, scene_lanes_shown,
-    FlipbookPhase, ShownDamage,
+    FlipbookPhase, ShownDamage, ShownStance,
 };
+use crate::held_action::ActionHold;
 use crate::indicators::{
     attach_bubble_indicators_with_looks, IndicatorAssets, IndicatorPose, IndicatorWriter,
     SelectionRingMaterial,
@@ -983,11 +984,36 @@ struct LiveBubbleFrame<'a> {
     is_dome: bool,
 }
 
+/// What the bubble of `instance` shows at the presented tick `presented`, after `before`: the action,
+/// held as [`crate::held_action`] says, the atlas that shows it, and the hold from there on.
+fn held_look(
+    instance: &BubbleRenderInstance,
+    registry: &FlipbookRegistry,
+    presented: Tick,
+    before: Option<FlipbookPhase>,
+) -> (AnimState, ShownStance, ActionHold) {
+    let action = displayed_action(registry.get_meta(instance.unit_type), instance);
+    let stance = registry.shown_stance(instance, action);
+    let (meta, _) = registry.shown_atlas(instance.unit_type, stance);
+    let wanted = displayed_action(meta, instance);
+    let same_mode =
+        |shown: &FlipbookPhase| shown.stance == stance || shown.stance.changes_only_load(stance);
+    let shown = before.filter(same_mode).map(|shown| shown.action);
+    let hold = before.map_or(ActionHold::NEW, |shown| shown.hold);
+    let (action, hold) = hold.next(shown, wanted, instance, presented);
+    let stance = if action == wanted {
+        stance
+    } else {
+        registry.shown_stance(instance, action)
+    };
+    (action, stance, hold)
+}
+
 impl<'a> LiveBubbleFrame<'a> {
     /// Resolves the record's flipbook, uniform and pose. Pure: touches no ECS state.
     ///
     /// `phase` is the bubble's [`FlipbookPhase`] before this frame (`None` for a new bubble);
-    /// the frame carries it advanced to the record's displayed action at `presented`, with its
+    /// the frame carries it advanced to the held displayed action at `presented` ([`held_look`]), with its
     /// damaged-look latch advanced by `look` from the record's `damage_look_ratio` (plan
     /// `2026-12-16-damaged-media-state.md`, D-4; no latch without a rule).
     ///
@@ -1003,12 +1029,8 @@ impl<'a> LiveBubbleFrame<'a> {
         phase: Option<FlipbookPhase>,
         rules: LookRules<'_>,
     ) -> Result<Self, crate::player_presentation::PresentationError> {
-        let stance = registry.shown_stance(
-            instance,
-            displayed_action(registry.get_meta(instance.unit_type), instance),
-        );
+        let (action, stance, hold) = held_look(instance, registry, presented, phase);
         let (meta, texture) = registry.shown_atlas(instance.unit_type, stance);
-        let action = displayed_action(meta, instance);
         let latched = rules.damaged.is_some_and(|rule| {
             damaged_look(
                 phase.map(|phase| phase.damaged),
@@ -1028,10 +1050,11 @@ impl<'a> LiveBubbleFrame<'a> {
             presented,
             flash_gap: rules.flash_gap,
         };
+        let moves = action == AnimState::Walk;
+        let track = phase.still;
         let phase = FlipbookPhase {
-            still: phase
-                .still
-                .observed(instance, cast, presented, at.flash_gap),
+            hold,
+            still: track.observed(instance, (moves, cast), presented, at.flash_gap),
             ..phase
         };
         let mut uniform = battle_uniform(meta, instance, style, presented, phase)

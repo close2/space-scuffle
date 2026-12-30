@@ -60,12 +60,13 @@ use bevy::render::render_resource::BufferUsages;
 use bevy::render::renderer::RenderQueue;
 use bevy::render::storage::{GpuShaderStorageBuffer, ShaderStorageBuffer};
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
-use sim_types::{AnimState, BubbleRenderInstance, ResourceKind, Tick};
+use sim_types::{AnimState, AttackSwing, BubbleRenderInstance, ResourceKind, Tick};
 
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_look::StillTrack;
 use crate::bubble_shader::{AtlasStance, BubbleUniformGpu};
 use crate::damaged_look::DamagedLook;
+use crate::held_action::ActionHold;
 use crate::lab_ui::{LabState, LabTab};
 use crate::player_presentation::PlayerStyle;
 
@@ -647,8 +648,10 @@ pub fn update_flipbook_clock_system(
 // snapshot lacks.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlipbookPhase {
-    /// What the bubble shows ([`displayed_action`]).
+    /// What the bubble shows: [`displayed_action`], a moment longer where `hold` says so.
     pub action: AnimState,
+    /// What holds the action.
+    pub hold: ActionHold,
     /// Which atlas, or which morph of a mode atlas, the bubble shows ([`shown_stance`]).
     pub stance: ShownStance,
     /// Presented simulation tick at which `action` (in `stance`, damaged or not) began to show.
@@ -690,6 +693,7 @@ impl FlipbookPhase {
             since: tick,
             damaged: damage.latched,
             shows_damaged: damage.shown,
+            hold: ActionHold::NEW,
             still: StillTrack::NEW,
         }
     }
@@ -731,11 +735,13 @@ impl FlipbookPhase {
             }
         } else if self.action == action && self.stance.changes_only_load(stance) {
             Self {
+                hold: self.hold,
                 still: self.still,
                 ..Self::shown(action, stance, damage, self.since)
             }
         } else {
             Self {
+                hold: self.hold,
                 still: self.still,
                 ..Self::shown(action, stance, damage, tick)
             }
@@ -948,6 +954,7 @@ pub fn slice_period(meta: &FlipbookAtlasMeta, slice: &ActionSlice) -> u32 {
 /// | `phase.action` | lanes |
 /// |---|---|
 /// | `Attack` with a swing | a loop over the swing's period, aligned so the slice's first layer shows at the release tick |
+/// | `Attack` held after its swing | the layer the swing ended on ([`ActionHold::stopped_swing`]) |
 /// | `Attack` without a swing | a loop over the slice at its clip speed from clock time 0, as [`scene_lanes`] plays `Attack` (B-156) |
 /// | `Constructing` | the layer `start + min(⌊progress · count⌋, count − 1)` of the build progress |
 /// | any other | the slice at its clip speed from `phase.since`: a loop, or once as the manifest says |
@@ -974,20 +981,15 @@ pub fn battle_lanes(
     }) else {
         return Ok(FlipbookLanes::fixed(0));
     };
+    let stopped = phase.hold.stopped_swing();
     match (phase.action, record.attack_swing) {
-        (AnimState::Attack, Some(swing)) => {
-            let period = u32::from(swing.period_ticks).wrapping_mul(CLOCK_UNITS_PER_TICK);
-            let span = FlipbookSpan::new(slice.start_frame, slice.frame_count, period)?;
-            // The release tick R = presented − elapsed + damage point. Sustained fire at one
-            // period moves R by whole periods, so the canonical lanes stay equal from swing to
-            // swing.
-            let release = i64::from(presented.0) - i64::from(swing.elapsed_ticks)
-                + i64::from(swing.damage_point_ticks);
-            Ok(FlipbookLanes::looping(
-                span,
-                clock_at_tick(release),
-                LoopBlend::for_slice(slice.looping),
-            ))
+        (AnimState::Attack, Some(swing)) => swing_lanes(slice, swing, presented),
+        (AnimState::Attack, None) if stopped.is_some() => {
+            stopped.map_or(Ok(FlipbookLanes::fixed(0)), |(swing, at)| {
+                let lanes = swing_lanes(slice, swing, at)?;
+                let layer = flipbook_layer(clock_at_tick(i64::from(at.0)), &lanes);
+                Ok(FlipbookLanes::fixed(layer))
+            })
         }
         // B-156: no swing publishes no release tick, and the tick the client saw the action
         // begin depends on which ticks it presented. The record alone gives the scene's
@@ -996,6 +998,29 @@ pub fn battle_lanes(
         (AnimState::Constructing, _) => construction_lanes(slice, record.build_or_queue_progress),
         _ => clip_lanes(meta, slice, clock_at_tick(i64::from(phase.since.0))),
     }
+}
+
+/// Lanes that loop `slice` over the period of `swing`, in which the unit stands at the tick `at`, its
+/// first layer at the release tick.
+///
+/// # Errors
+/// As [`FlipbookSpan::new`].
+fn swing_lanes(
+    slice: &ActionSlice,
+    swing: AttackSwing,
+    at: Tick,
+) -> Result<FlipbookLanes, FlipbookLanesError> {
+    let period = u32::from(swing.period_ticks).wrapping_mul(CLOCK_UNITS_PER_TICK);
+    let span = FlipbookSpan::new(slice.start_frame, slice.frame_count, period)?;
+    // The release tick R = at − elapsed + damage point. Sustained fire at one period moves R by
+    // whole periods, so the canonical lanes stay equal from swing to swing.
+    let release =
+        i64::from(at.0) - i64::from(swing.elapsed_ticks) + i64::from(swing.damage_point_ticks);
+    Ok(FlipbookLanes::looping(
+        span,
+        clock_at_tick(release),
+        LoopBlend::for_slice(slice.looping),
+    ))
 }
 
 /// The lanes of a battle bubble that plays `morph` of its mode atlas `meta` while the simulation
