@@ -37,7 +37,7 @@ class Page(unittest.TestCase):
     def test_the_page_is_read_whole(self):
         folders = [sound[0].partition("/")[0] for sound in self.sounds.values()]
         counts = {folder: folders.count(folder) for folder in folders}
-        self.assertEqual(counts, {"battle": 37, "abilities": 32, "interface": 23, "world": 12, "units": 132})
+        self.assertEqual(counts, {"battle": 37, "abilities": 32, "interface": 23, "world": 16, "units": 132})
         self.assertEqual(self.sounds["claw_rake"], ("battle", 0.15, 0.35, False))
         self.assertEqual(self.sounds["match_victory"], ("interface", 3.0, 5.0, False))
         self.assertEqual(self.sounds["prism_beam"], ("battle", 1.6, 2.4, True))
