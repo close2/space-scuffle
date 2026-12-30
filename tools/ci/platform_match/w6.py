@@ -312,10 +312,17 @@ def names():
     step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(2); shot('hosting', 'h')
     for x, tag in (('two.example', 'two'), ('owt.example', 'owt'), ('far.example', 'far'), ('no-such-pc', 'nosuch'), ('nosuch.example', 'nosuch-dns')):
         if join_name(x, tag, 40): decline()
+def names2():
+    "the second loopback number is one of this computer's own now, as a second network card's is; Windows answers from such a number only"
+    ps("New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress 127.0.0.2 -PrefixLength 8 -ErrorAction Continue | Out-Null; Start-Sleep 5; (Get-NetIPAddress -InterfaceAlias 'Loopback*').IPAddress -join ' '")
+    hosts(far=(DEAD, '127.0.0.2')); resolve('far.example'); step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(2)
+    for x, tag in (('far.example', 'far'), ('127.0.0.2', 'number')):
+        if join_name(x, tag, 40): decline()
 ROAD = None
 def play():
     "both programs new; the host at one number behind the road; the guest joins by a name; workers to work"
     global ROAD
+    ROUND[0] = '-play'
     for s, q in procs.items(): q.kill(); q.wait()
     procs.clear(); hosts(ada=('127.0.0.2',)); ROAD = road.Road(['127.0.0.2', '127.0.0.4', '127.0.0.5', '127.0.0.6'], a.port, ('127.0.0.1', a.port), OUT / 'road.csv')
     client('h', extra=HOSTAT); client('j', 'ada.example'); step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(1); draw('j'); step('j', *GO, lambda: not gold_at('j', *GO), 'Join'); t0 = accept()
@@ -385,7 +392,7 @@ def battle():
     f.write_text(t[:k] + '\n (slug: "pulse_bot", count: 8), (slug: "rhino_beetle", count: 2),' + t[k:], encoding='utf-8', newline='\n')
     try:
         for s, q in procs.items(): q.kill(); q.wait()
-        procs.clear(); WHO[0] = 'j'; client('h', extra=HOSTAT, volume='off'); client('j', '127.0.0.1', volume='100'); sounds_log(); rec('battle')
+        procs.clear(); ROUND[0] = '-battle'; WHO[0] = 'j'; client('h', extra=HOSTAT, volume='off'); client('j', '127.0.0.1', volume='100'); sounds_log(); rec('battle')
         step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(1); draw('j'); step('j', *GO, lambda: not gold_at('j', *GO), 'Join'); accept()
         if not until('both worlds', lambda: all('Orders take' in log(s) and clock(s) is not None for s in 'hj'), 280): return shot('x-no-world')
     finally: f.write_bytes(was)
@@ -424,7 +431,7 @@ say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC)
 threading.Thread(target=sample, daemon=True).start()
 HALL, SITE, DEPOT = (634, 260), (300, 420), (312, 408)
 import traceback
-for name, f in (('start', loads_quiet), ('names', names), ('play', play), ('moves', moves), ('heardmove', heard_move), ('hostkill', hostkill), ('end', ending), ('install', install), ('battle', battle), ('service', service), ('volume', volume)):
+for name, f in (('start', loads_quiet), ('names', names), ('names2', names2), ('install', install), ('battle', battle), ('service', service), ('play', play), ('moves', moves), ('heardmove', heard_move), ('hostkill', hostkill), ('end', ending), ('volume', volume)):
     if name in SC:
         say('SCENE', name)
         try: f()
