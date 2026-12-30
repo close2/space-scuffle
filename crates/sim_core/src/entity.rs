@@ -38,6 +38,11 @@ pub const ATTACK_DASH_BUFF_ID: u8 = 3;
 /// [`ActiveBuff::buff_id`] of a running overclock ([`OverclockSpec`], `StarCraft` II's Stimpack).
 pub const OVERCLOCK_BUFF_ID: u8 = 1;
 
+/// Most orders a unit holds. One queued behind that many is left out, as if it had not been given.
+/// Every tick reads and digests every queue, so without a bound a player's program could make them
+/// so long that no tick is done in time on either side of a match.
+pub const MAX_QUEUED_ORDERS: usize = 64;
+
 /// A malformed numeric buff/cost input, distinct from ordinary cast eligibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum EntityAdmissionError {
@@ -1716,7 +1721,9 @@ impl Entity {
     // helper only constructs Move/AttackMove. No fallible work follows admission.
     fn commit_order(&mut self, order: UnitOrder, queue: bool) {
         if queue {
-            self.enqueue_order(order);
+            if self.order_queue.len() < MAX_QUEUED_ORDERS {
+                self.enqueue_order(order);
+            }
             return;
         }
         // The player's latest word: a carrier sent off does not wait for passengers.

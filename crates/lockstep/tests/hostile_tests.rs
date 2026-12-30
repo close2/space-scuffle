@@ -10,7 +10,7 @@ use lockstep::{decode_command, encode_command};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use sim_core::scenario::load_scenario_world;
-use sim_core::SimWorld;
+use sim_core::{SimWorld, MAX_QUEUED_ORDERS};
 use sim_types::{
     AutocastKey, EntityId, FollowKind, ModeDirection, PlayerCommand, PlayerId, RallyTarget,
     RenderSnapshot, ResourceNodeId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
@@ -266,4 +266,44 @@ fn nonsense_orders_neither_panic_nor_corrupt_a_start() -> Result<(), AnyError> {
 fn nonsense_orders_neither_panic_nor_corrupt_a_battle() -> Result<(), AnyError> {
     (1..=2).try_for_each(|seed| attack("scenarios/showcase_effects.ron", seed))?;
     attack("scenarios/showcase.ron", 3)
+}
+
+/// A command may name a unit many times, and every tick reads every queue: without a bound this
+/// attacker's orders would soon take longer than a tick.
+#[test]
+fn a_flood_of_queued_orders_leaves_every_queue_short() -> Result<(), AnyError> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let scenario = PathBuf::from("scenarios/skirmish.ron");
+    let mut world: SimWorld = load_scenario_world(&root, &scenario)?;
+    let player = PlayerId(1);
+    let own = world.entities.values().filter(|unit| unit.owner == player);
+    let units: Vec<EntityId> = own.map(|unit| unit.id).collect();
+    let mut snapshot = RenderSnapshot::default();
+    for order in [
+        UnitOrder::Stop,
+        UnitOrder::Harvest {
+            target: ResourceNodeId(1),
+        },
+    ] {
+        for _ in 0..50 {
+            let command = PlayerCommand {
+                player_id: player,
+                entities: units.iter().copied().cycle().take(512).collect(),
+                order: order.clone(),
+                queue: true,
+            };
+            let bundle = TickBundle {
+                tick: Tick(world.current_tick),
+                commands: vec![command; 2],
+                state_checksum: None,
+            };
+            world.step_into(&bundle, &mut snapshot);
+            assert_eq!(world.diagnostics().len(), 0);
+        }
+        let queues = world.entities.values().map(|unit| unit.order_queue.len());
+        // Automatic targeting may add one of its own.
+        let longest = queues.max().unwrap_or_default();
+        assert!(longest <= MAX_QUEUED_ORDERS + 1, "{longest}");
+    }
+    Ok(())
 }
