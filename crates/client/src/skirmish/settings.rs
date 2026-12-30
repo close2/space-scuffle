@@ -45,6 +45,7 @@ use super::screen::{match_menu_system, skirmish_setup_screen};
 use super::{open_setup, Choices, SetupPhase, SkirmishSetup};
 use crate::battle_pipeline::BattleSet;
 use crate::bubble_look::BubbleLook;
+use crate::graphics_start::GraphicsStart;
 use crate::sound::volume::SoundVolume;
 use crate::unit_haze::UnitHaze;
 use crate::user_folders;
@@ -325,6 +326,8 @@ pub struct PlayerStart {
     pub tickets: Option<TicketFolder>,
     /// Whether the game may play sounds, and so open the audio device ([`crate::sound::start`]).
     pub sound: bool,
+    /// The graphics systems the renderer may use.
+    pub graphics: GraphicsStart,
 }
 
 impl PlayerStart {
