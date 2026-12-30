@@ -60,6 +60,7 @@ use crate::battle_pipeline::session::BattleSession;
 
 pub use carrier::Carrier;
 use farewells::Farewells;
+use interruption::Clocks;
 use interruption::Interruptions;
 use interruption::LineState;
 pub use interruption::{Interruption, INTERRUPTION_TOLD};
@@ -492,8 +493,9 @@ impl NetMatch {
         carrier.part(self.session.take_farewell())
     }
 
-    /// Takes in what arrived and lets `elapsed` real time pass.
-    pub(crate) fn receive(&mut self, elapsed: Duration) {
+    /// Takes in what arrived and lets `elapsed` real time pass. `age` is how long ago the clock
+    /// that measured it was read.
+    pub(crate) fn receive(&mut self, elapsed: Duration, age: Duration) {
         self.ran.clear();
         if let (None, Some(carrier)) = (&self.carrier_error, &mut self.carrier) {
             let result = carrier.receive(&mut self.session, elapsed);
@@ -508,11 +510,15 @@ impl NetMatch {
                 Some(ReturnStage::Asks) | None => LineState::Interrupted,
             }
         };
+        let clocks = Clocks {
+            calendar: SystemTime::now(),
+            age,
+            elapsed,
+        };
         self.interruptions.follow(
             self.session.newest_heard(),
             state,
-            SystemTime::now(),
-            elapsed,
+            clocks,
             self.session.resumes_in().is_some(),
         );
     }
@@ -646,7 +652,10 @@ impl Drop for NetMatch {
 )]
 pub fn receive_net_match(time: Res<'_, Time<Real>>, net: Option<ResMut<'_, NetMatch>>) {
     if let Some(mut net) = net {
-        net.receive(time.delta());
+        let age = time
+            .last_update()
+            .map_or(Duration::ZERO, |read| read.elapsed());
+        net.receive(time.delta(), age);
     }
 }
 

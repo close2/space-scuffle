@@ -14,6 +14,10 @@
 //! - The length is the longer of what the frames and the computer's calendar clock say, because the
 //!   clock that measures frames stands still on some systems while the computer sleeps. Setting the calendar clock forward by
 //!   seconds in the middle of a match looks like an interruption; that costs one wrong line.
+//! - Both clocks measure the same stretch, so a freeze counts once. The clock of the frames is read
+//!   when the renderer is done with one, a picture or two before the program is told of it, so the
+//!   calendar clock is taken back to that instant. Read as it is, it tells of a freeze on one
+//!   picture and the clock of the frames on a later one, which made two interruptions of one.
 
 use std::time::{Duration, SystemTime};
 
@@ -38,6 +42,17 @@ pub struct Interruption {
     pub returned: bool,
 }
 
+/// What the two clocks say on one frame.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Clocks {
+    /// The computer's calendar clock, read now.
+    pub(super) calendar: SystemTime,
+    /// How long ago the frame clock was read for this frame.
+    pub(super) age: Duration,
+    /// Time on the frame clock from the last frame's reading to this one's.
+    pub(super) elapsed: Duration,
+}
+
 /// How the line to the other player stands on one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LineState {
@@ -52,7 +67,8 @@ pub(super) enum LineState {
 /// What is measured of a running match.
 #[derive(Debug, Default)]
 pub(super) struct Interruptions {
-    /// Number of the other player's newest update when the match last ran, and the time then.
+    /// Number of the other player's newest update when the match last ran, and what the calendar
+    /// clock showed when that frame's clock was read.
     ran: Option<(u64, SystemTime)>,
     /// Time of the frames since then.
     frames: Duration,
@@ -67,17 +83,17 @@ impl Interruptions {
         self.latest
     }
 
-    /// Takes in a frame at `now`, `elapsed` after the last one. `heard` is the number of the other
-    /// player's newest update, or `None` when no match runs. `counts_down` says that the match
-    /// stands for the countdown, whose sign is in the place of the news.
+    /// Takes in a frame. `heard` is the number of the other player's newest update, or `None` when
+    /// no match runs. `counts_down` says that the match stands for the countdown, whose sign is in
+    /// the place of the news.
     pub(super) fn follow(
         &mut self,
         heard: Option<u64>,
         state: LineState,
-        now: SystemTime,
-        elapsed: Duration,
+        clocks: Clocks,
         counts_down: bool,
     ) {
+        let elapsed = clocks.elapsed;
         if let Some(latest) = self.latest.as_mut().filter(|_| !counts_down) {
             latest.ago += elapsed.min(LONGEST_PICTURE);
         }
@@ -86,6 +102,11 @@ impl Interruptions {
             return;
         };
         self.frames += elapsed;
+        // What the calendar clock showed when the frame clock was read.
+        let now = clocks
+            .calendar
+            .checked_sub(clocks.age)
+            .unwrap_or(clocks.calendar);
         let (before, at) = *self.ran.get_or_insert((heard, now));
         self.returned |= state == LineState::Returning;
         if state != LineState::Up || (heard <= before && !self.returned) {
@@ -113,16 +134,25 @@ mod tests {
 
     const FRAME: Duration = Duration::from_millis(20);
 
+    /// A frame whose clock was read just now, `at` after the start.
+    fn read_now(at: Duration, elapsed: Duration) -> Clocks {
+        Clocks {
+            calendar: SystemTime::UNIX_EPOCH + at,
+            age: Duration::ZERO,
+            elapsed,
+        }
+    }
+
     /// Follows one frame `at` milliseconds after the start and returns the length told, in
     /// milliseconds, with the time since.
     fn frame(all: &mut Interruptions, heard: u64, interrupted: bool, at: u64) -> Option<[u128; 2]> {
-        let now = SystemTime::UNIX_EPOCH + Duration::from_millis(at);
         let state = if interrupted {
             LineState::Interrupted
         } else {
             LineState::Up
         };
-        all.follow(Some(heard), state, now, FRAME, false);
+        let clocks = read_now(Duration::from_millis(at), FRAME);
+        all.follow(Some(heard), state, clocks, false);
         all.latest()
             .map(|latest| [latest.length.as_millis(), latest.ago.as_millis()])
     }
@@ -144,7 +174,7 @@ mod tests {
         }
         assert_eq!(frame(&mut all, 7, false, 60_920), Some([20_020, 0]));
         // The end of the match ends the news.
-        all.follow(None, LineState::Up, SystemTime::UNIX_EPOCH, FRAME, false);
+        all.follow(None, LineState::Up, read_now(Duration::ZERO, FRAME), false);
         assert_eq!(all.latest(), None);
     }
 
@@ -154,8 +184,8 @@ mod tests {
         assert_eq!(frame(&mut all, 900, false, 0), None);
         assert_eq!(frame(&mut all, 900, true, 40_000), None);
         for (heard, at) in [(900, 60_000), (0, 61_000), (0, 89_000)] {
-            let now = SystemTime::UNIX_EPOCH + Duration::from_millis(at);
-            all.follow(Some(heard), LineState::Returning, now, FRAME, false);
+            let clocks = read_now(Duration::from_millis(at), FRAME);
+            all.follow(Some(heard), LineState::Returning, clocks, false);
             assert_eq!(all.latest(), None);
         }
         assert_eq!(frame(&mut all, 1, false, 90_000), Some([90_000, 0]));
@@ -177,8 +207,8 @@ mod tests {
     fn a_stall_hides_no_comeback_that_is_still_to_be_read() {
         let mut all = Interruptions::default();
         let mut pass = |heard, state, seconds, elapsed, counts_down| {
-            let now = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
-            all.follow(Some(heard), state, now, elapsed, counts_down);
+            let clocks = read_now(Duration::from_secs(seconds), elapsed);
+            all.follow(Some(heard), state, clocks, counts_down);
             let latest = all.latest()?;
             Some((latest.length.as_secs(), latest.ago, latest.returned))
         };
@@ -198,6 +228,54 @@ mod tests {
         assert_eq!(pass(41, LineState::Up, 19, second * 2, false), read);
         let told = Some((21, Duration::ZERO, true));
         assert_eq!(pass(42, LineState::Up, 23, second * 4, false), told);
+    }
+
+    /// A computer that was frozen after its frame clock was read for a picture: the calendar clock
+    /// sees the freeze on that picture and the clock of the frames on a later one.
+    #[test]
+    fn a_freeze_that_both_clocks_see_is_told_once_with_its_length() {
+        let freeze = Duration::from_secs(20);
+        // The instant is one or two pictures old, as the renderer runs beside the program.
+        for late in [1, 2] {
+            let mut all = Interruptions::default();
+            let mut heard = 0;
+            let mut pass = |all: &mut Interruptions, calendar, age, elapsed| {
+                heard += 1;
+                let clocks = Clocks {
+                    calendar: SystemTime::UNIX_EPOCH + calendar,
+                    age,
+                    elapsed,
+                };
+                all.follow(Some(heard), LineState::Up, clocks, false);
+                all.latest().map(|latest| latest.length)
+            };
+            for picture in 1..10 {
+                let calendar = FRAME * picture;
+                assert_eq!(pass(&mut all, calendar, FRAME, FRAME), None);
+            }
+            // Frozen between the reading of the frame clock and this picture, and on the next
+            // too if the instant is two pictures old.
+            let woke = FRAME * 10 + freeze;
+            for picture in 0..late {
+                let age = freeze + FRAME * (picture + 1);
+                let calendar = woke + FRAME * picture;
+                assert_eq!(pass(&mut all, calendar, age, FRAME), None);
+            }
+            let calendar = woke + FRAME * late;
+            let told = pass(&mut all, calendar, FRAME, freeze);
+            let near = |it: Duration| it.abs_diff(freeze) <= FRAME * 3;
+            assert!(told.is_some_and(near), "{told:?}");
+            for picture in 1..10 {
+                let calendar = calendar + FRAME * picture;
+                assert_eq!(pass(&mut all, calendar, FRAME, FRAME), told);
+            }
+            // A second freeze soon after it adds to it.
+            let calendar = calendar + FRAME * 10 + freeze;
+            assert_eq!(pass(&mut all, calendar, freeze + FRAME, FRAME), told);
+            let both = pass(&mut all, calendar + FRAME, FRAME, freeze);
+            let near = |it: Duration| it.abs_diff(freeze * 2) <= FRAME * 6;
+            assert!(both.is_some_and(near), "{both:?}");
+        }
     }
 
     #[test]
