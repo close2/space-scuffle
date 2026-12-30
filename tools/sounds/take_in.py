@@ -38,7 +38,7 @@ ORIGINS = "origins.json"
 REVISION = "origin/main"
 
 RATE = 48_000
-STEREO = ("match_start", "match_victory", "match_defeat")
+STEREO = ("match_start", "match_victory", "match_defeat", "match_draw")
 PEAK_DB = -3.0
 # The sound has begun when a sample within its first 5 ms is within 40 dB of its peak.
 BEGINS_WITHIN = 0.005

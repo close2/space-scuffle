@@ -422,6 +422,12 @@ impl BattleCommandQueue {
         &self.status
     }
 
+    /// Notes that the key of a button was pressed and did what the button does, so that it sounds as
+    /// the mouse on that button.
+    pub fn note_press(&mut self) {
+        self.cues.give(Cue::Click);
+    }
+
     /// Records an immediate UI/controller rejection without changing the simulation.
     pub fn reject(&mut self, error: &SubmissionError) {
         self.write_rejection_status(error);

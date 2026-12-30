@@ -10,7 +10,7 @@
 /// A sound of the interface, or an alert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cue {
-    /// A button is pressed.
+    /// A button is pressed, by the mouse or by its key.
     Click,
     /// The match menu, or its question, closes.
     MenuBack,
@@ -54,6 +54,8 @@ pub enum Cue {
     Victory,
     /// The viewer has lost.
     Defeat,
+    /// Nobody has won.
+    Draw,
 }
 
 /// How many cues there are.
@@ -61,7 +63,7 @@ pub const CUES: usize = Cue::ALL.len();
 
 impl Cue {
     /// Every cue, in the order of the enum.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Click,
         Self::MenuBack,
         Self::Refusal,
@@ -84,6 +86,7 @@ impl Cue {
         Self::MatchStart,
         Self::Victory,
         Self::Defeat,
+        Self::Draw,
     ];
 
     /// The name of its sound in `sounds.ron`.
@@ -112,6 +115,7 @@ impl Cue {
             Self::MatchStart => "match_start",
             Self::Victory => "match_victory",
             Self::Defeat => "match_defeat",
+            Self::Draw => "match_draw",
         }
     }
 
@@ -141,7 +145,8 @@ impl Cue {
             | Self::PlayerBack
             | Self::MatchStart
             | Self::Victory
-            | Self::Defeat => true,
+            | Self::Defeat
+            | Self::Draw => true,
         }
     }
 }
@@ -157,12 +162,18 @@ impl Cues {
         *count = count.wrapping_add(1);
     }
 
+    /// Whether `cue` was given since `self` was a copy of `current`.
+    #[must_use]
+    pub const fn lacks(&self, current: &Self, cue: Cue) -> bool {
+        self.0[cue as usize] != current.0[cue as usize]
+    }
+
     /// The cues given since `self` was a copy of `current`, each once however often it was given, and
     /// takes them as known.
     pub fn catch_up(&mut self, current: &Self) -> impl Iterator<Item = Cue> {
         let before = std::mem::replace(self, *current);
         let current = *current;
-        let new = move |cue: &Cue| before.0[*cue as usize] != current.0[*cue as usize];
+        let new = move |cue: &Cue| before.lacks(&current, *cue);
         Cue::ALL.into_iter().filter(new)
     }
 }

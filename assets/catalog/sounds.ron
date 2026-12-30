@@ -25,18 +25,18 @@
     ],
     sounds: [
         // What thirty units do at once has a small gain, few voices and a pause; what is rare and matters is loud.
-        (name: "gauss_tracer", files: ["battle/gauss_tracer_02.ogg"], gain: 0.7, repeat: 0.07, at_once: 3),
+        (name: "gauss_tracer", files: ["battle/gauss_tracer_02.ogg"], gain: 0.7, repeat: 0.3, at_once: 3),
         (name: "railgun_siege", files: ["battle/railgun_siege_01.ogg"], gain: 1.0, repeat: 0.15, at_once: 2),
         (name: "plasma_bolt", files: ["battle/plasma_bolt_02.ogg"], gain: 0.7, repeat: 0.08, at_once: 3),
-        (name: "acid_spit", files: ["battle/acid_spit_01.ogg"], gain: 0.8, repeat: 0.08, at_once: 3),
+        (name: "acid_spit", files: ["battle/acid_spit_01.ogg"], gain: 0.8, repeat: 0.3, at_once: 3),
         (name: "claw_rake", files: ["battle/claw_rake_01.ogg"], gain: 0.8, repeat: 0.06, at_once: 3),
-        (name: "rocket_hit", files: ["battle/rocket_hit_02.ogg"], gain: 0.8, repeat: 0.1, at_once: 3),
+        (name: "rocket_hit", files: ["battle/rocket_hit_02.ogg"], gain: 0.8, repeat: 0.4, at_once: 3),
         (name: "glass_shatter", files: ["battle/glass_shatter_01.ogg"], gain: 1.3, repeat: 0.08, at_once: 4),
         // The interface and the units' answers are heard whole and beside the battle, not over it; the alert over it.
-        (name: "ui_click", files: ["interface/ui_click_02.ogg"], gain: 1.6, repeat: 0.05, at_once: 2),
+        (name: "ui_click", files: ["interface/ui_click_02.ogg"], gain: 2.0, repeat: 0.05, at_once: 2),
         (name: "alert_base_attack", files: ["interface/alert_base_attack_02.ogg"], gain: 1.4, repeat: 1.0, at_once: 1),
-        (name: "units/pulse_bot/select", files: ["units/pulse_bot/select_01.ogg"], gain: 1.1, repeat: 0.1, at_once: 1),
-        (name: "units/razor_mantis/select", files: ["units/razor_mantis/select_01.ogg"], gain: 1.2, repeat: 0.1, at_once: 1),
+        (name: "units/pulse_bot/select", files: ["units/pulse_bot/select_01.ogg"], gain: 1.4, repeat: 0.1, at_once: 1),
+        (name: "units/razor_mantis/select", files: ["units/razor_mantis/select_01.ogg"], gain: 1.7, repeat: 0.1, at_once: 1),
         (name: "units/crypt_stalker/select", files: ["units/crypt_stalker/select_01.ogg"], gain: 1.0, repeat: 0.1, at_once: 1),
     ],
 )

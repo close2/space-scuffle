@@ -1087,7 +1087,7 @@ pub fn collect_key_intent(
     }
 }
 
-/// Sends an order that needs no destination to the selection, if there is one.
+/// Sends an order that needs no destination to the selection, if there is one, as its key does.
 fn order_selection(
     view: &BattleView<'_, '_>,
     selection: &BattleSelection,
@@ -1104,8 +1104,9 @@ fn order_selection(
     let result = world
         .ok_or(SubmissionError::NotReady)
         .and_then(|world| queue.submit_selection(world, owner, selection.ids(), order, false));
-    if let Err(error) = result {
-        queue.reject(&error);
+    match result {
+        Ok(_) => queue.note_press(),
+        Err(error) => queue.reject(&error),
     }
 }
 

@@ -5,7 +5,7 @@
 //! asks [`GameSounds`] for its sounds by name:
 //! - what the feed, the minimap's alerts, the command queue and the control groups counted in their
 //!   [`Cues`];
-//! - a pressed button, and the match menu closing;
+//! - a pressed button, by the mouse or by its key, and the match menu closing;
 //! - what the state on screen shows to have changed: the line to the other player, the verdict, a match
 //!   that begins, a unit that is there, research that is done;
 //! - the answer of the unit the panel leads with, to a selection (`units/<slug>/select`) and to an
@@ -16,6 +16,9 @@
 //!   player is always of the present, and is heard while the window is hidden.
 //! - The same news within [`NEWS_GAP`]. How often an attack is news at all is the rule of the minimap's
 //!   alerts.
+//! - The click of a button whose order is answered on the same frame, by the order's sound or by that of
+//!   a refusal: one press, one sound.
+//! - A unit that comes to the viewer by a change of its owner: it was not made for them.
 //! - An attack on a unit that is in view: the fight itself is heard.
 //!
 //! # Invariants
@@ -207,7 +210,8 @@ struct BattleNews {
     begun: bool,
     /// Tick of the view the next two were read from.
     tick: Option<u32>,
-    /// The viewer's units that were there, by ID.
+    /// The units of all players that were seen finished, by ID, so that one that changes its owner is
+    /// no new one.
     units: Vec<EntityId>,
     /// The most upgrades the viewer was seen to have. It never falls: who loses the building for them
     /// does not see them until it stands again.
@@ -249,14 +253,14 @@ impl BattleNews {
         begins && tick <= BEGINNING && !returning
     }
 
-    /// Takes in the verdict, and returns what it sounds like the first time. A draw has no sound.
+    /// Takes in the verdict, and returns what it sounds like the first time.
     fn decide(&mut self, verdict: Option<ViewerResult>) -> Option<Cue> {
         let cue = match verdict? {
-            ViewerResult::Victory => Some(Cue::Victory),
-            ViewerResult::Defeat | ViewerResult::Eliminated => Some(Cue::Defeat),
-            ViewerResult::Draw => None,
+            ViewerResult::Victory => Cue::Victory,
+            ViewerResult::Defeat | ViewerResult::Eliminated => Cue::Defeat,
+            ViewerResult::Draw => Cue::Draw,
         };
-        cue.filter(|_| !std::mem::replace(&mut self.decided, true))
+        (!std::mem::replace(&mut self.decided, true)).then_some(cue)
     }
 
     /// Takes in the state of `model` with the presented `bubbles`, and returns whether a unit is ready
@@ -277,12 +281,12 @@ impl BattleNews {
         ]
     }
 
-    /// Takes in the units of `viewer` that are finished and here; whether one of them is new. What
-    /// is on its way into another shape (an egg) is none until it is done.
+    /// Takes in the units that are finished and here; whether a new one is `viewer`'s. What is on its
+    /// way into another shape (an egg) is none until it is done.
     fn meet_units(&mut self, session: &BattleSession, model: &HudModel, viewer: PlayerId) -> bool {
         let mut new = false;
         let bubbles = &session.frames.presented().bubbles;
-        for bubble in bubbles.iter().filter(|bubble| bubble.owner == viewer) {
+        for bubble in bubbles {
             let id = bubble.entity_id;
             let known = self.units.binary_search(&id);
             let is_unit = |catalog: &CommandCatalog| {
@@ -295,7 +299,7 @@ impl BattleNews {
                 }
                 (Err(at), true) => {
                     self.units.insert(at, id);
-                    new = true;
+                    new |= bubble.owner == viewer;
                 }
                 _ => {}
             }
@@ -350,9 +354,13 @@ pub(super) fn sound_interface(
     let pressed = windows
         .get_single_mut()
         .is_ok_and(|mut window| look::take_press(window.get_mut()));
-    press_and_order(listener, sounds, &told, pressed, now);
-
     let net = told.net.as_deref();
+    // While the past of a match is run again, nothing of it is shown.
+    let returning = net.is_some_and(NetMatch::is_returning);
+    let present = !returning && told.session.world().is_some();
+    let heard = present && clock.is_heard();
+    press_and_order(listener, sounds, &told, (pressed, heard), now);
+
     let ended = net.and_then(NetMatch::interruption).map(|over| over.ago);
     let state = net.and_then(LineState::of);
     for cue in listener.line.follow(state, ended).into_iter().flatten() {
@@ -361,10 +369,6 @@ pub(super) fn sound_interface(
 
     let queue = &told.session.commands;
     listener.battle.enter(queue.generation());
-    // While the past of a match is run again, nothing of it is shown.
-    let returning = net.is_some_and(NetMatch::is_returning);
-    let present = !returning && told.session.world().is_some();
-    let heard = present && clock.is_heard();
     let feed = told.feed.as_deref();
     let news = feed.map(|feed| listener.feed.catch_up(feed.cues()));
     for cue in news.into_iter().flatten().filter(|_| heard) {
@@ -404,22 +408,31 @@ pub(super) fn sound_interface(
     }
 }
 
-/// Answers what the player did: a button, the menu, a group, an order, a selection.
+/// Answers what the player did: a button, the menu, a group, an order, a selection. `pressed` is
+/// whether the mouse pressed a button, and `heard` whether the feed's news is.
 fn press_and_order(
     listener: &mut Listener,
     sounds: &mut GameSounds,
     told: &Told<'_>,
-    pressed: bool,
+    (pressed, heard): (bool, bool),
     now: f64,
 ) {
+    let queue = &told.session.commands;
+    let cues = queue.cues();
+    let refused = told.feed.as_deref().is_some_and(|feed| {
+        let mut refusals = [Cue::Refusal, Cue::Supply].into_iter();
+        refusals.any(|cue| listener.feed.lacks(feed.cues(), cue))
+    });
+    let mut orders = [Cue::OrderMove, Cue::OrderAttack, Cue::Place].into_iter();
+    let answered = orders.any(|cue| listener.orders.lacks(cues, cue)) || (refused && heard);
     let depth = told.setup.as_deref().map_or(0, SkirmishSetup::menu_depth);
     if depth < std::mem::replace(&mut listener.menu_depth, depth) {
         listener.say(sounds, Cue::MenuBack, now);
-    } else if pressed {
+    } else if (pressed || listener.orders.lacks(cues, Cue::Click)) && !answered {
         listener.say(sounds, Cue::Click, now);
     }
-    let queue = &told.session.commands;
-    for cue in listener.orders.catch_up(queue.cues()) {
+    let orders = listener.orders.catch_up(cues);
+    for cue in orders.filter(|&cue| cue != Cue::Click) {
         listener.say(sounds, cue, now);
     }
     let Some(selection) = told.selection.as_deref() else {
@@ -513,6 +526,7 @@ mod tests {
             Some(Cue::Defeat)
         );
         assert_eq!(news.decide(Some(ViewerResult::Defeat)), None);
-        assert_eq!(BattleNews::default().decide(Some(ViewerResult::Draw)), None);
+        let draw = BattleNews::default().decide(Some(ViewerResult::Draw));
+        assert_eq!(draw, Some(Cue::Draw));
     }
 }

@@ -326,6 +326,7 @@ fn press_key(key: KeyCode, queued: bool, ctx: &mut CardContext<'_>) {
     };
     if slot.enabled {
         let action = slot.action.clone();
+        ctx.session.commands.note_press();
         apply_card_action(&action, queued, ctx);
     } else {
         // The first line is the reason; what follows describes the entry. A recharging gate's
@@ -388,7 +389,11 @@ pub fn collect_card_keys(
         if key != CANCEL_KEY {
             press_key(key, held.shift(), &mut ctx);
         } else if !armed {
+            let page = ctx.card.page;
             apply_card_action(&CardAction::Back, false, &mut ctx);
+            if ctx.card.page != page {
+                ctx.session.commands.note_press();
+            }
         }
     }
     *mode_seen = *mode;

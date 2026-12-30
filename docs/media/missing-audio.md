@@ -17,12 +17,17 @@ script on 2026-12-29, but for seven that this page adds: `railgun_siege`, `brood
 |---|---|---|
 | 1 | **The trial: 12 clips** (section "The trial"). Stop there and let the owner listen | 12 |
 | 2 | [Part 1: the battle](#part-1-the-battle) | 105 |
-| 3 | [Part 3: interface and alerts](#part-3-interface-and-alerts) | 11 + 14 |
+| 3 | [Part 3: interface and alerts](#part-3-interface-and-alerts) | 11 + 15 |
 | 4 | [Part 2: abilities and modes](#part-2-abilities-and-modes) | 56 |
 | 5 | [Part 4: buildings and economy](#part-4-buildings-and-economy) | 26 |
 | 6 | [Part 5: the units' own sounds](#part-5-the-units-own-sounds) | 264 |
 
-All together 476 clips; the trial's 12 are among them. Parts 1 and 3 (130 clips) are enough for a match that sounds complete.
+**Most asked for without a clip** (three matches of 30 min in all, Swarm against the computer's Automaton, played by a script, 2026-12-30; most first):
+`bullet_hit`, `ui_refusal`, `grenade_lob`, `units/hive_matron/select`, `units/nectar_worker/select`, `alert_unit_ready`, `needle_volley`,
+`needle_hit`, `ui_order_attack`, `ui_group`. Next to them the other variants of `gauss_tracer`, `rocket_hit` and `glass_shatter`: with one clip
+each they are heard up to 100, 60 and 40 times in a minute of fighting.
+
+All together 477 clips; the trial's 12 are among them. Parts 1 and 3 (131 clips) are enough for a match that sounds complete.
 
 ### The trial
 
@@ -57,7 +62,7 @@ them also into one file, `trial/mix.wav`, about 20 s, as they would sound in a s
 | | |
 |---|---|
 | Format | WAV, 48 kHz, 24 bit |
-| Channels | Mono. Stereo only for `match_start`, `match_victory` and `match_defeat` |
+| Channels | Mono. Stereo only for `match_start`, `match_victory`, `match_defeat` and `match_draw` |
 | Peak | At most -3 dBFS, never clipped. Do not raise quiet sounds to the same loudness: the tables say what is quiet |
 | Beginning | The sound starts within 5 ms. No silence, no fade-in, no swelling before a shot |
 | End | Fades to silence; no click, no cut-off tail |
@@ -193,14 +198,14 @@ with the Swarm's effects and share these too.
 
 ## Part 3: interface and alerts
 
-11 and 14 clips, folder `audio/interface/`. All of one family: glass and small bells, the same key, so that two at once do not clash. They must be
+11 and 15 clips, folder `audio/interface/`. All of one family: glass and small bells, the same key, so that two at once do not clash. They must be
 heard over a battle without being loud, and must not sound like a telephone.
 
 ### Interface (11)
 
 | File name | Clips | Length | When it plays | What to hear |
 |---|---|---|---|---|
-| `ui_click` | 2 | 0.03–0.08 s | A button is pressed | Soft glass tick |
+| `ui_click` | 2 | 0.03–0.08 s | A button is pressed, by the mouse or by its key | Soft glass tick |
 | `ui_back` | 1 | 0.05–0.12 s | A menu closes | The same, going down |
 | `ui_refusal` | 1 | 0.15–0.3 s | An order is refused ("Not enough energy") | Short, dull double tap; not a punishment, it comes often |
 | `ui_order_move` | 2 | 0.05–0.12 s | A move order is given | A light tap |
@@ -209,7 +214,7 @@ heard over a battle without being loud, and must not sound like a telephone.
 | `ui_place` | 1 | 0.15–0.3 s | A building site is chosen | A solid set-down |
 | `ui_ping` | 1 | 0.4–0.7 s | A chosen point on the minimap | A drop falling into water |
 
-### Alerts (14)
+### Alerts (15)
 
 | File name | Clips | Length | When it plays | What to hear |
 |---|---|---|---|---|
@@ -227,6 +232,7 @@ heard over a battle without being loud, and must not sound like a telephone.
 | `match_start` | 1 | 1.5–2.5 s | A match begins | A short signature: glass, air and depth |
 | `match_victory` | 1 | 3–5 s | "Victory" | Warm and wide |
 | `match_defeat` | 1 | 3–5 s | "Defeat" | Dignified, not mocking |
+| `match_draw` | 1 | 2–4 s | "Draw" | Even and open: the key of the other two, with neither the warmth of the one nor the fall of the other |
 
 ## Part 4: buildings and economy
 

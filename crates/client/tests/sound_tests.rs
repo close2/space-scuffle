@@ -11,10 +11,12 @@ use std::sync::mpsc::{sync_channel, Receiver};
 
 use bevy::prelude::*;
 use bevy_egui::egui;
+use client::battle_hud::card::CommandCard;
 use client::battle_hud::HudGeometry;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_presentation::{BattlePresentation, PlayerPresentation};
 use client::effects::catalog::EffectCatalog;
+use client::input_bindings::CANCEL_KEY;
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::settings::{PlayerStart, SettingsFile};
@@ -22,7 +24,8 @@ use client::sound::catalog::Sounds;
 use client::sound::mixer::Command;
 use client::sound::volume::SoundVolume;
 use client::ClientMode;
-use sim_types::{EntityId, ModeDirection, PlayerId, UnitOrder};
+use sim_core::SimWorld;
+use sim_types::{EntityId, ModeDirection, PlayerId, PlayerSlot, ResourceNodeId, UnitOrder};
 
 #[allow(
     dead_code,
@@ -251,10 +254,16 @@ const NAMES: &[&str] = &[
     "ui_order_move",
     "ui_order_attack",
     "ui_group",
+    "ui_place",
     "ui_ping",
     "alert_unit_attack",
     "alert_base_attack",
+    "alert_supply",
+    "alert_complete",
+    "alert_research",
     "alert_unit_ready",
+    "alert_trouble",
+    "alert_depleted",
     "match_start",
     "match_defeat",
     "units/pulse_bot/select",
@@ -321,6 +330,49 @@ impl Listening {
         }
     }
 }
+
+impl Listening {
+    /// Lets the battle run until `done`.
+    fn run_until(&mut self, what: &str, done: impl Fn(&Harness) -> bool) {
+        self.harness.resume();
+        for _ in 0..1_500 {
+            self.harness.step(1);
+            if done(&self.harness) {
+                return;
+            }
+        }
+        panic!("{what} must come: {}", self.harness.status());
+    }
+
+    fn worker(&self) -> EntityId {
+        let world = self.harness.world();
+        let mut units = world.entities.values();
+        let gathers = |unit: &&sim_core::entity::Entity| {
+            let archetype = world.catalog.get(unit.unit_type_id).unwrap();
+            unit.owner == LOCAL_PLAYER && archetype.capabilities.harvester.is_some()
+        };
+        units.find(gathers).expect("a worker").id
+    }
+
+    /// Orders a building on [`SITE`].
+    fn build(&mut self) {
+        let world = self.harness.world_mut();
+        let purse = world.player_resources.get_mut(LOCAL_PLAYER).unwrap();
+        purse.minerals = 10_000;
+        let order = UnitOrder::Build {
+            structure_type: world.catalog.id_by_slug(BUILDING).unwrap(),
+            cell_x: SITE.0,
+            cell_y: SITE.1,
+        };
+        self.order(&[self.worker()], order);
+    }
+}
+
+/// A building a worker of the skirmish can found from the start, and open ground for it.
+const BUILDING: &str = "assembly_bay_dome";
+const SITE: (u32, u32) = (12, 2);
+
+const UPGRADE: &str = "infantry_weapons_1";
 
 #[test]
 fn a_button_clicks_and_a_menu_that_closes_sounds_different() {
@@ -466,4 +518,162 @@ fn a_match_that_is_given_up_is_lost_once() {
         .expect("the match runs");
     client.harness.step(20);
     assert_eq!(client.heard(), ["match_defeat"]);
+}
+
+#[test]
+fn a_unit_that_is_taken_over_is_not_ready() {
+    let mut client = Listening::skirmish();
+    client.soldier(LOCAL_PLAYER, 9.0);
+    let enemy = client.soldier(ENEMY, 6.0);
+    client.harness.step(300);
+    client.heard();
+    // As a mind control leaves it.
+    let taken = client.harness.world_mut().entities.get_mut(&enemy).unwrap();
+    (taken.owner, taken.controlled_from) = (LOCAL_PLAYER, Some(ENEMY));
+    client.harness.resume();
+    assert!(!client.heard().contains(&"alert_unit_ready"));
+}
+
+#[test]
+fn a_key_of_the_card_sounds_as_the_mouse_on_its_button() {
+    let mut client = Listening::skirmish();
+    let soldier = client.soldier(LOCAL_PLAYER, 9.0);
+    client.harness.select(soldier);
+    client.harness.step(2);
+    let card = client.harness.app.world().resource::<CommandCard>();
+    let places = card.slots.iter().chain(&card.fixed).enumerate();
+    let slots = places.filter_map(|(place, slot)| Some((place, slot.as_ref()?)));
+    let buttons: Vec<_> = slots
+        .filter(|(_, slot)| slot.enabled)
+        .map(|(place, slot)| (place, slot.key, slot.action.clone()))
+        .collect();
+    assert!(buttons.len() >= 3, "attack, stop and hold: {buttons:?}");
+    for (place, key, action) in buttons {
+        client.heard();
+        client.harness.tap_key(key);
+        let by_key = client.heard();
+        client.harness.tap_key(CANCEL_KEY);
+        client.heard();
+        let hud = client.harness.app.world().resource::<HudGeometry>();
+        let mut drawn = hud.card.iter().chain(&hud.card_fixed);
+        let button = drawn.nth(place).copied().flatten();
+        let center = button.expect("the button is drawn").center();
+        let center = Vec2::new(center.x, center.y);
+        client.harness.click(MouseButton::Left, center);
+        let by_mouse = client.heard();
+        assert_eq!(by_key, by_mouse, "{action:?}");
+        let presses = by_key.iter().filter(|name| name.starts_with("ui_"));
+        assert_eq!(presses.count(), 1, "{action:?}: {by_key:?}");
+        client.harness.tap_key(CANCEL_KEY);
+    }
+}
+
+#[test]
+fn a_button_that_gives_an_order_is_heard_as_the_order_alone() {
+    let mut client = Listening::skirmish();
+    client.heard();
+    let mut session = client
+        .harness
+        .app
+        .world_mut()
+        .resource_mut::<BattleSession>();
+    session.commands.note_press();
+    let worker = client.worker();
+    let target = sim_position(client.harness.near(worker, Vec2::new(0.0, 3.0)));
+    client.order(&[worker], UnitOrder::Move { target });
+    assert_eq!(client.heard(), ["ui_order_move"]);
+}
+
+/// The name of a sound, and what brings it about.
+type News = (&'static str, fn(&mut Listening));
+
+/// Every alert and answer that something in the battle has to bring about.
+const NEWS: &[News] = &[
+    ("ui_place", Listening::build),
+    ("ui_ping", |client| {
+        let hud = client.harness.app.world().resource::<HudGeometry>();
+        let center = hud.minimap.expect("the minimap is drawn").center();
+        client.harness.with_key_held(KeyCode::AltLeft, |harness| {
+            harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
+        });
+    }),
+    ("alert_supply", |client| {
+        let base = client.harness.local_structure();
+        let worker = client.worker();
+        let world = client.harness.world_mut();
+        let unit_type = world.entities[&worker].unit_type_id;
+        let at = world.entities[&worker].position;
+        let cost = world.catalog.get(unit_type).unwrap().supply_cost.halves();
+        let free = |world: &SimWorld| {
+            let purse = &world.player_resources[PlayerSlot::ALL[0]];
+            purse.supply_max.halves() - purse.supply_used.halves()
+        };
+        while free(world) >= cost {
+            world.spawn_unit(unit_type, LOCAL_PLAYER, at).unwrap();
+        }
+        client.order(&[base], UnitOrder::Produce { unit_type });
+        client.harness.resume();
+    }),
+    ("alert_complete", |client| {
+        client.build();
+        let laid = |harness: &Harness| {
+            let mut units = harness.world().entities.values();
+            units
+                .find(|unit| unit.construction.is_some())
+                .map(|unit| unit.id)
+        };
+        client.run_until("the foundation", |harness| laid(harness).is_some());
+        let laid = laid(&client.harness).unwrap();
+        let laid = client.harness.world_mut().entities.get_mut(&laid).unwrap();
+        laid.construction.as_mut().unwrap().remaining_ticks = 2;
+        client.run_until("the building", |harness| {
+            let mut units = harness.world().entities.values();
+            !units.any(|unit| unit.construction.is_some())
+        });
+    }),
+    ("alert_research", |client| {
+        let world = client.harness.world_mut();
+        let upgrade = world.upgrade_catalog.get_by_slug(UPGRADE).unwrap().clone();
+        let lab = world.catalog.id_by_slug(&upgrade.researched_at).unwrap();
+        world
+            .spawn_structure(lab, LOCAL_PLAYER, SITE.0, SITE.1)
+            .expect("a free site");
+        client.harness.resume();
+        client.harness.step(10);
+        let world = client.harness.world_mut();
+        world.research_upgrade(LOCAL_PLAYER, UPGRADE).unwrap();
+    }),
+    ("alert_trouble", |client| {
+        client.build();
+        client.harness.resume();
+        client.harness.step(5);
+        let world = client.harness.world_mut();
+        let building = world.catalog.id_by_slug(BUILDING).unwrap();
+        world
+            .spawn_structure(building, LOCAL_PLAYER, SITE.0, SITE.1)
+            .expect("a free site");
+        client.harness.step(400);
+    }),
+    ("alert_depleted", |client| {
+        let target = ResourceNodeId(0);
+        client.order(&[client.worker()], UnitOrder::Harvest { target });
+        client.harness.resume();
+        client.harness.step(5);
+        for node in client.harness.world_mut().map.resources_mut() {
+            node.remaining = 0;
+        }
+        client.harness.step(400);
+    }),
+];
+
+#[test]
+fn every_alert_is_heard_for_what_it_is_about() {
+    for &(name, bring_about) in NEWS {
+        let mut client = Listening::skirmish();
+        client.heard();
+        bring_about(&mut client);
+        let heard = client.heard();
+        let told = heard.iter().filter(|heard| **heard == name);
+        assert_eq!(told.count(), 1, "{name}: {heard:?}");
+    }
 }
