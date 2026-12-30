@@ -1,0 +1,370 @@
+"""windows-7: the game on Windows through Vulkan, against Direct3D 12. w7.py PACKAGE OUT --scenes a,b"""
+import argparse, os, re, shutil, subprocess as sp, sys, threading, time
+from pathlib import Path
+import back, ocr, road
+import numpy as np
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+p = argparse.ArgumentParser(); p.add_argument('package', type=Path); p.add_argument('out', type=Path)
+p.add_argument('--scenes', default='f2,ipv6,crash,late'); p.add_argument('--slow', type=float, default=1); p.add_argument('--quick', action='store_true')
+p.add_argument('--rounds', type=int, default=4); p.add_argument('--idle', type=float, default=60); p.add_argument('--weak', action='store_true'); p.add_argument('--port', type=int, default=7250); p.add_argument('--map', default='twin_terraces'); p.add_argument('client', nargs='*'); a = p.parse_args(); SC = a.scenes.split(',')
+OUT = a.out.resolve(); OUT.mkdir(parents=True, exist_ok=True); T0 = time.time()
+NAMES = dict(h='Ada', j='Ben'); GO = (1068, 601); SPOT = (620, 280); procs, wins, runs, mark, ENV = {}, {}, dict(h=0, j=0), dict(h=0, j=0), dict(h={}, j={})
+def say(*x): print(time.strftime('%H:%M:%S', time.gmtime()) + '.%03d' % (time.time() % 1 * 1000), '%7.1f' % (time.time() - T0), *x, flush=True)
+def W(s): time.sleep(s * a.slow)
+def log(s): return (OUT / f'client-{s}{runs[s]}.log').read_text(encoding='utf-8', errors='replace')
+def client(s, address=None, extra=(), mode=('--play',), keep=False, volume=None):
+    home = OUT / f'home-{s}{ROUND[0]}'; e = dict(os.environ, RUST_BACKTRACE='1', NO_COLOR='1', **ENV[s]); runs[s] += 1; mark[s] = 0
+    conf = {'win': home, 'mac': home / 'Library/Application Support', 'x11': home / '.config'}[back.OS] / 'space-scuffle'
+    if back.OS == 'win': e.update(APPDATA=str(home), LOCALAPPDATA=str(home / 'local'))
+    else: e.update(HOME=str(home)); [e.pop(k) for k in list(e) if k.startswith('XDG_') or k == 'WAYLAND_DISPLAY']
+    if (address or s == 'h') and not keep:
+        conf.mkdir(parents=True, exist_ok=True); text = dict(faction='standard_automaton', name=NAMES[s], page='host' if s == 'h' else 'join')
+        text.update(dict(map=f'maps/{a.map}.scmap.ron', port=str(a.port)) if s == 'h' else dict(address=address))
+        if volume: text['volume'] = volume
+        (conf / 'settings.ron').write_text('{\n' + ''.join(f'    "{k}": "{v}",\n' for k, v in text.items()) + '}')
+    exe = a.package / ('space-scuffle.exe' if back.OS == 'win' else 'space-scuffle')
+    c = [str(exe), *mode, '--net-record', str(OUT / f'rec-{s}')] + a.client + list(extra)
+    b = time.time(); procs[s] = sp.Popen(c, cwd=a.package, env=e, stdin=sp.DEVNULL, stdout=open(OUT / f'client-{s}{runs[s]}.log', 'wb'), stderr=sp.STDOUT)
+    w = back.Win(procs[s].pid); wins[s] = w
+    if not until(f'window {s}', lambda: 'Settings are kept' in log(s) and w.find(), 180): desktop('d-no-window'); finish(2)
+    say('START', s, 'window and settings after %.2f s' % (time.time() - b)); desktop(f'd-start-{s}{runs[s]}')
+    W(3); w.place(*((0, 0) if s == 'h' else SPOT)); W(1); say('window', s, 'size', w.size(), 'at', w.org(), 'focus', back.focus(w))
+def finish(code):
+    for s, q in procs.items():
+        if q.poll() is None: q.kill(); say('killed at the end', s)
+        else: say('exit code', s, q.returncode)
+    say('end', code); os._exit(code)
+def until(what, f, to, gone=True):
+    e = time.time() + to * max(1, a.slow)
+    while time.time() < e:
+        for s, q in procs.items():
+            if gone and q.poll() is not None: say('CLIENT GONE', s, q.returncode); finish(3)
+        r = f()
+        if r: return r
+        time.sleep(.2)
+    say('NEVER:', what); return None
+def desktop(n):
+    try:
+        if back.OS == 'win': back.ImageGrab.grab(all_screens=True).save(OUT / f'{n}.png')
+    except Exception as x: say('desktop', repr(x))
+def rest(s): wins[s].minimise(); say('MINIMISED', s)
+def draw(s): r = back.focus(wins[s]); say('SHOWN', s, 'front' if r else 'NOT-FRONT')
+nshot = [0]; ROUND = ['']
+def shot(name, sides='hj'):
+    for s in sides:
+        try:
+            ok = back.focus(wins[s]); W(.8); nshot[0] += 1; wins[s].shot().save(OUT / f'{nshot[0]:02}-{name}-{s}.png'); say('shot', f'{nshot[0]:02}-{name}', s, 'front' if ok else 'NOT-FRONT')
+        except Exception as x: say('shot failed', name, s, repr(x))
+def golds(im):
+    "centres and sizes of the filled golden buttons"
+    q = np.asarray(im.convert('RGB')).astype(int); m = (q[..., 0] > 120) & (q[..., 0] > q[..., 2] + 60); out = []
+    rows = [(y, x0, x1) for y in range(m.shape[0]) for x0, x1 in spans(m[y]) if x1 - x0 >= 90]
+    for y, x0, x1 in rows:
+        for g in out:
+            if g[3] >= y - 14 and abs(g[0] - x0) < 14 or g[3] >= y - 14 and abs(g[1] - x1) < 14: g[3] = y; g[4] += 1; g[0] = min(g[0], x0); g[1] = max(g[1], x1); break
+        else: out.append([x0, x1, y, y, 1])
+    return [((g[0] + g[1]) // 2, (g[2] + g[3]) // 2, g[1] - g[0], g[3] - g[2]) for g in out if 22 <= g[3] - g[2] <= 56 and g[4] > 8]
+def spans(r):
+    d = np.diff(np.concatenate(([0], r.astype(int), [0]))); out = []
+    for x0, x1 in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1)):
+        if out and x0 - out[-1][1] <= 16: out[-1][1] = x1      # a letter stands in between
+        else: out.append([x0, x1])
+    return out
+def click(s, x, y):
+    w = wins[s]; back.focus(w); w.move(640, 300); W(.3); w.move(x, y); W(.3); w.button(1, 1); W(.12); w.button(1, 0); W(.3)
+def gold_at(s, x, y):
+    for g in golds(wins[s].shot()):
+        if g[2] > 150 and abs(g[0] - x) <= g[2] // 2 and abs(g[1] - y) <= g[3] // 2 + 3: return g
+def step(s, x, y, test, what, wait=8, tries=6):
+    "clicks until test() holds"
+    for n in range(1, tries + 1):
+        click(s, x, y); e = time.time() + wait * max(1, a.slow)
+        while time.time() < e:
+            time.sleep(.3)
+            if test(): say('step', s, what, 'clicks', n); return True
+    say('STEP FAILED', s, what); shot('x-' + what.replace(' ', '-'), s)
+def clock(s):
+    back.focus(wins[s]); W(.3); z = ocr.read(wins[s].shot()); return z['t'] if z['ok'] else None
+def fresh(s): return log(s)[mark[s]:]
+def surrender(kill=None):
+    "Ben gives the match up; `kill`: his program is ended as soon as the click has been taken"
+    rest('h'); draw('j'); W(2)
+    step('j', 1245, 12, lambda: gold_at('j', 640, 170) or gold_at('j', 640, 208), 'menu', wait=25); shot('menu', 'j')
+    g = golds(wins['j'].shot()); say('golden in the menu', g)
+    step('j', 640, 170, lambda: gold_at('j', 640, 170) and not gold_at('j', 640, 208), 'Surrender', wait=25); shot('sure', 'j')
+    if kill:
+        n = kill.j.other; w = wins['j']; back.focus(w); w.move(640, 300); W(.5); w.move(640, 208); W(1)
+        for tries in range(8):
+            w.button(1, 1); time.sleep(.15); w.button(1, 0); e = time.time() + 15
+            while time.time() < e and kill.j.other == n: time.sleep(.001)
+            if kill.j.other != n: break
+        procs['j'].kill(); say('KILLED j as its surrender went out' if kill.j.other != n else 'KILLED j, NO SURRENDER SEEN', 'clicks', tries + 1); return
+    step('j', 640, 208, lambda: 'recorded in' in fresh('j') or not gold_at('j', 640, 170), 'Yes, surrender', wait=30)
+def to_setup():
+    for s in 'hj':
+        wins['j' if s == 'h' else 'h'].minimise(); back.focus(wins[s]); W(1); step(s, 640, 360, lambda: gold_at(s, *GO), 'Match setup', wait=25)
+def sample():
+    try: import psutil
+    except ImportError: return say('no psutil')
+    f = open(OUT / 'load.csv', 'w'); f.write('utc,cpu_all,mem_free_mb,cpu_h,rss_h,cpu_j,rss_j\n'); seen = {}
+    while True:
+        row = [time.strftime('%H:%M:%S', time.gmtime()), '%.0f' % psutil.cpu_percent(), str(psutil.virtual_memory().available >> 20)]
+        for s in 'hj':
+            try:
+                q = procs[s]; x = seen.get(q.pid) or seen.setdefault(q.pid, psutil.Process(q.pid)); row += ['%.0f' % x.cpu_percent(), str(x.memory_info().rss >> 20)]
+            except Exception: row += ['', '']
+        f.write(','.join(row) + '\n'); f.flush(); time.sleep(5)
+def leave():
+    for s in 'jh':
+        if procs[s].poll() is None: back.focus(wins[s]); W(1); click(s, 144, 601); W(2)
+    for s, q in procs.items():
+        try: say('left', s, 'code', q.wait(30))
+        except sp.TimeoutExpired: say(s, 'still runs after Exit')
+def shaders():
+    "the system's own store of compiled shaders, which no home directory of ours moves"
+    if back.OS != 'win': return
+    d = Path(os.environ['USERPROFILE']) / 'AppData/Local/D3DSCache'; f = [x for x in d.rglob('*') if x.is_file()] if d.exists() else []
+    say('D3DSCache holds', len(f), 'files,', sum(x.stat().st_size for x in f), 'bytes; erased'); shutil.rmtree(d, ignore_errors=True)
+def longest(side, t0, t1):
+    "the longest time without a datagram of this side between t0 and t1, and when it began after t0"
+    g = [(min(b, t1) - max(a, t0), max(a, t0) - t0) for a, b in side.gaps + [(side.last or t0, time.time())] if b > t0 and a < t1]
+    return max(g, default=(0, 0))
+def notes():
+    for f in sorted(OUT.glob('client-*.log')):
+        for l in f.read_text(encoding='utf-8', errors='replace').splitlines():
+            if re.search(r' WARN | ERROR |unapproved|panic', l): say('  note', f.name, l[:300])
+def loads():
+    "both programs new; host waits; guest asks through the relay"
+    shaders(); client('h'); client('j', f'127.0.0.1:{a.port + 1}'); shot('setup')
+def accept():
+    back.focus(wins['h']); g = until('the question to the host', lambda: [x for x in golds(wins['h'].shot()) if 250 < x[1] < 530 and not gold_at('h', *GO)], 60)
+    if not g: shot('x-no-question'); finish(2)
+    shot('question', 'h'); step('h', g[0][0], g[0][1], lambda: 'Orders take' in fresh('h') or not gold_at('h', g[0][0], g[0][1]), 'Accept'); return time.time()
+def press(s, k, n=1, h=.12, g=.25):
+    w = wins[s]
+    for _ in range(n): w.key(k, 1); time.sleep(h * a.slow); w.key(k, 0); time.sleep(g * a.slow)
+def sync(s, n=2):
+    "until the window has drawn n more pictures: it answers the system between two of them"
+    if back.OS != 'win': return time.sleep(2)
+    import ctypes as c; f = back.u.SendMessageTimeoutW; q = c.c_size_t(); f.argtypes = [back.wt.HWND, c.c_uint, c.c_size_t, c.c_size_t, c.c_uint, c.c_uint, c.c_void_p]
+    for _ in range(n): f(wins[s].h, 0, 0, 0, 0, 20000, c.byref(q)); time.sleep(.3)
+def combo(s, m, k):
+    w = wins[s]; w.key(m, 1); sync(s); w.key(k, 1); sync(s); w.key(k, 0); sync(s); w.key(m, 0); sync(s)
+def look(s, name):
+    "one window drawn alone, a picture, and hidden again"
+    wins['j' if s == 'h' else 'h'].minimise(); back.focus(wins[s]); sync(s, 3); shot(name, s); r = ocr.read(wins[s].shot()); wins[s].minimise(); say('LOOK', name, s, r['raw'][-40:]); return r
+def text(s, t):
+    w = wins[s]
+    if back.OS == 'x11': sp.run(['xdotool', 'type', '--delay', '120', t]); return
+    for c in t:
+        v = back.u.VkKeyScanW(back.ctypes.c_wchar(c)); shift = v >> 8 & 1
+        if shift: w.key('shift', 1); time.sleep(.08)
+        w.key(c, 1); time.sleep(.08); w.key(c, 0); time.sleep(.08)
+        if shift: w.key('shift', 0); time.sleep(.08)
+def fill(s, x, y, t):
+    "chooses all of a field and types over it"
+    click(s, x, y); sync(s); combo(s, 'ctrl', 'a'); text(s, t); sync(s, 3); say('typed', t)
+def mouse(s, x, y, b=1): w = wins[s]; w.move(x, y); sync(s); w.button(b, 1); sync(s, 1); w.button(b, 0); sync(s)
+def workers(s, m):
+    "all idle workers into group 1 and to the minerals"
+    wins['j' if s == 'h' else 'h'].minimise(); back.focus(wins[s]); sync(s); combo(s, 'ctrl', 'i'); combo(s, 'ctrl', '1'); mouse(s, *m, b=3)
+MINE = dict(h=(474, 211), j=(646, 392))
+def shell(env):
+    "commands from the file OUT/cmd, for calibration"
+    f = OUT / 'cmd'; say('shell')
+    while True:
+        if f.exists():
+            time.sleep(.1); c = f.read_text(); f.unlink()
+            try: exec(c, env)
+            except Exception as x: say('ERR', repr(x))
+            say('#done')
+        time.sleep(.2)
+def run(secs):
+    "both windows minimised, so that the match goes at its own speed"
+    for s in 'hj': wins[s].minimise()
+    time.sleep(secs * (.4 if a.quick else 1))
+# ---- the driver
+SYS = Path(os.environ.get('SystemRoot', '/')) / 'System32'; VK = Path(os.environ.get('VKDIR', '.')); KHR = r'SOFTWARE\Khronos\Vulkan'
+def tidy(q):
+    if back.OS == 'win': sp.run(['taskkill', '/F', '/T', '/PID', str(q.pid)], capture_output=True)
+    else: q.kill()
+    try: q.wait(15)
+    except sp.TimeoutExpired: say('still there after the kill', q.pid)
+def clear():
+    for q in procs.values(): tidy(q)
+    procs.clear()
+def values(kind, *files):
+    "what the registry lists for the loader; an elevated program's variables are not heard by it"
+    if back.OS != 'win': return say('registry', kind, files)
+    import winreg as r
+    k = r.CreateKeyEx(r.HKEY_LOCAL_MACHINE, KHR + '\\' + kind, 0, r.KEY_ALL_ACCESS | r.KEY_WOW64_64KEY)
+    while True:
+        try: r.DeleteValue(k, r.EnumValue(k, 0)[0])
+        except OSError: break
+    for f in files: r.SetValueEx(k, str(f), 0, r.REG_DWORD, 0)
+def loader(there):
+    if back.OS != 'win': return
+    f = SYS / 'vulkan-1.dll'
+    if there: shutil.copy(VK / 'vulkan-1.dll', f)
+    elif f.exists(): f.unlink()
+    say('LOADER in System32:', f.exists())
+def icd(what):
+    "the driver the loader finds"
+    d = OUT / 'icd'; d.mkdir(exist_ok=True); j = '{"file_format_version": "1.0.1", "ICD": {"api_version": "1.3.0", "library_path": "%s"}}'
+    (d / 'nothing.json').write_text(j % '.\\\\gone.dll'); (d / 'garbage.json').write_text('{"file_format_version": "1.0.1", "ICD": {'); (d / 'nodll.json').write_text(j % '.\\\\text.dll'); (d / 'text.dll').write_text('this is no program')
+    f = dict(none=[], absent=[d / 'there-is-no-such-file.json'], nothing=[d / 'nothing.json'], garbage=[d / 'garbage.json'], nodll=[d / 'nodll.json'], lvp=[VK / 'lvp_icd.x86_64.json'], dzn=[VK / 'dzn_icd.x86_64.json'])[what]
+    values('Drivers', *f); say('DRIVER of the loader:', what)
+def fake(on): values('ImplicitLayers', *([VK / 'ssfake.json'] if on else []))
+def facts(t): return [re.sub(r'\x1b\[[0-9;]*m', '', l)[:420] for l in t.splitlines() if re.search(r'AdapterInfo|panicked| ERROR | WARN |ssfake|Unable to find|unwrap|Error|Instance::new|failed|called `|Media tier', l)]
+def case(name, secs=45, **env):
+    "one start of the game's own start screen; what is chosen, what is said, whether the screen comes"
+    clear(); ROUND[0] = '-case'; shutil.rmtree(OUT / 'home-h-case', ignore_errors=True); s = 'h'; home = OUT / 'home-h-case'; home.mkdir()
+    e = dict(os.environ, NO_COLOR='1', **env); e.update(APPDATA=str(home), LOCALAPPDATA=str(home / 'local')) if back.OS == 'win' else e.update(HOME=str(home))
+    f = OUT / f'case-{name}.log'; b = time.time(); q = sp.Popen([str(a.package / ('space-scuffle.exe' if back.OS == 'win' else 'space-scuffle')), '--play'], cwd=a.package, env=e, stdin=sp.DEVNULL, stdout=open(f, 'wb'), stderr=sp.STDOUT)
+    w = back.Win(q.pid); r = 'NO START SCREEN after %d s' % secs
+    while time.time() < b + secs * max(1, a.slow):
+        if q.poll() is not None: r = 'ENDED with code %d (0x%X)' % (q.returncode, q.returncode & 0xFFFFFFFF); break
+        if w.find():
+            back.focus(w); x = w.shot(); g = [g for g in golds(x) if g[2] > 90]
+            if g: r = 'START SCREEN'; time.sleep(1); w.shot().save(OUT / f'case-{name}.png'); break
+        time.sleep(.2)
+    say('CASE', name, env, '->', r, 'after %.1f s' % (time.time() - b)); [say('   ', l) for l in facts(f.read_text(encoding='utf-8', errors='replace'))[:12]]; tidy(q); return r
+def bat(name, secs=20, typed=False, **env):
+    "as a player starts it: play.bat by a double click, with its black window; or typed into a command window after a `set`"
+    if back.OS != 'win': return
+    clear(); home = OUT / 'home-h-bat'; shutil.rmtree(home, ignore_errors=True); home.mkdir(); e = dict(os.environ, APPDATA=str(home), LOCALAPPDATA=str(home / 'local')); e.pop('RUST_BACKTRACE', None)
+    c = 'cmd /k "' + ''.join(f'set {k}={v}&& ' for k, v in env.items() if k == 'WGPU_BACKEND') + 'play.bat"' if typed else 'cmd /c play.bat'; e.update({k: v for k, v in env.items() if not (typed and k == 'WGPU_BACKEND')})
+    q = sp.Popen(c, cwd=a.package, env=e, creationflags=sp.CREATE_NEW_CONSOLE); time.sleep(secs); desktop(f'bat-{name}'); say('PLAY.BAT', name, c, 'the black window is', 'closed' if q.poll() is not None else 'open'); tidy(q)
+def none_():
+    "a Windows without the loader, then with it but without a driver, then with drivers that are broken"
+    say('before anything: System32 holds', [x.name for x in SYS.glob('vulkan*')] if back.OS == 'win' else '-'); WHY = dict(RUST_LOG='info,wgpu_core=debug,wgpu_hal=debug')
+    icd('none'); fake(False); loader(False); case('no-loader', **WHY); case('no-loader-vulkan', WGPU_BACKEND='vulkan'); bat('no-loader-vulkan', WGPU_BACKEND='vulkan')
+    loader(True); case('no-driver', **WHY); case('no-driver-vulkan', WGPU_BACKEND='vulkan')
+    for k in ('absent', 'nothing', 'garbage', 'nodll'): icd(k); case('icd-' + k, **WHY)
+    icd('nothing'); case('icd-nothing-vulkan', WGPU_BACKEND='vulkan'); bat('icd-nothing')
+def faces():
+    "a driver that works, seen as it is and with other faces"
+    loader(True); fake(False); icd('dzn'); case('dzn'); case('dzn-vulkan', WGPU_BACKEND='vulkan'); icd('lvp'); case('lvp'); case('lvp-vulkan', WGPU_BACKEND='vulkan'); case('lvp-typo', WGPU_BACKEND='directx')
+    fake(True)
+    for f in ('card', 'card,old10', 'card,old11', 'card,nodevice', 'card,crash'): case(f.replace(',', '-'), SSFAKE=f)
+    for f in ('card,nodevice', 'card,crash'): n = f.replace('card,', ''); case(n + '-dx12', SSFAKE=f, WGPU_BACKEND='dx12'); bat(n, SSFAKE=f)
+    bat('nodevice-dx12', typed=True, SSFAKE='card,nodevice', WGPU_BACKEND='dx12')
+CARD = dict(SSFAKE='card'); DX = dict(WGPU_BACKEND='dx12') if back.OS == 'win' else dict(SSFAKE='card')
+# ---- the same battle on both
+def files():
+    "the battle of this test: a siege line with two storm casters against raiders; the storm needs no research here"
+    r = Path(os.environ.get('SPACE_SCUFFLE_ASSETS', a.package / 'assets')); f = r / 'catalog/start_loadouts.ron'; t = f.read_text(encoding='utf-8')
+    if 'w7_line' not in t:
+        k = t.index('loadouts: [') + 11
+        f.write_text(t[:k] + '\n(slug: "w7_line", display_name: "Test line", town_hall: "foundry_core_dome", units: [(slug: "railgun_crawler", count: 3), (slug: "cerebral_elder", count: 2), (slug: "pulse_bot", count: 6)]),' + t[k:], encoding='utf-8', newline='\n')
+        u = r / 'catalog/upgrades.ron'; x = u.read_text(encoding='utf-8'); m = re.search(r'UnlockAbility\(\s*target_slug: "cerebral_elder",\s*ability_slug: "Psionic Storm",\s*\),', x); u.write_text(x[:m.start()] + x[m.end():], encoding='utf-8', newline='\n')
+        v = r / 'catalog/units.ron'; x = v.read_text(encoding='utf-8'); i = x.index('slug: "cerebral_elder"'); x = x[:i] + x[i:].replace('start_energy: 50.0', 'start_energy: 200.0', 1); v.write_text(x, encoding='utf-8', newline='\n')
+        s = (r / 'scenarios/showcase_effects.ron').read_text(encoding='utf-8').replace('showcase_siege_line', 'w7_line'); (r / 'scenarios/w7.ron').write_text(s, encoding='utf-8', newline='\n')
+def solo(tag, env, scenario='scenarios/w7.ron'):
+    clear(); ROUND[0] = '-' + tag; ENV['h'] = env; runs['h'] += 0; b = time.time(); client('h', mode=('--skirmish', '--scenario', scenario)); z = None
+    while time.time() < b + 300 * max(1, a.slow):
+        if procs['h'].poll() is not None: say('GONE while loading', procs['h'].returncode); return None
+        z = ocr.read(wins['h'].shot())
+        if z['ok']: break
+        time.sleep(.2)
+    say('FIRST LOAD', tag, 'the match stands on the screen %.1f s after the start (my waits of about 5 s in it), clock' % (time.time() - b), z and z['t']); [say('   ', l) for l in facts(log('h'))]; return z['ok']
+def battle(tag, env, until_=30, wall=480):
+    "a picture at each new second of the match's clock; the same keys at the same clock"
+    if not solo(tag, env): return
+    w = wins['h']; s = 'h'; b = time.time(); last = -1; plan = list(PLAN); w.move(640, 300); first = None
+    while time.time() < b + wall:
+        im = w.shot(); z = ocr.read(im)
+        if z['ok'] and z['t'] != last:
+            last = z['t']; im.save(OUT / f'{tag}-c{last:03}.png'); first = first or (last, time.time())
+            if last >= until_: break
+        while plan and last >= plan[0][0]: _, f = plan.pop(0); f(); say('did at', last)
+        if procs[s].poll() is not None: say('GONE in battle', procs[s].returncode); return
+        time.sleep(.1)
+    say('BATTLE', tag, 'clock', first and first[0], '->', last, 'in %.0f s' % (time.time() - (first or (0, b))[1])); mark['h'] = 0; [say('   ', l) for l in facts(log('h'))]
+def tap(*k): [press('h', x, h=.25, g=.35) for x in k]
+def at(x, y, b=1): mouse('h', x, y, b)
+def order(k, x, y): press('h', k, h=.4); sync('h', 2); at(x, y)
+PLAN = [(3, lambda: at(392, 322)), (6, lambda: at(345, 320)), (8, lambda: order('e', 640, 300)), (13, lambda: order('e', 690, 313))]
+def fights():
+    files(); shaders(); loader(True); icd('lvp'); fake(True); battle('dx', DX); battle('vk', CARD)
+# ---- the window
+def alive(what, secs=6):
+    w = wins['h']; sync('h', 2); time.sleep(secs / 3)
+    if procs['h'].poll() is not None: say('WINDOW', what, 'THE GAME IS GONE, code 0x%X' % (procs['h'].returncode & 0xFFFFFFFF)); return False
+    if w.iconic(): say('WINDOW', what, 'minimised'); return True
+    x = w.shot(); d = np.asarray(x.convert('RGB')).astype(int); nshot[0] += 1; n = f'{nshot[0]:02}-win-{what}'; x.save(OUT / f'{n}.png')
+    e = d[-40:].max(), d[:, -40:].max(); say('WINDOW', n, w.size(), 'at', w.org(), 'mean %.0f, brightest at the lower and right edge %d %d' % (d.mean(), *e)); return True
+def title(which):
+    "a click on a button of the window's title bar"
+    r = back.wt.RECT(); u = back.u; u.GetWindowRect(back.wt.HWND(wins['h'].h), back.ctypes.byref(r)); z = u.IsZoomed(back.wt.HWND(wins['h'].h)); x = r.right - (8 if z else 8) - {'close': 23, 'max': 69, 'min': 115}[which]; y = r.top + (20 if z else 14)
+    back.focus(wins['h']); u.SetCursorPos(x, y); time.sleep(1); wins['h'].button(1, 1); time.sleep(.15); wins['h'].button(1, 0); time.sleep(1.5); say('title bar', which, 'zoomed', u.IsZoomed(back.wt.HWND(wins['h'].h)), 'minimised', wins['h'].iconic())
+def alttab():
+    u = back.u; v = lambda k, d: u.keybd_event(k, u.MapVirtualKeyW(k, 0), 0 if d else 2, 0); v(0x12, 1); time.sleep(.3); v(9, 1); time.sleep(.1); v(9, 0); time.sleep(.5); v(0x12, 0); time.sleep(1.5); say('Alt+Tab; the game is in front:', wins['h'].active())
+def moves(tag):
+    w = wins['h']; ok = lambda what: alive(f'{tag}-{what}')
+    if not ok('first'): return
+    for x, y in ((1000, 600), (1600, 900), (801, 451), (320, 240), (1280, 720)):
+        w.resize(x, y)
+        if not ok(f'resize-{x}x{y}'): return
+    for n in range(12): w.resize(700 + 70 * n, 500 + 30 * n); time.sleep(.05)
+    if not ok('dragged'): return
+    w.resize(1280, 720)
+    if back.OS != 'win': w.minimise(); time.sleep(2); w.raise_(); return ok('restored')
+    for n in range(2):
+        title('max')
+        if not ok(f'button-full-{n}'): return
+        title('max')
+        if not ok(f'button-back-{n}'): return
+    title('min'); time.sleep(8); say('minimised', w.iconic()); back.focus(w)
+    if not ok('restored'): return
+    title('max'); title('min'); time.sleep(4); back.focus(w)
+    if not ok('full-minimised-restored'): return
+    title('max'); w.place(0, 0); note = sp.Popen(['notepad.exe']); time.sleep(4); say('Notepad beside; the game is in front:', w.active()); desktop(f'd-{tag}-beside')
+    for n in range(3):
+        alttab()
+        if not ok(f'alttab-{n}'): return
+    note.kill(); sp.run(['taskkill', '/F', '/IM', 'notepad.exe'], capture_output=True); back.focus(w); ok('end'); return True
+def windows():
+    files(); loader(True); icd('lvp'); fake(True)
+    for tag, env in (('vk', CARD), ('dx', DX)):
+        clear(); ROUND[0] = '-w' + tag; ENV['h'] = env; client('h'); W(3); say('-- start screen', tag); moves(tag + '-start'); [say('   ', l) for l in facts(log('h'))]
+        if solo('m' + tag, env): moves(tag + '-match'); [say('   ', l) for l in facts(log('h'))]
+        if tag == 'vk' and procs['h'].poll() is None and back.OS == 'win': title('close'); time.sleep(8); say('closed by its X: code', procs['h'].poll())
+def validation():
+    "the Khronos validation layer watches the start screen, the battle and a few resizes"
+    files(); loader(True); icd('lvp'); fake(False); v = dict(WGPU_BACKEND='vulkan', WGPU_VALIDATION='1', WGPU_DEBUG='1', RUST_LOG='info,wgpu_hal=warn,wgpu_core=warn')
+    values('ExplicitLayers', *([os.environ['VALIDATION']] if os.environ.get('VALIDATION') else [])); shaders(); battle('val', v, 30, 300)
+    if procs.get('h') and procs['h'].poll() is None: moves('val-match')
+    t = log('h'); L = re.findall(r'(VUID[\w-]+|SYNC-[\w-]+|UNASSIGNED[\w-]+)', t); say('VALIDATION messages', {k: L.count(k) for k in sorted(set(L))}, 'lines of wgpu_hal', len(re.findall('wgpu_hal', t)))
+# ---- one on Vulkan against one on Direct3D 12
+MINE = dict(h=(474, 211), j=(646, 392)); HOSTAT = ('--net-host-address', f'127.0.0.1:{a.port}')
+def mixed():
+    "both start with a small army; each side attacks; three minutes; Ben gives up"
+    loader(True); icd('lvp'); fake(True); clear(); ROUND[0] = '-mixed'; ENV['h'] = CARD; ENV['j'] = DX
+    f = Path(os.environ.get('SPACE_SCUFFLE_ASSETS', a.package / 'assets')) / 'catalog/start_loadouts.ron'; t = f.read_text(encoding='utf-8'); i = t.index('slug: "standard_automaton"'); k = t.index('units: [', i) + 8
+    if '/*w7*/' not in t: f.write_text(t[:k] + '/*w7*/\n (slug: "pulse_bot", count: 8), (slug: "rhino_beetle", count: 2), (slug: "railgun_crawler", count: 2),' + t[k:], encoding='utf-8', newline='\n')
+    client('h', extra=HOSTAT); client('j', f'127.0.0.1:{a.port}'); shot('setup'); [say('   ', s, l) for s in 'hj' for l in facts(log(s))]
+    step('h', *GO, lambda: not gold_at('h', *GO), 'Host'); W(1); draw('j'); step('j', *GO, lambda: not gold_at('j', *GO), 'Join'); t0 = accept()
+    if not until('both worlds', lambda: all('Orders take' in log(s) and clock(s) is not None for s in 'hj'), 280): desktop('d-stuck'); return shot('x-no-world')
+    say('both show the map %.1f s after Accept' % (time.time() - t0)); shot('world')
+    for s in 'hj': workers(s, MINE[s])
+    for s in 'hj': wins['j' if s == 'h' else 'h'].minimise(); draw(s); sync(s, 3); press(s, 'F5'); sync(s); press(s, 'q'); sync(s); mouse(s, 90, 632); shot('army', s); wins[s].minimise()
+    for n in range(4): run(9); [(draw(s), sync(s, 2), press(s, 'F5', 2, .08, .08), sync(s, 3), shot(f'fight-{n}', s), wins[s].minimise()) for s in 'hj']
+    e = time.time() + 600
+    while time.time() < e:
+        run(30); c = clock('h'); say('clock', c); wins['h'].minimise()
+        if c and c >= 185: break
+    shot('minute3'); say('clocks', ' '.join(f'{s} {clock(s)}' for s in 'hj')); mark.update({s: len(log(s)) for s in 'hj'}); surrender(); W(8); [look(s, 'end') for s in 'jh']
+    until('records', lambda: all('recorded in' in log(s) for s in 'hj'), 60, gone=False); to_setup(); W(3); shot('setup-again'); say('records', [str(x.name) + ' %d' % x.stat().st_size for x in OUT.glob('rec-*/*')])
+import traceback
+if back.OS == 'win':
+    import winreg as r_
+    k_ = r_.CreateKeyEx(r_.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps', 0, r_.KEY_ALL_ACCESS | r_.KEY_WOW64_64KEY); r_.SetValueEx(k_, 'DumpFolder', 0, r_.REG_EXPAND_SZ, str(OUT / 'dumps')); r_.SetValueEx(k_, 'DumpType', 0, r_.REG_DWORD, 1)
+say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC); threading.Thread(target=sample, daemon=True).start()
+for name, f in (('none', none_), ('faces', faces), ('fights', fights), ('windows', windows), ('validation', validation), ('mixed', mixed)):
+    if name in SC:
+        say('SCENE', name)
+        try: f()
+        except Exception: say('ERROR in', name, traceback.format_exc()); [shot('x-error', s) for s in procs]
+if 'shell' in SC: shell(globals())
+notes(); say('dumps', [x.name for x in (OUT / 'dumps').glob('*')] if (OUT / 'dumps').exists() else 'none'); finish(0)

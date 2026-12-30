@@ -9,9 +9,9 @@ on:
         options: [windows, macos]
         default: windows
       play:
-        description: Arguments of tools/ci/platform_match/w6.py
+        description: Arguments of tools/ci/platform_match/w7.py
         type: string
-        default: --scenes start,names,play,moves,heardmove,hostkill,install,battle,service,volume
+        default: --scenes none,faces,fights
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
   GH_TOKEN: ${{ github.token }}
-  PACKAGE_RUN: '52663294689'
+  PACKAGE_RUN: '52742786582'
 
 jobs:
   match:
@@ -60,16 +60,34 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/py"
           py="$RUNNER_TEMP/py/bin/python"
           if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/py/Scripts/python.exe"; fi
-          "$py" -m pip install -q pillow numpy psutil $([ "$RUNNER_OS" = Windows ] && echo pyaudiowpatch==0.2.12.9) $([ "$RUNNER_OS" = macOS ] && echo pyobjc-framework-Quartz)
+          "$py" -m pip install -q pillow numpy psutil $([ "$RUNNER_OS" = Windows ] && true) $([ "$RUNNER_OS" = macOS ] && echo pyobjc-framework-Quartz)
           echo "PY=$py" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = Windows ]; then pwsh -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true; fi
+
+      - name: Vulkan loader, software driver, test layer and validation layer
+        run: |
+          ls -la /c/Windows/System32/vulkan* 2>&1 || true
+          d="$RUNNER_TEMP/vk"; mkdir -p "$d"; cd "$d"
+          curl -sfL -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          curl -sfL -o rt.zip https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip
+          curl -sfL -o sdk.exe https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/vulkansdk-windows-X64-1.4.370.0.exe
+          printf '%s\n' '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c *mesa.7z' 'c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f *rt.zip' '05b984f7279c82b5e4cee9db326ade1f759230fa07a37f5f1f486f158f3a4102 *sdk.exe' | sha256sum -c -
+          7z x -y -bso0 mesa.7z x64/lvp_icd.x86_64.json x64/vulkan_lvp.dll x64/dzn_icd.x86_64.json x64/vulkan_dzn.dll; mv x64/* .
+          7z e -y -bso0 rt.zip 'VulkanRT-X64-1.4.370.0-Components/x64/vulkan-1.dll' 'VulkanRT-X64-1.4.370.0-Components/x64/vulkaninfo.exe'
+          sdk=$(cygpath -w "$RUNNER_TEMP/sdk"); timeout 400 ./sdk.exe --root "$sdk" --accept-licenses --default-answer --confirm-command install copy_only=1 > sdk.log 2>&1 || echo "SDK installer: $?"; tail -3 sdk.log
+          t="$GITHUB_WORKSPACE/tools/ci/platform_match"
+          gcc -Wall -O1 -shared -static-libgcc -I "$RUNNER_TEMP/sdk/Include" -o ssfake.dll "$t/ssfake.c"
+          sed 's#@LIB@#.\\\\ssfake.dll#' "$t/ssfake.json.in" > ssfake.json; cat ssfake.json lvp_icd.x86_64.json
+          v="$RUNNER_TEMP/sdk/Bin/VkLayer_khronos_validation.json"; ls -la "$v" ssfake.dll vulkan_lvp.dll vulkan-1.dll || true
+          echo "VALIDATION=$(cygpath -w "$v")" >> "$GITHUB_ENV"; echo "VKDIR=$(cygpath -m "$d")" >> "$GITHUB_ENV"
+          ls -la /c/Windows/System32/vulkan* 2>&1 || true
 
       - name: Play
         continue-on-error: true
         timeout-minutes: 50
         run: |
           if [ "$RUNNER_OS" = Windows ]; then player=$(cygpath -m "$PLAYER"); else player=$PLAYER; fi
-          "$PY" tools/ci/platform_match/w6.py "$player" out/match ${{ inputs.play }} 2>&1 | tee out/drive.log
+          "$PY" tools/ci/platform_match/w7.py "$player" out/match ${{ inputs.play }} 2>&1 | tee out/drive.log
 
       - name: Keep pictures, logs and records
         if: ${{ !cancelled() }}

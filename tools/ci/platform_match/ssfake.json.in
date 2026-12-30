@@ -1,0 +1,1 @@
+{"file_format_version": "1.1.2", "layer": {"name": "VK_LAYER_SS_fake", "type": "GLOBAL", "library_path": "@LIB@", "api_version": "1.4.300", "implementation_version": "1", "description": "Test layer: another face for the driver", "disable_environment": {"SSFAKE_OFF": "1"}}}
