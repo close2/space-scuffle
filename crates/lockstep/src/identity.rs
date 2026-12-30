@@ -5,8 +5,8 @@
 //! safe to show and safe to look up.
 //!
 //! # Invariants
-//! - A [`Label`] holds no control character and nothing that reorders the text around it, so it
-//!   can be drawn as it is.
+//! - A [`Label`] holds no control character, nothing that reorders the text around it and no letter
+//!   that is drawn as nothing, so it can be drawn as it is, and none looks empty but one of blanks.
 //! - A [`Slug`] holds only `a-z`, `0-9`, `_` and `-`, so it can never be a path. A client looks
 //!   it up among the maps and loadouts it already has.
 
@@ -44,8 +44,14 @@ impl Label {
         check(text, LABEL_LIMIT, |letter| {
             // Zero-width marks, and the marks that embed, override or isolate a direction.
             let disturbs = matches!(letter,
-                '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}');
-            !letter.is_control() && !disturbs
+                '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}');
+            // Letters without a picture: the soft hyphen, a joiner, fillers and tags.
+            let is_unseen = matches!(letter,
+                '\u{00AD}' | '\u{034F}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+                | '\u{180B}'..='\u{180F}' | '\u{2800}' | '\u{3164}' | '\u{FFA0}'
+                | '\u{E0000}'..='\u{E0FFF}');
+            !letter.is_control() && !disturbs && !is_unseen
         })?;
         Ok(Self(text.to_owned()))
     }
@@ -260,7 +266,16 @@ mod tests {
     #[test]
     fn a_label_reads_as_written_or_is_refused() {
         assert!(Label::new("Zoë 2 (mobile)").is_ok());
-        for text in ["", "a\nb", "a\u{202E}b", "a\u{200B}", "\u{7}"] {
+        for text in [
+            "",
+            "a\nb",
+            "a\u{202E}b",
+            "a\u{200B}",
+            "\u{7}",
+            "\u{61C}a",
+            "\u{3164}",
+            "\u{E0041}",
+        ] {
             assert!(Label::new(text).is_err(), "{text:?}");
         }
     }
