@@ -161,23 +161,21 @@ mod tests {
             },
             4,
         )?;
-        // The host notes at once that it turns this guest away.
         let guest = GuestConfig {
-            identity: Identity {
-                build: Label::new("other")?,
-                ..identity
-            },
+            identity,
             name: Label::new("Ben")?,
             loadout,
         };
+        // The host counts at once that a guest it does not know asks no more.
         let mut guest = Lockstep::join(guest, 5);
+        guest.leave();
         let mut link = UdpLink::host("127.0.0.1:0")?;
         let mut rough = RoughLink::new(UdpLink::join(link.local_address()?)?, trial, 6);
         rough.send(&mut guest)?;
         let mut heard = || -> io::Result<bool> {
             std::thread::sleep(Duration::from_millis(20));
             link.receive(&mut host, Duration::ZERO)?;
-            Ok(host.last_guest().is_some())
+            Ok(host.dropped() > 0)
         };
         let before = heard()?;
         drop(rough);

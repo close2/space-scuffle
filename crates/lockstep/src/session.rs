@@ -115,6 +115,10 @@ pub(crate) const LONGEST_STEP: Duration = Duration::from_secs(1);
 /// orders whole armies about.
 const DATAGRAMS_PER_SECOND: u32 = 250;
 
+/// Time from one package for a returning side ([`Lockstep::admit_return`]) to the next. Writing one
+/// copies the whole record, which a hostile player could otherwise ask for thousands of times a second.
+const RECORD_PAUSE: Duration = Duration::from_secs(1);
+
 /// Most answers to hellos waiting to be sent.
 const MAX_REPLIES: usize = 8;
 
@@ -275,6 +279,8 @@ pub struct Lockstep {
     silence: Silence,
     /// Position in the running second, and the datagrams read in it.
     second: (Duration, u32),
+    /// Time until another package may be written, by [`RECORD_PAUSE`].
+    record_pause: Duration,
     dropped: u64,
 }
 
@@ -316,6 +322,7 @@ impl Lockstep {
             since_sent: Duration::ZERO,
             silence: Silence::default(),
             second: (Duration::ZERO, 0),
+            record_pause: Duration::ZERO,
             dropped: 0,
         }
     }
@@ -737,6 +744,7 @@ impl Lockstep {
         let elapsed = elapsed.min(LONGEST_STEP);
         self.since_sent += elapsed;
         self.second.0 += elapsed;
+        self.record_pause = self.record_pause.saturating_sub(elapsed);
         if self.second.0 >= Duration::from_secs(1) {
             self.second = (Duration::ZERO, 0);
         }
@@ -994,11 +1002,12 @@ impl Lockstep {
             let own_pass = pass_of(self.token, sender);
             let is_expected = again
                 .is_some_and(|proof| self.last_match.is_some_and(|key| key.proof(token) == proof));
-            let answer = if let Some(refusal) = misfit(host, &identity, &loadout) {
+            // First of all, so that a forged address gets the shortest answer whatever is asked.
+            let answer = if pass != own_pass {
+                Message::Pass(own_pass)
+            } else if let Some(refusal) = misfit(host, &identity, &loadout) {
                 door.last_guest = Some(LastGuest::TurnedAway(refusal.clone()));
                 Message::Refuse(refusal)
-            } else if pass != own_pass {
-                Message::Pass(own_pass)
             } else {
                 let answer = if is_expected {
                     Answer::Yes
@@ -1016,6 +1025,10 @@ impl Lockstep {
                 }
             };
             answer.encode(token)
+        } else if datagram.len() <= version_notice().len() {
+            // The notice of another host, whose address somebody has forged. The two would answer each
+            // other's for ever.
+            return false;
         } else {
             // The bare notice tells the guest; the host's own player reads it here.
             let refusal = Refusal::Build(host.identity.build.clone());

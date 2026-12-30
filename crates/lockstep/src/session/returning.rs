@@ -24,7 +24,7 @@
 //!   back is no worse than the first. A way back that ends before any of the record has come says no
 //!   goodbye, so that there can be another.
 
-use super::{EndReason, Lockstep, Phase, Role, Stage, MAX_REPLIES, OUTAGE_LIMIT};
+use super::{EndReason, Lockstep, Phase, Role, Stage, MAX_REPLIES, OUTAGE_LIMIT, RECORD_PAUSE};
 use crate::again::{renewed, MatchKey};
 use crate::door::QUESTION_SILENCE;
 use crate::farewell::Farewell;
@@ -439,6 +439,11 @@ impl Lockstep {
         if pass != token || peer_token == link.peer_token || !can_return(link) {
             return false;
         }
+        // It is asked for again five times a second.
+        if !self.record_pause.is_zero() {
+            return false;
+        }
+        self.record_pause = RECORD_PAUSE;
         let standing = link.play.readmit();
         let package = write_package(&standing, link.play.log().unwrap_or_default());
         let mut fresh = Link::new(token, peer_token, link.setup.clone(), hosting);
