@@ -151,6 +151,9 @@ jobs:
           echo "$said"
           grep -q 'Unpack the whole archive' <<< "$said"
 
+      - name: The start file names the log of a game that failed
+        run: python3 -m unittest discover -s tools/package -k StartAndArchive
+
       - name: Test what a match over a network needs and no GPU
         if: inputs.tests
         run: |

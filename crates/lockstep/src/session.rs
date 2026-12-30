@@ -423,6 +423,13 @@ impl Lockstep {
         self.play().map(Play::delay)
     }
 
+    /// Time a turn and its answer were under way lately, to a quarter of a tick, with what each side
+    /// waits for its next picture. `None` until both sides have measured it.
+    #[must_use]
+    pub fn round_trip(&self) -> Option<Duration> {
+        self.play().and_then(Play::round_trip)
+    }
+
     /// The next tick to run.
     #[must_use]
     pub fn tick(&self) -> Option<Tick> {

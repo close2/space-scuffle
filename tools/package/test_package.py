@@ -124,10 +124,67 @@ class StartAndArchive(unittest.TestCase):
                     self.assertEqual(ended.returncode, code)
                     self.assertEqual("If the game did not start, update" in ended.stderr, code != 0)
 
+    @unittest.skipIf(os.name == "nt", "runs a shell script")
+    def test_a_failed_start_names_the_log_it_made_and_no_older_one(self):
+        folders = {"linux": ".config/space-scuffle", "macos": "Library/Application Support/space-scuffle"}
+        for system, logs in folders.items():
+            for makes in (True, False):
+                with self.subTest(system=system, makes=makes), tempfile.TemporaryDirectory() as directory:
+                    logs_folder = Path(directory) / "a home" / logs
+                    logs_folder.mkdir(parents=True)
+                    (logs_folder / "log-2026-12-29-235959.txt").touch()
+                    new = logs_folder / "log-2026-12-30-000000.txt"
+                    game = f'#!/bin/sh\n{f"touch '{new}'" if makes else ":"}\nexit 1\n'
+                    start, script, _ = package.START[system]
+                    for name, text in ((start, script), (package.NAME, game)):
+                        (Path(directory) / name).write_text(text, encoding="utf-8")
+                        (Path(directory) / name).chmod(0o755)
+                    environment = {"PATH": os.environ["PATH"], "HOME": f"{directory}/a home"}
+                    ended = subprocess.run(
+                        [f"{directory}/{start}"], capture_output=True, text=True, check=False, env=environment
+                    )
+                    self.assertEqual(f"\n{new}\n" in ended.stderr, makes)
+                    self.assertEqual("the text above" in ended.stderr, not makes)
+                    self.assertNotIn("2026-12-29", ended.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "runs a batch file")
+    def test_the_batch_file_names_the_log_the_game_made_and_no_older_one(self):
+        for makes in (True, False):
+            with self.subTest(makes=makes), tempfile.TemporaryDirectory() as directory:
+                logs = Path(directory) / "Ann (home)" / "space-scuffle"
+                logs.mkdir(parents=True)
+                (logs / "log-2026-12-29-235959.txt").touch()
+                new = logs / "log-2026-12-30-000000.txt"
+                start, script, _ = package.START["windows"]
+                program = '"%~dp0space-scuffle.exe" --play %*'
+                self.assertIn(program, script)
+                game = "@echo off\r\n" + (f'type nul > "{new}"\r\n' if makes else "") + "exit /b 7\r\n"
+                (Path(directory) / "game.bat").write_bytes(game.encode())
+                (Path(directory) / "space-scuffle.exe").touch()
+                (Path(directory) / start).write_bytes(script.replace(program, 'call "%~dp0game.bat"').encode())
+                ended = subprocess.run(
+                    ["cmd", "/c", f"{directory}\\{start}"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env={**os.environ, "APPDATA": str(logs.parent)},
+                )
+                self.assertEqual(ended.returncode, 7, ended.stdout + ended.stderr)
+                self.assertIn("ended with an error, code 7", ended.stdout)
+                self.assertEqual(f'"{new}"' in ended.stdout, makes, ended.stdout + ended.stderr)
+                self.assertNotIn("2026-12-29", ended.stdout)
+
+    def test_every_readme_says_where_the_logs_lie(self):
+        for system in package.START:
+            text = package.readme("title", "abc", system)
+            self.assertIn(package.LOGS[system], text)
+            self.assertIn(package.START[system][2], text)
+
     def test_windows_leaves_the_words_to_a_game_that_has_said_them(self):
         source = (ROOT / "crates/client/src/graphics_start.rs").read_text(encoding="utf-8")
         code = re.search(r"NO_GRAPHICS_EXIT_CODE: u8 = (\d+);", source).group(1)
-        self.assertIn(f'if "%code%"=="{code}" goto wait\r\n', package.START["windows"][1])
+        self.assertIn(f'if "%code%"=="{code}" goto name\r\n', package.START["windows"][1])
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ use bevy::app::AppExit;
 use clap::Parser;
 use client::bubble_look::BubbleLook;
 use client::graphics_start::{self, NO_GRAPHICS_EXIT_CODE};
+use client::log_file::LogFile;
 use client::media_budget::BudgetSelection;
 use client::net_match::trial::NetTrial;
 use client::runtime_battle::{DEFAULT_BATTLE_SCENARIO, SKIRMISH_SCENARIO};
@@ -231,6 +232,16 @@ fn ticket_folder() -> Option<TicketFolder> {
     folder
 }
 
+/// The file for the log of this start, or `None` with a line on the error output when it cannot be made.
+/// It has every panic from now on.
+fn log_file() -> Option<LogFile> {
+    let log = LogFile::of_player()
+        .inspect_err(|error| eprintln!("The log is not kept in a file: {error}"))
+        .ok()?;
+    log.note_panics();
+    Some(log)
+}
+
 fn main() -> AppExit {
     let args = CliArgs::parse();
     if args.content_identity {
@@ -243,10 +254,26 @@ fn main() -> AppExit {
             AppExit::error()
         };
     }
+    // The test harness plays too, and leaves nothing behind.
+    let is_person = args.is_played() && std::env::var_os("SPACE_SCUFFLE_VIRTUAL_GPU").is_none();
+    let log = is_person.then(log_file).flatten();
+    let exit = play(args, is_person, log.clone());
+    if let Some(log) = log {
+        log.say(&format!("The game has ended: {exit:?}"));
+        log.flush();
+    }
+    exit
+}
+
+/// Runs the game until it is closed. `is_person` says whether somebody sits before it.
+fn play(args: CliArgs, is_person: bool, log: Option<LogFile>) -> AppExit {
     let graphics = match graphics_start::for_player(args.is_played()) {
         Ok(graphics) => graphics,
         Err(error) => {
             eprintln!("{error}");
+            if let Some(log) = log {
+                log.say(&error.to_string());
+            }
             return AppExit::from_code(NO_GRAPHICS_EXIT_CODE);
         }
     };
@@ -258,8 +285,9 @@ fn main() -> AppExit {
         haze: args.unit_haze,
         file: args.is_played().then(settings_file).flatten(),
         tickets: args.is_played().then(ticket_folder).flatten(),
-        sound: args.is_played() && std::env::var_os("SPACE_SCUFFLE_VIRTUAL_GPU").is_none(),
+        sound: is_person,
         graphics,
+        log,
     };
     run_app_with_media_budget(
         mode,

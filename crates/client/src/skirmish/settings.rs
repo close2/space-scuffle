@@ -46,6 +46,7 @@ use super::{open_setup, Choices, SetupPhase, SkirmishSetup};
 use crate::battle_pipeline::BattleSet;
 use crate::bubble_look::BubbleLook;
 use crate::graphics_start::GraphicsStart;
+use crate::log_file::LogFile;
 use crate::sound::volume::SoundVolume;
 use crate::unit_haze::UnitHaze;
 use crate::user_folders;
@@ -137,20 +138,33 @@ impl Remembered {
     /// found out when the screen opens ([`report_unoffered`]).
     fn drop_unusable(&mut self) {
         type Check<'a> = (&'a mut Option<String>, fn(&str) -> bool);
-        let checks: [Check<'_>; 7] = [
-            (&mut self.name, |text| parse_name(text).is_ok()),
-            (&mut self.port, |text| parse_port(text).is_ok()),
-            (&mut self.address, |text| JoinAddress::parse(text).is_ok()),
-            (&mut self.bubble_look, |text| {
-                text.parse::<BubbleLook>().is_ok()
-            }),
-            (&mut self.page, |text| Pane::named(text).is_some()),
-            (&mut self.unit_haze, |text| text.parse::<UnitHaze>().is_ok()),
-            (&mut self.volume, |text| text.parse::<SoundVolume>().is_ok()),
+        // Only named, because a name or an address does not belong in a log.
+        let checks: [(&str, Check<'_>); 7] = [
+            ("name", (&mut self.name, |text| parse_name(text).is_ok())),
+            ("port", (&mut self.port, |text| parse_port(text).is_ok())),
+            (
+                "address",
+                (&mut self.address, |text| JoinAddress::parse(text).is_ok()),
+            ),
+            (
+                "bubble_look",
+                (&mut self.bubble_look, |text| {
+                    text.parse::<BubbleLook>().is_ok()
+                }),
+            ),
+            ("page", (&mut self.page, |text| Pane::named(text).is_some())),
+            (
+                "unit_haze",
+                (&mut self.unit_haze, |text| text.parse::<UnitHaze>().is_ok()),
+            ),
+            (
+                "volume",
+                (&mut self.volume, |text| text.parse::<SoundVolume>().is_ok()),
+            ),
         ];
-        for (field, usable) in checks {
-            if let Some(text) = field.take_if(|text| !usable(text)) {
-                warn!("The remembered setting {text:?} cannot be used and takes its default");
+        for (name, (field, usable)) in checks {
+            if field.take_if(|text| !usable(text)).is_some() {
+                warn!("The remembered {name} cannot be used and takes its default");
             }
         }
     }
@@ -328,6 +342,8 @@ pub struct PlayerStart {
     pub sound: bool,
     /// The graphics systems the renderer may use.
     pub graphics: GraphicsStart,
+    /// The file the log goes into, beside the window.
+    pub log: Option<LogFile>,
 }
 
 impl PlayerStart {
