@@ -49,6 +49,7 @@ use crate::battle_pipeline::commands::SubmissionError;
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_look::BubbleLook;
 use crate::input_bindings::{CANCEL_KEY, PLAYER_CONTROLS};
+use crate::log_file::LogFile;
 use crate::sound::volume::SoundVolume;
 use crate::unit_haze::UnitHaze;
 use crate::LabState;
@@ -214,10 +215,11 @@ pub(super) fn skirmish_setup_screen(
     mut net: ResMut<'_, NetScreens>,
     mut net_geometry: ResMut<'_, NetGeometry>,
     mut exit: EventWriter<'_, AppExit>,
-    (dress, faces, mut pictures): (
+    (dress, faces, mut pictures, log): (
         ScreenDress<'_>,
         Res<'_, FactionFaces>,
         ResMut<'_, MapPictures>,
+        Option<Res<'_, LogFile>>,
     ),
     (mouse, time): (Res<'_, ButtonInput<MouseButton>>, Res<'_, Time<Real>>),
     mut controls: Local<'_, ControlsShown>,
@@ -255,6 +257,7 @@ pub(super) fn skirmish_setup_screen(
         controls: &mut controls,
         arming: &mut arming,
         frame: (time.delta(), mouse_down),
+        log: log.as_deref(),
     };
     let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
     let leave = panel.show(ctx, |ui| {
@@ -305,6 +308,8 @@ struct Screen<'a> {
     arming: &'a mut SignArming,
     /// Real time since the last frame, and whether a mouse button is or was down on this one.
     frame: (Duration, bool),
+    /// The file a player can send when something went wrong.
+    log: Option<&'a LogFile>,
 }
 
 impl Screen<'_> {
@@ -338,10 +343,16 @@ impl Screen<'_> {
             forms.points(START_SIZE.y) + forms.points(FOOT_GAP) + ui.spacing().item_spacing.y;
         let height = bottom - foot - ui.cursor().top();
         let room = egui::vec2(ui.available_width(), height);
+        let log = self.log;
         if self.controls.shown {
             self.geometry.control_list = Some(forms.well(ui, room, "Controls", |ui| {
                 ui.add_space(forms.points(6.0));
                 draw_controls_in_columns(ui, &forms, SETUP_CONTROLS);
+                if let Some(log) = log {
+                    ui.add_space(forms.points(10.0));
+                    let line = format!("Log of this game: {}", log.path().display());
+                    ui.label(forms.words(&line, forms::LINE_SIZE, look::TEXT));
+                }
                 ui.min_rect()
             }));
         } else if let Some(sign) = &sign {

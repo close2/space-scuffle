@@ -123,6 +123,8 @@ trait System {
 
 /// What the log hears of the sound.
 enum News<'a> {
+    /// The first device was opened.
+    Playing,
     Lost(&'a DeviceError),
     Back,
 }
@@ -138,6 +140,7 @@ enum Told {
 /// Keeps a stream on the default device playing, for as long as the game sends commands.
 fn watch<S: System>(mixer: &Arc<Mutex<Mixer>>, system: &S) {
     let mut told = Told::Nothing;
+    let mut is_first = true;
     let mut soon = SOON.iter();
     loop {
         let cards = system.cards();
@@ -148,7 +151,10 @@ fn watch<S: System>(mixer: &Arc<Mutex<Mixer>>, system: &S) {
                 if told == Told::Lost {
                     system.tell(News::Back);
                     told = Told::Back;
+                } else if is_first {
+                    system.tell(News::Playing);
                 }
+                is_first = false;
                 let error = wait_for_end(system, &lost, name.as_deref());
                 drop(stream);
                 if error.is_none() || system.now() - opened > SETTLED {
@@ -271,6 +277,7 @@ impl System for Computer {
 
     fn tell(&self, news: News<'_>) {
         match news {
+            News::Playing => info!("Sound device: yes"),
             News::Lost(error) => warn!("The game is silent: {error}"),
             News::Back => info!("The sound is back"),
         }

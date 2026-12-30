@@ -1,0 +1,483 @@
+//! How a match goes, in the log of a game a person plays.
+//!
+//! # Responsibility
+//! [`JournalPlugin`] adds to the log what a player's report leaves open: the window, which match began,
+//! how it was interrupted and went on, how it ended, and once a minute how smoothly it ran. It only reads,
+//! and only a client with a [`LogFile`](super::LogFile) has it.
+//!
+//! # Invariants
+//! - No line for every picture. A line comes with an event or with the end of a minute.
+//! - No player's name and no address is in a line.
+
+use std::time::Duration;
+
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use lockstep::{Desync, EndReason, TICK_PERIOD};
+use sim_types::MatchResult;
+
+use crate::battle_pipeline::commands::SessionGeneration;
+use crate::battle_pipeline::session::BattleSession;
+use crate::net_match::{hang_up_at_exit, Interruption, NetMatch};
+use crate::runtime_battle::BattleDefinition;
+
+/// Time of a running match one line is about.
+const PERIOD: Duration = Duration::from_secs(60);
+
+/// Writes the journal. See the [module docs](self).
+pub struct JournalPlugin;
+
+impl Plugin for JournalPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Last, write_journal.before(hang_up_at_exit));
+    }
+}
+
+/// A match on one picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MatchView {
+    generation: SessionGeneration,
+    tick: u32,
+    result: MatchResult,
+    /// Time the match is behind the clock on the wall.
+    behind: Duration,
+    /// Time left out since the match began, because the computer could not keep up.
+    left_out: Duration,
+}
+
+/// The line to the other player on one picture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LineView<'a> {
+    end: Option<&'a EndReason>,
+    is_interrupted: bool,
+    /// Whether this side's game was closed and is on its way back into the match.
+    is_returning: bool,
+    /// The latest interruption that is over.
+    interruption: Option<Interruption>,
+    round_trip: Option<Duration>,
+}
+
+/// The mean and the largest of some durations.
+#[derive(Debug, Clone, Copy, Default)]
+struct Spread {
+    sum: Duration,
+    count: u32,
+    longest: Duration,
+}
+
+impl Spread {
+    fn add(&mut self, time: Duration) {
+        self.sum += time;
+        self.count += 1;
+        self.longest = self.longest.max(time);
+    }
+
+    /// Both in milliseconds.
+    fn text(&self) -> String {
+        let average = self.sum.checked_div(self.count).unwrap_or_default();
+        format!(
+            "{:.1} ms on average, {:.0} ms at most",
+            1e3 * average.as_secs_f64(),
+            1e3 * self.longest.as_secs_f64()
+        )
+    }
+}
+
+/// What the running minute has seen so far.
+#[derive(Debug, Clone, Copy, Default)]
+struct Minute {
+    pictures: Spread,
+    round_trips: Spread,
+    /// Longest time the match was behind.
+    behind: Duration,
+    /// [`MatchView::left_out`] when the minute began.
+    left_out_before: Duration,
+}
+
+/// What has been written, so that everything is written once.
+#[derive(Debug, Default)]
+struct Journal {
+    current: Option<MatchView>,
+    minute: Minute,
+    /// The interruption that ended on the last picture.
+    news: Option<Interruption>,
+    was_interrupted: bool,
+    was_returning: bool,
+    has_ended: bool,
+}
+
+impl Journal {
+    /// Takes in a picture that took `picture`, and gives the lines it is worth, without that of a
+    /// match's beginning, which [`Self::is_new`] tells.
+    fn follow(
+        &mut self,
+        battle: Option<MatchView>,
+        line: Option<LineView<'_>>,
+        picture: Duration,
+    ) -> Vec<String> {
+        // Most pictures are worth none, and an empty list allocates nothing.
+        let mut lines = Vec::new();
+        self.follow_line(line, battle, &mut lines);
+        let before = self.current;
+        self.current = battle;
+        let same = before
+            .zip(battle)
+            .filter(|(a, b)| a.generation == b.generation);
+        if let Some(left) = before.filter(|it| same.is_none() && !it.result.is_over()) {
+            lines.push(format!("The match was left at tick {}.", left.tick));
+        }
+        let Some((before, now)) = same else {
+            self.minute = Minute::default();
+            return lines;
+        };
+        if before.result.is_over() {
+            return lines;
+        }
+        if now.tick == 0 {
+            // The loading screen may still be there.
+            return lines;
+        }
+        self.minute.pictures.add(picture);
+        self.minute.behind = self.minute.behind.max(now.behind);
+        if let Some(time) = line.and_then(|line| line.round_trip) {
+            self.minute.round_trips.add(time);
+        }
+        if self.minute.pictures.sum >= PERIOD || now.result.is_over() {
+            lines.push(self.minute_text(now));
+            self.minute = Minute {
+                left_out_before: now.left_out,
+                ..Minute::default()
+            };
+        }
+        lines
+    }
+
+    /// Whether `battle` is a match that no picture before had.
+    fn is_new(&self, battle: Option<MatchView>) -> bool {
+        let known = self.current.map(|it| it.generation);
+        battle.is_some_and(|it| known != Some(it.generation))
+    }
+
+    fn follow_line(
+        &mut self,
+        line: Option<LineView<'_>>,
+        battle: Option<MatchView>,
+        lines: &mut Vec<String>,
+    ) {
+        let Some(line) = line else {
+            (self.was_interrupted, self.was_returning, self.has_ended) = (false, false, false);
+            return;
+        };
+        let tick = battle.map_or(0, |battle| battle.tick);
+        if line.is_returning && !self.was_returning {
+            lines
+                .push("This game was closed in a match and looks for the way back into it.".into());
+        }
+        if line.is_interrupted && !self.was_interrupted {
+            lines.push(format!(
+                "The match is interrupted at tick {tick}: the other player is not heard."
+            ));
+        }
+        // It is news on the picture it ended with. After a computer stood still, its calendar clock tells
+        // of that on one picture and the clock of the pictures on the next, which is no second one.
+        let news = line.interruption.filter(|it| it.ago.is_zero());
+        if let Some(over) = news.filter(|_| self.news.is_none()) {
+            let why = if over.returned {
+                "the other player's game was closed and is back"
+            } else {
+                "the other player is heard again"
+            };
+            lines.push(format!(
+                "The match goes on at tick {tick} after {:.1} s: {why}.",
+                over.length.as_secs_f64()
+            ));
+        }
+        if let Some(reason) = line.end.filter(|_| !self.has_ended) {
+            lines.push(match reason {
+                EndReason::Desync(Desync { tick, ours, theirs }) => format!(
+                    "DESYNCHRONISED at tick {}: this computer has {ours:016x}, the other {theirs:016x}.",
+                    tick.0
+                ),
+                reason => format!("The session with the other player is over: {reason:?}."),
+            });
+        } else if self.was_returning && !line.is_returning {
+            lines.push(format!("This game is back in its match at tick {tick}."));
+        }
+        self.news = news;
+        self.was_interrupted = line.is_interrupted && line.end.is_none();
+        self.was_returning = line.is_returning;
+        self.has_ended = line.end.is_some();
+    }
+
+    fn minute_text(&self, now: MatchView) -> String {
+        let ticks = |time: Duration| time.as_nanos() / TICK_PERIOD.as_nanos();
+        let minute = &self.minute;
+        let mut text = format!(
+            "Tick {}: a picture took {}; ticks behind: {} at most, left out: {}",
+            now.tick,
+            minute.pictures.text(),
+            ticks(minute.behind),
+            ticks(now.left_out.saturating_sub(minute.left_out_before))
+        );
+        if minute.round_trips.count > 0 {
+            text += "; there and back over the line ";
+            text += &minute.round_trips.text();
+        }
+        text
+    }
+}
+
+/// What `battle` and `net` are on this picture, or `None` without a match.
+fn view_match(battle: &BattleSession, net: Option<&NetMatch>) -> Option<MatchView> {
+    let generation = battle.commands.generation()?;
+    let current = battle.frames.current();
+    let net = net.filter(|net| net.drives(Some(generation)));
+    Some(MatchView {
+        generation,
+        tick: current.tick.0,
+        result: current.match_result,
+        behind: net.map_or_else(|| battle.clock.debt(), NetMatch::behind),
+        left_out: battle.clock.diagnostics().discarded_total,
+    })
+}
+
+/// The line about the beginning of the match of `definition`; `is_net` says whether a person on another
+/// computer plays the other side.
+fn beginning(definition: &BattleDefinition, is_net: bool) -> String {
+    let scenario = &definition.scenario;
+    let own = scenario.local_player_id();
+    let sides: Vec<_> = scenario
+        .players
+        .iter()
+        .map(|player| {
+            let slot = player.player_slot;
+            let who = if own.is_some_and(|own| own.0 == slot) {
+                "this player"
+            } else if is_net {
+                "the other player"
+            } else {
+                "the computer"
+            };
+            format!("{} ({who}, side {slot})", player.loadout_slug)
+        })
+        .collect();
+    format!(
+        "A match begins on {}: {}.",
+        definition.document.metadata.title,
+        sides.join(" against ")
+    )
+}
+
+/// The line about the end of a match with `result` for the player of side `own`.
+fn ending(result: MatchResult, own: Option<sim_types::PlayerId>) -> Option<String> {
+    match result {
+        MatchResult::InProgress => None,
+        MatchResult::Victory { winner, tick } => Some(format!(
+            "The match is over at tick {}: side {} has won, {}.",
+            tick.0,
+            winner.0,
+            if own == Some(winner) {
+                "this player"
+            } else {
+                "not this player"
+            }
+        )),
+        MatchResult::Draw { tick } => Some(format!(
+            "The match is over at tick {}: nobody has won.",
+            tick.0
+        )),
+    }
+}
+
+/// The size of `window`.
+fn size(window: &Window) -> String {
+    format!(
+        "Window: {} x {} pixels, scale {}",
+        window.physical_width(),
+        window.physical_height(),
+        window.scale_factor()
+    )
+}
+
+/// Writes what this picture is worth.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn write_journal(
+    time: Res<'_, Time<Real>>,
+    battle: Res<'_, BattleSession>,
+    net: Option<Res<'_, NetMatch>>,
+    definition: Option<Res<'_, BattleDefinition>>,
+    window: Query<'_, '_, &Window, With<PrimaryWindow>>,
+    mut journal: Local<'_, Journal>,
+    mut told_size: Local<'_, Option<UVec2>>,
+) {
+    let net = net.as_deref();
+    let view = view_match(&battle, net);
+    if journal.is_new(view) {
+        if let Some(definition) = &definition {
+            info!("{}", beginning(definition, net.is_some()));
+        }
+        // Told again with every match: it may have changed since the start.
+        *told_size = None;
+    }
+    if let (None, Ok(window)) = (*told_size, window.get_single()) {
+        info!("{}", size(window));
+        *told_size = Some(window.physical_size());
+    }
+    let was_over = journal.current.is_none_or(|it| it.result.is_over());
+    let line = net.map(|net| LineView {
+        end: net.end_reason(),
+        is_interrupted: net.outage_left().is_some() && !net.is_returning(),
+        is_returning: net.is_returning(),
+        interruption: net.interruption(),
+        round_trip: net.round_trip(),
+    });
+    for text in journal.follow(view, line, time.delta()) {
+        info!("{text}");
+    }
+    if let Some(view) = view.filter(|_| !was_over) {
+        let own = definition.and_then(|it| it.scenario.local_player_id());
+        if let Some(text) = ending(view.result, own) {
+            info!("{text}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sim_types::{PlayerId, Tick};
+
+    use super::*;
+
+    const PICTURE: Duration = Duration::from_millis(20);
+    const LINE: LineView<'_> = LineView {
+        end: None,
+        is_interrupted: false,
+        is_returning: false,
+        interruption: None,
+        round_trip: Some(Duration::from_millis(50)),
+    };
+
+    fn at(tick: u32) -> MatchView {
+        MatchView {
+            generation: SessionGeneration::FIRST,
+            tick,
+            result: MatchResult::InProgress,
+            behind: PICTURE,
+            left_out: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn a_minute_of_pictures_is_worth_one_line() {
+        let mut journal = Journal::default();
+        assert!(journal.is_new(Some(at(0))));
+        assert_eq!(journal.follow(Some(at(0)), None, PICTURE), [""; 0]);
+        assert!(!journal.is_new(Some(at(0))));
+        // The loading screen took long.
+        let load = Duration::from_secs(90);
+        assert_eq!(journal.follow(Some(at(0)), None, load), [""; 0]);
+        let mut lines = Vec::new();
+        for picture in 1..=7_000 {
+            let (mut now, mut time) = (at(picture / 2), PICTURE);
+            if picture == 1_000 {
+                (now.behind, time) = (TICK_PERIOD * 3, Duration::from_millis(120));
+            }
+            if picture >= 1_000 {
+                now.left_out = TICK_PERIOD * 2;
+            }
+            lines.extend(journal.follow(Some(now), Some(LINE), time));
+        }
+        let line = "there and back over the line 50.0 ms on average, 50 ms at most";
+        assert_eq!(
+            lines,
+            [
+                format!(
+                    "Tick 1498: a picture took 20.0 ms on average, 120 ms at most; \
+                     ticks behind: 3 at most, left out: 2; {line}"
+                ),
+                format!(
+                    "Tick 2998: a picture took 20.0 ms on average, 20 ms at most; \
+                     ticks behind: 0 at most, left out: 0; {line}"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_end_of_a_match_and_leaving_one_are_told_once() {
+        let mut journal = Journal::default();
+        journal.follow(Some(at(1)), None, PICTURE);
+        let mut over = at(9);
+        over.result = MatchResult::Victory {
+            winner: PlayerId(0),
+            tick: Tick(9),
+        };
+        assert_eq!(journal.follow(Some(over), None, PICTURE).len(), 1);
+        assert_eq!(journal.follow(Some(over), None, PICTURE), [""; 0]);
+        assert_eq!(journal.follow(None, None, PICTURE), [""; 0]);
+
+        journal.follow(Some(at(7)), None, PICTURE);
+        assert_eq!(
+            journal.follow(None, None, PICTURE),
+            ["The match was left at tick 7."]
+        );
+        assert_eq!(journal.follow(None, None, PICTURE), [""; 0]);
+    }
+
+    #[test]
+    fn an_interruption_a_return_and_a_desynchronisation_are_told_once() {
+        let mut journal = Journal::default();
+        // Two pictures with the same news, but the second clock has measured a little more.
+        let mut told = |mut line: LineView<'_>| {
+            let mut lines = journal.follow(Some(at(5)), Some(line), PICTURE);
+            if let Some(over) = &mut line.interruption {
+                over.length += PICTURE;
+            }
+            lines.extend(journal.follow(Some(at(6)), Some(line), PICTURE));
+            lines
+        };
+        assert_eq!(told(LINE), [""; 0]);
+        let cut = LineView {
+            is_interrupted: true,
+            ..LINE
+        };
+        assert_eq!(
+            told(cut),
+            ["The match is interrupted at tick 5: the other player is not heard."]
+        );
+        let back = LineView {
+            interruption: Some(Interruption {
+                length: Duration::from_millis(12_300),
+                ago: Duration::ZERO,
+                returned: true,
+            }),
+            ..LINE
+        };
+        assert_eq!(
+            told(back),
+            ["The match goes on at tick 5 after 12.3 s: the other player's game was closed and is back."]
+        );
+        let returning = LineView {
+            is_returning: true,
+            ..LINE
+        };
+        assert_eq!(told(returning).len(), 1);
+        assert_eq!(told(LINE), ["This game is back in its match at tick 5."]);
+        let reason = EndReason::Desync(Desync {
+            tick: Tick(4),
+            ours: 1,
+            theirs: 2,
+        });
+        let end = LineView {
+            end: Some(&reason),
+            ..LINE
+        };
+        assert_eq!(
+            told(end),
+            ["DESYNCHRONISED at tick 4: this computer has 0000000000000001, the other 0000000000000002."]
+        );
+    }
+}

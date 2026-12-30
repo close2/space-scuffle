@@ -126,6 +126,7 @@ impl System for Fake {
 
     fn tell(&self, news: News<'_>) {
         let news = match news {
+            News::Playing => "playing",
             News::Lost(_) => "lost",
             News::Back => "back",
         };
@@ -154,7 +155,7 @@ fn a_device_that_was_away_is_played_on_again_however_long_it_was() {
         assert!(again <= secs(back) + STEADY, "{again:?} after {back} s");
         assert_eq!(fake.opened.borrow().len(), 2);
         // The last loss is the end of the game, which this computer takes its output away for.
-        assert_eq!(fake.news(), ["lost", "back", "lost"]);
+        assert_eq!(fake.news(), ["playing", "lost", "back", "lost"]);
     }
 }
 
@@ -222,8 +223,8 @@ fn another_default_device_is_opened_without_a_word() {
     assert_eq!(fake.opened.borrow().len(), 2);
     let moved = fake.opened.borrow()[1];
     assert!(moved <= secs(30) + LOOK, "{moved:?}");
-    // Only the loss at the end of the game.
-    assert_eq!(fake.news(), ["lost"]);
+    // The first device, and the loss at the end of the game.
+    assert_eq!(fake.news(), ["playing", "lost"]);
 }
 
 #[test]
@@ -234,7 +235,7 @@ fn a_device_that_never_holds_is_told_of_once() {
     }
     .run(600);
     assert!(fake.opened.borrow().len() > 5);
-    assert_eq!(fake.news(), ["lost", "back"]);
+    assert_eq!(fake.news(), ["playing", "lost", "back"]);
 }
 
 #[test]

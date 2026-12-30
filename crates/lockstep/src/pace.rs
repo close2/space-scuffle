@@ -107,6 +107,13 @@ impl Pace {
         i8::try_from(way.clamp(i32::from(i8::MIN), i32::from(i8::MAX))).ok()
     }
 
+    /// Both ways together when they were noted last: how long a turn and its answer are under way, with
+    /// the wait for the next picture on either side.
+    pub(crate) fn round_trip(&self, tick: Duration) -> Option<Duration> {
+        let parts = u32::try_from(*self.notes.back()?).unwrap_or(0);
+        Some(tick * parts / PARTS)
+    }
+
     /// Records the `way` of a turn that has just arrived, in [`PARTS`].
     pub(crate) fn arrive(&mut self, way: i32) {
         self.longest = self.longest.max(Some(way));
@@ -204,6 +211,7 @@ mod tests {
             let mut pace = Pace::default();
             run(&mut pace, NOTES, 90, 90);
             assert_eq!(pace.delay(), 24);
+            assert_eq!(pace.round_trip(TICK), Some(TICK * 180 / PARTS));
             run(&mut pace, NOTES / 2, own, peer);
             assert_eq!(pace.delay(), 24, "one good moment is not a good line");
             run(&mut pace, NOTES / 2, own, peer);

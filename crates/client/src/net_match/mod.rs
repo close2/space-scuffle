@@ -295,6 +295,17 @@ impl NetMatch {
         self.session.input_delay()
     }
 
+    /// How long the way to the other player and back takes. See [`Lockstep::round_trip`].
+    #[must_use]
+    pub fn round_trip(&self) -> Option<Duration> {
+        self.session.round_trip()
+    }
+
+    /// Time since a tick was due that has not run yet.
+    pub(crate) fn behind(&self) -> Duration {
+        self.session.unused_time().unwrap_or_default()
+    }
+
     /// Time the local player may still pause the match.
     #[must_use]
     pub fn pause_left(&self) -> Option<Duration> {

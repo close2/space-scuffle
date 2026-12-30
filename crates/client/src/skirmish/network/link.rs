@@ -207,7 +207,8 @@ fn open(
                 if !address.is_name() {
                     return unreachable(error);
                 }
-                warn!("{} was not found: {error}", address.host);
+                // Without the name, which may be that of the other player's home.
+                warn!("The name of the other computer was not found: {error}");
                 OpenError::UnknownName(unknown_name(&address.host))
             })?;
             let socket = UdpLink::join(&places[..]).map_err(unreachable)?;

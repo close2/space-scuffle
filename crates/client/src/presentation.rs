@@ -6,6 +6,7 @@
 
 use bevy::app::PluginGroupBuilder;
 use bevy::audio::AudioPlugin;
+use bevy::log::LogPlugin;
 use bevy::prelude::*;
 use serde::Serialize;
 
@@ -23,7 +24,8 @@ pub enum AudioPolicy {
 /// Real Bevy presentation plugins with the game's explicit audio policy.
 ///
 /// Window, asset and renderer settings remain configurable through normal
-/// [`PluginGroup::set`]. This group is intentionally separate from editor setup.
+/// [`PluginGroup::set`]. The log goes into a file too if the app has one
+/// ([`crate::log_file`]). This group is intentionally separate from editor setup.
 pub struct GamePresentationPlugins;
 
 impl PluginGroup for GamePresentationPlugins {
@@ -31,6 +33,10 @@ impl PluginGroup for GamePresentationPlugins {
         DefaultPlugins
             .build()
             .disable::<AudioPlugin>()
+            .set(LogPlugin {
+                custom_layer: crate::log_file::layer,
+                ..LogPlugin::default()
+            })
             .add(AudioPolicyPlugin)
     }
 }

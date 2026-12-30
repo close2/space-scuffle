@@ -72,6 +72,7 @@ pub mod lab_portrait;
 pub mod lab_stage;
 pub mod lab_ui;
 pub mod layered_upload;
+pub mod log_file;
 pub mod map_billboard;
 pub mod media;
 pub mod media_budget;
@@ -826,26 +827,32 @@ pub fn run_app_with_media_budget(
         screenshot_out,
         false,
         media_budget,
-        start.graphics.clone(),
+        &start,
     ) {
         Ok(mut app) => {
             app.insert_resource(network);
             if start.sound {
                 let assets_root = app.world().resource::<ResolvedAssetsRoot>().clone();
                 if let Err(error) = sound::start(&mut app, assets_root.as_path()) {
-                    eprintln!("Client startup failed: {error}");
-                    return AppExit::error();
+                    return startup_failed(start.log.as_ref(), &error);
                 }
             }
             start.apply(&mut app);
             let media_policy = app.world().resource::<media::MediaFailurePolicy>().clone();
             media_policy.final_exit(render_compatibility::run_render_app(&mut app))
         }
-        Err(error) => {
-            eprintln!("Client startup failed: {error}");
-            AppExit::error()
-        }
+        Err(error) => startup_failed(start.log.as_ref(), &error),
     }
+}
+
+/// Tells the window beside the game and the `log` why there is no game.
+fn startup_failed(log: Option<&log_file::LogFile>, error: &dyn std::error::Error) -> AppExit {
+    let text = format!("Client startup failed: {error}");
+    eprintln!("{text}");
+    if let Some(log) = log {
+        log.say(&text);
+    }
+    AppExit::error()
 }
 
 /// Typed failure while preparing the actual graphical client and external scenario.
@@ -898,7 +905,7 @@ pub fn build_graphical_app_with_options(
         screenshot_out,
         false,
         &media_budget::BudgetSelection::default(),
-        graphics_start::GraphicsStart::default(),
+        &skirmish::settings::PlayerStart::default(),
     )
 }
 
@@ -921,7 +928,7 @@ pub fn build_graphical_app_off_main_thread(
         None,
         true,
         &media_budget::BudgetSelection::default(),
-        graphics_start::GraphicsStart::default(),
+        &skirmish::settings::PlayerStart::default(),
     )
 }
 
@@ -932,7 +939,7 @@ fn assemble_graphical_app(
     screenshot_out: Option<PathBuf>,
     run_on_any_thread: bool,
     media_budget: &media_budget::BudgetSelection,
-    graphics: graphics_start::GraphicsStart,
+    start: &skirmish::settings::PlayerStart,
 ) -> Result<App, ClientStartupError> {
     if mode == ClientMode::HeadlessCheck {
         return Err(ClientStartupError::HeadlessMode);
@@ -948,6 +955,11 @@ fn assemble_graphical_app(
     window_backend.run_on_any_thread = run_on_any_thread;
 
     let mut app = App::new();
+    if let Some(log) = &start.log {
+        // Before the plugins, one of which begins the log.
+        app.insert_resource(log.clone())
+            .add_plugins(log_file::journal::JournalPlugin);
+    }
     if mode == ClientMode::SkirmishSetup {
         skirmish::insert_rules(&mut app, &assets_root)?;
         // The environment of a match brings its own clear colour, and this one comes back after it.
@@ -976,10 +988,10 @@ fn assemble_graphical_app(
                     }),
                     ..default()
                 })
-                .set(renderer(graphics.systems))
+                .set(renderer(start.graphics.systems))
                 .set(window_backend),
         )
-        .insert_resource(graphics)
+        .insert_resource(start.graphics.clone())
         .add_systems(Startup, graphics_start::log_graphics)
         .add_plugins(FrameTimeDiagnosticsPlugin)
         .add_plugins(EguiPlugin)

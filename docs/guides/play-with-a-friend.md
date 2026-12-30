@@ -51,6 +51,11 @@ The game remembers these two, your name, port, the address joined last, your pic
 the file settings.ron; deleting it resets everything. It lies in `~/.config/space-scuffle` (Linux),
 `%APPDATA%\space-scuffle` (Windows) or `~/Library/Application Support/space-scuffle` (macOS).
 
+The same folder has the logs of the last five starts, `log-<date>-<time>.txt` (UTC). If something goes wrong, please both
+send the newest: it says what the graphics card is, how the match and the line went, and why the game ended. It holds no
+user name in paths, no whole internet address and nothing that lets somebody into a match. *Controls* on the first screen
+names the file of the running game.
+
 ## Getting the game
 
 For Windows, and for a Mac with an Apple chip, GitHub builds the game and keeps it ready to download:

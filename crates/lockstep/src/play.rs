@@ -417,6 +417,10 @@ impl Play {
         self.pace.delay()
     }
 
+    pub(crate) fn round_trip(&self) -> Option<Duration> {
+        self.pace.round_trip(TICK_PERIOD)
+    }
+
     pub(crate) const fn waited(&self) -> Duration {
         self.waited
     }
