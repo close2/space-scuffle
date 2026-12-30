@@ -9,7 +9,7 @@
 //! - Its output stays within -1 to 1 however many sounds there are.
 //! - A change of loudness while a clip sounds takes [`FADE`] seconds, so that it does not click.
 
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
 use super::clip::Clip;
@@ -130,8 +130,13 @@ impl Mixer {
     }
 
     /// Carries out every command that has come in. Call it before a run of [`Self::frame`]s.
-    pub fn obey(&mut self) {
-        while let Ok(command) = self.commands.try_recv() {
+    /// False when nobody can send any more: the game has gone.
+    pub fn obey(&mut self) -> bool {
+        loop {
+            let command = match self.commands.try_recv() {
+                Ok(command) => command,
+                Err(error) => return error == TryRecvError::Empty,
+            };
             match command {
                 Command::Start {
                     voice,
@@ -176,11 +181,13 @@ impl Mixer {
     }
 
     /// Carries out the commands without playing: what was to sound while there was no device is
-    /// over when there is one again. Only loops, which still belong to something, stay.
-    pub fn skip(&mut self) {
-        self.obey();
+    /// over when there is one again. Only loops, which still belong to something, stay. False when
+    /// the game has gone, as [`Self::obey`].
+    pub fn skip(&mut self) -> bool {
+        let sent_to = self.obey();
         self.voices.retain(|voice| voice.looped && !voice.stopping);
         self.volume = self.wanted_volume;
+        sent_to
     }
 
     /// The next frame, left and right, of a device that plays `rate` of them a second.
