@@ -59,17 +59,32 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
+# After a crash the shell names a signal and after a failure the game names a reason, both in a programmer's words.
+START_SCRIPT = """#!/bin/sh
+# Starts the game from any directory, and says what to do when it failed.
+cd "$(dirname "$0")" || exit 1
+./space-scuffle --play "$@"
+status=$?
+if [ "$status" -ne 0 ]; then
+    echo
+    echo "Space Scuffle ended with an error (code $status)."
+    echo "If the game did not start, {advice}, restart the computer and try again."
+    echo "If that does not help, send us the text above; it says what went wrong."
+fi >&2
+exit "$status"
+"""
+
 # Per system: the start file, its text, and what a player there must know before the first start.
 START = {
     "linux": (
         "play",
-        '#!/bin/sh\n# Starts the game from any directory.\ncd "$(dirname "$0")" && exec ./space-scuffle --play "$@"\n',
+        START_SCRIPT.replace("{advice}", "update the graphics driver (it must offer Vulkan)"),
         "Start `play`. The graphics driver must offer Vulkan. If the system reports a missing GLIBC version, it is\n"
         "older than the one the game was built on.\n",
     ),
     "macos": (
         "play.command",
-        '#!/bin/sh\n# Starts the game from any directory.\ncd "$(dirname "$0")" && exec ./space-scuffle --play "$@"\n',
+        START_SCRIPT.replace("{advice}", "update macOS"),
         """1. You need a Mac with an Apple chip (M1 or newer). An Intel Mac cannot run this package.
 2. Unpack the zip file with a double-click, if your browser has not done it already.
 3. The game is not signed, so macOS refuses to open what you downloaded. Open Terminal, type
@@ -92,9 +107,19 @@ person's Mac.
             "@echo off",
             "rem Starts the game from any directory; the window stays open when it failed.",
             'if not exist "%~dp0space-scuffle.exe" goto unpack',
+            "setlocal",
             '"%~dp0space-scuffle.exe" --play %*',
-            'if not "%errorlevel%"=="0" pause',
-            "exit /b %errorlevel%",
+            "set code=%errorlevel%",
+            'if "%code%"=="0" exit /b 0',
+            # With this code the game has told the player itself (NO_GRAPHICS_EXIT_CODE).
+            'if "%code%"=="3" goto wait',
+            "echo.",
+            "echo Space Scuffle ended with an error, code %code%.",
+            "echo If the game did not start, update the graphics driver, restart the computer and try again.",
+            "echo If that does not help, send us a picture of this window; the text above says what went wrong.",
+            ":wait",
+            "pause",
+            "exit /b %code%",
             ":unpack",
             'echo Unpack the whole archive first: right-click the zip file, choose "Extract All",',
             "echo then open play.bat in the new folder.",
@@ -119,7 +144,8 @@ person's Mac.
    through firewall".
 
 The game needs Windows 10 or 11 (64-bit) and a graphics card with DirectX 12 or Vulkan. There is nothing else
-to install. If the game does not start, the black window stays and says why; a newer graphics driver may help.
+to install. The game tries Vulkan first and takes DirectX 12 by itself if the Vulkan driver fails. If neither
+works, the black window stays and says why; a newer graphics driver may help.
 """,
     ),
 }

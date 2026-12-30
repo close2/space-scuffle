@@ -45,8 +45,7 @@ fn boot(folder: &Path, look: Option<BubbleLook>, haze: Option<UnitHaze>) -> Harn
         look,
         haze,
         file: Some(SettingsFile::within(folder)),
-        tickets: None,
-        sound: false,
+        ..PlayerStart::default()
     };
     Harness::boot_setup_with(&assets(), |app| start.apply(app))
 }
