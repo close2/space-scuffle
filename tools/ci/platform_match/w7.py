@@ -331,6 +331,18 @@ def validation():
     values('ExplicitLayers', *([os.environ['VALIDATION']] if os.environ.get('VALIDATION') else [])); shaders(); battle('val', v, 30, 300)
     if procs.get('h') and procs['h'].poll() is None: moves('val-match')
     t = log('h'); L = re.findall(r'(VUID[\w-]+|SYNC-[\w-]+|UNASSIGNED[\w-]+)', t); say('VALIDATION messages', {k: L.count(k) for k in sorted(set(L))}, 'lines of wgpu_hal', len(re.findall('wgpu_hal', t)))
+def layers():
+    import psutil
+    try: say('LIBRARIES', sorted({Path(m.path).name for m in psutil.Process(procs['h'].pid).memory_maps() if re.search('vk|vulkan|valid|ssfake|d3d12|d3d10warp', Path(m.path).name, re.I)}))
+    except Exception as x: say('no list of libraries', repr(x))
+def valcheck():
+    "is the validation layer really there? then the same with its best-practice advice on, which must say something"
+    files(); loader(True); icd('lvp'); fake(False); v = dict(WGPU_BACKEND='vulkan', WGPU_VALIDATION='1', WGPU_DEBUG='1', RUST_LOG='info,wgpu_hal=info,wgpu_core=warn')
+    values('ExplicitLayers', *([os.environ['VALIDATION']] if os.environ.get('VALIDATION') else [])); f = a.package / 'vk_layer_settings.txt'
+    for n, t in (('valplain', None), ('valbest', 'khronos_validation.validate_best_practices = true\nkhronos_validation.report_flags = error,warn,perf,info\n')):
+        if t: f.write_text(t)
+        solo(n, v); layers(); time.sleep(40); t = log('h'); L = re.findall(r'(VUID[\w-]+|SYNC-[\w-]+|UNASSIGNED[\w-]+|BestPractices[\w-]+)', t); say('VALIDATION', n, {k: L.count(k) for k in sorted(set(L))}, [l[:300] for l in t.splitlines() if 'wgpu_hal' in l][:6])
+    f.unlink(); values('ExplicitLayers')
 # ---- one on Vulkan against one on Direct3D 12
 MINE = dict(h=(474, 211), j=(646, 392)); HOSTAT = ('--net-host-address', f'127.0.0.1:{a.port}')
 def mixed():
@@ -357,7 +369,7 @@ if back.OS == 'win':
     k_ = r_.CreateKeyEx(r_.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps', 0, r_.KEY_ALL_ACCESS | r_.KEY_WOW64_64KEY); r_.SetValueEx(k_, 'DumpFolder', 0, r_.REG_EXPAND_SZ, str(OUT / 'dumps')); r_.SetValueEx(k_, 'DumpType', 0, r_.REG_DWORD, 1); (OUT / 'dumps').mkdir(exist_ok=True)
     ps("$k='HKLM:\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting'; Get-ItemProperty $k | Select Disabled,DontShowUI | Out-String; Set-ItemProperty $k Disabled 0; Remove-ItemProperty 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting' Disabled -ErrorAction SilentlyContinue; Set-Service WerSvc -StartupType Manual; Start-Service WerSvc; (Get-Service WerSvc).Status")
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC); threading.Thread(target=sample, daemon=True).start()
-for name, f in (('dumptest', dumptest), ('none', none_), ('faces', faces), ('fights', fights), ('windows', windows), ('validation', validation), ('mixed', mixed)):
+for name, f in (('dumptest', dumptest), ('none', none_), ('faces', faces), ('fights', fights), ('windows', windows), ('validation', validation), ('valcheck', valcheck), ('mixed', mixed)):
     if name in SC:
         say('SCENE', name)
         try: f()
