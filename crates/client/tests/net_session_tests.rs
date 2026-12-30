@@ -1971,7 +1971,7 @@ fn a_player_whose_match_ended_without_them_reads_who_won() {
         let mut ben = restart(&mut ada, homes[1].path());
         assert_eq!(
             reads_on_the_way_back(&mut ada, &mut ben),
-            "Ada won the match. You surrendered."
+            "Ada's game says that Ada won the match: you surrendered."
         );
         assert_eq!(tone(&ben), Some(Tone::Result));
         assert_eq!(tickets(homes[1].path()), 0);

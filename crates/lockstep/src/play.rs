@@ -289,6 +289,8 @@ pub(crate) struct Play {
     own_pause: Pause,
     peer_pause: Pause,
     pub(crate) countdown: Countdown,
+    /// Whether the peer has left, so that its last turns run without a pause or a countdown.
+    runs_out: bool,
     /// Every turn before `tick`.
     log: Log,
 }
@@ -322,6 +324,7 @@ impl Play {
             own_pause: Pause::default(),
             peer_pause: Pause::default(),
             countdown: Countdown::default(),
+            runs_out: false,
             log: Log::default(),
         }
     }
@@ -430,11 +433,24 @@ impl Play {
 
     /// Time until the interrupted match goes on, while that is what it stands for.
     pub(crate) const fn resumes_in(&self) -> Option<Duration> {
-        if self.own_pause.holds() || self.peer_pause.holds() {
+        if self.runs_out || self.own_pause.holds() || self.peer_pause.holds() {
             None
         } else {
             self.countdown.left()
         }
+    }
+
+    /// Runs what the peer has sealed without a stop, now that it has left: nobody is waited for.
+    pub(crate) const fn run_out(&mut self) {
+        self.runs_out = true;
+    }
+
+    /// Whether the match stands still by intent: for a pause of either side or a countdown.
+    const fn stands(&self) -> bool {
+        !self.runs_out
+            && (self.own_pause.holds()
+                || self.peer_pause.holds()
+                || self.countdown.left().is_some())
     }
 
     /// Position in the peer's stream to confirm.
@@ -563,13 +579,12 @@ impl Play {
     /// The two sides may see an interruption at different times, and so count a pause differently. If
     /// the peer's is spent by this side's count alone, this side waits for their next turn instead.
     pub(crate) fn advance(&mut self, elapsed: Duration, is_interrupted: bool) {
-        let paused = self.own_pause.holds() || self.peer_pause.holds();
         let counts_down = self.countdown.left().is_some();
         if !is_interrupted && !counts_down {
             self.own_pause.pass(elapsed);
             self.peer_pause.pass(elapsed);
         }
-        let stands = paused || counts_down;
+        let stands = self.stands();
         self.countdown.pass(elapsed);
         let arrived = self.arrived.take();
         if stands || !self.begun {
@@ -615,7 +630,7 @@ impl Play {
             return Step::Wait(Wait::Loading);
         }
         let (by_us, by_peer) = (self.own_pause.holds(), self.peer_pause.holds());
-        if by_us || by_peer {
+        if (by_us || by_peer) && !self.runs_out {
             return Step::Wait(Wait::Paused { by_us, by_peer });
         }
         if let Some(left) = self.resumes_in() {

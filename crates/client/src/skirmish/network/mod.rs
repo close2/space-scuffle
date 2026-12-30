@@ -522,6 +522,19 @@ impl NetScreens {
                 self.coming_back = false;
             }
             (Phase::Ended(reason), view) => {
+                if let EndReason::Disputed(told) = reason {
+                    warn!(
+                        "The other player left and says that the match ended so: {told:?}. It did not in this \
+                         game, so it has no winner"
+                    );
+                }
+                let runs = matches!(view, NetView::Playing(Stand::Running));
+                if *reason == EndReason::PeerGaveUp && runs {
+                    warn!(
+                        "The other player left and says that the match was interrupted. Here it ran at that \
+                         moment. It has no winner"
+                    );
+                }
                 *view = NetView::Ended {
                     reason: reason.clone(),
                     // A match the other side never came to has not begun: nobody won it.

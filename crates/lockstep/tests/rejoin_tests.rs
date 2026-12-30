@@ -1311,13 +1311,85 @@ fn a_partner_who_leaves_a_decided_match_does_not_give_it_up() -> TestResult {
     let told = EndReason::NoMatch(Some(won(Side::Peer, WonBy::Destruction)));
     assert_eq!(game.end(1), Some(&told));
 
-    // Nor for one whose game was never closed and who has not come to the end.
-    let mut game = ToyMatch::running(4, Weather::ROUGH, 3_000)?;
-    game.pair.sides[0].set_outcome(won(Side::Own, WonBy::Surrender));
-    game.pair.sides[0].leave();
-    game.run(5_000)?;
-    let told = EndReason::NoMatch(Some(won(Side::Peer, WonBy::Surrender)));
-    assert_eq!(game.end(1), Some(&told));
+    Ok(())
+}
+
+/// Each side leaves with a word of how the match was decided, which the other one's world does not show.
+#[test]
+fn a_word_of_the_end_that_this_sides_match_does_not_show_makes_no_winner() -> TestResult {
+    let words = [
+        won(Side::Own, WonBy::Destruction),
+        won(Side::Own, WonBy::Surrender),
+        won(Side::Own, WonBy::Leaving),
+        Outcome::Nobody(NoWinner::Stalemate),
+        Outcome::Nobody(NoWinner::BothFell),
+    ];
+    for (seed, word) in (0..).zip(words) {
+        for liar in 0..2 {
+            let mut game = ToyMatch::running(seed, Weather::ROUGH, 3_000)?;
+            game.pair.sides[liar].set_outcome(word);
+            game.pair.sides[liar].leave();
+            game.run(5_000)?;
+            let disputed = EndReason::Disputed(word.from_peer());
+            assert_eq!(game.end(other(liar)), Some(&disputed), "seed {seed}");
+        }
+    }
+    // Whoever says that they lost has left a running match all the same.
+    for loser in 0..2 {
+        let mut game = ToyMatch::running(9, Weather::ROUGH, 3_000)?;
+        game.pair.sides[loser].set_outcome(won(Side::Peer, WonBy::Destruction));
+        game.pair.sides[loser].leave();
+        game.run(5_000)?;
+        assert_eq!(game.end(other(loser)), Some(&EndReason::PeerLeft));
+    }
+    Ok(())
+}
+
+/// The winner sees the end some ticks before the other side and leaves at once. The other side may have
+/// paused meanwhile: its last turns run all the same, and its own world has the word.
+#[test]
+fn a_side_that_is_behind_still_comes_to_the_end_by_itself() -> TestResult {
+    let defeat = won(Side::Peer, WonBy::Destruction);
+    let mut led = [0; 2];
+    for seed in 0..24 {
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, 3_000)?;
+        // Whoever is ahead sees the end first.
+        while game.toys[0].record.len() == game.toys[1].record.len() {
+            game.run(5)?;
+        }
+        let winner = usize::from(game.toys[1].record.len() > game.toys[0].record.len());
+        let late = other(winner);
+        led[winner] += 1;
+        let end = game.toys[winner].record.len();
+        if seed % 4 > 1 {
+            game.pair.sides[late].set_paused(true)?;
+        }
+        game.pair.sides[winner].set_outcome(defeat.from_peer());
+        game.pair.sides[winner].leave();
+        for _ in 0..1_000 {
+            game.run(5)?;
+            // A window draws the verdict a little after the tick.
+            if game.toys[late].record.len() >= end && game.end(late).is_none() {
+                game.run(100)?;
+                game.pair.sides[late].set_outcome(defeat);
+            }
+        }
+        let ran = game.toys[late].record.len();
+        assert!(
+            ran >= end,
+            "seed {seed}: {ran} of {end}, {:?}",
+            game.end(late)
+        );
+        assert_eq!(game.end(late), Some(&EndReason::PeerLeft), "seed {seed}");
+        // It tells what its own world shows to one who asks.
+        let mut asks = returning(winner, &game.host, game.key, 78)?;
+        let question = asks.outgoing().ok_or("it asks")?;
+        let answer = game.pair.sides[late].answer_elsewhere(&question);
+        asks.receive(network::machine(0), &answer.ok_or("an answer")?);
+        let told = EndReason::NoMatch(Some(defeat.from_peer()));
+        assert_eq!(asks.phase(), Phase::Ended(&told), "seed {seed}");
+    }
+    assert!(led.iter().all(|&count| count > 3), "{led:?}");
     Ok(())
 }
 

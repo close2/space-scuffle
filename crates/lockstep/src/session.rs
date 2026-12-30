@@ -192,6 +192,10 @@ pub enum EndReason {
     /// or when the other one left. With how it ended, if the other side knows. Without that the match
     /// may only be one that cannot be entered again.
     NoMatch(Option<Outcome>),
+    /// The other player left and says that the match was decided so, from this side's point of view. This
+    /// side has run every turn of theirs and its caller has not noted that ([`Lockstep::set_outcome`]), so
+    /// nobody won.
+    Disputed(Outcome),
 }
 
 /// Where a session stands.
@@ -587,7 +591,8 @@ impl Lockstep {
     /// The next tick's commands, or why no tick runs now.
     ///
     /// When the other player has left, their last turns still run, so that a match the leaver saw
-    /// to its end ends here as well. The session ends when no turn of theirs is left.
+    /// to its end ends here as well. The session ends when no turn of theirs is left. If they say that the
+    /// match was decided, it waits a little longer for [`Self::set_outcome`].
     pub fn next_tick(&mut self) -> Step {
         let Stage::Linked(link) = &mut self.stage else {
             return Step::Wait(Wait::NoMatch);
@@ -595,13 +600,14 @@ impl Lockstep {
         let step = link.play.next();
         match step {
             // A turn was sealed with it; the peer needs it as soon as possible.
-            Step::Run(_) => self.due = true,
+            Step::Run(_) => {
+                self.due = true;
+                link.left_for = Duration::ZERO;
+            }
             Step::Wait(Wait::NotDue | Wait::Unfinished) => {}
             Step::Wait(_) if link.peer_left => {
-                // A peer that saw the end which this side has not come to says how it was.
-                let reason = match link.told.filter(|_| link.outcome.is_none()) {
-                    Some(outcome) => EndReason::NoMatch(Some(outcome)),
-                    None => EndReason::PeerLeft,
+                let Some(reason) = link.ending_after_peer() else {
+                    return Step::Wait(Wait::NotDue);
                 };
                 self.end(reason, Some(Goodbye::Heard));
                 return Step::Wait(Wait::NoMatch);
@@ -777,6 +783,7 @@ impl Lockstep {
                 if let Some(shipment) = &mut link.shipment {
                     shipment.advance(elapsed);
                 }
+                link.left_for += elapsed;
                 let ending = if link.play.tick() == 0 {
                     link.arranging += elapsed;
                     arrangement_ending(link, silence)
@@ -1143,12 +1150,21 @@ impl Lockstep {
             (Some(goodbye @ (Goodbye::Left | Goodbye::Decided(_))), Stage::Linked(link))
                 if link.play.has_begun() =>
             {
-                link.peer_left = true;
-                if let Goodbye::Decided(outcome) = goodbye {
-                    link.told = Some(outcome.from_peer());
-                }
-                // Nobody is left to wait for, and their last turns still count.
-                link.play.countdown.stop();
+                link.note_left(match goodbye {
+                    Goodbye::Decided(outcome) => Some(outcome.from_peer()),
+                    _ => None,
+                });
+            }
+            // Nothing is decided before the first tick.
+            (Some(Goodbye::Decided(_)), _) => {
+                self.end(EndReason::PeerLeft, Some(Goodbye::Heard));
+            }
+            // Whoever has run ticks has the match, and it did start.
+            (Some(Goodbye::Unplayable), Stage::Linked(link)) if link.play.tick() > 0 => {
+                link.note_left(None);
+            }
+            (Some(Goodbye::NotLoaded), Stage::Linked(link)) if link.play.tick() > 0 => {
+                self.end(EndReason::TimedOut, Some(Goodbye::Heard));
             }
             (Some(goodbye), _) => {
                 if let Some(reason) = reason_of(goodbye) {

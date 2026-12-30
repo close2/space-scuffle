@@ -673,7 +673,8 @@ pub(super) fn outcome_sign(outcome: Option<Outcome>, peer: &str) -> (&'static st
     (title, words.into_iter().collect())
 }
 
-/// How the match with `peer` ended, as their game tells it to a player who was not there.
+/// How the match with `peer` ended, as their game tells it to a player who was not there. This side cannot
+/// check a defeat, so the words say whose word it is.
 fn outcome_words(outcome: Outcome, peer: &str) -> String {
     let won = |winner, by| match (winner, by) {
         (Side::Own, WonBy::Destruction) => {
@@ -684,10 +685,16 @@ fn outcome_words(outcome: Outcome, peer: &str) -> String {
         }
         (Side::Own, WonBy::Leaving) => format!("You won the match with {peer}. They left it."),
         (Side::Peer, WonBy::Destruction) => {
-            format!("{peer} won the match. All your buildings were destroyed.")
+            format!(
+                "{peer}'s game says that {peer} won the match: all your buildings were destroyed."
+            )
         }
-        (Side::Peer, WonBy::Surrender) => format!("{peer} won the match. You surrendered."),
-        (Side::Peer, WonBy::Leaving) => format!("{peer} won the match. You left it."),
+        (Side::Peer, WonBy::Surrender) => {
+            format!("{peer}'s game says that {peer} won the match: you surrendered.")
+        }
+        (Side::Peer, WonBy::Leaving) => {
+            format!("{peer}'s game says that {peer} won the match: you left it.")
+        }
     };
     match outcome {
         Outcome::Won { winner, by } => won(winner, by),

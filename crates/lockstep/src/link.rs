@@ -12,11 +12,16 @@ use crate::again::{MatchKey, Whereabouts};
 use crate::gone::Suspicion;
 use crate::identity::MatchSetup;
 use crate::message::{Goodbye, Message, Update};
-use crate::outcome::Outcome;
+use crate::outcome::{Outcome, Side};
 use crate::play::{Fault, Play, Violation};
+use crate::session::EndReason;
 use crate::transfer::Shipment;
 use std::collections::VecDeque;
 use std::time::Duration;
+
+/// How long the last turns and the verdict of this side's own world are waited for once a peer has left
+/// that says how the match was decided. It repeats the turns that got lost until it is confirmed.
+const VERDICT_PATIENCE: Duration = Duration::from_secs(3);
 
 /// The connection to an accepted peer.
 #[derive(Debug)]
@@ -41,6 +46,8 @@ pub(crate) struct Link {
     pub(crate) outcome: Option<Outcome>,
     /// How the peer says it was decided, if it left after that. This side may not have run it to there.
     pub(crate) told: Option<Outcome>,
+    /// Time since the last tick, or since the peer has left if that was later.
+    pub(crate) left_for: Duration,
     /// Whether the silent peer's game seems to be closed.
     pub(crate) suspicion: Suspicion,
     /// Where this side's player is, once the caller says so.
@@ -79,12 +86,43 @@ impl Link {
             peer_left: false,
             outcome: None,
             told: None,
+            left_for: Duration::ZERO,
             suspicion: Suspicion::default(),
             place: None,
             peer_place: None,
             asked_at: None,
             shipment: None,
         }
+    }
+
+    /// Notes that the peer has left the match, and `told` how it was decided, if it says so.
+    pub(crate) fn note_left(&mut self, told: Option<Outcome>) {
+        if !self.peer_left {
+            self.left_for = Duration::ZERO;
+        }
+        self.peer_left = true;
+        self.told = told.or(self.told);
+        // Nobody is left to wait for, and their last turns still count.
+        self.play.run_out();
+    }
+
+    /// Why the session ends whose peer has left and has no turn left to run, or `None` while the verdict
+    /// of this side's own world may still come. Leaving is the peer's own loss. That somebody won before
+    /// is only its word, and counts for nothing without that verdict.
+    pub(crate) fn ending_after_peer(&self) -> Option<EndReason> {
+        let unproved = self.told.filter(|_| self.outcome.is_none());
+        if unproved.is_some() && self.left_for < VERDICT_PATIENCE {
+            return None;
+        }
+        Some(match unproved {
+            Some(
+                told @ (Outcome::Nobody(_)
+                | Outcome::Won {
+                    winner: Side::Peer, ..
+                }),
+            ) => EndReason::Disputed(told),
+            _ => EndReason::PeerLeft,
+        })
     }
 
     /// Takes the peer's `update`, whatever order it arrives in.

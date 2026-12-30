@@ -441,12 +441,13 @@ fn a_standing_match_says_whom_it_waits_for_and_can_be_left() -> TestResult {
     let paused = |by_us, by_peer| Some(Wait::Paused { by_us, by_peer });
     let leave: &[NetButton] = &[NetButton::Leave];
     let resume: &[NetButton] = &[NetButton::Resume, NetButton::Leave];
+    let soon = "longer than 3 seconds, you can leave without losing";
     for (wait, expected) in [
         (None, None),
         (Some(Wait::NotDue), None),
         (late(499), None),
-        (late(500), Some(("Waiting for Ben", "", leave))),
-        (late(2_999), Some(("Waiting for Ben", "", leave))),
+        (late(500), Some(("Waiting for Ben", soon, leave))),
+        (late(2_999), Some(("Waiting for Ben", soon, leave))),
         (
             Some(Wait::Loading),
             Some(("Waiting for Ben", "still loading", leave)),
@@ -481,7 +482,6 @@ fn a_standing_match_says_whom_it_waits_for_and_can_be_left() -> TestResult {
         let text = sign.lines.join("\n");
         assert_eq!((sign.title.as_str(), sign.buttons), (title, buttons));
         assert!(text.contains(part), "{wait:?}: {text}");
-        assert_eq!(part.is_empty(), text.is_empty(), "{wait:?}: {text}");
     }
     Ok(())
 }
@@ -520,7 +520,7 @@ fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> T
             "Ben is interrupted",
             "If their game was closed, they can start it again and come back",
             "for 9:55 more",
-            "ends for good and has no winner",
+            "ends for good and has no winner: you do not lose it",
         ] {
             assert!(text.contains(part), "{part} in {text}");
         }
@@ -544,7 +544,7 @@ fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> T
                 part,
                 "come back into this",
                 "8:20",
-                "ends for good and has no winner",
+                "ends for good and has no winner: you do not lose it",
             ] {
                 assert!(text.contains(part), "{part} in {text}");
             }
@@ -811,7 +811,15 @@ fn every_end() -> Result<Vec<End>, Box<dyn std::error::Error>> {
                 by: WonBy::Destruction,
             })),
             "Defeat",
-            "Ben won the match. All your buildings",
+            "Ben's game says that Ben won the match: all your buildings",
+        ),
+        (
+            EndReason::Disputed(Outcome::Won {
+                winner: Side::Peer,
+                by: WonBy::Destruction,
+            }),
+            "The two games do not agree on the end",
+            "in this game it was not",
         ),
         (
             EndReason::NoMatch(Some(Outcome::Nobody(NoWinner::Stalemate))),
@@ -1267,9 +1275,9 @@ fn a_way_back_into_an_ended_match_says_how_it_ended() -> TestResult {
         (
             won(Side::Peer, WonBy::Surrender),
             "Ben won",
-            "You surrendered",
+            "you surrendered",
         ),
-        (won(Side::Peer, WonBy::Leaving), "Ben won", "You left"),
+        (won(Side::Peer, WonBy::Leaving), "Ben won", "you left"),
         (
             Outcome::Nobody(NoWinner::Stalemate),
             "no winner",
@@ -1312,6 +1320,15 @@ fn a_way_back_into_an_ended_match_says_how_it_ended() -> TestResult {
         for part in [who, why, "Ben"] {
             assert!(failure.contains(part), "{failure}");
         }
+        // Nobody here can check a defeat.
+        let is_defeat = matches!(
+            outcome,
+            Outcome::Won {
+                winner: Side::Peer,
+                ..
+            }
+        );
+        assert_eq!(failure.contains("Ben's game says"), is_defeat, "{failure}");
     }
     Ok(())
 }
@@ -1369,6 +1386,7 @@ fn a_session_that_ends_in_its_match_says_so_over_it() -> TestResult {
                 | EndReason::PeerGaveUp
                 | EndReason::Desync(_)
                 | EndReason::Violation(_)
+                | EndReason::Disputed(_)
         ) {
             assert!(text.contains("no winner"), "{text}");
             assert!(text.ends_with("Written to a file."), "{text}");
@@ -1406,7 +1424,7 @@ fn a_lost_player_was_waited_for_as_long_as_the_words_say() -> TestResult {
                 Some(OUTAGE_LIMIT.saturating_sub(Duration::from_secs(80))),
             ),
             "Connection lost",
-            "Ben's game heard nothing from this one and stopped waiting.\nThe match has no winner.",
+            "Ben's game says that it heard nothing from this one and stopped waiting.\nThe match has no winner.",
         ),
     ];
     for ((has_ticked, wait, outage_left), title, words) in cases {
