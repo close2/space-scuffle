@@ -48,7 +48,7 @@ use super::panels::message;
 use super::HudGeometry;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::session::BattleSession;
-use crate::net_match::{Interruption, NetMatch};
+use crate::net_match::{Interruption, NetMatch, INTERRUPTION_TOLD};
 use crate::skirmish::network::draw::NetGeometry;
 use crate::skirmish::network::NetScreens;
 
@@ -72,10 +72,6 @@ const NOTICES: usize = 4;
 /// How long the line about a revealed opponent stays after the reveal begins, in seconds of
 /// real time, as the feed's lines age.
 pub const OPPONENT_REVEALED_SECONDS: f32 = 10.0;
-
-/// How long the line about an interruption stays once the match goes on. Whoever wakes a computer
-/// may have to unlock it first.
-pub const INTERRUPTION_TOLD: Duration = Duration::from_secs(20);
 
 /// What one notice says to the viewer. Times are whole seconds, rounded up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

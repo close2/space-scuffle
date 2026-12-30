@@ -60,9 +60,9 @@ use crate::battle_pipeline::session::BattleSession;
 
 pub use carrier::Carrier;
 use farewells::Farewells;
-pub use interruption::Interruption;
 use interruption::Interruptions;
 use interruption::LineState;
+pub use interruption::{Interruption, INTERRUPTION_TOLD};
 
 /// Goodbyes sent at once by [`NetMatch::hang_up`], so that one lost datagram does not leave the
 /// other player waiting.
@@ -502,6 +502,7 @@ impl NetMatch {
             state,
             SystemTime::now(),
             elapsed,
+            self.session.resumes_in().is_some(),
         );
     }
 

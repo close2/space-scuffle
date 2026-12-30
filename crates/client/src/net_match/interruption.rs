@@ -5,7 +5,12 @@
 //! one that is over. A cut line and a computer that slept both count: whoever wakes a computer has
 //! seen nothing of the time that is gone. So does a game that was closed and came back.
 //!
+//! A computer that stalls while the match counts down, or soon after, is no news of its own: what is
+//! still being told, that the other player is back above all, stays and its length grows.
+//!
 //! # Invariants
+//! - The time for which an interruption is told passes only in pictures that can show it: not during
+//!   the countdown, and at most [`LONGEST_PICTURE`] with one frame, so a stall does not use it up.
 //! - The length is the longer of what the frames and the computer's calendar clock say, because the
 //!   clock that measures frames stands still on some systems while the computer sleeps. Setting the calendar clock forward by
 //!   seconds in the middle of a match looks like an interruption; that costs one wrong line.
@@ -14,12 +19,20 @@ use std::time::{Duration, SystemTime};
 
 use lockstep::OUTAGE_NOTICE;
 
-/// An interruption that is over.
+/// How long an interruption is told once the match goes on. Whoever wakes a computer may have to
+/// unlock it first.
+pub const INTERRUPTION_TOLD: Duration = Duration::from_secs(20);
+
+/// The most that one frame counts of [`INTERRUPTION_TOLD`].
+const LONGEST_PICTURE: Duration = Duration::from_millis(250);
+
+/// An interruption that is over, with those that followed while it was still told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Interruption {
-    /// How long the other player was not heard.
+    /// How long the other player was not heard, in all.
     pub length: Duration,
-    /// Time that has passed since the match went on.
+    /// Time that players have had to read of it since the match went on, of which a slow frame
+    /// counts little.
     pub ago: Duration,
     /// Whether the other player's game was closed and has come back into the match.
     pub returned: bool,
@@ -55,16 +68,18 @@ impl Interruptions {
     }
 
     /// Takes in a frame at `now`, `elapsed` after the last one. `heard` is the number of the other
-    /// player's newest update, or `None` when no match runs.
+    /// player's newest update, or `None` when no match runs. `counts_down` says that the match
+    /// stands for the countdown, whose sign is in the place of the news.
     pub(super) fn follow(
         &mut self,
         heard: Option<u64>,
         state: LineState,
         now: SystemTime,
         elapsed: Duration,
+        counts_down: bool,
     ) {
-        if let Some(latest) = &mut self.latest {
-            latest.ago += elapsed;
+        if let Some(latest) = self.latest.as_mut().filter(|_| !counts_down) {
+            latest.ago += elapsed.min(LONGEST_PICTURE);
         }
         let Some(heard) = heard else {
             *self = Self::default();
@@ -82,10 +97,11 @@ impl Interruptions {
         let length = now.duration_since(at).unwrap_or_default().max(self.frames);
         self.frames = Duration::ZERO;
         if length >= OUTAGE_NOTICE {
+            let told = self.latest.filter(|told| told.ago < INTERRUPTION_TOLD);
             self.latest = Some(Interruption {
-                length,
+                length: length + told.map_or(Duration::ZERO, |told| told.length),
                 ago: Duration::ZERO,
-                returned,
+                returned: returned || told.is_some_and(|told| told.returned),
             });
         }
     }
@@ -106,7 +122,7 @@ mod tests {
         } else {
             LineState::Up
         };
-        all.follow(Some(heard), state, now, FRAME);
+        all.follow(Some(heard), state, now, FRAME, false);
         all.latest()
             .map(|latest| [latest.length.as_millis(), latest.ago.as_millis()])
     }
@@ -123,12 +139,12 @@ mod tests {
         assert_eq!(frame(&mut all, 5, false, 60_900), Some([58_000, 0]));
         assert_eq!(frame(&mut all, 6, false, 60_920), Some([58_000, 20]));
         // Frames that took longer than the calendar clock says.
-        for _ in 0..200 {
+        for _ in 0..1_000 {
             assert!(frame(&mut all, 6, true, 60_920).is_some());
         }
-        assert_eq!(frame(&mut all, 7, false, 60_920), Some([4_020, 0]));
+        assert_eq!(frame(&mut all, 7, false, 60_920), Some([20_020, 0]));
         // The end of the match ends the news.
-        all.follow(None, LineState::Up, SystemTime::UNIX_EPOCH, FRAME);
+        all.follow(None, LineState::Up, SystemTime::UNIX_EPOCH, FRAME, false);
         assert_eq!(all.latest(), None);
     }
 
@@ -139,20 +155,49 @@ mod tests {
         assert_eq!(frame(&mut all, 900, true, 40_000), None);
         for (heard, at) in [(900, 60_000), (0, 61_000), (0, 89_000)] {
             let now = SystemTime::UNIX_EPOCH + Duration::from_millis(at);
-            all.follow(Some(heard), LineState::Returning, now, FRAME);
+            all.follow(Some(heard), LineState::Returning, now, FRAME, false);
             assert_eq!(all.latest(), None);
         }
         assert_eq!(frame(&mut all, 1, false, 90_000), Some([90_000, 0]));
         assert!(all.latest().is_some_and(|latest| latest.returned));
         // The numbers pass the one from before the crash, which is no news.
-        for heard in 2..1_000 {
+        for heard in 2..1_002 {
             let at = 90_000 + 20 * (heard - 1);
             let told = [90_000, 20 * u128::from(heard - 1)];
             assert_eq!(frame(&mut all, heard, false, at), Some(told));
         }
         // The next cut line is only that.
-        assert_eq!(frame(&mut all, 1_000, false, 199_960), Some([90_000, 0]));
+        assert_eq!(frame(&mut all, 1_002, false, 200_000), Some([90_000, 0]));
         assert!(all.latest().is_some_and(|latest| !latest.returned));
+    }
+
+    /// A busy computer stalls when the match is built again, and the comeback was then told as a cut
+    /// line or not at all.
+    #[test]
+    fn a_stall_hides_no_comeback_that_is_still_to_be_read() {
+        let mut all = Interruptions::default();
+        let mut pass = |heard, state, seconds, elapsed, counts_down| {
+            let now = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+            all.follow(Some(heard), state, now, elapsed, counts_down);
+            let latest = all.latest()?;
+            Some((latest.length.as_secs(), latest.ago, latest.returned))
+        };
+        let second = Duration::from_secs(1);
+        assert_eq!(pass(80, LineState::Up, 0, FRAME, false), None);
+        assert_eq!(pass(80, LineState::Returning, 11, FRAME, false), None);
+        let told = Some((11, Duration::ZERO, true));
+        assert_eq!(pass(1, LineState::Up, 11, FRAME, true), told);
+        // The countdown uses up none of the time, however long its frames take.
+        for heard in 2..40 {
+            assert_eq!(pass(heard, LineState::Up, 12, second, true), told);
+        }
+        // Neither does a stall, in the countdown or after it, and it does not replace the news.
+        let told = Some((17, Duration::ZERO, true));
+        assert_eq!(pass(40, LineState::Up, 18, second * 6, true), told);
+        let read = Some((17, LONGEST_PICTURE, true));
+        assert_eq!(pass(41, LineState::Up, 19, second * 2, false), read);
+        let told = Some((21, Duration::ZERO, true));
+        assert_eq!(pass(42, LineState::Up, 23, second * 4, false), told);
     }
 
     #[test]

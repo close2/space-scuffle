@@ -1189,10 +1189,8 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
         if read.last() != Some(&words) {
             read.push(words);
         }
-        // The notice of it waits for the end of the countdown, and by then a machine that has
-        // stalled for seconds tells of that instead.
-        let latest = crate::session(&ada).unwrap().interruption();
-        told |= latest.is_some_and(|latest| latest.returned);
+        let notices = ada.app.world().resource::<MatchNotices>();
+        told |= notices.lines().any(|line| line.starts_with("Ben is back."));
         std::thread::sleep(FRAME);
     }
     assert!(ada.world().current_tick > 20);
