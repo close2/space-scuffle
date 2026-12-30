@@ -12,8 +12,10 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bevy::app::AppExit;
 use clap::Parser;
 use client::bubble_look::BubbleLook;
+use client::graphics_start::{self, NO_GRAPHICS_EXIT_CODE};
 use client::media_budget::BudgetSelection;
 use client::net_match::trial::NetTrial;
 use client::runtime_battle::{DEFAULT_BATTLE_SCENARIO, SKIRMISH_SCENARIO};
@@ -61,6 +63,11 @@ pub struct CliArgs {
     /// print the same lines can play each other.
     #[arg(long, default_value_t = false)]
     pub content_identity: bool,
+
+    /// Open the graphics card as the game would, say on the standard output how that went, and exit. The
+    /// game starts itself with this before it opens its window (`graphics_start`).
+    #[arg(long, default_value_t = false, hide = true)]
+    pub probe_graphics: bool,
 
     /// Exit cleanly after executing the specified number of rendered frames (for GPU CI and automated verification).
     #[arg(long)]
@@ -188,7 +195,7 @@ impl CliArgs {
 }
 
 /// Prints [`client::content_identity::report`] of the assets the game would play with.
-fn print_content_identity() -> bevy::app::AppExit {
+fn print_content_identity() -> AppExit {
     let report = client::try_resolve_assets_dir()
         .map_err(|error| error.to_string())
         .and_then(|assets| {
@@ -197,11 +204,11 @@ fn print_content_identity() -> bevy::app::AppExit {
     match report {
         Ok(report) => {
             println!("{report}");
-            bevy::app::AppExit::Success
+            AppExit::Success
         }
         Err(error) => {
             eprintln!("{error}");
-            bevy::app::AppExit::error()
+            AppExit::error()
         }
     }
 }
@@ -224,11 +231,25 @@ fn ticket_folder() -> Option<TicketFolder> {
     folder
 }
 
-fn main() -> bevy::app::AppExit {
+fn main() -> AppExit {
     let args = CliArgs::parse();
     if args.content_identity {
         return print_content_identity();
     }
+    if args.probe_graphics {
+        return if graphics_start::probe() {
+            AppExit::Success
+        } else {
+            AppExit::error()
+        };
+    }
+    let graphics = match graphics_start::for_player(args.is_played()) {
+        Ok(graphics) => graphics,
+        Err(error) => {
+            eprintln!("{error}");
+            return AppExit::from_code(NO_GRAPHICS_EXIT_CODE);
+        }
+    };
     let mode = args.mode();
     let scenario = args.scenario_path();
     let media_budget = args.media_budget();
@@ -238,6 +259,7 @@ fn main() -> bevy::app::AppExit {
         file: args.is_played().then(settings_file).flatten(),
         tickets: args.is_played().then(ticket_folder).flatten(),
         sound: args.is_played() && std::env::var_os("SPACE_SCUFFLE_VIRTUAL_GPU").is_none(),
+        graphics,
     };
     run_app_with_media_budget(
         mode,

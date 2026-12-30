@@ -61,6 +61,7 @@ pub mod effects;
 pub mod flipbook_clock;
 pub mod fog_of_war;
 pub mod glass_shadow;
+pub mod graphics_start;
 pub mod held_action;
 pub mod hud_pictures;
 pub mod indicators;
@@ -825,6 +826,7 @@ pub fn run_app_with_media_budget(
         screenshot_out,
         false,
         media_budget,
+        start.graphics.clone(),
     ) {
         Ok(mut app) => {
             app.insert_resource(network);
@@ -896,6 +898,7 @@ pub fn build_graphical_app_with_options(
         screenshot_out,
         false,
         &media_budget::BudgetSelection::default(),
+        graphics_start::GraphicsStart::default(),
     )
 }
 
@@ -918,6 +921,7 @@ pub fn build_graphical_app_off_main_thread(
         None,
         true,
         &media_budget::BudgetSelection::default(),
+        graphics_start::GraphicsStart::default(),
     )
 }
 
@@ -928,6 +932,7 @@ fn assemble_graphical_app(
     screenshot_out: Option<PathBuf>,
     run_on_any_thread: bool,
     media_budget: &media_budget::BudgetSelection,
+    graphics: graphics_start::GraphicsStart,
 ) -> Result<App, ClientStartupError> {
     if mode == ClientMode::HeadlessCheck {
         return Err(ClientStartupError::HeadlessMode);
@@ -971,9 +976,11 @@ fn assemble_graphical_app(
                     }),
                     ..default()
                 })
-                .set(small_memory_blocks())
+                .set(renderer(graphics.systems))
                 .set(window_backend),
         )
+        .insert_resource(graphics)
+        .add_systems(Startup, graphics_start::log_graphics)
         .add_plugins(FrameTimeDiagnosticsPlugin)
         .add_plugins(EguiPlugin)
         .add_plugins(ClientAppPlugin {
@@ -984,20 +991,10 @@ fn assemble_graphical_app(
     Ok(app)
 }
 
-// PERFORMANCE RATIONALE:
-// Why: by default the renderer rounds every texture below 32 MiB up to a power of two and takes
-//   memory for uploads in blocks of 128 and 256 MiB, which it keeps. A match of two factions so held
-//   0.4 GiB of graphics memory and 0.2 GiB of main memory in which nothing lay.
-// What: textures of 8 MiB and more get exactly their size, and blocks are 8 to 64 MiB.
-// Trade-off: a few dozen more allocations while a match loads; none while it is played.
-/// The renderer's settings for a game that holds many textures of 10 to 30 MiB.
-fn small_memory_blocks() -> bevy::render::RenderPlugin {
-    use bevy::render::settings::{MemoryHints, RenderCreation, WgpuSettings};
+/// The renderer on the graphics systems of this start.
+fn renderer(systems: graphics_start::Systems) -> bevy::render::RenderPlugin {
     bevy::render::RenderPlugin {
-        render_creation: RenderCreation::Automatic(WgpuSettings {
-            memory_hints: MemoryHints::MemoryUsage,
-            ..default()
-        }),
+        render_creation: graphics_start::renderer_settings(systems).into(),
         ..default()
     }
 }

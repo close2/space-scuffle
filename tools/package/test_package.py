@@ -5,6 +5,7 @@ Usage: python3 -m unittest discover -s tools/package
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -109,6 +110,24 @@ class StartAndArchive(unittest.TestCase):
             where, arguments = json.loads(printed)
             self.assertTrue(os.path.samefile(where, folder))
             self.assertEqual(arguments, ["--play", "--bubble-look", "clear"])
+
+    @unittest.skipIf(os.name == "nt", "runs a shell script")
+    def test_a_failed_start_ends_in_words_for_a_player(self):
+        for system in ("linux", "macos"):
+            for end, code in (("exit 101", 101), ("kill -SEGV $$", 139), ("exit 0", 0)):
+                with self.subTest(system=system, end=end), tempfile.TemporaryDirectory() as directory:
+                    start, script, _ = package.START[system]
+                    for name, text in ((start, script), (package.NAME, f"#!/bin/sh\n{end}\n")):
+                        (Path(directory) / name).write_text(text, encoding="utf-8")
+                        (Path(directory) / name).chmod(0o755)
+                    ended = subprocess.run([f"{directory}/{start}"], capture_output=True, text=True, check=False)
+                    self.assertEqual(ended.returncode, code)
+                    self.assertEqual("If the game did not start, update" in ended.stderr, code != 0)
+
+    def test_windows_leaves_the_words_to_a_game_that_has_said_them(self):
+        source = (ROOT / "crates/client/src/graphics_start.rs").read_text(encoding="utf-8")
+        code = re.search(r"NO_GRAPHICS_EXIT_CODE: u8 = (\d+);", source).group(1)
+        self.assertIn(f'if "%code%"=="{code}" goto wait\r\n', package.START["windows"][1])
 
 
 if __name__ == "__main__":
