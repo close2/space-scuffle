@@ -1,6 +1,8 @@
 //! Retains adjacent immutable snapshots and their ordered combat evidence. Spatial
 //! presentation advances every frame; discrete membership and events advance only
 //! at the corresponding displayed tick. Pause/tab return hold the exact current pose.
+//! A body the simulation says it teleported (`CombatEventVisual::Teleport`) is on no way between
+//! its two places: it stands at the old one until the tick it moved on is displayed.
 //!
 //! Besides the visual events it queues each tick's struck entities (`RenderSnapshot::struck`,
 //! plan `2026-12-02-small-fixes-round` N-3, B-248), each with the struck bubble's owner and
@@ -116,6 +118,9 @@ pub struct BattleFrameState {
     /// drops the entries of ticks already presented, so with no reader it holds only the ticks
     /// not yet presented.
     pending_struck: VecDeque<PresentedStrike>,
+    /// The entities the current tick teleported, sorted. Taken from the tick's events when they are
+    /// staged, so it says the same as the looks laid from them.
+    teleported: Vec<EntityId>,
 }
 
 impl BattleFrameState {
@@ -146,6 +151,7 @@ impl BattleFrameState {
         self.hold_current = true;
         self.pending_events.clear();
         self.pending_struck.clear();
+        self.teleported.clear();
         Ok(&mut self.current)
     }
 
@@ -225,7 +231,11 @@ impl BattleFrameState {
 
     fn stage_events(&mut self) -> Result<(), TimelineError> {
         let generation = self.generation.ok_or(TimelineError::NotInitialized)?;
+        self.teleported.clear();
         for (within_tick_sequence, event) in self.current.combat_events.drain(..).enumerate() {
+            if let CombatEventVisual::Teleport { entity, .. } = &event {
+                self.teleported.push(*entity);
+            }
             self.pending_events.push_back(PresentedCombatEvent {
                 generation,
                 tick: self.current.tick,
@@ -233,6 +243,7 @@ impl BattleFrameState {
                 event,
             });
         }
+        self.teleported.sort_unstable();
         self.stage_struck(generation);
         Ok(())
     }
@@ -409,7 +420,11 @@ impl BattleFrameState {
                 next.next();
             }
             let mut record = previous.clone();
-            if let Some(current) = next.peek().filter(|current| compatible(previous, current)) {
+            let moves = |current: &&&BubbleRenderInstance| {
+                compatible(previous, current)
+                    && self.teleported.binary_search(&previous.entity_id).is_err()
+            };
+            if let Some(current) = next.peek().filter(moves) {
                 interpolate(&mut record, current, alpha);
             }
             self.presented.bubbles.push(record);
