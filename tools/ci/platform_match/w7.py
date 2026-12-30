@@ -86,20 +86,11 @@ def step(s, x, y, test, what, wait=8, tries=6):
 def clock(s):
     back.focus(wins[s]); W(.3); z = ocr.read(wins[s].shot()); return z['t'] if z['ok'] else None
 def fresh(s): return log(s)[mark[s]:]
-def surrender(kill=None):
-    "Ben gives the match up; `kill`: his program is ended as soon as the click has been taken"
+def surrender():
     rest('h'); draw('j'); W(2)
-    step('j', 1245, 12, lambda: gold_at('j', 640, 170) or gold_at('j', 640, 208), 'menu', wait=25); shot('menu', 'j')
-    g = golds(wins['j'].shot()); say('golden in the menu', g)
-    step('j', 640, 170, lambda: gold_at('j', 640, 170) and not gold_at('j', 640, 208), 'Surrender', wait=25); shot('sure', 'j')
-    if kill:
-        n = kill.j.other; w = wins['j']; back.focus(w); w.move(640, 300); W(.5); w.move(640, 208); W(1)
-        for tries in range(8):
-            w.button(1, 1); time.sleep(.15); w.button(1, 0); e = time.time() + 15
-            while time.time() < e and kill.j.other == n: time.sleep(.001)
-            if kill.j.other != n: break
-        procs['j'].kill(); say('KILLED j as its surrender went out' if kill.j.other != n else 'KILLED j, NO SURRENDER SEEN', 'clicks', tries + 1); return
-    step('j', 640, 208, lambda: 'recorded in' in fresh('j') or not gold_at('j', 640, 170), 'Yes, surrender', wait=30)
+    step('j', 1245, 12, lambda: gold_at('j', 640, 186), 'menu', wait=25); shot('menu', 'j')
+    step('j', 640, 148, lambda: gold_at('j', 640, 148) and not gold_at('j', 640, 186), 'Surrender', wait=25); shot('sure', 'j')
+    step('j', 640, 186, lambda: 'recorded in' in fresh('j') or not gold_at('j', 640, 148), 'Yes, surrender', wait=30)
 def to_setup():
     for s in 'hj':
         wins['j' if s == 'h' else 'h'].minimise(); back.focus(wins[s]); W(1); step(s, 640, 360, lambda: gold_at(s, *GO), 'Match setup', wait=25)
@@ -249,6 +240,10 @@ def faces():
     for f in ('card', 'card,old10', 'card,old11', 'card,nodevice', 'card,crash'): case(f.replace(',', '-'), SSFAKE=f)
     for f in ('card,nodevice', 'card,crash'): n = f.replace('card,', ''); case(n + '-dx12', SSFAKE=f, WGPU_BACKEND='dx12'); bat(n, SSFAKE=f)
     bat('nodevice-dx12', typed=True, SSFAKE='card,nodevice', WGPU_BACKEND='dx12')
+def ps(c): r = sp.run(['pwsh', '-NoProfile', '-Command', c], capture_output=True, text=True, errors='replace', timeout=60); say('PS ->', re.sub(r'\s+', ' ', r.stdout + r.stderr)[-500:])
+def dumptest():
+    "a program that dies must leave a dump, or 'no dump' would say nothing"
+    loader(True); icd('lvp'); fake(True); case('dumptest', SSFAKE='card,crash'); time.sleep(6); say('DUMPS after a crash made on purpose:', [x.name for x in (OUT / 'dumps').glob('*')]); [x.unlink() for x in (OUT / 'dumps').glob('*')]
 CARD = dict(SSFAKE='card'); DX = dict(WGPU_BACKEND='dx12') if back.OS == 'win' else dict(SSFAKE='card')
 # ---- the same battle on both
 def files():
@@ -359,9 +354,10 @@ def mixed():
 import traceback
 if back.OS == 'win':
     import winreg as r_
-    k_ = r_.CreateKeyEx(r_.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps', 0, r_.KEY_ALL_ACCESS | r_.KEY_WOW64_64KEY); r_.SetValueEx(k_, 'DumpFolder', 0, r_.REG_EXPAND_SZ, str(OUT / 'dumps')); r_.SetValueEx(k_, 'DumpType', 0, r_.REG_DWORD, 1)
+    k_ = r_.CreateKeyEx(r_.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps', 0, r_.KEY_ALL_ACCESS | r_.KEY_WOW64_64KEY); r_.SetValueEx(k_, 'DumpFolder', 0, r_.REG_EXPAND_SZ, str(OUT / 'dumps')); r_.SetValueEx(k_, 'DumpType', 0, r_.REG_DWORD, 1); (OUT / 'dumps').mkdir(exist_ok=True)
+    ps("$k='HKLM:\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting'; Get-ItemProperty $k | Select Disabled,DontShowUI | Out-String; Set-ItemProperty $k Disabled 0; Remove-ItemProperty 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting' Disabled -ErrorAction SilentlyContinue; Set-Service WerSvc -StartupType Manual; Start-Service WerSvc; (Get-Service WerSvc).Status")
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC); threading.Thread(target=sample, daemon=True).start()
-for name, f in (('none', none_), ('faces', faces), ('fights', fights), ('windows', windows), ('validation', validation), ('mixed', mixed)):
+for name, f in (('dumptest', dumptest), ('none', none_), ('faces', faces), ('fights', fights), ('windows', windows), ('validation', validation), ('mixed', mixed)):
     if name in SC:
         say('SCENE', name)
         try: f()
