@@ -11,7 +11,7 @@ use serde::Deserialize;
 use sim_types::{PerPlayer, PlayerId, PlayerSlot, MAX_PLAYERS};
 
 /// A prepared ownership style: sRGB for UI and linear RGB for rendered materials.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlayerStyle {
     /// Authored sRGB channels, each in [0,1]; opacity is not an identity component.
     pub srgb: [f32; 3],

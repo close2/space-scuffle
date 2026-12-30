@@ -723,7 +723,7 @@ pub fn refresh_minimap_fog(
     if frame.fog_key == Some(key) {
         return;
     }
-    let darkening = style.fog_darkening;
+    let bytes = fog_bytes(style.fog_darkening, levels);
     let cells = size.x as usize * size.y as usize;
     frame.fog.clear();
     if field.size() == size {
@@ -731,12 +731,12 @@ pub fn refresh_minimap_fog(
             field
                 .levels()
                 .iter()
-                .map(|level| fog_byte(darkening, levels, *level)),
+                .map(|level| bytes[usize::from(*level)]),
         );
     } else {
         frame
             .fog
-            .resize(cells, fog_byte(darkening, levels, levels.unexplored));
+            .resize(cells, bytes[usize::from(levels.unexplored)]);
     }
     frame.fog_key = Some(key);
     frame.fog_generation += 1;
@@ -749,6 +749,21 @@ pub fn refresh_minimap_fog(
 #[must_use]
 pub fn fog_byte(darkening: FogDarkening, levels: FogLevels, level: u8) -> u8 {
     unit_byte(darkening.of_level(levels, level))
+}
+
+/// [`fog_byte`] of every level.
+// PERFORMANCE RATIONALE:
+// Why: The fog fades in most pictures of a match, and each such picture gives every cell of the map
+// its byte: an interpolation and a rounding per cell took 0.4 million instructions a picture.
+// What: The bytes of the 256 levels, worked out once per rebuild; a cell looks its byte up.
+// Trade-off: 256 bytes on the stack, also for a map with fewer cells than levels.
+fn fog_bytes(darkening: FogDarkening, levels: FogLevels) -> [u8; 256] {
+    let mut level = 0;
+    [0; 256].map(|_: u8| {
+        let byte = fog_byte(darkening, levels, level);
+        level = level.wrapping_add(1);
+        byte
+    })
 }
 
 /// What [`collect_alerts`] reads besides the log.
