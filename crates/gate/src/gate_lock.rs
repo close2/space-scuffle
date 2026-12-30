@@ -15,7 +15,7 @@
 //! froze (owner's incident report, 2026-11-05; blueprint
 //! `docs/plans/2026-11-04-tiered-test-gates.md`, Amendment 2). Each gate is sized for the whole
 //! machine, so gates run one after another, with one exception the owner allowed once the slice
-//! limit grew to 90 GB (Q0252, item 5): one `quick` gate may run beside a `package` gate while
+//! limit grew (Q0252, item 5; 70 GiB since 2026-12-30): one `quick` gate may run beside a `package` gate while
 //! the slice's anonymous memory stays below a threshold ([`crate::BesideRule`]).
 //!
 //! # How it fits

@@ -45,9 +45,9 @@ pub const ANON_STAT_VAR: &str = "SPACE_SCUFFLE_GATE_ANON_STAT";
 /// Variable that sets the anon threshold for a gate beside another, in GiB; `0` disables it.
 pub const BESIDE_GIB_VAR: &str = "SPACE_SCUFFLE_GATE_BESIDE_ANON_GIB";
 
-/// The threshold when [`BESIDE_GIB_VAR`] is unset, in GiB: the owner's "~70 GiB" of the 90 GB
-/// slice limit (Q0252 item 5; gates peak at 9 to 46 GiB).
-pub const DEFAULT_BESIDE_GIB: u64 = 70;
+/// The threshold when [`BESIDE_GIB_VAR`] is unset, in GiB: 50 GiB of the 70 GiB slice
+/// limit the owner set on 2026-12-30 (before: 70 of 90, Q0252 item 5; gates peak at 9 to 46 GiB).
+pub const DEFAULT_BESIDE_GIB: u64 = 50;
 
 /// File extension of a ticket in the queue directory.
 const TICKET_EXTENSION: &str = "ticket";
@@ -654,7 +654,7 @@ mod tests {
 
     #[test]
     fn the_threshold_comes_from_the_variable_or_the_default() -> Result<(), GateError> {
-        assert_eq!(threshold_from_var(None)?, 70 * 1024);
+        assert_eq!(threshold_from_var(None)?, 50 * 1024);
         assert_eq!(threshold_from_var(Some("40"))?, 40 * 1024);
         assert_eq!(threshold_from_var(Some("0"))?, 0);
         assert!(threshold_from_var(Some("lots")).is_err());
