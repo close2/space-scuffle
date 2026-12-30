@@ -20,7 +20,8 @@ use client::input_bindings::CANCEL_KEY;
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::settings::{PlayerStart, SettingsFile};
-use client::sound::catalog::Sounds;
+use client::sound::catalog::{Sound, Sounds};
+use client::sound::clip::Clip;
 use client::sound::mixer::Command;
 use client::sound::volume::SoundVolume;
 use client::ClientMode;
@@ -136,6 +137,59 @@ fn a_fight_is_heard_where_the_player_looks() {
     stage_fight(&mut harness, [LOCAL_PLAYER, ENEMY], home);
     let far = heard(&mut harness, &commands, 40);
     assert_eq!(far, 0, "nothing of a fight far outside the view is heard");
+}
+
+/// How loud `sound` arrives in the middle of the view, in dB: its loudest quarter of a second, without the
+/// rumble below 500 Hz, which carries most of a shot's level and little of what the ear makes of it.
+fn arrives_with(sound: &Sound, clip: &Clip) -> f64 {
+    let rate = f64::from(clip.rate());
+    let keeps = 1.0 / (1.0 + std::f64::consts::TAU * 500.0 / rate);
+    let (mut before, mut high) = (0.0, 0.0);
+    let mut power = Vec::new();
+    for [left, right] in (0..).map_while(|index| clip.frame(index)) {
+        let level = f64::from(sound.gain * f32::midpoint(left, right));
+        high = keeps * (high + level - before);
+        before = level;
+        power.push(high * high);
+    }
+    let window = clip.rate() as usize / 4;
+    power.resize(power.len().max(window), 0.0);
+    let loudest = power.windows(window).step_by(100);
+    let loudest = loudest
+        .map(|part| part.iter().sum::<f64>())
+        .fold(0.0, f64::max);
+    10.0 * (loudest / (rate / 4.0)).log10()
+}
+
+/// The clips and gains of the shipped catalog: in a fight the player must hear that units die.
+#[test]
+fn a_death_stands_out_among_the_shots_and_alone_stays_below_the_limit() {
+    let sounds = Sounds::load(&assets()).unwrap();
+    let named = |name| sounds.sound(sounds.id(name).unwrap());
+    let death = named("glass_shatter");
+    let levels = death.clips.iter().map(|clip| arrives_with(death, clip));
+    let quietest = levels.fold(f64::INFINITY, f64::min);
+    let shots = [
+        "gauss_tracer",
+        "railgun_siege",
+        "plasma_bolt",
+        "acid_spit",
+        "claw_rake",
+        "rocket_hit",
+    ];
+    for name in shots {
+        let shot = named(name);
+        for clip in &shot.clips {
+            let above = quietest - arrives_with(shot, clip);
+            assert!(above > 2.0, "{name}: a death is {above:.1} dB louder");
+        }
+    }
+    // The mixer presses together what is above 0.8; the middle of the view gives each ear 0.71.
+    for clip in &death.clips {
+        let samples = (0..).map_while(|index| clip.frame(index)).flatten();
+        let peak = samples.fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert!(peak * death.gain * std::f32::consts::FRAC_1_SQRT_2 < 0.8);
+    }
 }
 
 #[test]
