@@ -1251,7 +1251,7 @@ fn add_hangar_card(app: &mut App, host: sim_types::EntityId) {
 /// Adds what [`stage_variant`] staged to `app`: the gas crew's and the cycling kind's watchers,
 /// the Carriers' and the razing drivers (before the tick), and the battle driver of a baseline
 /// child that ticks (the `smart_mixed` baseline among them).
-fn add_staged(app: &mut App, variant: Variant, staged: &Staged) {
+fn add_staged(app: &mut App, variant: Variant, staged: &Staged) -> TestResult {
     let &(crew, brood, hangars, razing) = staged;
     if let Some(crew) = crew {
         app.insert_resource(crew).add_systems(Last, watch_gas_crew);
@@ -1264,6 +1264,7 @@ fn add_staged(app: &mut App, variant: Variant, staged: &Staged) {
             .add_systems(Update, drive_hangars.before(advance_battle_ticks));
         if variant == Variant::HangarCycleLive {
             add_hangar_card(app, driver.0.hosts[0]);
+            add_world_sounds(app)?;
         }
     }
     if let Some(driver) = razing {
@@ -1280,6 +1281,7 @@ fn add_staged(app: &mut App, variant: Variant, staged: &Staged) {
     ) {
         app.add_systems(Update, advance_battle_ticks);
     }
+    Ok(())
 }
 
 /// Counts one fight in a look with a still picture (`client::bubble_look`), beside the videos.
@@ -1401,7 +1403,7 @@ fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>>
             client::setup_indicator_assets_system,
         ),
     );
-    add_staged(&mut app, variant, &(crew, brood, hangars, razing));
+    add_staged(&mut app, variant, &(crew, brood, hangars, razing))?;
     if let Some(group) = mixed {
         click_smart_mixed(&mut app, group)?;
         app.insert_resource(group);
@@ -1743,6 +1745,44 @@ fn keep_the_interface_busy(
 
 /// Has the stream's effects sound, a loop among them, in a view that holds the whole battle.
 fn add_sounds(app: &mut App) -> TestResult {
+    let entries = [
+        ("burst", false),
+        ("bolt", false),
+        ("hit", false),
+        ("beam", true),
+        ("ui_group", false),
+        ("alert_unit_ready", false),
+    ];
+    install_sounds(app, &entries, "")?;
+    let mut selection = client::battle_selection::BattleSelection::default();
+    selection.select_only(sim_types::EntityId(1));
+    let mut model = client::battle_hud::model::HudModel::default();
+    model.viewer = Some(sim_types::PlayerId(0));
+    let units = app.world().resource::<client::CatalogResource>().0.clone();
+    let upgrades = sim_core::upgrades::UpgradeCatalog::default();
+    model.catalog = client::battle_hud::catalog::CommandCatalog::build(&units, &upgrades, |_| None);
+    app.insert_resource(selection)
+        .insert_resource(model)
+        .add_systems(Update, keep_the_interface_busy);
+    Ok(())
+}
+
+/// Has the carriers of the hangar cycle and the work around them sound (`client::sound`'s look at the map).
+fn add_world_sounds(app: &mut App) -> TestResult {
+    let entries = [
+        ("launch", false),
+        ("gather_minerals", false),
+        ("deliver_cargo", false),
+        ("building_burns", true),
+        ("engineer_repair", true),
+    ];
+    let launches = r#"launches: [(unit: "saucer_interceptor", sound: "launch")], "#;
+    install_sounds(app, &entries, launches)
+}
+
+/// Gives `app` the sounds `entries`, each with whether it is a loop, and `own`, the lists of single units'
+/// sounds; takes the mixer's place and shows the whole battle.
+fn install_sounds(app: &mut App, entries: &[(&str, bool)], own: &str) -> TestResult {
     let directory = tempfile::tempdir()?.keep();
     std::fs::create_dir(directory.join("catalog"))?;
     std::fs::create_dir(directory.join("audio"))?;
@@ -1755,30 +1795,16 @@ fn add_sounds(app: &mut App) -> TestResult {
             r#"(name: "{name}", files: ["a.wav", "a.wav"], gain: 1.0, repeat: 0.0, at_once: 4, loop: {looped})"#
         )
     };
-    let entries = [
-        ("burst", false),
-        ("bolt", false),
-        ("hit", false),
-        ("beam", true),
-        ("ui_group", false),
-        ("alert_unit_ready", false),
-    ];
-    let entries = entries.map(|(name, looped)| entry(name, looped)).join(", ");
-    let text = format!("(format_version: 1, voices: 8, sounds: [{entries}])");
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|&(name, looped)| entry(name, looped))
+        .collect();
+    let entries = entries.join(", ");
+    let text = format!("(format_version: 1, voices: 8, {own}sounds: [{entries}])");
     std::fs::write(directory.join("catalog/sounds.ron"), text)?;
     let (send, commands) = std::sync::mpsc::sync_channel(256);
     let sounds = client::sound::catalog::Sounds::load(&directory)?;
     client::sound::install(app, sounds, send);
-    let mut selection = client::battle_selection::BattleSelection::default();
-    selection.select_only(sim_types::EntityId(1));
-    let mut model = client::battle_hud::model::HudModel::default();
-    model.viewer = Some(sim_types::PlayerId(0));
-    let units = app.world().resource::<client::CatalogResource>().0.clone();
-    let upgrades = sim_core::upgrades::UpgradeCatalog::default();
-    model.catalog = client::battle_hud::catalog::CommandCatalog::build(&units, &upgrades, |_| None);
-    app.insert_resource(selection)
-        .insert_resource(model)
-        .add_systems(Update, keep_the_interface_busy);
     // Without a projection the view is a cube of the world's units, here of 200 each way.
     let view = Transform::from_scale(Vec3::splat(200.0));
     app.world_mut().spawn((
@@ -2158,6 +2184,9 @@ fn run_child(variant: Variant) -> TestResult {
         }
     }
     check_models_worn(&app, variant)?;
+    if variant == Variant::HangarCycleLive && app.world().resource::<Listener>().started == 0 {
+        return Err("no launch of the hangar cycle was heard".into());
+    }
     if let Some(before) = brood_before {
         return check_brood_window(&app, frames, &before, tick(&app) - ticked_from);
     }

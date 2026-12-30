@@ -5,6 +5,7 @@
 //! sounds.ron + audio/   catalog, clip   what sounds there are, by name
 //! effects born          this file       a battle effect asks for the sound of its own name
 //! news, answers         cues, interface what the player is told and what answers them
+//! buildings, work       world           what happens in the battle without an effect
 //! asks                  director        what of it is heard, by hearing, rarity and the caps
 //! commands              mixer, device   the thread that plays it
 //! ```
@@ -25,6 +26,7 @@
 use std::path::Path;
 use std::sync::mpsc::{sync_channel, SyncSender};
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use sim_core::catalog::UnitCatalog;
 
@@ -37,12 +39,17 @@ pub mod hearing;
 mod interface;
 pub mod mixer;
 pub mod volume;
+mod world;
+
+#[cfg(test)]
+mod page_tests;
 
 use catalog::{SoundId, Sounds, SoundsError};
-use director::{GameSounds, Place, Presence};
+use director::{Cause, GameSounds, Place, Presence};
 use hearing::Hearing;
 use mixer::{Command, Mixer};
 use volume::SoundVolume;
+use world::WorldSounds;
 
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::fog::BattleFog;
@@ -50,6 +57,7 @@ use crate::battle_pipeline::session::BattleSession;
 use crate::effects::catalog::EffectCatalog;
 use crate::effects::pool::EffectInstance;
 use crate::effects::runtime::{EffectRuntime, Newborn, NO_CLIP};
+use crate::net_match::NetMatch;
 use crate::presentation::AudioPolicy;
 use crate::CatalogResource;
 
@@ -66,6 +74,12 @@ const STALL: f64 = 0.5;
 /// Seconds the battle must stand still for its loops to fall silent. A match over a network halts for
 /// moments that nobody should hear.
 const STANDS_STILL: f64 = 0.3;
+
+/// World units within which a short effect carries on the one before it.
+const NEXT_WITHIN: f32 = 1.5;
+
+/// Periods after which an effect that is laid again and again was laid for the last time.
+const MISSED: f64 = 2.0;
 
 /// Gives `app` the sounds under `assets_root` and starts the thread that plays them. While the
 /// catalog is empty it does neither, and no device is opened.
@@ -97,9 +111,15 @@ pub fn install(app: &mut App, sounds: Sounds, commands: SyncSender<Command>) {
     app.insert_resource(GameSounds::new(sounds, commands))
         .init_resource::<SoundVolume>()
         .init_resource::<BattleClock>()
+        .init_resource::<WorldSounds>()
         .add_systems(
             PostUpdate,
-            (follow_battle, interface::sound_interface, sound_effects)
+            (
+                follow_battle,
+                interface::sound_interface,
+                world::sound_world,
+                sound_effects,
+            )
                 .chain()
                 .after(crate::effects::systems::build_effect_frame)
                 .after(TransformSystem::TransformPropagate),
@@ -156,21 +176,38 @@ fn is_open(effect: &EffectInstance, fog: Option<&BattleFog>) -> bool {
     effect.fog_clip == NO_CLIP || fog.is_none_or(|fog| fog.sees(effect.anchor.x, effect.anchor.z))
 }
 
-/// The sound of `born`, an effect called `effect`: that of its name, unless the catalog gives the
-/// shots of the shooter's mode another.
+/// The sound of `born`, an effect called `effect`: that of its name, unless it is a building's death or
+/// the catalog gives the shooter's shots another, and that was made.
 fn sound_of(
-    sounds: &Sounds,
+    (sounds, world): (&Sounds, &WorldSounds),
     units: Option<&UnitCatalog>,
     born: &Newborn,
     effect: &str,
 ) -> Option<SoundId> {
     let special = || {
         let shooter = born.shooter?;
-        let mode = usize::from(shooter.weapon.mode?);
         let unit = units?.get(shooter.unit_type).ok()?;
-        sounds.of_shot(effect, &unit.slug, &unit.modes.get(mode)?.mode_name)
+        let mode = match shooter.weapon.mode {
+            Some(mode) => Some(unit.modes.get(usize::from(mode))?.mode_name.as_str()),
+            None => None,
+        };
+        sounds.of_shot(effect, &unit.slug, mode)
     };
-    special().or_else(|| sounds.id(effect))
+    let death = born.fallen.and_then(|fallen| world.destroyed(fallen));
+    death.or_else(special).or_else(|| sounds.id(effect))
+}
+
+/// Whether `next` carries on what `earlier`, an effect of the same sound, showed: a beam burns its target,
+/// and a buried unit stirs the ground, by a new short effect every few ticks.
+fn goes_on_with(earlier: &EffectInstance, next: &EffectInstance) -> bool {
+    !earlier.held && !next.held && earlier.anchor.distance(next.anchor) < NEXT_WITHIN
+}
+
+/// Until when `effect` sounds, if it loops. One that is laid again every `repeat` seconds is over when the
+/// next is not laid, though its mark on the ground stays.
+fn sounds_until(effect: &EffectInstance, repeat: Option<f32>) -> f64 {
+    let next_missed = |repeat| effect.birth + MISSED * f64::from(repeat);
+    repeat.map_or(effect.end, |repeat| effect.end.min(next_missed(repeat)))
 }
 
 /// Keeps the [`BattleClock`], and drops what the battle asked for when its moment was skipped.
@@ -190,6 +227,15 @@ fn follow_battle(
     }
 }
 
+/// The battle as the player is shown it.
+#[derive(SystemParam)]
+struct Shown<'w> {
+    session: Res<'w, BattleSession>,
+    world: Res<'w, WorldSounds>,
+    fog: Option<Res<'w, BattleFog>>,
+    net: Option<Res<'w, NetMatch>>,
+}
+
 /// Asks for the sounds of the effects born in this frame and has the choice made.
 #[expect(
     clippy::needless_pass_by_value,
@@ -203,7 +249,7 @@ fn sound_effects(
         Option<Res<'_, EffectCatalog>>,
         Option<Res<'_, CatalogResource>>,
     ),
-    fog: Option<Res<'_, BattleFog>>,
+    battle: Shown<'_>,
     (time, effect_time): (Res<'_, Time<Real>>, Res<'_, Time<Virtual>>),
     cameras: Query<'_, '_, (&Camera, &GlobalTransform), With<crate::RtsCamera>>,
 ) {
@@ -211,6 +257,7 @@ fn sound_effects(
         sounds.set_volume(volume.factor());
     }
     let now = time.elapsed_secs_f64();
+    let fog = battle.fog.as_deref();
     let heard = clock.is_heard();
     let camera = cameras.get_single().ok();
     let hear = |place: Vec3| {
@@ -230,12 +277,20 @@ fn sound_effects(
             continue;
         };
         let units = units.as_ref().map(|units| &units.0);
-        let Some(sound) = sound_of(sounds.sounds(), units, born, &named.name) else {
+        let Some(sound) = sound_of((sounds.sounds(), &battle.world), units, born, &named.name)
+        else {
             continue;
         };
         if sounds.sounds().sound(sound).looped {
-            sounds.follow(sound, born.effect);
-        } else if heard && is_open(effect, fog.as_deref()) && !born.late {
+            let goes_on = |earlier| {
+                let Cause::Effect(earlier) = earlier else {
+                    return false;
+                };
+                let earlier = runtime.pool().get(earlier);
+                earlier.is_some_and(|earlier| goes_on_with(earlier, effect))
+            };
+            sounds.follow_on(sound, Cause::Effect(born.effect), goes_on);
+        } else if heard && is_open(effect, fog) && !born.late {
             let due = now + (effect.birth - effects_now).max(0.0);
             sounds.ask_for(sound, Place::At(effect.anchor), due);
         }
@@ -243,18 +298,33 @@ fn sound_effects(
     if !runtime.newborns().is_empty() {
         runtime.forget_newborns();
     }
-    let silent = clock.stands_still();
-    sounds.direct(now, hear, |handle| {
+    let shown = battle.session.frames.presented();
+    let silent = clock.stands_still()
+        || shown.match_result.is_over()
+        || battle.net.as_ref().is_some_and(|net| net.is_returning());
+    let heard_at = |place: Option<Vec3>| {
+        let hearing = place.filter(|_| !silent).and_then(hear);
+        hearing.map_or(Presence::Unheard, Presence::Heard)
+    };
+    sounds.direct(now, hear, |cause| {
+        let handle = match cause {
+            Cause::Effect(handle) => handle,
+            Cause::Ongoing(ongoing) => {
+                return battle
+                    .world
+                    .presence(ongoing, (&shown.bubbles, fog), heard_at);
+            }
+        };
         let effect = runtime.pool().get(handle);
-        let Some(effect) =
-            effect.filter(|effect| effect.released_at.is_none() && effect.end > effects_now)
-        else {
+        let lasts = |effect: &&EffectInstance| {
+            let repeat = catalog.effect(effect.effect).and_then(|named| named.repeat);
+            effect.released_at.is_none() && sounds_until(effect, repeat) > effects_now
+        };
+        let Some(effect) = effect.filter(lasts) else {
             return Presence::Gone;
         };
-        let open = !silent && effect.birth <= effects_now && is_open(effect, fog.as_deref());
-        open.then(|| hear(effect.anchor))
-            .flatten()
-            .map_or(Presence::Unheard, Presence::Heard)
+        let open = effect.birth <= effects_now && is_open(effect, fog);
+        heard_at(open.then_some(effect.anchor))
     });
 }
 

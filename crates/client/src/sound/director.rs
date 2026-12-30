@@ -1,8 +1,8 @@
 //! Chooses what is heard of all that asks to be.
 //!
 //! # Responsibility
-//! [`GameSounds`] is asked for sounds by name ([`GameSounds::ask`]) or told of effects that sound as
-//! long as they live ([`GameSounds::follow`]). Once a frame [`GameSounds::direct`] picks what is
+//! [`GameSounds`] is asked for sounds by name ([`GameSounds::ask`]) or told of causes, an effect or
+//! something that goes on, that sound as long as they last ([`GameSounds::follow`]). Once a frame [`GameSounds::direct`] picks what is
 //! heard and tells the [`super::mixer`].
 //!
 //! # The choice
@@ -32,9 +32,10 @@ use bevy::prelude::Resource;
 use super::catalog::{Sound, SoundId, Sounds, MOST_VOICES};
 use super::hearing::Hearing;
 use super::mixer::Command;
+use super::world::Ongoing;
 use crate::effects::pool::EffectHandle;
 
-/// The most asked sounds that wait for their moment, and the most effects followed.
+/// The most asked sounds that wait for their moment, and the most causes followed.
 const MOST_WAITING: usize = 512;
 
 /// The most asked sounds beside those of the battle, which have their room even when a battle asks for
@@ -89,11 +90,20 @@ struct Waiting {
     due: f64,
 }
 
-/// An effect that sounds as long as it lives.
+/// What a loop belongs to: it sounds for as long as that lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// An effect of the battle.
+    Effect(EffectHandle),
+    /// Something that goes on in the battle without an effect.
+    Ongoing(Ongoing),
+}
+
+/// A cause that sounds as long as it lasts.
 #[derive(Debug, Clone, Copy)]
 struct Followed {
     sound: SoundId,
-    effect: EffectHandle,
+    cause: Cause,
     voice: Option<u32>,
 }
 
@@ -129,16 +139,16 @@ struct Candidate {
     loudness: f32,
     /// The same, less the more of its kind sound already.
     strength: f32,
-    /// Its place among the followed effects, for a loop.
+    /// Its place among the followed causes, for a loop.
     followed: Option<usize>,
 }
 
-/// How an effect that is followed is heard now.
+/// How a cause that is followed is heard now.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Presence {
     /// It is over.
     Gone,
-    /// It lives, but not where the player hears it.
+    /// It lasts, but not where the player hears it.
     Unheard,
     /// It is heard so.
     Heard(Hearing),
@@ -210,14 +220,29 @@ impl GameSounds {
         &self.sounds
     }
 
-    /// Lets the loop `sound` sound for as long as `effect` lives.
-    pub fn follow(&mut self, sound: SoundId, effect: EffectHandle) {
-        if self.sounds.sound(sound).looped && self.followed.len() < MOST_WAITING {
+    /// Lets the loop `sound` sound for as long as `cause` lasts. One that is followed already, because
+    /// it ended and began again before that was seen, stays followed once.
+    pub fn follow(&mut self, sound: SoundId, cause: Cause) {
+        let mut followed = self.followed.iter();
+        let known = followed.any(|followed| followed.cause == cause && followed.sound == sound);
+        if self.sounds.sound(sound).looped && !known && self.followed.len() < MOST_WAITING {
             self.followed.push(Followed {
                 sound,
-                effect,
+                cause,
                 voice: None,
             });
+        }
+    }
+
+    /// As [`Self::follow`], for a `cause` that is one of a series: a loop whose cause `came_before` it goes
+    /// on with it instead of beginning beside it.
+    pub fn follow_on(&mut self, sound: SoundId, cause: Cause, came_before: impl Fn(Cause) -> bool) {
+        let mut followed = self.followed.iter_mut();
+        let earlier = followed.find(|known| known.sound == sound && came_before(known.cause));
+        if let Some(earlier) = earlier {
+            earlier.cause = cause;
+        } else {
+            self.follow(sound, cause);
         }
     }
 
@@ -229,12 +254,12 @@ impl GameSounds {
     }
 
     /// Picks what is heard from `now` on, in seconds of a clock that runs with real time.
-    /// `hear` says how a place is heard and `presence` how a followed effect is.
+    /// `hear` says how a place is heard and `presence` how a followed cause is.
     pub fn direct(
         &mut self,
         now: f64,
         hear: impl Fn(Vec3) -> Option<Hearing>,
-        presence: impl Fn(EffectHandle) -> Presence,
+        presence: impl Fn(Cause) -> Presence,
     ) {
         if let Some(factor) = self.new_volume {
             // Told again in the next frame if the mixer has no room for it now.
@@ -254,18 +279,18 @@ impl GameSounds {
         self.candidates = candidates;
     }
 
-    /// Ends the loops whose effect is over or out of hearing, moves the others, and makes
+    /// Ends the loops whose cause is over or out of hearing, moves the others, and makes
     /// candidates of those that could be heard and are not.
-    fn tend_loops(&mut self, presence: impl Fn(EffectHandle) -> Presence) {
+    fn tend_loops(&mut self, presence: impl Fn(Cause) -> Presence) {
         let mut index = 0;
         while index < self.followed.len() {
             let Followed {
                 sound,
-                effect,
+                cause,
                 voice,
             } = self.followed[index];
             let at = voice.and_then(|number| self.voices.iter().position(|v| v.number == number));
-            let presence = presence(effect);
+            let presence = presence(cause);
             let Presence::Heard(hearing) = presence else {
                 // A loop nobody could be told to end is tried again in the next frame.
                 let ended = at.is_none_or(|at| self.stop(at));

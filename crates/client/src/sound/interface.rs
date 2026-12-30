@@ -9,7 +9,8 @@
 //! - what the state on screen shows to have changed: the line to the other player, the verdict, a match
 //!   that begins, a unit that is there, research that is done;
 //! - the answer of the unit the panel leads with, to a selection (`units/<slug>/select`) and to an
-//!   order (`units/<slug>/order`), with the slug from the catalog.
+//!   order (`units/<slug>/order`), with the slug from the catalog; a building answers a selection with the
+//!   sound of its faction (`select_building_<faction>`) and an order with none but the order's own.
 //!
 //! # What is not heard
 //! - News of a past that is caught up with ([`BattleClock::is_heard`]). News of the line to the other
@@ -32,7 +33,8 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy_egui::EguiContext;
 use lockstep::Wait;
-use sim_types::{CommandSubject, EntityId, OptionLock, PlayerId, PlayerView};
+use sim_core::catalog::{UnitArchetype, UnitCatalog};
+use sim_types::{CommandSubject, EntityId, OptionLock, PlayerId, PlayerView, ShapeKind};
 
 use super::cues::{Cue, Cues, CUES};
 use super::director::{GameSounds, Place};
@@ -55,6 +57,9 @@ const NEWS_GAP: f64 = 3.0;
 /// The last tick at which a match still begins: two seconds. A match entered later is one that
 /// goes on.
 const BEGINNING: u32 = 50;
+
+/// What the name of the answer of a building begins with, before the slug of its faction.
+pub(super) const SELECT_BUILDING: &str = "select_building_";
 
 /// Room for the units of a long match, so that a new one allocates nothing.
 const MOST_UNITS: usize = 4_096;
@@ -450,17 +455,25 @@ fn press_and_order(
         (false, true) => "select",
         (false, false) => return,
     };
-    if let Some(slug) = leading_unit(told).filter(|_| !selection.ids().is_empty()) {
-        sounds.ask(&format!("units/{slug}/{event}"), Place::Unit, now);
+    let answer = || {
+        let catalog = &told.session.world()?.catalog;
+        let lead = leading_unit(told, catalog).filter(|_| !selection.ids().is_empty())?;
+        if !matches!(lead.shape, ShapeKind::BuildingDome { .. }) {
+            return Some(format!("units/{}/{event}", lead.slug));
+        }
+        let faction = catalog.factions().faction(lead.faction)?;
+        (!ordered).then(|| format!("{SELECT_BUILDING}{}", faction.slug))
+    };
+    if let Some(name) = answer() {
+        sounds.ask(&name, Place::Unit, now);
     }
 }
 
-/// The slug of the viewer's unit the panel leads with.
-fn leading_unit<'a>(told: &'a Told<'_>) -> Option<&'a str> {
+/// The viewer's unit or building the panel leads with, by its entry in `catalog`.
+fn leading_unit<'a>(told: &Told<'_>, catalog: &'a UnitCatalog) -> Option<&'a UnitArchetype> {
     let model = told.model.as_deref()?;
     let lead = model.lead.filter(|lead| Some(lead.owner) == model.viewer)?;
-    let archetype = told.session.world()?.catalog.get(lead.unit_type).ok()?;
-    Some(archetype.slug.as_str())
+    catalog.get(lead.unit_type).ok()
 }
 
 #[cfg(test)]

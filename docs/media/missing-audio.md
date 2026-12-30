@@ -4,10 +4,9 @@ The owner asked on 2026-12-29 to start with audio effects. This page is the one 
 that makes the owner's media (`close2/space-scuffle-media-pipeline`). It says for each sound what it is called, how many clips it needs,
 how long it is, when it plays and what one should hear. Pictures and videos are in [`missing-media.md`](missing-media.md).
 
-**State today: the game has the trial's twelve sounds, one take each**, and is silent otherwise. It plays the sounds of battle effects
-(part 1), of the interface and the alerts (part 3) and of the units (part 5, as `units/<slug>/select` and `units/<slug>/order`) by the
-names below as soon as their clips are in: `tools/sounds/take_in.py` checks them against this page and takes them in, and
-`assets/catalog/sounds.ron` names them. The other parts still need code that asks for them. The names of parts 1, 2 and 5 are those of `assets/catalog/`, checked by
+**State today: the game has the trial's twelve sounds, one take each**, and is silent otherwise. It asks for every sound
+of this page by the names below (the units' as `units/<slug>/select` and `units/<slug>/order`) and plays it as soon as its clips are in:
+`tools/sounds/take_in.py` checks them against this page and takes them in, and `assets/catalog/sounds.ron` names them. The names of parts 1, 2 and 5 are those of `assets/catalog/`, checked by
 script on 2026-12-29, but for seven that this page adds: `railgun_siege`, `brood_launch`, `interceptor_launch`, `singularity_cannon`,
 `heal_beam`, `inject_larva` and `engineer_repair`.
 
@@ -19,7 +18,7 @@ script on 2026-12-29, but for seven that this page adds: `railgun_siege`, `brood
 | 2 | [Part 1: the battle](#part-1-the-battle) | 105 |
 | 3 | [Part 3: interface and alerts](#part-3-interface-and-alerts) | 11 + 15 |
 | 4 | [Part 2: abilities and modes](#part-2-abilities-and-modes) | 56 |
-| 5 | [Part 4: buildings and economy](#part-4-buildings-and-economy) | 26 |
+| 5 | [Part 4: buildings and economy](#part-4-buildings-and-economy) | 30 |
 | 6 | [Part 5: the units' own sounds](#part-5-the-units-own-sounds) | 264 |
 
 **Most asked for without a clip** (three matches of 30 min in all, Swarm against the computer's Automaton, played by a script, 2026-12-30; most first):
@@ -27,7 +26,7 @@ script on 2026-12-29, but for seven that this page adds: `railgun_siege`, `brood
 `needle_hit`, `ui_order_attack`, `ui_group`. Next to them the other variants of `gauss_tracer`, `rocket_hit` and `glass_shatter`: with one clip
 each they are heard up to 100, 60 and 40 times in a minute of fighting.
 
-All together 477 clips; the trial's 12 are among them. Parts 1 and 3 (131 clips) are enough for a match that sounds complete.
+All together 481 clips; the trial's 12 are among them. Parts 1 and 3 (131 clips) are enough for a match that sounds complete.
 
 ### The trial
 
@@ -119,11 +118,11 @@ with the Swarm's effects and share these too.
 | `plasma_bolt` | 4 | 0.25–0.5 s | Phase Tripod, Astral Projecting Grey, Mind-Storm Elder, Roswell Flying Saucer, Tesla Sentinel, Star Dreadnought shoot | A round, wet electric pulse; alien, not a film laser |
 | `prism_beam` | 2 | loop, 2 s | Prismatic Saucer, Force-Matrix Grey, Saucer Interceptor hold a beam | Steady glassy hum with a slow shimmer |
 | `lance_beam` | 2 | 0.6–0.9 s | Thermal Tripod sweeps its beam | A searing sweep from left to right in feeling, but recorded in mono |
-| `acid_spit` | 3 | 0.25–0.5 s | Bombardier Rhino-Beetle, Bile-Artillery Beetle, Spore Matriarch shoot | A pressed, wet spit out of a hard shell |
+| `acid_spit` | 3 | 0.25–0.5 s | Bombardier Rhino-Beetle, Bile-Artillery Beetle shoot | A pressed, wet spit out of a hard shell |
 | `spore_bolt` | 3 | 0.25–0.5 s | Glaive Wasp, Sky Leviathan, Hive Matron against air, Spore Spire shoot | A soft puff with a fluttering tail |
 | `needle_volley` | 3 | 0.2–0.4 s | Spine-Spitter Cobra, Hive Matron shoot | A quick row of three or four dry spines |
 | `impaler_tentacle` | 2 | 0.4–0.6 s | Thorn Lasher strikes out | A whip of thick root through the air |
-| `brood_launch` | 2 | 0.4–0.7 s | Spore Matriarch throws its broodlings | A wet release with small chittering voices |
+| `brood_launch` | 2 | 0.4–0.7 s | Spore Matriarch and Dread Nosferatu throw their broodlings and batlings | A wet release with small chittering voices |
 | `interceptor_launch` | 2 | 0.3–0.5 s | Mothership Carrier lets an interceptor go | A short magnetic slide and a rising hum |
 
 ### Hits and areas (51)
@@ -236,7 +235,7 @@ heard over a battle without being loud, and must not sound like a telephone.
 
 ## Part 4: buildings and economy
 
-26 clips, folder `audio/world/`.
+30 clips, folder `audio/world/`.
 
 | File name | Clips | Length | When it plays | What to hear |
 |---|---|---|---|---|
@@ -248,6 +247,10 @@ heard over a battle without being loud, and must not sound like a telephone.
 | `building_destroyed_cosmic_enclave` | 2 | 1.5–2.5 s | The same | A great glass dome cracks, then crystal and a dying hum |
 | `building_destroyed_sylvan_swarm` | 2 | 1.5–2.5 s | The same | A great glass dome cracks, then wood and wet fibres tear |
 | `building_destroyed_nocturne_coven` | 2 | 1.5–2.5 s | The same | A great glass dome cracks, then old masonry falls |
+| `select_building_automaton_directorate` | 1 | 0.3–0.6 s | The player selects a building of their own | A relay closes, a machine hall hums for a moment. All four are answers, as those of the units: soft, short, none an alert |
+| `select_building_cosmic_enclave` | 1 | 0.3–0.6 s | The same | A crystal is touched and rings low |
+| `select_building_sylvan_swarm` | 1 | 0.3–0.6 s | The same | A large, slow breath through wood |
+| `select_building_nocturne_coven` | 1 | 0.3–0.6 s | The same | Old stone settles, one chain link stirs |
 | `building_burns` | 1 | loop, 4 s | A building is badly damaged | A calm fire |
 | `egg_hatch` | 3 | 0.4–0.7 s | An egg or shroud opens | A tough skin tears, something slips out |
 | `gather_minerals` | 4 | 0.15–0.3 s | A worker takes minerals | A small crystal chip. Runs all match long: very quiet, very short |

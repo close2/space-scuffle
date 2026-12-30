@@ -166,8 +166,8 @@ fn a_loop_follows_its_effect() {
     follow(&mut sounds, "hum", effect(2));
     sounds.direct(4.0, hear, |_| heard(0.9));
     assert_eq!(commands.try_iter().count(), 0);
-    let first_gone = |handle: EffectHandle| match handle.index {
-        1 => Presence::Gone,
+    let first_gone = |cause| match cause {
+        Cause::Effect(EffectHandle { index: 1, .. }) => Presence::Gone,
         _ => heard(0.9),
     };
     sounds.direct(5.0, hear, first_gone);
@@ -184,6 +184,32 @@ fn a_loop_follows_its_effect() {
         commands.try_iter().collect::<Vec<_>>()[..],
         [Command::Stop { voice: 1 }]
     ));
+    assert!(sounds.voices.is_empty() && sounds.followed.is_empty());
+}
+
+#[test]
+fn a_chain_of_short_causes_is_one_loop() {
+    let (mut sounds, commands) = sounds(8);
+    let hum = sounds.sounds().id("hum").unwrap();
+    let heard = Presence::Heard(Hearing::INTERFACE);
+    let only = |index| {
+        move |cause| match cause {
+            Cause::Effect(handle) if handle.index == index => heard,
+            _ => Presence::Gone,
+        }
+    };
+    for index in 0..4 {
+        let earlier = |cause| index > 0 && cause == Cause::Effect(effect(index - 1));
+        sounds.follow_on(hum, Cause::Effect(effect(index)), earlier);
+        sounds.direct(f64::from(index), hear, only(index));
+    }
+    assert_eq!(started(&commands), [1.0]);
+    // The same cause is followed once, however often it is told.
+    sounds.follow(hum, Cause::Effect(effect(3)));
+    assert_eq!(sounds.followed.len(), 1);
+    sounds.follow_on(hum, Cause::Effect(effect(9)), |_| false);
+    assert_eq!(sounds.followed.len(), 2, "somewhere else");
+    direct(&mut sounds, 9.0);
     assert!(sounds.voices.is_empty() && sounds.followed.is_empty());
 }
 
@@ -230,7 +256,7 @@ fn variants_are_all_used_and_never_twice_in_a_row() {
 /// Lets the sound called `name` follow `effect`.
 fn follow(sounds: &mut GameSounds, name: &str, effect: EffectHandle) {
     let sound = sounds.sounds().id(name).unwrap();
-    sounds.follow(sound, effect);
+    sounds.follow(sound, Cause::Effect(effect));
 }
 
 #[test]

@@ -30,6 +30,12 @@ pub fn sounds(names: &[&str]) -> Sounds {
 
 /// A sound for each of `names`, and the entries `shots` of the catalog's list of that name.
 pub fn sounds_and_shots(names: &[&str], shots: &str) -> Sounds {
+    sounds_and_own(names, &[], &format!("shots: [{shots}]"))
+}
+
+/// A sound for each of `names`, of which `loops` are loops, and the lists `own` of the catalog that give
+/// single units their sounds.
+pub fn sounds_and_own(names: &[&str], loops: &[&str], own: &str) -> Sounds {
     let root = tempfile::tempdir().expect("a directory");
     let path = |part: &str| root.path().join(part);
     std::fs::create_dir(path("catalog")).expect("a directory");
@@ -38,14 +44,15 @@ pub fn sounds_and_shots(names: &[&str], shots: &str) -> Sounds {
     for (index, name) in names.iter().enumerate() {
         std::fs::write(path(&format!("audio/{index}.wav")), clip(SHORTEST + index))
             .expect("a clip");
-        let numbers = "gain: 1.0, repeat: 0.0, at_once: 4";
+        let looped = loops.contains(name);
+        let numbers = format!("gain: 1.0, repeat: 0.0, at_once: 4, loop: {looped}");
         writeln!(
             entries,
             r#"(name: "{name}", files: ["{index}.wav"], {numbers}),"#
         )
         .expect("a string takes everything");
     }
-    let catalog = format!("(format_version: 1, voices: 32, shots: [{shots}], sounds: [{entries}])");
+    let catalog = format!("(format_version: 1, voices: 32, {own}, sounds: [{entries}])");
     std::fs::write(path("catalog/sounds.ron"), catalog).expect("a catalog");
     Sounds::load(root.path()).expect("the catalog is valid")
 }
@@ -57,4 +64,37 @@ pub fn started<'a>(commands: &Receiver<Command>, names: &[&'a str]) -> Vec<&'a s
         _ => None,
     };
     commands.try_iter().filter_map(name).collect()
+}
+
+/// Which of `names` start and end, by the commands for the mixer.
+#[derive(Debug, Default)]
+pub struct Playing<'a> {
+    /// Every sound that started, in order.
+    pub started: Vec<&'a str>,
+    /// The loops that sound now, by voice.
+    pub loops: Vec<(u32, &'a str)>,
+}
+
+impl<'a> Playing<'a> {
+    /// Takes in what the mixer was told since this was last asked.
+    pub fn listen(&mut self, commands: &Receiver<Command>, names: &[&'a str]) {
+        for command in commands.try_iter() {
+            match command {
+                Command::Start {
+                    voice,
+                    clip,
+                    looped,
+                    ..
+                } => {
+                    let name = names[clip.frames() - SHORTEST];
+                    self.started.push(name);
+                    if looped {
+                        self.loops.push((voice, name));
+                    }
+                }
+                Command::Stop { voice } => self.loops.retain(|(loop_, _)| *loop_ != voice),
+                _ => {}
+            }
+        }
+    }
 }

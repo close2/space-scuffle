@@ -65,7 +65,7 @@ use super::pool::{EffectHandle, EffectInstance, EffectInstancePool, LineFrame, M
 use super::sector::{Opening, Sector};
 use bevy::math::{Vec2, Vec3};
 use bevy::prelude::Resource;
-use sim_types::EffectSource;
+use sim_types::{EffectSource, UnitTypeId};
 
 /// Soft-step width of the erosion threshold of an element without breakup.
 const DEFAULT_SOFTNESS: f32 = 0.08;
@@ -80,6 +80,8 @@ pub struct Newborn {
     pub effect: EffectHandle,
     /// For a shot, who fired it and with which weapon.
     pub shooter: Option<EffectSource>,
+    /// For the death of a structure, its type.
+    pub fallen: Option<UnitTypeId>,
     /// Whether it began before it was born here: a stance or status that was there before it came
     /// into view.
     pub late: bool,
@@ -506,6 +508,17 @@ impl EffectRuntime {
         }
     }
 
+    /// Notes that `effect`, which was born last, is the death of a structure of the type `fallen`.
+    pub fn set_fallen(&mut self, effect: EffectHandle, fallen: UnitTypeId) {
+        if let Some(born) = self
+            .newborns
+            .last_mut()
+            .filter(|born| born.effect == effect)
+        {
+            born.fallen = Some(fallen);
+        }
+    }
+
     /// Starts the list of [`Self::newborns`] again.
     pub fn forget_newborns(&mut self) {
         self.newborns.clear();
@@ -535,6 +548,7 @@ impl EffectRuntime {
                 self.newborns.push(Newborn {
                     effect: handle,
                     shooter: None,
+                    fallen: None,
                     late: instance.bursts_through != f32::NEG_INFINITY,
                 });
             }

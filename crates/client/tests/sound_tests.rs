@@ -25,7 +25,9 @@ use client::sound::mixer::Command;
 use client::sound::volume::SoundVolume;
 use client::ClientMode;
 use sim_core::SimWorld;
-use sim_types::{EntityId, ModeDirection, PlayerId, PlayerSlot, ResourceNodeId, UnitOrder};
+use sim_types::{
+    EntityId, ModeDirection, PlayerId, PlayerSlot, ResourceNodeId, SimScalar, UnitOrder, UnitTypeId,
+};
 
 #[allow(
     dead_code,
@@ -60,7 +62,7 @@ fn battle_names() -> Vec<String> {
 fn sounds() -> Sounds {
     let names = battle_names();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
-    let gun = r#"unit: "railgun_crawler", mode: "siege_mode", effect: "cannon_tracer""#;
+    let gun = r#"unit: "railgun_crawler", mode: Some("siege_mode"), effect: "cannon_tracer""#;
     named_sounds::sounds_and_shots(&names, &format!(r#"({gun}, sound: "{SIEGED}")"#))
 }
 
@@ -331,6 +333,16 @@ impl Listening {
     }
 }
 
+/// A worker of the player's.
+fn worker_of(world: &SimWorld) -> EntityId {
+    let mut units = world.entities.values();
+    let gathers = |unit: &&sim_core::entity::Entity| {
+        let archetype = world.catalog.get(unit.unit_type_id).unwrap();
+        unit.owner == LOCAL_PLAYER && archetype.capabilities.harvester.is_some()
+    };
+    units.find(gathers).expect("a worker").id
+}
+
 impl Listening {
     /// Lets the battle run until `done`.
     fn run_until(&mut self, what: &str, done: impl Fn(&Harness) -> bool) {
@@ -345,13 +357,7 @@ impl Listening {
     }
 
     fn worker(&self) -> EntityId {
-        let world = self.harness.world();
-        let mut units = world.entities.values();
-        let gathers = |unit: &&sim_core::entity::Entity| {
-            let archetype = world.catalog.get(unit.unit_type_id).unwrap();
-            unit.owner == LOCAL_PLAYER && archetype.capabilities.harvester.is_some()
-        };
-        units.find(gathers).expect("a worker").id
+        worker_of(self.harness.world())
     }
 
     /// Orders a building on [`SITE`].
@@ -676,4 +682,459 @@ fn every_alert_is_heard_for_what_it_is_about() {
         let told = heard.iter().filter(|heard| **heard == name);
         assert_eq!(told.count(), 1, "{name}: {heard:?}");
     }
+}
+
+/// What the tests of the world can hear; [`LOOPS`] are loops.
+const WORLD: &[&str] = &[
+    "build_start_automaton_directorate",
+    "build_start_cosmic_enclave",
+    "building_destroyed_automaton_directorate",
+    "building_destroyed_sylvan_swarm",
+    "building_destroyed_nocturne_coven",
+    "building_burns",
+    "egg_hatch",
+    "gather_minerals",
+    "deliver_cargo",
+    "engineer_repair",
+    "heal_beam",
+    "inject_larva",
+    "singularity_cannon",
+    "interceptor_launch",
+    "brood_launch",
+    "acid_spit",
+    "glass_shatter",
+    "burrow_trail",
+    "select_building_automaton_directorate",
+    "units/pulse_bot/select",
+];
+
+/// A start whose player has the Swarm.
+const SWARM_SCENARIO: &str = "scenarios/swarm_skirmish.ron";
+
+const LOOPS: &[&str] = &[
+    "building_burns",
+    "engineer_repair",
+    "heal_beam",
+    "burrow_trail",
+];
+
+/// A client that has a sound for each of [`WORLD`], and what the shipped catalog gives single units.
+struct World {
+    harness: Harness,
+    commands: Receiver<Command>,
+    playing: named_sounds::Playing<'static>,
+}
+
+impl World {
+    fn boot(scenario: &str) -> Self {
+        let shipped = std::fs::read_to_string(assets().join("catalog/sounds.ron")).unwrap();
+        let own = &shipped[shipped.find("    shots: [").unwrap()..];
+        let own = &own[..own.find("    ],\n    sounds: [").unwrap()];
+        let sounds = named_sounds::sounds_and_own(WORLD, LOOPS, &format!("{own}]"));
+        let (send, commands) = sync_channel(4_096);
+        let mut harness =
+            Harness::boot_root_with(&assets(), ClientMode::Skirmish, scenario, |app| {
+                client::sound::install(app, sounds, send);
+            });
+        let base = harness.local_structure();
+        harness.look_at_unit(base);
+        let playing = named_sounds::Playing::default();
+        Self {
+            harness,
+            commands,
+            playing,
+        }
+    }
+
+    fn skirmish() -> Self {
+        Self::boot(SKIRMISH_SCENARIO)
+    }
+
+    fn type_of(&self, slug: &str) -> UnitTypeId {
+        let id = self.harness.world().catalog.id_by_slug(slug);
+        id.unwrap_or_else(|| panic!("no {slug}"))
+    }
+
+    /// Runs the battle for `frames` and returns what started.
+    fn hear(&mut self, frames: usize) -> Vec<&'static str> {
+        self.harness.resume();
+        self.harness.step(frames);
+        self.playing.listen(&self.commands, WORLD);
+        std::mem::take(&mut self.playing.started)
+    }
+
+    /// Runs the battle until a sound called `name` starts, and returns what else did until then.
+    fn until(&mut self, name: &str) -> Vec<&'static str> {
+        let mut before = Vec::new();
+        for _ in 0..3_000 {
+            before.extend(self.hear(1));
+            if before.contains(&name) {
+                return before;
+            }
+        }
+        panic!(
+            "{name} must be heard, not {before:?}: {}",
+            self.harness.status()
+        );
+    }
+
+    /// Which loops sound after the battle went on for `frames`.
+    fn loops(&mut self, frames: usize) -> Vec<&'static str> {
+        self.hear(frames);
+        self.playing.loops.iter().map(|&(_, name)| name).collect()
+    }
+
+    /// Spawns `slug` for `owner` on open ground `distance` units from the player's base.
+    fn unit(&mut self, slug: &str, owner: PlayerId, distance: f32) -> EntityId {
+        let base = self.harness.local_structure();
+        let base = self.harness.simulated_position(base);
+        let place = sim_position(self.harness.open_ground(base, distance));
+        let unit_type = self.type_of(slug);
+        let world = self.harness.world_mut();
+        world
+            .spawn_unit(unit_type, owner, place)
+            .expect("open ground")
+    }
+
+    /// Raises `slug` for `owner` at the first free site near `place`.
+    fn building_at(&mut self, slug: &str, owner: PlayerId, place: Vec2) -> EntityId {
+        let structure = self.type_of(slug);
+        let world = self.harness.world_mut();
+        let (x, y) = world.map.world_to_cell(sim_position(place)).unwrap();
+        let mut sites = (0..14_u32).flat_map(|dy| (0..14_u32).map(move |dx| (dx, dy)));
+        let built = sites.find_map(|(dx, dy)| {
+            let site = ((x + dx).checked_sub(7)?, (y + dy).checked_sub(7)?);
+            world.spawn_structure(structure, owner, site.0, site.1).ok()
+        });
+        built.unwrap_or_else(|| panic!("a site for {slug}"))
+    }
+
+    fn building(&mut self, slug: &str, owner: PlayerId) -> EntityId {
+        let base = self.harness.local_structure();
+        let base = self.harness.simulated_position(base);
+        self.building_at(slug, owner, base)
+    }
+
+    /// Gives `owner` the upgrade `slug` and the building it is made at.
+    fn research(&mut self, slug: &str, owner: PlayerId) {
+        let upgrades = &self.harness.world().upgrade_catalog;
+        let lab = upgrades.get_by_slug(slug).unwrap().researched_at.clone();
+        self.building(&lab, owner);
+        let world = self.harness.world_mut();
+        world.research_upgrade(owner, slug).unwrap();
+    }
+
+    fn entity(&mut self, id: EntityId) -> &mut sim_core::entity::Entity {
+        self.harness.world_mut().entities.get_mut(&id).unwrap()
+    }
+
+    /// Leaves `part` of its life to `id`.
+    fn hurt(&mut self, id: EntityId, part: f64) {
+        let unit = self.entity(id);
+        unit.hp = unit.max_hp * SimScalar::from_num(part);
+    }
+
+    fn order(&mut self, unit: EntityId, order: UnitOrder) {
+        let mut session = self.harness.app.world_mut().resource_mut::<BattleSession>();
+        let (world, queue) = session.world_and_commands();
+        queue
+            .submit_selection(world.unwrap(), LOCAL_PLAYER, &[unit], order, false)
+            .expect("the order is admitted");
+    }
+
+    /// The index of the ability of `unit` called `name`.
+    fn ability(&self, unit: EntityId, name: &str) -> u8 {
+        let world = self.harness.world();
+        let archetype = world.catalog.get(world.entities[&unit].unit_type_id);
+        let mut abilities = archetype.unwrap().abilities.iter();
+        let index = abilities.position(|ability| ability.name == name);
+        u8::try_from(index.unwrap()).unwrap()
+    }
+
+    /// Orders `unit` to cast its ability called `name` at `target`.
+    fn cast(&mut self, unit: EntityId, name: &str, target: EntityId) {
+        let order = UnitOrder::CastAbility {
+            ability_index: self.ability(unit, name),
+            target_pos: None,
+            target_entity: Some(target),
+        };
+        self.order(unit, order);
+    }
+}
+
+#[test]
+fn a_building_is_heard_when_it_is_begun_while_it_is_raised_and_when_it_falls() {
+    let mut battle = World::skirmish();
+    battle.hear(5);
+    let worker = worker_of(battle.harness.world());
+    let structure_type = battle.type_of(BUILDING);
+    let world = battle.harness.world_mut();
+    world
+        .player_resources
+        .get_mut(LOCAL_PLAYER)
+        .unwrap()
+        .minerals = 10_000;
+    let (cell_x, cell_y) = SITE;
+    let build = UnitOrder::Build {
+        structure_type,
+        cell_x,
+        cell_y,
+    };
+    let place = UVec2::from(SITE).as_vec2();
+    battle.harness.look_at(place);
+    battle.order(worker, build);
+    battle.until("build_start_automaton_directorate");
+    battle.until("engineer_repair");
+    assert_eq!(battle.loops(60), ["engineer_repair"], "it goes on");
+    battle.order(worker, UnitOrder::Stop);
+    let more = battle.hear(60);
+    assert!(
+        !more.contains(&"build_start_automaton_directorate"),
+        "{more:?}"
+    );
+    assert_eq!(battle.loops(1), NOTHING, "its builder left it");
+
+    let mut foundations = battle.harness.world().entities.values();
+    let laid = foundations.find(|unit| unit.construction.is_some());
+    let laid = laid.expect("the foundation").id;
+    battle.hurt(laid, 0.0);
+    let fallen = battle.until("building_destroyed_automaton_directorate");
+    assert!(!fallen.contains(&"glass_shatter"), "one death, one sound");
+    // Whose clip is missing breaks as a unit does.
+    let other = battle.building("psi_pylon_dome", ENEMY);
+    battle.hear(5);
+    battle.hurt(other, 0.0);
+    battle.until("glass_shatter");
+}
+
+const NOTHING: [&str; 0] = [];
+
+#[test]
+fn a_building_burns_until_it_is_mended_lost_from_sight_or_destroyed() {
+    let mut battle = World::skirmish();
+    let base = battle.harness.local_structure();
+    let at = battle.harness.simulated_position(base);
+    assert_eq!(battle.loops(5), NOTHING);
+    battle.hurt(base, 0.2);
+    assert_eq!(battle.loops(10), ["building_burns"]);
+    battle.harness.look_at(at + Vec2::splat(60.0));
+    assert_eq!(battle.loops(1), NOTHING, "the player looks away");
+    battle.harness.look_at(at);
+    assert_eq!(battle.loops(1), ["building_burns"]);
+    battle.hurt(base, 0.9);
+    assert_eq!(battle.loops(10), NOTHING, "it is mended");
+    let shed = battle.building(BUILDING, LOCAL_PLAYER);
+    battle.hurt(shed, 0.2);
+    assert_eq!(battle.loops(10), ["building_burns"]);
+    battle.harness.pause();
+    battle.harness.step(60);
+    battle.playing.listen(&battle.commands, WORLD);
+    assert!(battle.playing.loops.is_empty(), "the battle stands still");
+    assert_eq!(battle.loops(10), ["building_burns"]);
+    battle.hurt(shed, 0.0);
+    assert_eq!(battle.loops(10), NOTHING, "it is destroyed");
+}
+
+#[test]
+fn nothing_of_the_world_is_heard_out_of_the_fog() {
+    let mut battle = World::skirmish();
+    let enemies = battle.harness.enemy_units();
+    let place = battle.harness.simulated_position(enemies[0]);
+    battle.harness.look_at(place);
+    battle.hear(5);
+    let burning = battle.building_at(BUILDING, ENEMY, place);
+    battle.hurt(burning, 0.2);
+    let falling = battle.building_at(BUILDING, ENEMY, place);
+    battle.hear(10);
+    battle.hurt(falling, 0.0);
+    // Their workers mine all the while.
+    assert_eq!(battle.hear(300), NOTHING, "the player may not know of it");
+    // A scout sees it burn, and what it sees ends with the scout.
+    let scout = battle.type_of(SOLDIER);
+    let at = battle.harness.simulated_position(burning);
+    let at = sim_position(battle.harness.open_ground(at, 4.0));
+    let world = battle.harness.world_mut();
+    let scout = world.spawn_unit(scout, LOCAL_PLAYER, at).unwrap();
+    battle.entity(scout).max_hp = SimScalar::from_i32(100_000);
+    battle.hurt(scout, 1.0);
+    assert!(battle.loops(10).contains(&"building_burns"));
+    battle.hurt(scout, 0.0);
+    assert_eq!(battle.loops(40), NOTHING, "it is in the fog again");
+}
+
+#[test]
+fn a_loop_ends_with_the_match() {
+    let mut battle = World::skirmish();
+    let base = battle.harness.local_structure();
+    battle.hurt(base, 0.2);
+    assert_eq!(battle.loops(10), ["building_burns"]);
+    let world = battle.harness.world_mut();
+    for unit in world.entities.values_mut() {
+        if unit.owner == ENEMY {
+            unit.hp = SimScalar::ZERO;
+        }
+    }
+    battle.hear(20);
+    assert!(battle.harness.world().match_state.result.is_over());
+    assert_eq!(battle.loops(20), NOTHING);
+}
+
+#[test]
+fn a_worker_is_heard_when_it_takes_minerals_and_when_it_delivers() {
+    let mut battle = World::skirmish();
+    battle.hear(5);
+    let worker = worker_of(battle.harness.world());
+    let target = ResourceNodeId(0);
+    battle.order(worker, UnitOrder::Harvest { target });
+    battle.until("gather_minerals");
+    battle.until("deliver_cargo");
+}
+
+#[test]
+fn a_buildings_answer_is_that_of_its_faction() {
+    let mut battle = World::skirmish();
+    battle.hear(5);
+    battle.harness.pause();
+    let base = battle.harness.local_structure();
+    battle.harness.select(base);
+    battle.harness.step(2);
+    battle.playing.listen(&battle.commands, WORLD);
+    let answers = ["select_building_automaton_directorate"];
+    assert_eq!(battle.playing.started, answers);
+}
+
+#[test]
+fn a_healer_is_heard_until_its_patient_is_whole() {
+    let mut battle = World::skirmish();
+    let patient = battle.unit(SOLDIER, LOCAL_PLAYER, 6.0);
+    let healer = battle.unit("repair_shuttle", LOCAL_PLAYER, 6.0);
+    battle.hear(10);
+    battle.hurt(patient, 0.3);
+    battle.cast(healer, "Heal", patient);
+    battle.until("heal_beam");
+    assert_eq!(battle.loops(10), ["heal_beam"]);
+    battle.hurt(patient, 1.0);
+    assert_eq!(battle.loops(30), NOTHING);
+}
+
+/// The other player is told of an enemy's cast, and hears it from its beginning too.
+#[test]
+fn a_great_gun_is_heard_from_the_moment_it_charges() {
+    for owner in [LOCAL_PLAYER, ENEMY] {
+        let mut battle = World::skirmish();
+        battle.research("dreadnought_refit", owner);
+        let ship = battle.unit("star_dreadnought", owner, 7.0);
+        let target = match owner {
+            LOCAL_PLAYER => battle.unit("bone_juggernaut", ENEMY, 9.0),
+            _ => battle.harness.local_structure(),
+        };
+        battle.hear(10);
+        if owner == LOCAL_PLAYER {
+            battle.cast(ship, "Singularity Cannon", target);
+        } else {
+            let order = UnitOrder::CastAbility {
+                ability_index: 0,
+                target_pos: None,
+                target_entity: Some(target),
+            };
+            battle.entity(ship).issue_order(order, false).unwrap();
+        }
+        battle.until("singularity_cannon");
+        let session = battle.harness.app.world().resource::<BattleSession>();
+        let missiles = &session.frames.current().spell_missiles;
+        assert!(missiles.is_empty(), "it is still charging: {missiles:?}");
+        assert!(!battle.hear(80).contains(&"singularity_cannon"), "once");
+    }
+}
+
+#[test]
+fn what_a_carrier_lets_go_and_what_a_matriarch_throws_has_a_sound_of_its_own() {
+    for (slug, sound) in [
+        ("mothership_carrier", "interceptor_launch"),
+        ("spore_matriarch", "brood_launch"),
+        ("dread_nosferatu", "brood_launch"),
+    ] {
+        let mut battle = World::skirmish();
+        battle.unit(slug, LOCAL_PLAYER, 6.0);
+        let target = battle.unit("bone_juggernaut", ENEMY, 11.0);
+        battle.entity(target).max_hp = SimScalar::from_i32(100_000);
+        battle.hurt(target, 1.0);
+        let heard = battle.until(sound);
+        assert!(!heard.contains(&"acid_spit"), "{slug}: {heard:?}");
+    }
+}
+
+#[test]
+fn a_swarm_is_heard_when_larvae_are_given_and_when_an_egg_opens() {
+    let mut battle = World::boot(SWARM_SCENARIO);
+    let base = battle.harness.local_structure();
+    let queen = battle.unit("hive_matron", LOCAL_PLAYER, 5.0);
+    battle.hear(5);
+    battle.entity(queen).energy = SimScalar::from_i32(100);
+    battle.cast(queen, "Inject Larva", base);
+    battle.until("inject_larva");
+
+    let purse = battle.harness.world_mut();
+    let purse = purse.player_resources.get_mut(LOCAL_PLAYER).unwrap();
+    purse.minerals = 10_000;
+    let into = battle.type_of("nectar_worker");
+    for _ in 0..2 {
+        let larva = battle.harness.world_mut().spawn_larva(base);
+        larva.expect("a hall").expect("a place for a larva");
+    }
+    // One egg is killed, which is no birth.
+    for kill in [true, false] {
+        battle.order(base, UnitOrder::Produce { unit_type: into });
+        let egg = |battle: &World| {
+            let mut units = battle.harness.world().entities.values();
+            units.find(|unit| unit.is_morphing()).map(|unit| unit.id)
+        };
+        let laid = (0..200).find_map(|_| {
+            battle.hear(1);
+            egg(&battle)
+        });
+        let egg = laid.expect("an egg");
+        if kill {
+            battle.hurt(egg, 0.0);
+            assert!(!battle.hear(30).contains(&"egg_hatch"), "it was killed");
+        } else {
+            battle.until("egg_hatch");
+        }
+    }
+}
+
+/// The trail of a buried unit is a chain of short effects, whose marks outlast the way.
+#[test]
+fn a_buried_unit_is_one_loop_for_as_long_as_it_moves() {
+    let mut battle = World::boot(SWARM_SCENARIO);
+    battle.research("burrow", LOCAL_PLAYER);
+    let digger = battle.unit("mycelium_shaman", LOCAL_PLAYER, 5.0);
+    let burrow = battle.ability(digger, "Burrow");
+    let world = battle.harness.world_mut();
+    assert!(world.switch_mode(digger, burrow, ModeDirection::Enter, None));
+    assert_eq!(battle.loops(200), NOTHING, "it digs itself in");
+    let from = battle.harness.simulated_position(digger);
+    let to = battle.harness.open_ground(from, 9.0);
+    let target = sim_position(to);
+    battle.order(digger, UnitOrder::Move { target });
+    battle.until("burrow_trail");
+    let more = battle.hear(40);
+    assert!(!more.contains(&"burrow_trail"), "one loop: {more:?}");
+    assert_eq!(battle.loops(1), ["burrow_trail"]);
+    battle.order(digger, UnitOrder::Stop);
+    assert_eq!(battle.loops(40), NOTHING, "it stands");
+}
+
+/// While the past of a match is run again after a comeback, there is no world.
+#[test]
+fn a_loop_ends_when_the_world_is_taken_away() {
+    let mut battle = World::skirmish();
+    let base = battle.harness.local_structure();
+    battle.hurt(base, 0.2);
+    assert_eq!(battle.loops(10), ["building_burns"]);
+    let app = battle.harness.app.world_mut();
+    app.resource_mut::<BattleSession>().release_world();
+    battle.harness.step(2);
+    battle.playing.listen(&battle.commands, WORLD);
+    assert!(battle.playing.loops.is_empty(), "nothing of it is shown");
 }

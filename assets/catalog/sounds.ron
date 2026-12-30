@@ -3,8 +3,10 @@
 //
 // An entry exists only for clips that exist under `assets/audio/`; one whose file is missing stops the start of
 // the game. A battle effect of `effects.ron` plays the sound of its own name, but for what `shots` says;
-// the interface and the alerts play the names of part 3 of docs/media/missing-audio.md (`ui_click`), and a unit
-// answers with `units/<slug>/select` and `units/<slug>/order`.
+// the interface and the alerts play the names of part 3 of docs/media/missing-audio.md (`ui_click`), buildings and
+// work those of part 4 (`egg_hatch`), and a unit answers with `units/<slug>/select` and `units/<slug>/order`.
+// `shots`, `abilities` and `launches` may name a sound of that page before its clip is there: then an ability or
+// a launch is silent, and a shot sounds as its effect.
 //
 // To add a clip, take it in from the media repository (docs/media/missing-audio.md) and enter what it prints here:
 //   python3 tools/sounds/take_in.py --media ~/scratch/media-pipeline trial/claw_rake_01.wav
@@ -14,14 +16,30 @@
 //   gain      factor on the clip's own level, above 0 and at most 4
 //   repeat    seconds that must pass before the same sound starts again
 //   at_once   how many of it may sound at the same time
-//   loop      whether it goes on for as long as its effect does (default: false)
+//   loop      whether it goes on for as long as its cause does (default: false)
+//
+// `gather_minerals` and `deliver_cargo` go on all match long: a gain of at most 0.3 and a repeat of at least 0.3.
 (
     format_version: 1,
     // How many sounds may be heard at the same time, 1 to 64.
     voices: 32,
-    // Shots that sound otherwise than their effect: those `unit` fires with the weapon of its mode `mode`.
+    // Shots that sound otherwise than their effect: those `unit` fires with the weapon of its mode `mode`, or of
+    // no mode.
     shots: [
-        (unit: "railgun_crawler", mode: "siege_mode", effect: "cannon_tracer", sound: "railgun_siege"),
+        (unit: "railgun_crawler", mode: Some("siege_mode"), effect: "cannon_tracer", sound: "railgun_siege"),
+        (unit: "spore_matriarch", effect: "acid_spit", sound: "brood_launch"),
+        (unit: "dread_nosferatu", effect: "acid_spit", sound: "brood_launch"),
+    ],
+    // Abilities without an effect of their own: a loop sounds while `unit` restores another one with it, any other
+    // sound when `unit` begins to prepare it.
+    abilities: [
+        (unit: "repair_shuttle", ability: "Heal", sound: "heal_beam"),
+        (unit: "welder_drone", ability: "Repair", sound: "engineer_repair"),
+        (unit: "star_dreadnought", ability: "Singularity Cannon", sound: "singularity_cannon"),
+    ],
+    // Units that sound when the unit that carries them lets them go.
+    launches: [
+        (unit: "saucer_interceptor", sound: "interceptor_launch"),
     ],
     sounds: [
         // What thirty units do at once has a small gain, few voices and a pause; what is rare and matters is loud.
