@@ -496,29 +496,54 @@ impl Plugin for ClientAppPlugin {
         if self.screenshot_out.is_some() {
             offscreen::draw_interface_into_screenshots(app);
         }
-        run_fixed_schedules_inline(app);
+        run_schedules_inline(app);
     }
 }
 
-/// Runs Bevy's fixed-step schedules on the calling thread.
+/// Runs the schedules of a picture on the thread that calls them: the game's on the main thread,
+/// the renderer's on the render thread.
 // PERFORMANCE RATIONALE:
-// Why: The client puts no system in them, and Bevy's own few take microseconds, but the
-// multi-threaded executor hands each of the five to a worker and waits, 64 times a second and
-// several times in the frame after a slow one. On a busy machine that took up to 63 ms of a frame.
-// What: The single-threaded executor, as Bevy itself uses for the schedules around them.
-// Trade-off: Systems added to them later run one after another.
-fn run_fixed_schedules_inline(app: &mut App) {
+// Why: Bevy's multi-threaded executor hands every system to a worker as a task and works out before
+// each one what may run beside it. A picture has several hundred systems, most of a few
+// microseconds, so with 300 to 400 bodies this was a quarter of all instructions outside the
+// ticks, and on two cores the game's part of a picture took more than twice as long.
+// What: The single-threaded executor. The main thread and the render thread still run side by side.
+// Trade-off: A heavy system no longer has others run beside it. Systems without an order between
+// them now run in one fixed order, which hides a missing `after`.
+fn run_schedules_inline(app: &mut App) {
+    use bevy::app::SpawnScene;
     use bevy::ecs::schedule::{ExecutorKind, ScheduleLabel};
-    fn inline(app: &mut App, label: impl ScheduleLabel) {
+    fn inline(app: &mut SubApp, label: impl ScheduleLabel) {
         app.edit_schedule(label, |schedule| {
             schedule.set_executor_kind(ExecutorKind::SingleThreaded);
         });
     }
-    inline(app, FixedFirst);
-    inline(app, FixedPreUpdate);
-    inline(app, FixedUpdate);
-    inline(app, FixedPostUpdate);
-    inline(app, FixedLast);
+    let main = app.main_mut();
+    inline(main, First);
+    inline(main, PreUpdate);
+    inline(main, FixedFirst);
+    inline(main, FixedPreUpdate);
+    inline(main, FixedUpdate);
+    inline(main, FixedPostUpdate);
+    inline(main, FixedLast);
+    inline(main, Update);
+    inline(main, SpawnScene);
+    inline(main, PostUpdate);
+    inline(main, Last);
+    let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) else {
+        return;
+    };
+    render.edit_schedule(ExtractSchedule, |schedule| {
+        // A new executor forgets that the render thread applies these commands, not the main one.
+        schedule
+            .set_executor_kind(ExecutorKind::SingleThreaded)
+            .set_apply_final_deferred(false);
+    });
+    // On macOS a window's surface must be made on the main thread, and only the multi-threaded
+    // executor sends that system there.
+    if !cfg!(target_os = "macos") {
+        inline(render, bevy::render::Render);
+    }
 }
 
 impl ClientAppPlugin {
@@ -1222,6 +1247,29 @@ fn add_headless_systems(app: &mut App) {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn what_extraction_orders_still_waits_for_the_render_thread() {
+        #[derive(Resource)]
+        struct Extracted;
+        let mut render = SubApp::new();
+        render.add_systems(ExtractSchedule, |mut commands: Commands<'_, '_>| {
+            commands.insert_resource(Extracted);
+        });
+        let mut app = App::new();
+        app.insert_sub_app(bevy::render::RenderApp, render);
+        run_schedules_inline(&mut app);
+        let world = app.sub_app_mut(bevy::render::RenderApp).world_mut();
+        world.schedule_scope(ExtractSchedule, |world, schedule| {
+            schedule.run(world);
+            assert!(
+                world.get_resource::<Extracted>().is_none(),
+                "the main thread paid for the renderer's commands"
+            );
+            schedule.apply_deferred(world);
+        });
+        assert!(world.get_resource::<Extracted>().is_some());
+    }
 
     #[test]
     fn a_ready_render_finishes_at_the_limit_however_long_it_took() {
