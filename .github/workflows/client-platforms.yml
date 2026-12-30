@@ -9,9 +9,9 @@ on:
         options: [windows, macos]
         default: windows
       play:
-        description: Arguments of tools/ci/platform_match/w5.py
+        description: Arguments of tools/ci/platform_match/w6.py
         type: string
-        default: --scenes one,pause,end
+        default: --scenes start,names,play,moves,heardmove,hostkill,install,battle,service,volume
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
   GH_TOKEN: ${{ github.token }}
-  PACKAGE_RUN: '52525887764'
+  PACKAGE_RUN: '52663294689'
 
 jobs:
   match:
@@ -60,7 +60,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/py"
           py="$RUNNER_TEMP/py/bin/python"
           if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/py/Scripts/python.exe"; fi
-          "$py" -m pip install -q pillow numpy psutil $([ "$RUNNER_OS" = macOS ] && echo pyobjc-framework-Quartz)
+          "$py" -m pip install -q pillow numpy psutil $([ "$RUNNER_OS" = Windows ] && echo pyaudiowpatch==0.2.12.9) $([ "$RUNNER_OS" = macOS ] && echo pyobjc-framework-Quartz)
           echo "PY=$py" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = Windows ]; then pwsh -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true; fi
 
@@ -69,7 +69,7 @@ jobs:
         timeout-minutes: 50
         run: |
           if [ "$RUNNER_OS" = Windows ]; then player=$(cygpath -m "$PLAYER"); else player=$PLAYER; fi
-          "$PY" tools/ci/platform_match/w5.py "$player" out/match ${{ inputs.play }} 2>&1 | tee out/drive.log
+          "$PY" tools/ci/platform_match/w6.py "$player" out/match ${{ inputs.play }} 2>&1 | tee out/drive.log
 
       - name: Keep pictures, logs and records
         if: ${{ !cancelled() }}
