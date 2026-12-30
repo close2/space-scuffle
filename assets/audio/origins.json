@@ -155,6 +155,110 @@
      "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)"
     }
    ]
+  },
+  "interface/alert_base_attack_02.ogg": {
+   "ogg_sha256": "19d35e68e405b3c0060978f372fe5fe68317d474abe94b067dd70c64f7cbb09b",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "d46cd8bcd33958992d8c60f2717c254e3c1e85d1d9b6522b45b7534e28721487",
+   "file": "audio/trial/alert_base_attack_02.wav",
+   "tool": "audio/tools/studio.py + synth.py (own synthesis and layering; Python 3.12, NumPy 2.6.0, SciPy 1.18.1)",
+   "prompt": "",
+   "made": "2026-12-29",
+   "source": "own synthesis",
+   "licence": "own work, no third-party material",
+   "edits": "Three firm strokes on glass bells, D6 D6 A6, with a low glass body so that they carry over a battle. Cut to 1.05 s, 0.25 s fade-out, loudest 100 ms at -18.0 LUFS, peak -9.8 dBFS",
+   "layers": []
+  },
+  "interface/ui_click_02.ogg": {
+   "ogg_sha256": "d653d16f858a1cd62baf6d69548a8fba37594ea51aabe6fe9eb748a458ccf24c",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "c56b6593a096adf322989a02bc79fbff32a749f129072c5685dfed8818344acb",
+   "file": "audio/trial/ui_click_02.wav",
+   "tool": "audio/tools/studio.py + synth.py (own synthesis and layering; Python 3.12, NumPy 2.6.0, SciPy 1.18.1)",
+   "prompt": "",
+   "made": "2026-12-29",
+   "source": "own synthesis",
+   "licence": "own work, no third-party material",
+   "edits": "A fingertip on thin glass: four strongly damped partials, darker than a bell, and a trace of skin noise. Cut to 0.06 s, 0.02 s fade-out, loudest 100 ms at -30.0 LUFS, peak -13.4 dBFS",
+   "layers": []
+  },
+  "units/crypt_stalker/select_01.ogg": {
+   "ogg_sha256": "45e24fda7c64efa43bbf7045f46f695e10eadce64dd2ab1acc06395ff9511010",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "464f20ab02b4563dc2b2b0c03f0d2ce9a28b8c0db51b20b9d65568609b886413",
+   "file": "audio/trial/select_crypt_stalker_01.wav",
+   "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+   "prompt": "Plain black background, a starving undead beast bares its teeth. Sound: one short, raspy, low hungry snarl with wet breath, half a second long. Two separate snarls one second apart. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+   "made": "2026-12-29",
+   "source": "Flow clip snarl_b",
+   "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark",
+   "edits": "The second, short snarl with its breath; its slow swell cut off. Cut to 0.64 s, 0.15 s fade-out, loudest 100 ms at -20.0 LUFS, peak -9.0 dBFS",
+   "layers": [
+    {
+     "source": "Flow clip snarl_b",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, a starving undead beast bares its teeth. Sound: one short, raspy, low hungry snarl with wet breath, half a second long. Two separate snarls one second apart. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    }
+   ]
+  },
+  "units/pulse_bot/select_01.ogg": {
+   "ogg_sha256": "22d058a3ec83c386c9a3f798b3ffe3982e76175339f15de77bd6a53f2d61d4e4",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "f4022027ec73c0d05f2a08732807615be29d26b0767066a4874eae9cbc3a53b1",
+   "file": "audio/trial/select_pulse_bot_01.wav",
+   "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+   "prompt": "Plain black background, the shoulder joint of a sturdy steel robot turns by a quarter, two separate times, one second apart. Sound: each time one short, strong electric servo motor whirr, rising then falling in pitch, ending with a firm metal clunk. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+   "made": "2026-12-29",
+   "source": "Flow clip pulse_d; Flow clip claw_b; Flow clip pulse_c",
+   "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark",
+   "edits": "A servo of one clip, its start and its run-down joined, stopped by a knock, answered by keyed radio static. Cut to 0.66 s, 0.08 s fade-out, loudest 100 ms at -21.0 LUFS, peak -11.4 dBFS",
+   "layers": [
+    {
+     "source": "Flow clip pulse_d",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, the shoulder joint of a sturdy steel robot turns by a quarter, two separate times, one second apart. Sound: each time one short, strong electric servo motor whirr, rising then falling in pitch, ending with a firm metal clunk. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    },
+    {
+     "source": "Flow clip claw_b",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, two dry crab claws scrape quickly across a hard shell. Sound: one fast dry scraping rake with small ticks, like fingernails and dry seashells, soft, not metallic. Two separate strikes one second apart. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    },
+    {
+     "source": "Flow clip pulse_c",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, a soldier's handheld radio lies on a table and is keyed twice, one second apart. Sound: each time one very short burst of radio static crackle with a squelch click at the end. No spoken words, no beep. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    }
+   ]
+  },
+  "units/razor_mantis/select_01.ogg": {
+   "ogg_sha256": "aa9adc25eefe4e5d8eee156e25acecd8b9fb0805a24d7053bae633c0f76f7cb1",
+   "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
+   "wav_sha256": "a5666ac73e97f030412071764f3fba04c56eed63a313fbbf6809a304a1181b56",
+   "file": "audio/trial/select_razor_mantis_01.wav",
+   "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+   "prompt": "Plain black background, a giant armoured insect clacks its mandibles very fast at the viewer, three separate times, one second apart. Sound: each time a short, sharp, dry, menacing rattle of hard chitin clicks, medium pitched, less than half a second. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+   "made": "2026-12-29",
+   "source": "Flow clip mantis_c; Flow clip mantis_a",
+   "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark",
+   "edits": "A rattle of mandibles, lowered a little and evened by soft saturation, and one blade drawn past another: two clips. Cut to 0.62 s, 0.12 s fade-out, loudest 100 ms at -22.0 LUFS, peak -4.8 dBFS",
+   "layers": [
+    {
+     "source": "Flow clip mantis_c",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, a giant armoured insect clacks its mandibles very fast at the viewer, three separate times, one second apart. Sound: each time a short, sharp, dry, menacing rattle of hard chitin clicks, medium pitched, less than half a second. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    },
+    {
+     "source": "Flow clip mantis_a",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, a large praying mantis raises its blade arms and looks at the viewer. Sound: one short sharp insect chitter, fast dry clicking, ending with two hard blades sliding against each other. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
+    }
+   ]
   }
  }
 }

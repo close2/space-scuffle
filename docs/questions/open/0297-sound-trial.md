@@ -19,8 +19,8 @@ To listen, on the development server: `~/scratch/audio/mix.wav` (a small fight, 
 comes every 2 s, in this order: rifle, siege gun, plasma bolt, acid spit, claws, rocket hit, bubble breaking, base under attack, click, and the
 selection of Aegis Pulse Bot, Razor Mantis and Feral Ghoul.
 
-In the game since 2026-12-29, one take each: take 1 for the siege gun, acid spit, claws and bubble breaking; take 2 for the rifle, plasma bolt
-and rocket hit. A big fight as the game plays it, 20 s: `~/scratch/audio-in/fight.mp4` (sound alone: `fight.wav`). Another choice is a changed file name.
+In the game since 2026-12-29, one take each: take 1 for the siege gun, acid spit, claws, bubble breaking and the three selections; take 2 for the
+rifle, plasma bolt, rocket hit, alert and click. A big fight as the game plays it, 20 s: `~/scratch/audio-in/fight.mp4` (sound alone: `fight.wav`). Another choice is a changed file name.
 
 ## Answer
 
