@@ -21,6 +21,10 @@
 mod battle_harness;
 #[path = "support/memory_link.rs"]
 mod memory_link;
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
 #[path = "support/named_sounds.rs"]
 mod named_sounds;
 

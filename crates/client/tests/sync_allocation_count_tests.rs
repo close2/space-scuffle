@@ -2137,6 +2137,14 @@ fn requested_frames(variant: Variant) -> Result<Option<u32>, Box<dyn std::error:
     ))
 }
 
+/// Whether the launches of a hangar cycle sounded, so that its count holds what they cost.
+fn check_launches_heard(app: &App, variant: Variant) -> TestResult {
+    if variant == Variant::HangarCycleLive && app.world().resource::<Listener>().started == 0 {
+        return Err("no launch of the hangar cycle was heard".into());
+    }
+    Ok(())
+}
+
 /// Runs one child: returns at once without `FRAMES_ENV`, otherwise warms the app of `variant`
 /// and runs the requested number of frames, paused or, for a running variant, ticking.
 fn run_child(variant: Variant) -> TestResult {
@@ -2184,9 +2192,7 @@ fn run_child(variant: Variant) -> TestResult {
         }
     }
     check_models_worn(&app, variant)?;
-    if variant == Variant::HangarCycleLive && app.world().resource::<Listener>().started == 0 {
-        return Err("no launch of the hangar cycle was heard".into());
-    }
+    check_launches_heard(&app, variant)?;
     if let Some(before) = brood_before {
         return check_brood_window(&app, frames, &before, tick(&app) - ticked_from);
     }
