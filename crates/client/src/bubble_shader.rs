@@ -9,6 +9,10 @@
 //! and the bubble's [`FlipbookLanes`], which change only when the bubble's action changes, so time
 //! alone never modifies a material.
 //!
+//! A live bubble's heading and build progress do not reach the shader through its material either: its
+//! mesh instance carries them ([`InstanceLanes`]), so a turning unit modifies no material. Every mesh
+//! entity that draws such a material needs the component of the lanes.
+//!
 //! # Invariants
 //! - `BubbleUniformGpu` memory layout is strictly 192 bytes and 16-byte aligned matching `bubble_dome.wgsl`.
 //! - Every `BubbleDomeMaterial` binds the shared clock buffer at binding 3: [`BubbleDomeMaterial::new`]
@@ -32,7 +36,7 @@
 //!   `2026-12-09-grey-backdrop-ml-matting` Amendment 4).
 
 use asset_baker::manifest::FlipbookAtlasMeta;
-use bevy::pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster};
+use bevy::pbr::{Lightmap, MaterialPipeline, MaterialPipelineKey, NotShadowCaster};
 use bevy::prelude::*;
 use bevy::render::mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef};
 use bevy::render::render_resource::{
@@ -99,6 +103,11 @@ pub const FLAG_LOOK_MASK: u32 = 0b11 << FLAG_LOOK_SHIFT;
 /// Feature bitflag: the bubble's unit wears a 3D model ([`crate::unit_models`]), so of the bubble
 /// only the flame or blade of its shots and its struck shield are drawn.
 pub const FLAG_MODEL: u32 = 1 << 14;
+
+/// Feature bitflag: the bubble's heading and build progress come with its mesh instance
+/// ([`InstanceLanes`]), and the uniform's own two fields are 0. Set by
+/// [`BubbleUniformGpu::split_instance_lanes`] only.
+pub const FLAG_INSTANCE_LANES: u32 = 1 << 15;
 
 /// Default active optical features.
 pub const DEFAULT_FEATURE_FLAGS: u32 = FLAG_GLARE
@@ -517,6 +526,78 @@ impl BubbleUniformGpu {
             self.feature_flags &= !FLAG_SELECTED;
         }
         self
+    }
+}
+
+/// The two values of a live bubble that change in most pictures, its heading in radians and its
+/// build progress, as the mesh instance carries them to `bubble_dome.wgsl`.
+// PERFORMANCE RATIONALE:
+// Why: A changed material is prepared anew, uniform buffer and bind group, and of 18.5 domes a picture
+// that changed, 16 had only turned or been built on.
+// What: Bevy uploads every visible mesh's instance data each picture whatever changed, and in it a lightmap's
+// rectangle, four 16-bit fractions. No bubble has a lightmap, so those 64 bits hold the two values bit
+// for bit. The lightmap's image never exists, and Bevy then draws the mesh as one without a lightmap.
+// Trade-off: A component whose name says something else, and Bevy's packing of it (0.15.3), which a
+// test here and the GPU tests hold fast. Bevy carries the rectangle only where it builds instances on
+// the GPU, which needs compute shaders; those come with the storage buffers every bubble binds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InstanceLanes(Rect);
+
+/// The image of every bubble's [`InstanceLanes`]: no asset has this id.
+const NO_LIGHTMAP: Handle<Image> =
+    Handle::weak_from_u128(0x1a9e_5000_2026_1231_b0bb_1e5f_0c10_0c4c);
+
+impl InstanceLanes {
+    /// Packs `heading_angle_rad` and `build_progress`.
+    #[must_use]
+    pub fn new(heading_angle_rad: f32, build_progress: f32) -> Self {
+        let halves = |value: f32| {
+            let [a, b, c, d] = value.to_bits().to_le_bytes();
+            let part = |low, high| f32::from(u16::from_le_bytes([low, high])) / 65535.0;
+            Vec2::new(part(a, b), part(c, d))
+        };
+        Self(Rect {
+            min: halves(heading_angle_rad),
+            max: halves(build_progress),
+        })
+    }
+
+    /// The lanes `carrier` holds, for a second mesh entity that draws the same bubble.
+    #[must_use]
+    pub const fn of(carrier: &Lightmap) -> Self {
+        Self(carrier.uv_rect)
+    }
+
+    /// The component that carries the lanes, for a new mesh entity with a bubble's material.
+    #[must_use]
+    pub fn component(self) -> Lightmap {
+        Lightmap {
+            image: NO_LIGHTMAP,
+            uv_rect: self.0,
+        }
+    }
+
+    /// Writes the lanes into `carrier`, flagging it as changed only when they differ.
+    pub fn write(self, carrier: &mut Mut<'_, Lightmap>) {
+        if carrier.uv_rect != self.0 {
+            carrier.uv_rect = self.0;
+        }
+    }
+}
+
+impl BubbleUniformGpu {
+    /// Moves the heading and the build progress out of the uniform, so that a change of them
+    /// leaves the material as it is. Whoever draws the uniform puts the lanes on its mesh entity.
+    #[must_use]
+    pub fn split_instance_lanes(self) -> (Self, InstanceLanes) {
+        let lanes = InstanceLanes::new(self.heading_angle_rad, self.build_progress);
+        let uniform = Self {
+            heading_angle_rad: 0.0,
+            build_progress: 0.0,
+            feature_flags: self.feature_flags | FLAG_INSTANCE_LANES,
+            ..self
+        };
+        (uniform, lanes)
     }
 }
 
@@ -1138,6 +1219,43 @@ mod tests {
                 frame: [70_000, 70_000]
             })
         );
+    }
+
+    /// Bevy 0.15.3 packs a lightmap's rectangle as `round(x * 65535)`, two a lane; the shader reads each
+    /// lane's bits as one number.
+    #[test]
+    fn the_instance_lanes_survive_bevys_packing_bit_for_bit() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "as Bevy packs it"
+        )]
+        let packed = |half: Vec2| {
+            let [low, high] = [half.x, half.y].map(|part| (part * 65535.0).round() as u32);
+            low | high << 16
+        };
+        let every_half = (0..=u16::MAX).map(|half| f32::from_bits(u32::from(half) * 0x0001_0001));
+        let headings = [0.0, -0.0, std::f32::consts::PI, -1.57, 1e-7].into_iter();
+        for value in every_half.chain(headings) {
+            let rect = InstanceLanes::new(value, 1.0 - value).component().uv_rect;
+            assert_eq!(packed(rect.min), value.to_bits());
+            assert_eq!(packed(rect.max), (1.0 - value).to_bits());
+        }
+    }
+
+    #[test]
+    fn a_turn_or_a_built_share_leaves_the_split_uniform_as_it_was() {
+        let of = |heading_angle_rad, build_progress| {
+            BubbleUniformGpu {
+                heading_angle_rad,
+                build_progress,
+                ..BubbleUniformGpu::default()
+            }
+            .split_instance_lanes()
+        };
+        let (before, after) = (of(0.1, 0.2), of(0.3, 0.4));
+        assert!(before.0.renders_same_as(&after.0));
+        assert_ne!(before.1, after.1);
     }
 
     #[test]

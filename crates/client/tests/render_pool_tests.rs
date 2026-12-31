@@ -52,13 +52,13 @@ mod unit_cycling;
 use std::time::Duration;
 
 use battle_harness::{sim_position, Harness, LOCAL_PLAYER};
-use bevy::pbr::NotShadowCaster;
+use bevy::pbr::{Lightmap, NotShadowCaster};
 use bevy::prelude::*;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_selection::BattleSelection;
-use client::behind_terrain::BehindTerrainImage;
+use client::behind_terrain::{BehindTerrainChild, BehindTerrainImage};
 use client::bubble_shader::{
-    BubbleDomeMaterial, BubbleInstance, BubbleUniformGpu, ShellUniformGpu,
+    BubbleDomeMaterial, BubbleInstance, BubbleUniformGpu, InstanceLanes, ShellUniformGpu,
 };
 use client::effects::runtime::EffectRuntime;
 use client::effects::stance::StanceTrack;
@@ -261,6 +261,21 @@ struct Drawn {
     children: Vec<Child>,
 }
 
+/// Asserts that `entity`, and its image behind the terrain while that shows, carries the heading and
+/// build progress of `record`, not of a unit that had the entity before.
+fn assert_lanes(world: &World, entity: Entity, record: &BubbleRenderInstance) {
+    let progress = record.build_or_queue_progress.unwrap_or(1.0);
+    let expected = InstanceLanes::new(record.heading_angle_rad, progress);
+    let image = world
+        .get::<BehindTerrainChild>(entity)
+        .map(|child| child.0)
+        .filter(|image| world.get::<Visibility>(*image) != Some(&Visibility::Hidden));
+    for mesh in std::iter::once(entity).chain(image) {
+        let carrier = world.get::<Lightmap>(mesh).expect("a carrier of lanes");
+        assert_eq!(InstanceLanes::of(carrier), expected);
+    }
+}
+
 /// What `entity` draws.
 fn drawn(harness: &Harness, entity: Entity) -> Drawn {
     let world = harness.app.world();
@@ -279,6 +294,8 @@ fn drawn(harness: &Harness, entity: Entity) -> Drawn {
         }
     }
     children.sort_by_key(|child| child.role);
+    let record = &world.get::<BubbleInstance>(entity).expect("a bubble").0;
+    assert_lanes(world, entity, record);
     Drawn {
         instance: world
             .get::<BubbleInstance>(entity)
