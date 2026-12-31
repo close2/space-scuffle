@@ -80,10 +80,10 @@ use sim_types::{AttributeFlags, CollisionClass, EntityId, PlayerId, SimScalar, S
 
 use super::barrier::{hold_out, BarredBody, Barrier};
 use super::fixed::{
-    div_toward_zero, length, milli, narrow, scale, scale_ratio, CleanroomMathError,
+    div_toward_zero, length, milli, narrow, scale, scale_ratio, shorter_than, CleanroomMathError,
 };
 use super::memory::CleanroomMode;
-use super::neighbours::NeighbourGrid;
+use super::neighbours::{Cells, NeighbourGrid};
 
 /// Pairs are looked for within a body's radius plus this (prototype `r + 1.3`), or plus the
 /// largest radius present when that is more.
@@ -291,7 +291,7 @@ pub fn mobility(u: &ContactBody, o: &ContactBody) -> i64 {
 }
 
 /// Layers 4 and 5 over `bodies` (ascending id; module documentation), each body clamped against
-/// `terrains[body.terrain]` and held out of `barriers`. `grid`, `scratch` and `pushes` are scratch.
+/// `terrains[body.terrain]` and held out of `barriers`. `grid` and `scratch` are working memory.
 ///
 /// # Errors
 /// A [`CleanroomMathError`] for positions beyond the map's range, or
@@ -301,13 +301,15 @@ pub fn resolve(
     grid: &mut NeighbourGrid,
     (terrains, barriers): (&[ContactTerrain<'_>], &[Barrier]),
     params: ContactParams,
-    scratch: &mut Vec<u32>,
-    pushes: &mut Vec<SimVec2>,
+    scratch: &mut ContactScratch,
 ) -> Result<(), CleanroomMathError> {
     grid.rebuild(bodies.iter().map(|b| b.position));
+    scratch.listed.clear();
+    scratch.partners.clear();
     // Flyers first, while the grid holds every body where it stands; the ground passes below
     // never move a flyer.
-    spread_idle_flyers(bodies, grid, terrains, params, scratch, pushes)?;
+    let ContactScratch { near, pushes, .. } = scratch;
+    spread_idle_flyers(bodies, grid, terrains, params, near, pushes)?;
     for _ in 0..CONTACT_PASSES {
         pair_pass(bodies, grid, terrains, params, false, scratch)?;
     }
@@ -320,31 +322,88 @@ pub fn resolve(
     Ok(())
 }
 
+/// The retained working memory of [`resolve`]; nothing in it outlives a call.
+#[derive(Debug, Clone, Default)]
+pub struct ContactScratch {
+    /// The answer of the grid query in hand.
+    near: Vec<u32>,
+    /// The summed spread request of each flyer.
+    pushes: Vec<SimVec2>,
+    /// Per body, in slice order, the partners its first pair pass listed.
+    listed: Vec<Listed>,
+    /// The partners of every body, one after another (indices into the bodies).
+    partners: Vec<u32>,
+}
+
+/// The partners one body met in the first pair pass.
+#[derive(Debug, Clone, Copy)]
+struct Listed {
+    /// The cells its scan met.
+    cells: Cells,
+    /// Where its partners begin in [`ContactScratch::partners`].
+    start: usize,
+    /// Where they end.
+    end: usize,
+}
+
 /// One pass over every overlapping pair `(a, b)`, `a` in index order, `b` in scan order with a
 /// larger id.
+// PERFORMANCE RATIONALE:
+// Why: Four passes a tick scanned the grid anew round every body and sorted out the same
+// candidates each time (own and lower ids, classes that never touch, flyers): 12 % of a late
+// step of a 400-unit match, in which nearly every body stands.
+// What: The first pass after the grid is rebuilt lists each body's partners; a later pass walks
+// that list when the body's scan meets the same cells as before, and scans again when it does
+// not. The grid stands for all passes and id, class and terrain do not change in them, so the
+// list is what the scan would give, in the same order.
+// Trade-off: Two retained vectors and a second way through the loop, for bodies that left
+// their cells; a test pushes a body across a cell line into a new partner.
 fn pair_pass(
     bodies: &mut [ContactBody],
     grid: &NeighbourGrid,
     terrains: &[ContactTerrain<'_>],
     params: ContactParams,
     pinned: bool,
-    scratch: &mut Vec<u32>,
+    scratch: &mut ContactScratch,
 ) -> Result<(), CleanroomMathError> {
+    let ContactScratch {
+        near,
+        listed,
+        partners,
+        ..
+    } = scratch;
     let largest = bodies.iter().map(|b| b.radius).max();
     let pad = largest.map_or(PAIR_SCAN_PAD, |radius| radius.max(PAIR_SCAN_PAD));
     for ai in 0..bodies.len() {
         let a = bodies[ai];
-        grid.query(a.position, a.radius + pad, scratch);
-        for &bi in scratch.iter() {
-            let bi = bi as usize;
-            let Some(&b) = bodies.get(bi) else { continue };
+        let cells = Cells::round(a.position, a.radius + pad);
+        let known = listed.get(ai).copied();
+        if let Some(list) = known.filter(|list| list.cells == cells) {
+            for &bi in partners.get(list.start..list.end).unwrap_or_default() {
+                separate(bodies, ai, bi as usize, terrains, params, pinned)?;
+            }
+            continue;
+        }
+        let start = partners.len();
+        grid.query_cells(cells, near);
+        for &bi in near.iter() {
+            let Some(&b) = bodies.get(bi as usize) else {
+                continue;
+            };
             if b.id <= a.id || !a.class.touches(b.class) {
                 continue;
             }
             if flies(terrains, &a)? || flies(terrains, &b)? {
                 continue;
             }
-            separate(bodies, ai, bi, terrains, params, pinned)?;
+            if known.is_none() {
+                partners.push(bi);
+            }
+            separate(bodies, ai, bi as usize, terrains, params, pinned)?;
+        }
+        if known.is_none() {
+            let end = partners.len();
+            listed.push(Listed { cells, start, end });
         }
     }
     Ok(())
@@ -473,10 +532,10 @@ fn overlap(
     mut delta: SimVec2,
     reach: SimScalar,
 ) -> Result<Option<(SimVec2, SimScalar, SimVec2)>, CleanroomMathError> {
-    let mut distance = length(delta);
-    if distance >= reach {
+    if !shorter_than(delta, reach) {
         return Ok(None);
     }
+    let mut distance = length(delta);
     if distance < COINCIDENT {
         let x = if (a.id.0.wrapping_mul(7).wrapping_add(b.id.0)) % 2 == 1 {
             1
@@ -877,8 +936,7 @@ mod tests {
             &mut NeighbourGrid::default(),
             (&[ContactTerrain::Walls(walls)], &[]),
             params(),
-            &mut Vec::new(),
-            &mut Vec::new(),
+            &mut ContactScratch::default(),
         )?;
         Ok(())
     }
@@ -905,8 +963,7 @@ mod tests {
                 &[],
             ),
             params(),
-            &mut Vec::new(),
-            &mut Vec::new(),
+            &mut ContactScratch::default(),
         )?;
         Ok(())
     }
@@ -1058,6 +1115,31 @@ mod tests {
         let mut queued = mover;
         queued.no_detour = true;
         assert_eq!(mobility(&queued, &idle), 1000);
+    }
+
+    /// The partners a body met in the first pass are not all it can meet: a push in that pass
+    /// can carry it over a cell line, where a larger body waits.
+    #[test]
+    fn a_body_pushed_over_a_cell_line_meets_the_body_beyond_it() -> TestResult {
+        let walls = open()?;
+        // The scan of the small body reaches 0.375 + 3.0 from 6.6: short of the cell line at 10.
+        let large = ContactBody {
+            radius: SimScalar::from_i32(3),
+            clearance: 192,
+            ..body(3, 0, at(10_010, 10_500), CleanroomMode::Idle)
+        };
+        let mut bodies = [
+            body(1, 0, at(6600, 10_500), CleanroomMode::Idle),
+            body(2, 0, at(6100, 10_500), CleanroomMode::Idle),
+            large,
+        ];
+        let reach = bodies[0].radius + large.radius;
+        assert!(length(large.position - bodies[0].position) > reach);
+        run(&mut bodies, &walls)?;
+        assert!(bodies[0].position.x > at(6600, 0).x, "its friend pushed it");
+        let gap = length(bodies[2].position - bodies[0].position);
+        assert!(gap >= reach - milli(1), "{gap:?} of {reach:?}");
+        Ok(())
     }
 
     #[test]

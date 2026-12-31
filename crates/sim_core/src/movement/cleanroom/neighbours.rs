@@ -62,17 +62,43 @@ impl NeighbourGrid {
     /// Appends to `out` the indices of every body whose cell meets the square of half-side
     /// `reach` round `centre`, in scan order (module documentation). `out` is cleared first.
     pub fn query(&self, centre: SimVec2, reach: SimScalar, out: &mut Vec<u32>) {
+        self.query_cells(Cells::round(centre, reach), out);
+    }
+
+    /// [`Self::query`] for the square that meets `cells`.
+    pub fn query_cells(&self, cells: Cells, out: &mut Vec<u32>) {
         out.clear();
-        let (x0, x1) = (cell_of(centre.x - reach), cell_of(centre.x + reach));
-        let (y0, y1) = (cell_of(centre.y - reach), cell_of(centre.y + reach));
-        for x in x0..=x1 {
-            let start = self.entries.partition_point(|e| (e.x, e.y) < (x, y0));
+        for x in cells.x0..=cells.x1 {
+            let start = self.entries.partition_point(|e| (e.x, e.y) < (x, cells.y0));
             for e in self.entries.iter().skip(start) {
-                if e.x != x || e.y > y1 {
+                if e.x != x || e.y > cells.y1 {
                     break;
                 }
                 out.push(e.index);
             }
+        }
+    }
+}
+
+/// The cells a square meets: a query's answer depends on its square through these alone, so two
+/// squares with equal `Cells` have the same answer from one grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cells {
+    x0: i64,
+    x1: i64,
+    y0: i64,
+    y1: i64,
+}
+
+impl Cells {
+    /// The cells that meet the square of half-side `reach` round `centre`, world units.
+    #[must_use]
+    pub fn round(centre: SimVec2, reach: SimScalar) -> Self {
+        Self {
+            x0: cell_of(centre.x - reach),
+            x1: cell_of(centre.x + reach),
+            y0: cell_of(centre.y - reach),
+            y1: cell_of(centre.y + reach),
         }
     }
 }
