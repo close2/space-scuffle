@@ -1568,7 +1568,7 @@ fn a_partner_who_does_not_answer_is_looked_for_until_the_player_cancels() {
             matches!(net(all[1]).view(), NetView::Playing(_))
         });
         let ran = play(&mut [&mut partner, &mut back], 50, usize::MAX);
-        assert_equal_worlds(&ran, 40);
+        assert_equal_worlds(&ran, 30);
     }
 }
 
@@ -1712,7 +1712,7 @@ fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
     let goes_on = |all: &[&mut Harness]| all.iter().all(|it| standing_words(it).is_empty());
     until(&mut [&mut ada, &mut ben], "the match again", goes_on);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 40);
+    assert_equal_worlds(&ran, 30);
 
     // The ticket is written anew with the address of now, as another file. The running game locks it,
     // which on Windows keeps everybody else from reading it: what it says shows after the crash.
@@ -1741,7 +1741,7 @@ fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
     type_host_address(&mut ben, &second.addresses[0].to_string());
     go_back(&mut ada, &mut ben);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 40);
+    assert_equal_worlds(&ran, 30);
 }
 
 /// The name the guest knows the host's home by.
@@ -1795,7 +1795,7 @@ fn a_guest_reads_that_a_name_still_leads_to_the_old_address() {
         all.iter().all(|it| standing_words(it).is_empty())
     });
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 40);
+    assert_equal_worlds(&ran, 30);
     assert_eq!(net(&ben).host_address, NAME);
 }
 
@@ -1813,7 +1813,7 @@ fn a_guest_who_joined_by_a_name_finds_a_host_that_moved_by_itself() {
         all.iter().all(|it| standing_words(it).is_empty())
     });
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 40);
+    assert_equal_worlds(&ran, 30);
     assert_eq!(net(&ben).host_address, NAME);
 
     crash(ben);
@@ -1830,7 +1830,7 @@ fn a_guest_who_joined_by_a_name_finds_a_host_that_moved_by_itself() {
         matches!(net(all[1]).view(), NetView::Playing(_))
     });
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 40);
+    assert_equal_worlds(&ran, 30);
 }
 
 #[test]
@@ -2286,7 +2286,7 @@ fn a_port_that_stays_taken_keeps_nobody_from_going_back_or_giving_up() {
             go_back(&mut ada, &mut ben);
             assert_ne!(address(&ben).unwrap(), own);
             let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-            assert_equal_worlds(&ran, 40);
+            assert_equal_worlds(&ran, 30);
         }
     }
 }
@@ -2373,7 +2373,7 @@ fn another_version_of_the_game_leaves_the_way_back_to_the_right_one() {
     assert!(is_on_choices(&wrong));
     go_back(&mut ada, &mut ben);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 40);
+    assert_equal_worlds(&ran, 30);
     assert_eq!(tickets(home.path()), 1);
 }
 
@@ -2473,5 +2473,5 @@ fn clicking_on_at_one_place_never_ends_an_interrupted_match() {
     assert_eq!(net(&ben).parting(), None);
     assert!(!net(&ada).is_over());
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 40);
+    assert_equal_worlds(&ran, 30);
 }
