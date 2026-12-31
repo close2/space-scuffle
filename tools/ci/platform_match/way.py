@@ -156,17 +156,17 @@ def readme_folder():
     "README's line about the folder of the logs, followed"
     goto('~/Library/Application Support/space-scuffle', 'folder'); say('without the space at the end:', sh('xattr', '-dr', f'com.apple.quarantine{FOLDER}', quiet=True)[:300])
 def anyway():
-    "README's other way: the mark set again, refused, Done, System Settings, Privacy & Security, Open Anyway; a question for a password is not answered"
-    m = '0083;%x;Safari;5A1C0E2B-1111-4222-8333-444455556677' % int(time.time()); sh('xattr', '-w', 'com.apple.quarantine', m, FOLDER / 'play.command'); sh('xattr', '-w', 'com.apple.quarantine', m, FOLDER / 'space-scuffle')
-    for n in range(1, 4):
-        sh('open', FOLDER / 'play.command', to=15) if n == 1 else None; time.sleep(3); desk(f'anyway-refused-{n}')
-        if not dialogs('Done'): say('NO BOX', n); break
-        time.sleep(1); sh('open', 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security'); time.sleep(8); desk(f'anyway-settings-{n}')
-        r = back.osa('tell application "System Events" to tell process "System Settings"\nset frontmost to true\nrepeat with e in (entire contents of window 1)\ntry\nif class of e is button and (name of e as text) contains "Anyway" then return (position of e as list) & (size of e as list)\nend try\nend repeat\nreturn "none"\nend tell', to=90); say('the button stands at', r); v = [int(x) for x in re.findall(r'-?\d+', r)]
-        if len(v) != 4: return
-        screen_click(v[0] + v[2] // 2, v[1] + v[3] // 2); time.sleep(4); desk(f'anyway-pressed-{n}'); say('windows', windows()); dialogs('Open Anyway'); time.sleep(5); desk(f'anyway-box-{n}'); w = windows(); say('windows', w); dialogs()
-        if any(x[0] == 'SecurityAgent' or 'uthenticat' in str(x[0]) for x in w): say('IT ASKS FOR THE PASSWORD: not answered'); key('Escape'); return
-        if pid(): say('IT STARTED', n); game('anyway'); title('red'); gone('open anyway'); return
+    "README's other way, the download's mark still on: refused, Done, System Settings, Privacy & Security, Open Anyway; a question for a password is not answered"
+    for n in range(1, 5):
+        if not dialogs(): sh('open', FOLDER / 'play.command', to=12); time.sleep(4)
+        desk(f'anyway-refused-{n}')
+        if pid(): time.sleep(4); say('A GAME RUNS', n, sh('ps', '-o', 'command=', '-p', str(pid()), quiet=True)); W.pid = pid(); W.find() and shot(f'anyway-runs-{n}'); say('Terminal says', terminal()[-500:]); title('red'); gone(f'anyway {n}'); return
+        if not dialogs('Done'): say('NO BOX', n, windows(), 'Terminal says', terminal()[-500:]); continue
+        time.sleep(1); sh('osascript', '-e', 'tell application "System Settings" to quit', quiet=True); time.sleep(2); sh('open', 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security'); time.sleep(9); desk(f'anyway-settings-{n}')
+        w = windows_of('System Settings'); say('settings', w)
+        if not w: return
+        screen_click(w[0][3] + 634, w[0][4] + 396); time.sleep(4); desk(f'anyway-pressed-{n}'); w = windows(); say('windows', w); k = dialogs('Open Anyway'); time.sleep(6); desk(f'anyway-box-{n}'); w = windows(); say('windows', w); dialogs()
+        if any('ecurityAgent' in str(x[0]) or 'uthenticat' in str(x[0]) for x in w): say('IT ASKS FOR THE PASSWORD: not answered'); key('Escape'); return
 def state(what): say('STATE', what, 'clock', clock() if W.find() else '-', 'window', W.b and dict(W.b), 'front', W.active(), 'minimised', W.iconic()); [say('   ', l[:200]) for l in logs()[-1].read_text(errors='replace').splitlines() if 'Window:' in l][-1:]
 def window():
     "full screen by the green button and by Ctrl+Cmd+F, back, minimise by the yellow button and Cmd+M, hide by Cmd+H, sizes"
@@ -212,6 +212,6 @@ def second():
     key('q', 'cmd'); gone('Cmd+Q in full screen')
 if ZIP.is_dir(): FOLDER = ZIP; scene(second)
 else:
-    for f in (rights, unpack, refused, unmark, first, quit_, killed_, readme_folder, second, anyway): scene(f)
+    for f in ([globals()[n] for n in sys.argv[3].split(',')] if len(sys.argv) > 3 else (rights, unpack, refused, unmark, first, quit_, killed_, readme_folder, second)): scene(f)
 if pid(): os.kill(pid(), 9)
 sh('ls', '-la', CONF); (OUT / 'player-logs').mkdir(exist_ok=True); [sh('cp', x, OUT / 'player-logs', quiet=True) for x in CONF.glob('*')]; say('end'); os._exit(0)
