@@ -91,6 +91,8 @@ pub(crate) struct VisionWorkspace {
     counted_cell_revision: Option<u64>,
     /// Each vision map's recount revision when `counted` was last in step with it.
     counted_recounts: PerPlayer<u64>,
+    /// The cells recent casts on `SimWorld::map` saw, for every player's map.
+    sight_cache: sim_map::SightCache,
     /// Indices of the cells set in each player's `known_blocked_cells`.
     known_blocked_lists: PerPlayer<Vec<usize>>,
     /// Indices of the cells set in each player's `known_unbuildable_cells` (plan
@@ -492,22 +494,37 @@ impl SimWorld {
         loop {
             match (old.peek().copied(), new.peek().copied()) {
                 (Some(gone), next) if next.is_none_or(|n| gone.key < n.key) => {
-                    self.vision_maps[gone.owner].remove_vision_source(&self.map, &gone.source);
+                    self.vision_maps[gone.owner].remove_vision_source_remembered(
+                        &self.map,
+                        &gone.source,
+                        &mut self.vision.sight_cache,
+                    );
                     old.next();
                 }
                 (Some(before), Some(after)) if before.key == after.key => {
                     if before.owner != after.owner
                         || !self.sees_the_same(&before.source, &after.source)
                     {
-                        self.vision_maps[before.owner]
-                            .remove_vision_source(&self.map, &before.source);
-                        self.vision_maps[after.owner].add_vision_source(&self.map, &after.source);
+                        self.vision_maps[before.owner].remove_vision_source_remembered(
+                            &self.map,
+                            &before.source,
+                            &mut self.vision.sight_cache,
+                        );
+                        self.vision_maps[after.owner].add_vision_source_remembered(
+                            &self.map,
+                            &after.source,
+                            &mut self.vision.sight_cache,
+                        );
                     }
                     old.next();
                     new.next();
                 }
                 (_, Some(added)) => {
-                    self.vision_maps[added.owner].add_vision_source(&self.map, &added.source);
+                    self.vision_maps[added.owner].add_vision_source_remembered(
+                        &self.map,
+                        &added.source,
+                        &mut self.vision.sight_cache,
+                    );
                     new.next();
                 }
                 _ => return,
