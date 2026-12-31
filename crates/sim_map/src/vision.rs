@@ -151,6 +151,102 @@ struct Reach {
     detects: bool,
 }
 
+/// Slots of a [`SightCache`]: a power of two, [`SIGHT_CACHE_BITS`] bits of a key's mix.
+const SIGHT_CACHE_SLOTS: usize = 1 << SIGHT_CACHE_BITS;
+const SIGHT_CACHE_BITS: u32 = 13;
+
+/// All a sight cast reads besides the map's cells: two sources with one key see the same cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SightKey {
+    /// The source's cell.
+    center: (u32, u32),
+    /// Whether the source looks over cliffs and into blockers.
+    air: bool,
+    /// The sight radius, world units.
+    radius: SimScalar,
+    /// The highest surface the source sees, world units: only a source on a ramp varies it
+    /// inside one cell.
+    ceiling: SimScalar,
+}
+
+impl SightKey {
+    /// The key's slot, below [`SIGHT_CACHE_SLOTS`]. Which slot a key takes decides only what is
+    /// remembered, never what is seen.
+    fn slot(self) -> usize {
+        const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
+        let cell = (u64::from(self.center.1) << 32) | u64::from(self.center.0);
+        let mut mixed = (cell ^ u64::from(self.air)).wrapping_mul(MIX);
+        for part in [self.radius.raw(), self.ceiling.raw()] {
+            mixed = (mixed.rotate_left(29) ^ part.cast_unsigned()).wrapping_mul(MIX);
+        }
+        usize::try_from(mixed >> (u64::BITS - SIGHT_CACHE_BITS)).unwrap_or(0)
+    }
+}
+
+/// One remembered cast: the indices of the cells it saw, each once.
+#[derive(Debug, Clone, Default)]
+struct SightSlot {
+    key: Option<SightKey>,
+    cells: Vec<u32>,
+}
+
+/// The map a [`SightCache`]'s casts were walked on, and the width their cell indices count by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CastOn {
+    cell_revision: u64,
+    map_size: (u32, u32),
+    vision_width: u32,
+}
+
+/// The cells recent sight casts saw, so that an equal cast marks them without walking its rays
+/// ([`PlayerVisionMap::add_vision_source_remembered`]).
+///
+/// One cache serves the vision maps of every player on one [`GameMap`]. It forgets everything
+/// when the map's [`GameMap::cell_revision`] or size changes, and a cast it does not remember is
+/// walked as before, so it never changes what a source sees. It must not be shared between two
+/// maps: they may hold different cells under one revision.
+// PERFORMANCE RATIONALE:
+// Why: A source that changes its cell is cast twice, out of the old cell and into the new, and
+//      each cast walked every ray: about 460 ray steps for 200 cells seen, 136 casts a tick in a
+//      400-unit battle (15 % of the step). The removal repeats the walk that added the source,
+//      and half the additions repeat one that another unit of the same cell made before.
+// What: A table of 8192 slots, each the cell list of the last cast whose key mixed to it; a cast
+//      whose key is in its slot marks the list instead of walking.
+// Trade-off: Up to a list of cells a slot stays allocated (some megabytes in a long match), and
+//      the lists are only as good as the key: `SightKey` must name everything a cast reads that
+//      is not a cell of the map, and every edit of a cell must change the cell revision.
+#[derive(Debug, Clone, Default)]
+pub struct SightCache {
+    cast_on: Option<CastOn>,
+    slots: Vec<SightSlot>,
+    remembered: u64,
+    walked: u64,
+}
+
+impl SightCache {
+    /// How many casts marked a remembered list and how many walked their rays, since the cache
+    /// was made: `(remembered, walked)`.
+    #[must_use]
+    pub const fn casts(&self) -> (u64, u64) {
+        (self.remembered, self.walked)
+    }
+
+    /// The slot of `key` for casts on `on`, after forgetting every cast walked on anything else.
+    fn slot(&mut self, on: CastOn, key: SightKey) -> Option<&mut SightSlot> {
+        if self.cast_on != Some(on) {
+            self.cast_on = Some(on);
+            for slot in &mut self.slots {
+                slot.key = None;
+            }
+        }
+        if self.slots.is_empty() {
+            self.slots
+                .resize_with(SIGHT_CACHE_SLOTS, SightSlot::default);
+        }
+        self.slots.get_mut(key.slot())
+    }
+}
+
 /// Vision source query parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VisionSource {
@@ -166,6 +262,16 @@ pub struct VisionSource {
     /// `2026-11-23-vision-and-detection` D-2; owner answer Q0101 2(b)). A detected cell gives
     /// no sight: a concealed unit there is a target only where its player also sees it.
     pub detection_radius: SimScalar,
+}
+
+/// Whether `source` looks down on the ground: no cliff or sight blocker stops its rays.
+const fn sees_from_above(source: &VisionSource) -> bool {
+    matches!(source.mover_type, MoverType::Air | MoverType::CliffWalker)
+}
+
+/// The highest surface `source` sees from where it stands, world units.
+fn sight_ceiling(map: &GameMap, source: &VisionSource) -> SimScalar {
+    map.terrain_altitude_scalar(source.pos) + MAX_UPHILL_SIGHT
 }
 
 /// The sight a watchtower gives its controlling player.
@@ -274,6 +380,74 @@ impl PlayerVisionMap {
         self.cast(map, source, SightChange::Remove);
     }
 
+    /// [`Self::add_vision_source`], marking the cells `cache` remembers for an equal cast, or
+    /// walking the rays and remembering what they saw. The map is left exactly as
+    /// [`Self::add_vision_source`] leaves it.
+    pub fn add_vision_source_remembered(
+        &mut self,
+        map: &GameMap,
+        source: &VisionSource,
+        cache: &mut SightCache,
+    ) {
+        self.cast_remembered(map, source, SightChange::Add, cache);
+    }
+
+    /// [`Self::remove_vision_source`] through `cache`, as
+    /// [`Self::add_vision_source_remembered`].
+    pub fn remove_vision_source_remembered(
+        &mut self,
+        map: &GameMap,
+        source: &VisionSource,
+        cache: &mut SightCache,
+    ) {
+        self.cast_remembered(map, source, SightChange::Remove, cache);
+    }
+
+    /// [`Self::cast`] with the sight pass taken from `cache` when it remembers the source's key.
+    fn cast_remembered(
+        &mut self,
+        map: &GameMap,
+        source: &VisionSource,
+        change: SightChange,
+        cache: &mut SightCache,
+    ) {
+        let Ok(center) = map.world_to_cell(source.pos) else {
+            return;
+        };
+        let key = SightKey {
+            center,
+            air: sees_from_above(source),
+            radius: source.sight_radius,
+            ceiling: sight_ceiling(map, source),
+        };
+        let on = CastOn {
+            cell_revision: map.cell_revision(),
+            map_size: (map.width(), map.height()),
+            vision_width: self.width,
+        };
+        match cache.slot(on, key) {
+            Some(slot) if slot.key == Some(key) => {
+                let sees = Reach {
+                    sees: true,
+                    detects: false,
+                };
+                for &cell in &slot.cells {
+                    self.mark(cell as usize, sees, change);
+                }
+                cache.remembered += 1;
+            }
+            Some(slot) => {
+                slot.key = None;
+                slot.cells.clear();
+                self.cast_sight(map, source, center, change, Some(&mut slot.cells));
+                slot.key = Some(key);
+                cache.walked += 1;
+            }
+            None => self.cast_sight(map, source, center, change, None),
+        }
+        self.cast_detection(map, center, source.detection_radius, change);
+    }
+
     /// Records one source seeing the cell at `index` when `sees`, and detecting it when
     /// `detects`. `Remove` takes back exactly what `Add` or `Tally` counted with the same flags.
     #[inline]
@@ -312,7 +486,7 @@ impl PlayerVisionMap {
         let Ok(center) = map.world_to_cell(source.pos) else {
             return;
         };
-        self.cast_sight(map, source, center, change);
+        self.cast_sight(map, source, center, change, None);
         self.cast_detection(map, center, source.detection_radius, change);
     }
 
@@ -360,13 +534,15 @@ impl PlayerVisionMap {
 
     /// Walks `source`'s sight rays from cell `center` to its sight radius and marks the cells
     /// they reach as seen, stopping each ray at a cliff, ramp crest or sight blocker it may not
-    /// see past.
+    /// see past. The index of each cell marked is pushed to `seen`, if given. Which cells are
+    /// seen depends on the map's cells and on the source's [`SightKey`] alone.
     fn cast_sight(
         &mut self,
         map: &GameMap,
         source: &VisionSource,
         (center_x, center_y): (u32, u32),
         change: SightChange,
+        mut seen: Option<&mut Vec<u32>>,
     ) {
         let Ok(center_cell) = map.cell(center_x, center_y) else {
             return;
@@ -374,8 +550,8 @@ impl PlayerVisionMap {
 
         let source_cliff = center_cell.cliff_level;
         let source_on_ramp = center_cell.ramp.is_some();
-        let sight_ceiling = map.terrain_altitude_scalar(source.pos) + MAX_UPHILL_SIGHT;
-        let is_air = matches!(source.mover_type, MoverType::Air | MoverType::CliffWalker);
+        let sight_ceiling = sight_ceiling(map, source);
+        let is_air = sees_from_above(source);
         let source_in_blocker = center_cell.flags.contains(CellFlags::LOS_BLOCKER);
 
         let reach = source.sight_radius;
@@ -397,6 +573,9 @@ impl PlayerVisionMap {
         let center_idx = (center_y as usize) * (self.width as usize) + (center_x as usize);
         self.visited_in_source[center_idx] = self.current_source_gen;
         self.mark(center_idx, sees, change);
+        if let Some(seen) = seen.as_deref_mut() {
+            seen.push(center_y * self.width + center_x);
+        }
 
         if r_int == 0 {
             return;
@@ -467,6 +646,9 @@ impl PlayerVisionMap {
                 if self.visited_in_source[t_idx] != self.current_source_gen {
                     self.visited_in_source[t_idx] = self.current_source_gen;
                     self.mark(t_idx, sees, change);
+                    if let Some(seen) = seen.as_deref_mut() {
+                        seen.push(ty * self.width + tx);
+                    }
                 }
             }
         }
@@ -601,6 +783,137 @@ mod incremental_tests {
         assert_eq!(incremental.states(), full.states());
         assert_eq!(incremental.visible_counter(), full.visible_counter());
         assert_eq!(incremental.detector_counter(), full.detector_counter());
+        Ok(())
+    }
+
+    /// The map with `source` added the plain way, and through `cache`.
+    fn added(
+        map: &GameMap,
+        source: &VisionSource,
+        cache: &mut SightCache,
+    ) -> (PlayerVisionMap, PlayerVisionMap) {
+        let mut walked = recount(map, &[]);
+        walked.add_vision_source(map, source);
+        let mut remembered = recount(map, &[]);
+        remembered.add_vision_source_remembered(map, source, cache);
+        (walked, remembered)
+    }
+
+    fn assert_same(walked: &PlayerVisionMap, remembered: &PlayerVisionMap, what: &str) {
+        assert_eq!(remembered.states(), walked.states(), "{what}");
+        assert_eq!(
+            remembered.visible_counter(),
+            walked.visible_counter(),
+            "{what}"
+        );
+        assert_eq!(
+            remembered.detector_counter(),
+            walked.detector_counter(),
+            "{what}"
+        );
+    }
+
+    /// Every cell of the map, at more sight radii than the cache has slots for, cast twice: a
+    /// remembered cast, one that pushed another out of its slot and one walked afresh all leave
+    /// the map as the plain cast does, and taking a source out leaves it as it was.
+    #[test]
+    fn remembered_casts_leave_the_map_as_walked_ones() -> crate::Result<()> {
+        let map = terrain()?;
+        let mut cache = SightCache::default();
+        let empty = recount(&map, &[]);
+        let mut keys = 0;
+        for round in 0..2 {
+            for quarter in 4..20 {
+                for cell in 0..24 * 24 {
+                    let mut source = source(cell % 24, cell / 24, quarter % 3 == 0);
+                    source.sight_radius = SimScalar::from_i32(quarter) / 4;
+                    if quarter % 2 == 0 {
+                        source.mover_type = MoverType::Air;
+                    }
+                    let what = format!("round {round}, radius {quarter}/4, cell {cell}");
+                    let (walked, mut remembered) = added(&map, &source, &mut cache);
+                    assert_same(&walked, &remembered, &what);
+                    remembered.remove_vision_source_remembered(&map, &source, &mut cache);
+                    assert_eq!(remembered.visible_counter(), empty.visible_counter());
+                    assert_eq!(remembered.detector_counter(), empty.detector_counter());
+                    keys += 1;
+                }
+            }
+        }
+        let (remembered, walked) = cache.casts();
+        assert_eq!(remembered + walked, 2 * keys);
+        assert!(keys / 2 > SIGHT_CACHE_SLOTS as u64, "slots are fought over");
+        assert!(walked > keys / 2, "a key pushed out is walked again");
+        assert!(remembered >= keys, "each removal follows its addition");
+        Ok(())
+    }
+
+    /// The cache trusted blindly would see through a cliff raised after the cast it remembers.
+    #[test]
+    fn an_edited_map_forgets_its_remembered_casts() -> crate::Result<()> {
+        let mut map = terrain()?;
+        let watcher = source(4, 4, false);
+        let mut cache = SightCache::default();
+        let (before, _) = added(&map, &watcher, &mut cache);
+        assert_eq!(cache.casts(), (0, 1));
+        map.cell_mut(4, 6)?.cliff_level = CliffLevel(1);
+        let (walked, remembered) = added(&map, &watcher, &mut cache);
+        assert_ne!(
+            walked.visible_counter(),
+            before.visible_counter(),
+            "the cliff hides cells"
+        );
+        assert_same(&walked, &remembered, "after the edit");
+        assert_eq!(
+            cache.casts(),
+            (0, 2),
+            "the cast before the edit is forgotten"
+        );
+        let (_, again) = added(&map, &watcher, &mut cache);
+        assert_same(&walked, &again, "remembered after the edit");
+        assert_eq!(cache.casts(), (1, 2));
+        Ok(())
+    }
+
+    /// Two sources in one ramp cell at different heights see different cells, and the cache
+    /// keeps them apart; so it does a ground and an air source of one cell.
+    #[test]
+    fn remembered_casts_tell_height_and_mover_apart() -> crate::Result<()> {
+        let map = terrain()?;
+        let at = |y_sixteenths: i32| VisionSource {
+            pos: SimVec2::new(
+                SimScalar::from_i32(9) + SimScalar::HALF,
+                SimScalar::from_i32(y_sixteenths) / 16,
+            ),
+            ..source(9, 0, false)
+        };
+        let mut cache = SightCache::default();
+        let mut differing = 0;
+        for y in 8 * 16..11 * 16 - 1 {
+            let (low, high) = (at(y), at(y + 1));
+            let (walked_low, remembered_low) = added(&map, &low, &mut cache);
+            let (walked_high, remembered_high) = added(&map, &high, &mut cache);
+            assert_same(&walked_low, &remembered_low, "the lower source");
+            assert_same(&walked_high, &remembered_high, "the higher source");
+            let same_cell = map.world_to_cell(low.pos)? == map.world_to_cell(high.pos)?;
+            if same_cell && walked_low.visible_counter() != walked_high.visible_counter() {
+                differing += 1;
+            }
+        }
+        assert!(differing > 0, "a step up a ramp cell shows more");
+        let ground = source(4, 10, false);
+        let air = VisionSource {
+            mover_type: MoverType::Air,
+            ..ground
+        };
+        let (walked_ground, remembered_ground) = added(&map, &ground, &mut cache);
+        let (walked_air, remembered_air) = added(&map, &air, &mut cache);
+        assert_ne!(
+            walked_ground.visible_counter(),
+            walked_air.visible_counter()
+        );
+        assert_same(&walked_ground, &remembered_ground, "ground");
+        assert_same(&walked_air, &remembered_air, "air");
         Ok(())
     }
 

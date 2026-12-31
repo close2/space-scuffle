@@ -3,7 +3,7 @@
 //! # Architectural Responsibilities
 //! This module owns RTS camera locomotion, 58° perspective pitch projection, smooth WASD/arrow
 //! keyboard panning, middle-mouse grab-scroll, scroll-wheel exponential zoom, and hotkey
-//! camera bookmarks (Ctrl+F1..F4 save, F1..F4 recall). Its keys live in [`crate::input_bindings`].
+//! camera bookmarks (Shift or Ctrl+F1..F4 save, F1..F4 recall). Its keys live in [`crate::input_bindings`].
 //!
 //! # Invariants
 //! - Pitch angle is fixed at 58.0 degrees (`~1.012` radians) matching classical RTS overview framing.
@@ -20,7 +20,7 @@
 use crate::battle_presentation::BattleProfile;
 use crate::input_bindings::{
     any_pressed, CAMERA_BOOKMARK_KEYS, CONTROL_MODIFIERS, PAN_BACK_KEYS, PAN_FORWARD_KEYS,
-    PAN_LEFT_KEYS, PAN_RIGHT_KEYS,
+    PAN_LEFT_KEYS, PAN_RIGHT_KEYS, SHIFT_MODIFIERS,
 };
 use crate::opening_view::OpeningSights;
 use crate::world_pointer::{PointerStep, WorldPointer};
@@ -433,10 +433,10 @@ pub fn camera_control_system(
         }
     }
 
-    // 4. Camera Bookmarks (Ctrl+F1..F4 save, F1..F4 recall)
+    // 4. Camera Bookmarks (Shift or Ctrl+F1..F4 save, F1..F4 recall)
     for key in CAMERA_BOOKMARK_KEYS {
         if ownership.keyboard && keyboard.just_pressed(key) {
-            if ctrl {
+            if ctrl || any_pressed(&keyboard, &SHIFT_MODIFIERS) {
                 cam.save_bookmark(key);
             } else {
                 cam.recall_bookmark(&key);

@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent};
 use bevy_egui::{egui, EguiContext, EguiUserTextures};
+use client::input_bindings::{CAMERA_BOOKMARK_KEYS, CONTROL_MODIFIERS, SHIFT_MODIFIERS};
 use client::input_policy::{InputOwnership, UiGeometry, ViewportCoordinates};
 use std::time::Duration;
 
@@ -91,6 +92,38 @@ fn keyboard_pan_follows_projected_forward_and_focus_blocks_it() -> TestResult {
             .target,
         moved
     );
+    Ok(())
+}
+
+/// macOS never gives the game Ctrl with F1 to F4.
+#[test]
+fn shift_or_ctrl_with_a_function_key_stores_the_place_that_the_key_alone_shows() -> TestResult {
+    fn tap(app: &mut App, keys: &[KeyCode]) {
+        let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        for &key in keys {
+            keyboard.press(key);
+        }
+        app.update();
+        let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keyboard.reset_all();
+    }
+    let (mut app, _, camera) = camera_app();
+    let modifiers = SHIFT_MODIFIERS.into_iter().chain(CONTROL_MODIFIERS);
+    for (modifier, key) in modifiers.zip(CAMERA_BOOKMARK_KEYS) {
+        let place = Vec2::new(3.0, 2.0);
+        for (target, keys, shown) in [
+            (place, &[modifier, key][..], place),
+            (Vec2::ZERO, &[], Vec2::ZERO),
+            (Vec2::ZERO, &[key], place),
+        ] {
+            let mut view = app.world_mut().get_mut::<client::RtsCamera>(camera);
+            view.as_mut().ok_or("camera missing")?.target = target;
+            tap(&mut app, keys);
+            let view = app.world().get::<client::RtsCamera>(camera);
+            let target = view.ok_or("camera missing")?.target;
+            assert_eq!(target, shown, "{modifier:?} {keys:?}");
+        }
+    }
     Ok(())
 }
 

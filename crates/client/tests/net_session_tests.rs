@@ -1166,7 +1166,7 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     let own_end = address(&ben).unwrap();
     // A crash says no goodbye, which dropping the match would, and lets go of the files.
     let _silent = ben.app.world_mut().remove_resource::<NetMatch>();
-    drop(ben.app.world_mut().remove_resource::<SessionLink>());
+    crash(ben.app.world_mut().remove_resource::<SessionLink>());
 
     until(&mut [&mut ada], "an interruption", |all| {
         session(all[0]).unwrap().outage_left().is_some()
@@ -1283,10 +1283,25 @@ fn a_window_closed_while_the_match_is_interrupted_leaves_the_ticket_and_a_leave_
     }
 }
 
-/// Ends `client` as a crash does: nobody is told, and its socket and files are let go of.
-fn crash(client: Harness) {
+/// macOS ends a game on Cmd+Q without an `AppExit`: winit only says that its loop ends, and Bevy then
+/// clears the world.
+#[test]
+fn a_game_that_ends_without_an_exit_has_left_its_match_and_keeps_no_ticket() {
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let (mut ada, mut ben) = playing_from(ada, ben);
+    assert_eq!(tickets(homes[1].path()), 1);
+    ben.app.world_mut().clear_all();
+    assert_eq!(tickets(homes[1].path()), 0);
+    until(&mut [&mut ada], "the news", |all| net(all[0]).is_over());
+    assert_eq!(net(&ada).match_sign().unwrap().title, "Victory");
+}
+
+/// Ends `gone`, a client or a part of one, as a crash does: nobody is told, and its socket and files are
+/// let go of.
+fn crash<T>(gone: T) {
     let crashed = catch_unwind(AssertUnwindSafe(move || {
-        let _gone = client;
+        let _gone = gone;
         resume_unwind(Box::new("a crash"));
     }));
     assert!(crashed.is_err());
