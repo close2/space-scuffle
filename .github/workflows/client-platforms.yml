@@ -9,9 +9,9 @@ on:
         options: [windows, macos]
         default: windows
       play:
-        description: Arguments of tools/ci/platform_match/w7.py
+        description: Arguments of tools/ci/platform_match/w8.py
         type: string
-        default: --scenes start
+        default: --scenes files,programs
 
 permissions:
   contents: read
@@ -25,13 +25,13 @@ env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
   GH_TOKEN: ${{ github.token }}
-  PACKAGE_RUN: '52742786582'
+  PACKAGE_RUN: '52890673691'
 
 jobs:
   match:
     name: Match (${{ inputs.system }})
     runs-on: ${{ inputs.system == 'windows' && 'windows-latest' || 'macos-15' }}
-    timeout-minutes: 110
+    timeout-minutes: 59
     defaults:
       run:
         shell: bash
@@ -39,21 +39,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build the package of the branch
+      - name: Take the package that players get, and unpack it
         run: |
-          rustup toolchain install 1.100.0 --profile minimal
-          git fetch --depth 1 origin start-anyway
-          git worktree add ../game FETCH_HEAD
-          cd ../game
-          python3 tools/package/package.py --out "$RUNNER_TEMP/package"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN/artifacts" --jq ".artifacts[] | select(.name | contains(\"${{ inputs.system }}\")) | .id" | head -n 1)
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/package.zip"
           into="$RUNNER_TEMP/Jürgen Müller/Downloads"
           mkdir -p "$into"
-          rm "$RUNNER_TEMP"/package/*.zip
-          mv "$RUNNER_TEMP"/package/* "$into/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$RUNNER_TEMP/package.zip")' -DestinationPath '$(cygpath -w "$into")'"
+          else
+            unzip -q "$RUNNER_TEMP/package.zip" -d "$into"
+          fi
           player=$(cd "$into"/* && pwd)
           "$player/space-scuffle" --content-identity
           echo "PLAYER=$player" >> "$GITHUB_ENV"
-          cd "$GITHUB_WORKSPACE"; mkdir -p out
+          mkdir -p out
 
       - name: Tools of the player at the screen
         run: |
@@ -65,6 +65,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then pwsh -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true; fi
 
       - name: Vulkan loader, software driver, test layer and validation layer
+        if: contains(inputs.play, 'start')
         run: |
           ls -la /c/Windows/System32/vulkan* 2>&1 || true
           d="$RUNNER_TEMP/vk"; mkdir -p "$d"; cd "$d"
@@ -88,7 +89,7 @@ jobs:
         timeout-minutes: 50
         run: |
           if [ "$RUNNER_OS" = Windows ]; then player=$(cygpath -m "$PLAYER"); else player=$PLAYER; fi
-          "$PY" tools/ci/platform_match/w7.py "$player" out/match ${{ inputs.play }} 2>&1 | tee out/drive.log
+          "$PY" tools/ci/platform_match/w8.py "$player" out/match ${{ inputs.play }} 2>&1 | tee out/drive.log
 
       - name: Keep pictures, logs and records
         if: ${{ !cancelled() }}
@@ -98,4 +99,5 @@ jobs:
           path: |
             out
             !out/match/home-*
+            !out/match/icd
           retention-days: 7
