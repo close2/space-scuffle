@@ -875,7 +875,8 @@ pub(in crate::skirmish) fn report_session(
 }
 
 /// Writes down a match that the program's end cuts short, if every match is recorded, and leaves
-/// its ticket if the other player could not hear the goodbye.
+/// its ticket if the other player could not hear the goodbye. An end without [`AppExit`] is left to
+/// the [`TicketKeeper`].
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"

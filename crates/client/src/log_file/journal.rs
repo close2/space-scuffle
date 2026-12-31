@@ -3,11 +3,13 @@
 //! # Responsibility
 //! [`JournalPlugin`] adds to the log what a player's report leaves open: the window, which match began,
 //! who paused it and for how long, how it was interrupted and went on, who left or surrendered, how it
-//! ended, and once a minute how smoothly it ran. It only reads, and only a client with a
+//! ended, whether the game was closed in the middle of it, and once a minute how smoothly it ran. It only reads, and only a client with a
 //! [`LogFile`](super::LogFile) has it.
 //!
 //! # Invariants
 //! - No line for every picture. A line comes with an event or with the end of a minute.
+//! - A game that is closed on purpose says so, also where the system ends it without an [`AppExit`], as
+//!   macOS does on Cmd+Q: the world is dropped then, and the journal with it.
 //! - No player's name and no address is in a line.
 
 use std::time::Duration;
@@ -19,6 +21,7 @@ use sim_types::{MatchResult, PlayerId};
 
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::session::BattleSession;
+use crate::log_file::LogFile;
 use crate::net_match::{hang_up_at_exit, Interruption, NetMatch};
 use crate::runtime_battle::BattleDefinition;
 
@@ -30,7 +33,51 @@ pub struct JournalPlugin;
 
 impl Plugin for JournalPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Last, write_journal.before(hang_up_at_exit));
+        let log = app.world().get_resource::<LogFile>().cloned();
+        app.insert_resource(KeptJournal {
+            journal: Journal::default(),
+            log,
+            told_size: None,
+            is_closed: false,
+        })
+        .add_systems(Last, write_journal.before(hang_up_at_exit));
+    }
+}
+
+/// The journal of this start, which has its last line when the game is closed.
+#[derive(Resource, Debug)]
+struct KeptJournal {
+    journal: Journal,
+    /// Where the last line must be before the program is gone.
+    log: Option<LogFile>,
+    /// The size of the window the log has, in physical pixels, until the next match tells it again.
+    told_size: Option<UVec2>,
+    is_closed: bool,
+}
+
+impl KeptJournal {
+    /// Writes what the end of the program does to the match, once.
+    fn close(&mut self) {
+        if !std::mem::replace(&mut self.is_closed, true) {
+            if let Some(text) = self.journal.closing() {
+                info!("{text}");
+            }
+        }
+    }
+}
+
+impl Drop for KeptJournal {
+    fn drop(&mut self) {
+        // A panic is in the log already, and nobody has closed the game.
+        if self.is_closed || std::thread::panicking() {
+            return;
+        }
+        info!("The game is being closed.");
+        self.close();
+        // `main` may not get to it any more.
+        if let Some(log) = &self.log {
+            log.flush();
+        }
     }
 }
 
@@ -170,6 +217,17 @@ impl Journal {
     fn is_new(&self, battle: Option<MatchView>) -> bool {
         let known = self.current.map(|it| it.generation);
         battle.is_some_and(|it| known != Some(it.generation))
+    }
+
+    /// The line about a match that runs while the program is closed.
+    fn closing(&self) -> Option<String> {
+        let running = self.current.filter(|it| it.is_running());
+        let MatchView { tick, .. } = running.filter(|it| self.abandoned != Some(it.generation))?;
+        Some(if self.was_interrupted || self.was_returning {
+            format!("The game is closed at tick {tick} of a match that was interrupted.")
+        } else {
+            format!("The game is closed: this player left the running match at tick {tick}.")
+        })
     }
 
     fn follow_line(
@@ -373,10 +431,12 @@ fn write_journal(
     net: Option<Res<'_, NetMatch>>,
     definition: Option<Res<'_, BattleDefinition>>,
     window: Query<'_, '_, &Window, With<PrimaryWindow>>,
-    mut journal: Local<'_, Journal>,
-    mut told_size: Local<'_, Option<UVec2>>,
+    exits: EventReader<'_, '_, AppExit>,
+    mut kept: ResMut<'_, KeptJournal>,
 ) {
     let net = net.as_deref();
+    let kept = &mut *kept;
+    let journal = &mut kept.journal;
     let own = definition
         .as_deref()
         .and_then(|it| it.scenario.local_player_id());
@@ -386,11 +446,11 @@ fn write_journal(
             info!("{}", beginning(definition, net.is_some()));
         }
         // Told again with every match: it may have changed since the start.
-        *told_size = None;
+        kept.told_size = None;
     }
-    if let (None, Ok(window)) = (*told_size, window.get_single()) {
+    if let (None, Ok(window)) = (kept.told_size, window.get_single()) {
         info!("{}", size(window));
-        *told_size = Some(window.physical_size());
+        kept.told_size = Some(window.physical_size());
     }
     let line = net.map(|net| LineView {
         end: net.end_reason(),
@@ -406,15 +466,24 @@ fn write_journal(
     for text in journal.follow(view, line, time.delta()) {
         info!("{text}");
     }
+    if !exits.is_empty() {
+        kept.close();
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+    use std::time::SystemTime;
+
+    use bevy::log::tracing_subscriber::{fmt, layer::SubscriberExt as _, registry};
+    use bevy::utils::tracing::subscriber::with_default;
     use sim_types::Tick;
 
     use super::*;
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    type AnyError = Box<dyn std::error::Error>;
+    type TestResult = Result<(), AnyError>;
 
     /// What the pictures of one match show, and the lines they are worth.
     type Case<'a> = (
@@ -442,6 +511,76 @@ mod tests {
             behind: PICTURE,
             left_out: Duration::ZERO,
         }
+    }
+
+    /// The lines a journal leaves in the file of the log when it goes as `end` says.
+    fn left_by(journal: Journal, end: impl FnOnce(KeptJournal)) -> Result<Vec<String>, AnyError> {
+        let folder = tempfile::tempdir()?;
+        let log = LogFile::within(folder.path(), SystemTime::now())?;
+        let kept = KeptJournal {
+            journal,
+            log: Some(log.clone()),
+            told_size: None,
+            is_closed: false,
+        };
+        let lines = fmt::layer().with_ansi(false).with_writer(log.clone());
+        with_default(registry().with(lines), || end(kept));
+        // Nothing is flushed here: the program may be gone already.
+        let text = std::fs::read_to_string(log.path())?;
+        let ours = text.lines().filter_map(|line| line.split_once("journal: "));
+        Ok(ours.map(|(_, line)| line.to_owned()).collect())
+    }
+
+    #[test]
+    fn a_game_closed_on_purpose_says_what_becomes_of_its_match() -> TestResult {
+        const LEFT: &str = "The game is closed: this player left the running match at tick 8.";
+        const CUT: &str = "The game is closed at tick 8 of a match that was interrupted.";
+        const CLOSED: &str = "The game is being closed.";
+        let interrupted = LineView {
+            is_interrupted: true,
+            ..LINE
+        };
+        let over = LineView {
+            end: Some(&EndReason::PeerLeft),
+            ..LINE
+        };
+        let decided = MatchView {
+            result: MatchResult::Draw { tick: Tick(8) },
+            ..at(8)
+        };
+        for (battle, line, last) in [
+            (Some(at(8)), Some(LINE), Some(LEFT)),
+            (Some(at(8)), None, Some(LEFT)),
+            (Some(at(8)), Some(interrupted), Some(CUT)),
+            (Some(at(8)), Some(over), None),
+            (Some(decided), Some(LINE), None),
+            (Some(at(0)), Some(LINE), None),
+            (None, None, None),
+        ] {
+            let journal = || {
+                let mut journal = Journal::default();
+                journal.follow(battle, line, PICTURE);
+                journal
+            };
+            let last: Vec<_> = last.into_iter().collect();
+            // As with an `AppExit`, after which `main` has the last word and waits for the file.
+            let exits = left_by(journal(), |mut kept| {
+                kept.close();
+                kept.log.iter().for_each(LogFile::flush);
+            })?;
+            assert_eq!(exits, last);
+            let dropped = left_by(journal(), drop)?;
+            assert_eq!(dropped, [&[CLOSED][..], &last].concat());
+            let panicked = left_by(journal(), |kept| {
+                let panic = catch_unwind(AssertUnwindSafe(move || {
+                    let _gone = kept;
+                    resume_unwind(Box::new("a panic"));
+                }));
+                assert!(panic.is_err());
+            })?;
+            assert_eq!(panicked, [""; 0]);
+        }
+        Ok(())
     }
 
     #[test]
