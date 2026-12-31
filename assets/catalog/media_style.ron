@@ -1298,6 +1298,9 @@
             "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))) }),
             "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))) }),
         },
+        // grav_harvester: both seam repairs are accepted by the scale lock. The cross-fade of 2 stays: the body is
+        // still, so nothing doubles, and only the thruster flame, which ends in another shape than it starts
+        // (minerals), is blended; the step at the restart is then no larger than the steps between other pictures.
         "grav_harvester": {
             "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
             "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
