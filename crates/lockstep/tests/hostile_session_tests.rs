@@ -269,7 +269,9 @@ impl Attacker {
             if self.rng.gen::<bool>() {
                 session.receive(machine(1), &datagram);
             } else if !session.receive_from_elsewhere(&datagram) {
-                answers += session.answer_elsewhere(&datagram).map_or(0, |it| it.len());
+                answers += session
+                    .answer_elsewhere(machine(7), &datagram)
+                    .map_or(0, |it| it.len());
             }
             if !has_token {
                 // Before time passes: only what the datagram itself brought about. The rest is what
@@ -379,7 +381,9 @@ fn a_player_who_comes_back_again_and_again_gets_one_record_a_second() -> TestRes
         let mut guest = back(key, token)?;
         let question = guest.outgoing().ok_or("a question")?;
         assert!(!host.receive_from_elsewhere(&question));
-        let offer = host.answer_elsewhere(&question).ok_or("an offer")?;
+        let offer = host
+            .answer_elsewhere(machine(7), &question)
+            .ok_or("an offer")?;
         guest.receive(machine(0), &offer);
         let request = guest.outgoing().ok_or("a request")?;
         Ok(host.receive_from_elsewhere(&request))

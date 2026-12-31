@@ -240,7 +240,9 @@ impl Pair {
                         self.sides[side].receive(machine(from), &datagram);
                     } else if self.sides[side].receive_from_elsewhere(&datagram) {
                         self.peer[side] = from;
-                    } else if let Some(answer) = self.sides[side].answer_elsewhere(&datagram) {
+                    } else if let Some(answer) =
+                        self.sides[side].answer_elsewhere(machine(from), &datagram)
+                    {
                         self.network
                             .send(self.now, self.address[side], from, &answer);
                     }

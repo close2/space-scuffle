@@ -15,7 +15,8 @@
 //! - A host answers whoever writes to it until the session accepts a guest. From then on each side
 //!   writes to one address only. It changes when a datagram from another one proves to be the
 //!   peer's ([`Lockstep::receive_from_elsewhere`]). No other sender is believed, and none is
-//!   answered but a guest that asks for a match ([`Lockstep::answer_elsewhere`]).
+//!   answered but a guest that asks for a match ([`Lockstep::answer_elsewhere`]), among them this host's
+//!   own, which may read the offer at another address than the one its accepted hello came from.
 //! - A host answers from the address of its own that its guest writes to, which is the only one the
 //!   guest's router lets in ([`Way`]). It follows what the session takes for the guest's, never a stranger.
 //!   A guest leaves its own address to the system: the host's router lets in any, and so the match
@@ -442,7 +443,9 @@ impl UdpLink {
                     self.is_heard = true;
                     self.others.clear();
                     self.sought.clear();
-                } else if let Some(answer) = session.answer_elsewhere(&buffer[..length]) {
+                } else if let Some(answer) =
+                    session.answer_elsewhere(sender.ip(), &buffer[..length])
+                {
                     // That a stranger cannot be answered is no fault of this session's socket.
                     self.sockets.send(&answer, way).ok();
                 }
