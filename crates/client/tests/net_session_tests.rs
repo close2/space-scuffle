@@ -206,13 +206,36 @@ fn assert_closed(harness: &Harness, address: SocketAddr) {
     UdpSocket::bind(address).expect("the port must be free again");
 }
 
-/// Lets both clients play until each has run `ticks`, and returns what they ran.
+/// The first tick both sides ran and how many both did, or `None` while a side has run none.
+///
+/// After an interruption one side goes on before the other and stays ahead for some seconds. It counts
+/// from a later tick, and what it runs at the end the other has not run yet.
+fn in_common(ran: &[Vec<RanTick>; 2]) -> Option<(u32, usize)> {
+    let [ours, theirs] = ran.each_ref().map(|ran| {
+        let ends = ran.first().zip(ran.last());
+        ends.map(|(first, last)| (first.bundle.tick.0, last.bundle.tick.0 + 1))
+    });
+    let (ours, theirs) = ours.zip(theirs)?;
+    let first = ours.0.max(theirs.0);
+    let end = ours.1.min(theirs.1);
+    Some((first, end.saturating_sub(first) as usize))
+}
+
+/// The ticks each side ran, for the message of a failure: the first, the last and how many.
+fn spans(ran: &[Vec<RanTick>; 2]) -> [String; 2] {
+    ran.each_ref().map(|ran| {
+        let ends = [ran.first(), ran.last()].map(|tick| tick.map(|tick| tick.bundle.tick.0));
+        format!("{ends:?}, {} ticks", ran.len())
+    })
+}
+
+/// Lets both clients play until there are `ticks` that both have run, and returns what they ran.
 fn play(clients: &mut [&mut Harness; 2], ticks: usize, march_at: usize) -> [Vec<RanTick>; 2] {
     let mut ran = [Vec::new(), Vec::new()];
     let mut ordered = [false; 2];
     let begun = Instant::now();
-    while ran.iter().any(|ran| ran.len() < ticks) {
-        assert!(begun.elapsed() < LIMIT, "{:?}", ran.map(|ran| ran.len()));
+    while in_common(&ran).is_none_or(|(_, both)| both < ticks) {
+        assert!(begun.elapsed() < LIMIT, "{:?}", spans(&ran));
         let frame = Instant::now();
         for (side, client) in clients.iter_mut().enumerate() {
             client.step(1);
@@ -281,8 +304,7 @@ fn two_clients_play_from_the_setup_to_a_goodbye() {
     agree(&mut ada, &mut ben, place);
 
     let ran = play(&mut [&mut ada, &mut ben], TICKS, 50);
-    let common = ran[0].len().min(ran[1].len());
-    assert_eq!(ran[0][..common], ran[1][..common]);
+    assert_equal_worlds(&ran, TICKS);
     let given = |player| {
         let commands = ran[0].iter().flat_map(|tick| &tick.bundle.commands);
         commands
@@ -1292,16 +1314,21 @@ fn feed_lines(harness: &Harness) -> usize {
     feed.lines().count()
 }
 
-/// Checks that both sides had the same world after every tick that both `ran`.
+/// Checks that neither side left a tick out, and that both had the same world after each of the ticks
+/// that both `ran`, `at_least` so many.
 fn assert_equal_worlds(ran: &[Vec<RanTick>; 2], at_least: usize) {
-    let first = ran[0][0].bundle.tick.max(ran[1][0].bundle.tick);
-    let [ours, theirs] = [0, 1].map(|side| {
-        let ticks = ran[side].iter();
-        ticks.skip_while(|tick| tick.bundle.tick < first)
+    for side in ran {
+        let follows = |pair: &[RanTick]| pair[1].bundle.tick.0 == pair[0].bundle.tick.0 + 1;
+        assert!(side.windows(2).all(follows), "a gap: {:?}", spans(ran));
+    }
+    let (first, both) = in_common(ran).expect("both sides ran");
+    assert!(both >= at_least, "{both} ticks: {:?}", spans(ran));
+    let [ours, theirs] = ran.each_ref().map(|ran| {
+        let ticks = ran.iter();
+        ticks.skip_while(|tick| tick.bundle.tick.0 < first)
     });
-    let both: Vec<_> = ours.zip(theirs).collect();
-    assert!(both.len() >= at_least, "{} ticks", both.len());
-    assert!(both.iter().all(|(ours, theirs)| ours == theirs));
+    let mut pairs = ours.zip(theirs);
+    assert!(pairs.all(|(ours, theirs)| ours == theirs));
 }
 
 /// The guest's game crashes twice, then, in another match, the host's. Each time its player goes back into the match from the setup
@@ -1351,7 +1378,7 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
             // Orders of the closed game are still on their way when this one is given.
             march(&mut lost);
             let ran = play(&mut [&mut partner, &mut lost], 300, 20);
-            assert_equal_worlds(&ran, 250);
+            assert_equal_worlds(&ran, 300);
             assert_eq!(setup(&lost).phase(), SetupPhase::Closed);
             assert_eq!(tickets(home.path()), 2);
         }
@@ -1433,7 +1460,7 @@ fn a_host_on_both_families_comes_back_over_ipv6_and_hosts_on_both_again() {
     let mut ada = restart(&mut ben, home.path());
     go_back(&mut ben, &mut ada);
     let ran = play(&mut [&mut ada, &mut ben], 150, 20);
-    assert_equal_worlds(&ran, 100);
+    assert_equal_worlds(&ran, 150);
 
     assert_eq!(decide(&mut ada, &mut ben), place);
     click(&mut ada, |hud| hud.play_again);
@@ -1568,7 +1595,7 @@ fn a_partner_who_does_not_answer_is_looked_for_until_the_player_cancels() {
             matches!(net(all[1]).view(), NetView::Playing(_))
         });
         let ran = play(&mut [&mut partner, &mut back], 50, usize::MAX);
-        assert_equal_worlds(&ran, 30);
+        assert_equal_worlds(&ran, 50);
     }
 }
 
@@ -1712,7 +1739,7 @@ fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
     let goes_on = |all: &[&mut Harness]| all.iter().all(|it| standing_words(it).is_empty());
     until(&mut [&mut ada, &mut ben], "the match again", goes_on);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 30);
+    assert_equal_worlds(&ran, 50);
 
     // The ticket is written anew with the address of now, as another file. The running game locks it,
     // which on Windows keeps everybody else from reading it: what it says shows after the crash.
@@ -1741,7 +1768,7 @@ fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
     type_host_address(&mut ben, &second.addresses[0].to_string());
     go_back(&mut ada, &mut ben);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 30);
+    assert_equal_worlds(&ran, 50);
 }
 
 /// The name the guest knows the host's home by.
@@ -1795,7 +1822,7 @@ fn a_guest_reads_that_a_name_still_leads_to_the_old_address() {
         all.iter().all(|it| standing_words(it).is_empty())
     });
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 30);
+    assert_equal_worlds(&ran, 50);
     assert_eq!(net(&ben).host_address, NAME);
 }
 
@@ -1813,7 +1840,7 @@ fn a_guest_who_joined_by_a_name_finds_a_host_that_moved_by_itself() {
         all.iter().all(|it| standing_words(it).is_empty())
     });
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 30);
+    assert_equal_worlds(&ran, 50);
     assert_eq!(net(&ben).host_address, NAME);
 
     crash(ben);
@@ -1830,7 +1857,7 @@ fn a_guest_who_joined_by_a_name_finds_a_host_that_moved_by_itself() {
         matches!(net(all[1]).view(), NetView::Playing(_))
     });
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 30);
+    assert_equal_worlds(&ran, 50);
 }
 
 #[test]
@@ -2286,7 +2313,7 @@ fn a_port_that_stays_taken_keeps_nobody_from_going_back_or_giving_up() {
             go_back(&mut ada, &mut ben);
             assert_ne!(address(&ben).unwrap(), own);
             let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-            assert_equal_worlds(&ran, 30);
+            assert_equal_worlds(&ran, 50);
         }
     }
 }
@@ -2373,7 +2400,7 @@ fn another_version_of_the_game_leaves_the_way_back_to_the_right_one() {
     assert!(is_on_choices(&wrong));
     go_back(&mut ada, &mut ben);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 30);
+    assert_equal_worlds(&ran, 50);
     assert_eq!(tickets(home.path()), 1);
 }
 
@@ -2473,5 +2500,5 @@ fn clicking_on_at_one_place_never_ends_an_interrupted_match() {
     assert_eq!(net(&ben).parting(), None);
     assert!(!net(&ada).is_over());
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 30);
+    assert_equal_worlds(&ran, 50);
 }
