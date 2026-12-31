@@ -59,11 +59,11 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
-# The game keeps the log of its last starts beside its settings (crates/client/src/log_file). The start file names
-# the newest after an error, unless it was there before: then the game did not get as far as making one.
-# After a crash the shell names a signal and after a failure the game names a reason, both in a programmer's words.
+# The game keeps the log of its last starts beside its settings (crates/client/src/log_file). A crash leaves no word
+# in it, so the start file writes the code of every failure into the newest, unless that one was there before: then
+# the game did not get as far as making one. It names the file without the user's name, which the screen shows else.
 START_SCRIPT = """#!/bin/sh
-# Starts the game from any directory, and says what to do when it failed.
+# Starts the game from any directory, and says what to do and which file to send when it failed.
 cd "$(dirname "$0")" || exit 1
 newest_log() {
     for log in "{logs}"/log-*.txt; do :; done
@@ -74,14 +74,19 @@ before=$(newest_log)
 status=$?
 if [ "$status" -ne 0 ]; then
     echo
-    echo "Space Scuffle ended with an error (code $status)."
-    echo "If the game did not start, {advice}, restart the computer and try again."
+    echo "The game stopped by itself, with code $status."
+    echo "If it did not start at all, {advice}, restart the computer and try again."
     log=$(newest_log)
     if [ -n "$log" ] && [ "$log" != "$before" ]; then
-        echo "If that does not help, send us this file; it says what went wrong:"
-        echo "$log"
+        echo "If that does not help, or if it stopped while you played, send us this file:"
+        case $log in
+            "$HOME"/*) echo "~${log#"$HOME"}" ;;
+            *) echo "$log" ;;
+        esac
+{find}        { echo "The game ended with code $status." >>"$log"; } 2>/dev/null ||
+            echo "Tell us the code $status too: it could not be written into the file."
     else
-        echo "If that does not help, send us the text above; it says what went wrong."
+        echo "If that does not help, or if it stopped while you played, send us the text above."
     fi
 fi >&2
 exit "$status"
@@ -93,7 +98,7 @@ START = {
         "play",
         START_SCRIPT.replace("{advice}", "update the graphics driver (it must offer Vulkan)").replace(
             "{logs}", "${XDG_CONFIG_HOME:-$HOME/.config}/space-scuffle"
-        ),
+        ).replace("{find}", ""),
         "Start `play`. The graphics driver must offer Vulkan. If the system reports a missing GLIBC version, it is\n"
         "older than the one the game was built on.\n",
     ),
@@ -101,7 +106,7 @@ START = {
         "play.command",
         START_SCRIPT.replace("{advice}", "update macOS").replace(
             "{logs}", "$HOME/Library/Application Support/space-scuffle"
-        ),
+        ).replace("{find}", '        echo "To find it: in the Finder choose Go, Go to Folder, and paste that line."\n'),
         """1. You need a Mac with an Apple chip (M1 or newer). An Intel Mac cannot run this package.
 2. Unpack the zip file with a double-click, if your browser has not done it already.
 3. The game is not signed, so macOS refuses to open what you downloaded. Where it says so, press "Done", not
@@ -125,26 +130,34 @@ person's Mac.
         "play.bat",
         # A crash of Windows' own kind ends with a negative status, which `if errorlevel 1` does not see.
         # Opened from inside the zip, Explorer unpacks the start file alone.
+        # Without delayed expansion a "!" in a folder's name is a letter like any other.
         "\r\n".join((
             "@echo off",
             "rem Starts the game from any directory; the window stays open when it failed.",
+            "setlocal DisableDelayedExpansion",
             'if not exist "%~dp0space-scuffle.exe" goto unpack',
-            "setlocal",
             "call :newest before",
             '"%~dp0space-scuffle.exe" --play %*',
             "set code=%errorlevel%",
             'if "%code%"=="0" exit /b 0',
             "call :newest log",
-            # With this code the game has told the player itself (NO_GRAPHICS_EXIT_CODE).
-            'if "%code%"=="3" goto name',
+            'if "%log%"=="%before%" set "log="',
+            # With this code the game has said itself what to do (NO_GRAPHICS_EXIT_CODE).
+            'if "%code%"=="3" goto send',
             "echo.",
-            "echo Space Scuffle ended with an error, code %code%.",
-            "echo If the game did not start, update the graphics driver, restart the computer and try again.",
-            "echo If that does not help, send us a picture of this window; the text above says what went wrong.",
-            ":name",
-            'if "%log%"=="%before%" goto wait',
-            "echo Send us this file too:",
-            'echo "%APPDATA%\\space-scuffle\\%log%"',
+            "echo The game stopped by itself, with code %code%.",
+            "echo If it did not start at all, update the graphics driver, restart the computer and try again.",
+            ":send",
+            "if not defined log goto picture",
+            "echo If that does not help, or if it stopped while you played, send us this file:",
+            "echo %%APPDATA%%\\space-scuffle\\%log%",
+            "echo To find it, paste %%APPDATA%%\\space-scuffle into the address bar of the Explorer and press Enter.",
+            '2>nul (>>"%APPDATA%\\space-scuffle\\%log%" echo The game ended with code %code%.) || '
+            "echo Tell us the code %code% too: it could not be written into the file.",
+            "goto wait",
+            ":picture",
+            "echo If that does not help, or if it stopped while you played, send us a picture of this window.",
+            "echo Your Windows user name may be in it: cover it if you like.",
             ":wait",
             "pause",
             "exit /b %code%",
@@ -156,7 +169,9 @@ person's Mac.
             # The names sort by time, so the last one is the newest.
             ":newest",
             'set "%1="',
-            """for /f "delims=" %%f in ('dir /b /on "%APPDATA%\\space-scuffle\\log-*.txt" 2^>nul') do set "%1=%%f\"""",
+            # The shell that runs `dir` puts the folder in: a "%" in its name would not survive being read twice.
+            """for /f "delims=" %%f in ('dir /b /on "%%APPDATA%%\\space-scuffle\\log-*.txt" 2^>nul') """
+            'do set "%1=%%f"',
             "exit /b 0",
             "",
         )),

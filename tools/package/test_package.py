@@ -6,6 +6,7 @@ Usage: python3 -m unittest discover -s tools/package
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,25 @@ from pathlib import Path
 import package
 
 ROOT = Path(__file__).resolve().parents[2]
+
+OLD_LOG = "log-2026-12-29-235959.txt"
+NEW_LOG = "log-2026-12-30-000000.txt"
+# What a game that fails leaves behind.
+LOG_ENDINGS = ("a log", "no log", "a locked log")
+
+# A game for Windows that leaves the log `MAKES` names and ends with the code `CODE`, as a crash does.
+STAND_IN = """
+fn main() {
+    let of = |name: &str| std::env::var(name).unwrap();
+    if of("MAKES") != "no log" {
+        std::fs::write(of("NEW"), "played\\n").unwrap();
+        let mut rights = std::fs::metadata(of("NEW")).unwrap().permissions();
+        rights.set_readonly(of("MAKES") == "a locked log");
+        std::fs::set_permissions(of("NEW"), rights).unwrap();
+    }
+    std::process::exit(of("CODE").parse().unwrap());
+}
+"""
 
 
 def tracked_assets():
@@ -122,58 +142,95 @@ class StartAndArchive(unittest.TestCase):
                         (Path(directory) / name).chmod(0o755)
                     ended = subprocess.run([f"{directory}/{start}"], capture_output=True, text=True, check=False)
                     self.assertEqual(ended.returncode, code)
-                    self.assertEqual("If the game did not start, update" in ended.stderr, code != 0)
+                    self.assertEqual("If it did not start at all, update" in ended.stderr, code != 0)
 
     @unittest.skipIf(os.name == "nt", "runs a shell script")
-    def test_a_failed_start_names_the_log_it_made_and_no_older_one(self):
+    def test_a_failed_start_writes_its_code_into_the_log_it_made_and_names_no_older_one(self):
         folders = {"linux": ".config/space-scuffle", "macos": "Library/Application Support/space-scuffle"}
         for system, logs in folders.items():
-            for makes in (True, False):
+            for makes in LOG_ENDINGS:
                 with self.subTest(system=system, makes=makes), tempfile.TemporaryDirectory() as directory:
-                    logs_folder = Path(directory) / "a home" / logs
+                    logs_folder = Path(directory) / "Jürgen's 100% home!" / logs
                     logs_folder.mkdir(parents=True)
-                    (logs_folder / "log-2026-12-29-235959.txt").touch()
-                    new = logs_folder / "log-2026-12-30-000000.txt"
-                    game = f'#!/bin/sh\n{f"touch '{new}'" if makes else ":"}\nexit 1\n'
+                    old, new = (logs_folder / name for name in (OLD_LOG, NEW_LOG))
+                    old.touch()
+                    writes = 'echo played >"$NEW"'
+                    leaves = {"a log": writes, "no log": ":", "a locked log": f'{writes}; chmod 444 "$NEW"'}
+                    game = f"#!/bin/sh\n{leaves[makes]}\nkill -SEGV $$\n"
                     start, script, _ = package.START[system]
                     for name, text in ((start, script), (package.NAME, game)):
                         (Path(directory) / name).write_text(text, encoding="utf-8")
                         (Path(directory) / name).chmod(0o755)
-                    environment = {"PATH": os.environ["PATH"], "HOME": f"{directory}/a home"}
+                    home = f"{directory}/Jürgen's 100% home!"
+                    environment = {"PATH": os.environ["PATH"], "HOME": home, "NEW": str(new)}
                     ended = subprocess.run(
                         [f"{directory}/{start}"], capture_output=True, text=True, check=False, env=environment
                     )
-                    self.assertEqual(f"\n{new}\n" in ended.stderr, makes)
-                    self.assertEqual("the text above" in ended.stderr, not makes)
-                    self.assertNotIn("2026-12-29", ended.stderr)
+                    self.assertEqual(ended.returncode, 139)
+                    self.assert_words(ended.stderr, makes, f"~/{logs}/{NEW_LOG}", "139", "send us the text above")
+                    self.assertNotIn("Jürgen", ended.stderr)
+                    self.assert_logs(old, new, makes, "139")
 
     @unittest.skipUnless(os.name == "nt", "runs a batch file")
-    def test_the_batch_file_names_the_log_the_game_made_and_no_older_one(self):
-        for makes in (True, False):
-            with self.subTest(makes=makes), tempfile.TemporaryDirectory() as directory:
-                logs = Path(directory) / "Ann (home)" / "space-scuffle"
-                logs.mkdir(parents=True)
-                (logs / "log-2026-12-29-235959.txt").touch()
-                new = logs / "log-2026-12-30-000000.txt"
-                start, script, _ = package.START["windows"]
-                program = '"%~dp0space-scuffle.exe" --play %*'
-                self.assertIn(program, script)
-                game = "@echo off\r\n" + (f'type nul > "{new}"\r\n' if makes else "") + "exit /b 7\r\n"
-                (Path(directory) / "game.bat").write_bytes(game.encode())
-                (Path(directory) / "space-scuffle.exe").touch()
-                (Path(directory) / start).write_bytes(script.replace(program, 'call "%~dp0game.bat"').encode())
-                ended = subprocess.run(
-                    ["cmd", "/c", f"{directory}\\{start}"],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    env={**os.environ, "APPDATA": str(logs.parent)},
-                )
-                self.assertEqual(ended.returncode, 7, ended.stdout + ended.stderr)
-                self.assertIn("ended with an error, code 7", ended.stdout)
-                self.assertEqual(f'"{new}"' in ended.stdout, makes, ended.stdout + ended.stderr)
-                self.assertNotIn("2026-12-29", ended.stdout)
+    def test_the_batch_file_writes_the_code_into_the_log_the_game_made_and_names_no_older_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "game.rs"
+            source.write_text(STAND_IN, encoding="utf-8")
+            program = Path(directory) / "game.exe"
+            subprocess.run(["rustc", "-o", str(program), str(source)], cwd=ROOT, check=True)
+            # Access violation, a panic, and the end after which the game has said itself what to do.
+            for code in (-1073741819, 101, 3):
+                for makes in LOG_ENDINGS:
+                    with self.subTest(code=code, makes=makes):
+                        self.play_batch_file(program, code, makes)
+
+    def play_batch_file(self, program, code, makes):
+        """Starts `program`, which ends with `code`, by the batch file, and checks its words and the log."""
+        with tempfile.TemporaryDirectory() as directory:
+            # Both stand in the paths of a player: what a batch file may take for its own signs.
+            folder = Path(directory) / "Zoë & Jürgen's 100% (new) game!"
+            settings = Path(directory) / "Jürgen %OS% & (home)!"
+            logs = settings / "space-scuffle"
+            folder.mkdir()
+            logs.mkdir(parents=True)
+            old, new = logs / OLD_LOG, logs / NEW_LOG
+            old.touch()
+            start, script, _ = package.START["windows"]
+            (folder / start).write_bytes(script.encode("ascii"))
+            shutil.copy(program, folder / f"{package.NAME}.exe")
+            # As the Explorer opens a batch file.
+            ended = subprocess.run(
+                f'cmd /d /c ""{folder / start}""',
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                encoding="utf-8",
+                errors="backslashreplace",
+                check=False,
+                env={**os.environ, "APPDATA": str(settings), "CODE": str(code), "MAKES": makes, "NEW": str(new)},
+            )
+            said = ended.stdout + ended.stderr
+            print(f"== code {code}, {makes}\n{said}")
+            self.assertEqual(ended.returncode & 0xFFFFFFFF, code & 0xFFFFFFFF, said)
+            place = f"%APPDATA%\\space-scuffle\\{NEW_LOG}"
+            self.assert_words(said, makes, place, str(code), "send us a picture of this window")
+            self.assertEqual(f"The game stopped by itself, with code {code}." in said, code != 3, said)
+            self.assertNotIn("rgen", said)
+            self.assert_logs(old, new, makes, str(code))
+
+    def assert_words(self, said, makes, place, code, otherwise):
+        """What a player reads after a failure: the file at `place`, or what to send `otherwise`."""
+        self.assertEqual(place in said.splitlines(), makes != "no log", said)
+        self.assertEqual(otherwise in said, makes == "no log", said)
+        self.assertEqual(f"Tell us the code {code} too" in said, makes == "a locked log", said)
+        self.assertNotIn(OLD_LOG, said)
+
+    def assert_logs(self, old, new, makes, code):
+        """The code is in the log of this start, where it could be written, and in no other."""
+        self.assertEqual(old.read_text(encoding="utf-8"), "")
+        self.assertEqual(new.exists(), makes != "no log")
+        if new.exists():
+            last = [] if makes == "a locked log" else [f"The game ended with code {code}."]
+            self.assertEqual(new.read_text(encoding="utf-8").splitlines(), ["played", *last])
 
     def test_every_readme_says_where_the_logs_lie(self):
         for system in package.START:
@@ -184,7 +241,7 @@ class StartAndArchive(unittest.TestCase):
     def test_windows_leaves_the_words_to_a_game_that_has_said_them(self):
         source = (ROOT / "crates/client/src/graphics_start.rs").read_text(encoding="utf-8")
         code = re.search(r"NO_GRAPHICS_EXIT_CODE: u8 = (\d+);", source).group(1)
-        self.assertIn(f'if "%code%"=="{code}" goto name\r\n', package.START["windows"][1])
+        self.assertIn(f'if "%code%"=="{code}" goto send\r\n', package.START["windows"][1])
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ use bevy::tasks::block_on;
 const BY_HAND: &str = "WGPU_BACKEND";
 
 /// The program's exit code after it has told the player that no graphics system works. `play.bat`
-/// then adds no words of its own.
+/// then only adds what to send us.
 pub const NO_GRAPHICS_EXIT_CODE: u8 = 3;
 
 /// How long one trial may take. A driver that needs longer is taken for one that hangs.
@@ -133,7 +133,7 @@ pub struct GraphicsStart {
      Graphics card: {card}\n\n\
      What to do: update the graphics driver. Get it from the website of the card's maker (NVIDIA, AMD\n\
      or Intel) or through Windows Update, restart the computer and start the game again.\n\n\
-     If that does not help, send us a picture of this window. What was tried:\n\
+     What was tried:\n\
      - all graphics systems: {all}\n\
      - Direct3D 12 alone: {direct3d12}\n"
 )]
