@@ -414,15 +414,25 @@ def tailof(s, n=4):
 def gone(s, to=30):
     try: c = procs[s].wait(to); say('ended', s, 'code 0x%X' % (c & 0xFFFFFFFF)); return c
     except sp.TimeoutExpired: say('STILL RUNS', s)
+def list_open(w): x = np.asarray(w.shot().convert('RGB')).astype(int)[200:480, 100:260]; return ((x[..., 0] > 200) & (x[..., 2] < 110)).mean() > .02      # the golden names of the keys
+def consoles():
+    if back.OS != 'win': return set()
+    c = back.ctypes; out = set()
+    @c.WINFUNCTYPE(back.wt.BOOL, back.wt.HWND, back.wt.LPARAM)
+    def each(h, _):
+        b = c.create_unicode_buffer(80); back.u.GetClassNameW(back.wt.HWND(h), b, 80)
+        if b.value in ('CASCADIA_HOSTING_WINDOW_CLASS', 'ConsoleWindowClass') and back.u.IsWindowVisible(h): out.add(h)
+        return True
+    back.u.EnumWindows(each, 0); return out
 def ends_of_program():
     "every way a program ends, started by play.bat as by a double click; what the log and the black window say"
     import psutil
-    for n, way in enumerate(('exit', 'x', 'killed', 'crash', 'nogpu')):
+    for n, way in enumerate(('exit', 'x', 'console', 'killed', 'crash', 'nogpu')):
         clear(); s = 'h'
         if n == 0: shutil.rmtree(base(s), ignore_errors=True)
         base(s).mkdir(parents=True, exist_ok=True); e = envof(s); e.pop('RUST_BACKTRACE', None)
         if way == 'nogpu': e['WGPU_BACKEND'] = 'directx'
-        q = sp.Popen('cmd /c play.bat' if back.OS == 'win' else [str(a.package / 'space-scuffle'), '--play'], cwd=a.package, env=e, **(dict(creationflags=sp.CREATE_NEW_CONSOLE) if back.OS == 'win' else {}))
+        old_ = consoles(); q = sp.Popen('cmd /c play.bat' if back.OS == 'win' else [str(a.package / 'space-scuffle'), '--play'], cwd=a.package, env=e, **(dict(creationflags=sp.CREATE_NEW_CONSOLE) if back.OS == 'win' else {}))
         def game():
             for p in ([psutil.Process(q.pid)] + psutil.Process(q.pid).children(recursive=True)) if q.poll() is None else []:
                 try:
@@ -437,8 +447,9 @@ def ends_of_program():
         if not r: desktop(f'prog-{way}-none'); tidy(q); continue
         w, p = r; wins[s] = w; procs[s] = q; until('the start screen', lambda: back.focus(w) is not None and gold_at(s, *GO), 60); W(2)
         if way == 'exit':
-            click(s, 261, 601); W(1.5); shot('controls', s); say('CONTROLS page; files', [x.name for x in logs(s)]); click(s, 261, 601); W(1); click(s, 144, 601)
+            step(s, 261, 601, lambda: list_open(w), 'Controls', wait=5); W(1); shot('controls', s); say('CONTROLS page; files', [x.name for x in logs(s)]); click(s, 261, 601); W(1); click(s, 144, 601)
         elif way == 'x': xbutton(s)
+        elif way == 'console': c = consoles() - old_; say('closing the black window', len(c)); [back.u.PostMessageW(back.wt.HWND(h), 0x10, 0, 0) for h in c]
         elif way == 'killed': p.kill()
         else: crash(p.pid)
         try: p.wait(20)
@@ -466,6 +477,7 @@ class Twin:
             try: d, s.guest = s.a.recvfrom(2048)
             except OSError: time.sleep(.01); continue
             for i in (0, 1):
+                if s.change == 'deaf': threading.Timer(.1 * i, s.send, (i, d)).start(); continue      # the copy without an answer comes first
                 if i == 0 and s.change and s.yes: continue
                 if i == 1 and s.change and not s.yes: continue
                 threading.Timer(random.uniform(0, .15), s.send, (i, d)).start()
@@ -486,7 +498,7 @@ def join_up(): draw('j'); step('j', *GO, lambda: not gold_at('j', *GO), 'Join')
 def join_once(kind, n):
     "both programs new; Host, Join, Accept; both must have the link; then both are ended"
     new(); road_ = None; at = dict(direct='127.0.0.1', lan=lan(), name=socket.gethostname()).get(kind, '127.0.0.1') + f':{a.port}'
-    if kind in ('twoports', 'newport'): road_ = Twin(a.port + 1, ('127.0.0.1', a.port), kind == 'newport'); at = f'127.0.0.1:{a.port + 1}'
+    if kind in ('twoports', 'newport', 'deaf'): road_ = Twin(a.port + 1, ('127.0.0.1', a.port), dict(newport=True, deaf='deaf').get(kind, False)); at = f'127.0.0.1:{a.port + 1}'
     try:
         client('h'); client('j', at); host_up()
         if n == 0: shot(f'join-{kind}-hosting', 'h')
@@ -501,9 +513,15 @@ def join_once(kind, n):
     finally:
         if road_: road_.close()
 def t_asked(): return [x for x in golds(wins['h'].shot()) if 250 < x[1] < 530 and x[0] < 940 and not gold_at('h', *GO)] if back.focus(wins['h']) is not None else None
-def joins():
+def control():
+    "the same road with the package before the repair, then with this one: does my road show the fault at all?"
+    new_ = a.package
+    try: a.package = Path(os.environ['OLD']); say('OLD PACKAGE', a.package.name); joins(('deaf', 'twoports'))
+    finally: clear(); a.package = new_
+    say('THIS PACKAGE', a.package.name); joins(('deaf',))
+def joins(kinds=('direct', 'lan', 'name', 'twoports', 'newport')):
     got = {}
-    for kind in ('direct', 'lan', 'name', 'twoports', 'newport'):
+    for kind in kinds:
         for n in range(a.rounds):
             try: r = join_once(kind, n)
             except Exception as x: say('JOIN', kind, n, 'MY SCRIPT', repr(x)); r = None
@@ -542,16 +560,13 @@ def ends(tag, order='jh'):
         if s in procs and procs[s].poll() is None: look(s, f'{tag}-END')
     for s in 'hj': say(tag, 'log of', s); tailof(s, 5)
     say('records', [f'{x.parent.name}/{x.name} {x.stat().st_size}' for x in sorted(OUT.glob('rec-*/*'))]); keep(tag)
-    for s in 'hj':
-        f = OUT / f'rec-{s}'
-        if f.exists(): f.rename(OUT / f'rec-{tag}-{s}')
 def menu(s):
     wins['j' if s == 'h' else 'h'].minimise(); draw(s); W(1); step(s, 1245, 12, lambda: [g for g in golds(wins[s].shot()) if 150 < g[1] < 230 and g[2] > 200 and abs(g[0] - 640) < 30], 'menu', wait=20)
 def big(s): return next((g for g in golds(wins[s].shot()) if g[2] > 200 and abs(g[0] - 640) < 30 and g[1] < 240), None)
 def out_by(s, tag, up):
     "the menu, the button `up` pixels above Keep playing, then Yes"
     menu(s); shot(f'{tag}-menu', s); y = big(s)[1]; step(s, 640, y - up, lambda: (big(s) or (0, y))[1] < y - 20, 'the question', wait=25); shot(f'{tag}-sure', s)
-    y = big(s)[1]; step(s, 640, y + 38, lambda: not big(s), 'Yes', wait=25); W(4); shot(f'{tag}-after', s)
+    y = big(s)[1]; step(s, 640, y + up, lambda: not big(s), 'Yes', wait=25); W(4); shot(f'{tag}-after', s)
 def leave_match(s, tag): out_by(s, tag, 76)
 def give_up(s, tag): out_by(s, tag, 38)
 def e_surrender(): match('surrender'); run(20); give_up('j', 'surrender'); ends('surrender'); [leave_program(s) for s in 'hj']; tailof('h', 2); keep('surrender')
@@ -567,10 +582,11 @@ def e_cut():
     "cut for 40 s, mended, cut again; Ada leaves after 25 s; mended: what does Ben read?"
     match('cut'); ROAD.go(None); t = time.time(); say('CUT'); [(time.sleep(max(0, t + x - time.time())), shot(f'cut-{x}')) for x in (6, 36)]; ROAD.go('127.0.0.1'); say('MENDED'); W(4); shot('cut-mended'); run(20); shot('cut-goes-on'); say('clocks', clock('h'), clock('j'))
     run(5); ROAD.go(None); say('CUT AGAIN'); time.sleep(25); leave_match('h', 'cut'); ROAD.go('127.0.0.1'); say('MENDED'); time.sleep(12); ends('cut')
-def e_crash():
-    "Ben's game crashes in the match, he comes back, they play on, Ada surrenders"
-    match('crash'); run(15); crash(procs['j'].pid); gone('j'); tailof('j', 4); procs.pop('j'); draw('h'); W(8); shot('crash-waits', 'h'); way_back('j', 'crash')
-    r = until('Ben plays again', lambda: linked('j') and clock('j') is not None, 150); say('BACK' if r else 'NOT BACK'); W(3); shot('crash-back'); run(20); say('clocks', clock('h'), clock('j')); give_up('h', 'crash'); ends('crash', 'hj')
+def e_crash(s='j', tag='crash'):
+    "one game crashes in the match, comes back, they play on, the host surrenders"
+    o = 'h' if s == 'j' else 'j'; match(tag); run(15); crash(procs[s].pid); gone(s); tailof(s, 4); procs.pop(s); draw(o); W(8); shot(tag + '-waits', o); way_back(s, tag)
+    r = until('plays again', lambda: linked(s) and clock(s) is not None, 150); say('BACK' if r else 'NOT BACK'); W(3); shot(tag + '-back'); run(20); say('clocks', clock('h'), clock('j')); give_up('h', tag); ends(tag, 'hj')
+def e_hostcrash(): e_crash('h', 'hostcrash')
 def e_gone():
     "Ben's game is killed; Ada leaves the interrupted match; Ben comes back"
     match('gone'); procs['j'].kill(); gone('j'); procs.pop('j'); draw('h'); time.sleep(25); shot('gone-waits', 'h'); leave_match('h', 'gone'); W(2); way_back('j', 'gone'); time.sleep(20); shot('gone-told'); ends('gone')
@@ -592,7 +608,7 @@ def secrets():
     hexes = {h for x in t.values() for h in re.findall(r'\b[0-9a-f]{16,}\b', x)}; say('LONG NUMBERS', list(hexes)[:10]); say('ADDRESSES', sorted({x for y in t.values() for x in re.findall(r'\b\d+\.\d+\.[\d.…]+(?::\d+)?', y)})[:40])
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC); threading.Thread(target=sample, daemon=True).start()
 if back.OS == 'win' and 'start' in SC: loader(True); icd('none')
-SCENES = dict(files=files_, start=start, programs=ends_of_program, joins=joins, wrong=wrong, surrender=e_surrender, leave=e_leave, window=e_window, cut=e_cut, crash=e_crash, gone=e_gone, defeat=e_defeat, secrets=secrets)
+SCENES = dict(files=files_, start=start, programs=ends_of_program, joins=joins, wrong=wrong, surrender=e_surrender, leave=e_leave, window=e_window, cut=e_cut, crash=e_crash, gone=e_gone, hostcrash=e_hostcrash, control=control, defeat=e_defeat, secrets=secrets)
 for name in SC:
     if name in SCENES:
         say('SCENE', name)
