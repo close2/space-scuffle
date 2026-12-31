@@ -58,8 +58,12 @@ def desktop(n):
 def rest(s): wins[s].minimise(); say('MINIMISED', s)
 def draw(s): r = back.focus(wins[s]); say('SHOWN', s, 'front' if r else 'NOT-FRONT')
 nshot = [0]; ROUND = ['']
+def hide(*x): [wins[k].minimise() for k in x if k in procs and procs[k].poll() is None]
+INMATCH = [False]
 def shot(name, sides='hj'):
     for s in sides:
+        if INMATCH[0] and len(sides) == 2: hide('j' if s == 'h' else 'h')
+        if s in procs and procs[s].poll() is not None: say('no picture of', s, 'which is gone'); continue
         try:
             ok = back.focus(wins[s]); W(.8); nshot[0] += 1; wins[s].shot().save(OUT / f'{nshot[0]:02}-{name}-{s}.png'); say('shot', f'{nshot[0]:02}-{name}', s, 'front' if ok else 'NOT-FRONT')
         except Exception as x: say('shot failed', name, s, repr(x))
@@ -414,7 +418,7 @@ def tailof(s, n=4):
 def gone(s, to=30):
     try: c = procs[s].wait(to); say('ended', s, 'code 0x%X' % (c & 0xFFFFFFFF)); return c
     except sp.TimeoutExpired: say('STILL RUNS', s)
-def list_open(w): x = np.asarray(w.shot().convert('RGB')).astype(int)[200:480, 100:260]; return ((x[..., 0] > 200) & (x[..., 2] < 110)).mean() > .02      # the golden names of the keys
+def list_open(w): x = np.asarray(w.shot().convert('RGB')).astype(int)[588:614, 215:305]; return (x[..., 0] - x[..., 2]).mean() > 25      # the button itself turns golden
 def consoles():
     if back.OS != 'win': return set()
     c = back.ctypes; out = set()
@@ -542,16 +546,17 @@ def wrong():
     keep('wrong'); [tailof(s, 8) for s in 'hj']
 class Cut(road.Road):
     "the road that can be cut and mended"
-def match(tag, tries=2):
-    "a match through a road that can be cut, both worlds shown, workers sent"
+def match(tag, tries=2, work=True):
+    "a match through a road that can be cut; both windows hidden while they load, since two at once draw a picture in three seconds here"
     global ROAD
     for n in range(tries):
-        new(); ROAD = ROAD or Cut(['127.0.0.1'], a.port + 1, ('127.0.0.1', a.port), OUT / 'road.csv'); ROAD.go('127.0.0.1'); client('h'); client('j', f'127.0.0.1:{a.port + 1}'); host_up(); join_up(); t0 = accept()
-        if until('both worlds', lambda: all(linked(s) and procs[s].poll() is None and clock(s) is not None for s in 'hj'), 200): break
+        INMATCH[0] = False; new(); ROAD = ROAD or Cut(['127.0.0.1'], a.port + 1, ('127.0.0.1', a.port), OUT / 'road.csv'); ROAD.go('127.0.0.1'); client('h'); client('j', f'127.0.0.1:{a.port + 1}'); host_up(); join_up(); t0 = accept()
+        until('the link', lambda: linked('h') and linked('j'), 30); INMATCH[0] = True; hide('h', 'j')
+        if until('both worlds', lambda: all('A match begins' in log(s) and procs[s].poll() is None for s in 'hj'), 150): break
         shot(f'{tag}-x-no-world')
     else: raise RuntimeError('no world')
-    say('MATCH', tag, 'both worlds %.0f s after Accept' % (time.time() - t0))
-    for s in 'hj': workers(s, MINE[s])
+    say('MATCH', tag, 'both worlds %.0f s after Accept' % (time.time() - t0)); time.sleep(8)
+    for s in 'hj' if work else '': workers(s, MINE[s]); hide(s)
     run(10)
 ROAD = None
 def ends(tag, order='jh'):
@@ -561,35 +566,35 @@ def ends(tag, order='jh'):
     for s in 'hj': say(tag, 'log of', s); tailof(s, 5)
     say('records', [f'{x.parent.name}/{x.name} {x.stat().st_size}' for x in sorted(OUT.glob('rec-*/*'))]); keep(tag)
 def menu(s):
-    wins['j' if s == 'h' else 'h'].minimise(); draw(s); W(1); step(s, 1245, 12, lambda: [g for g in golds(wins[s].shot()) if 150 < g[1] < 230 and g[2] > 200 and abs(g[0] - 640) < 30], 'menu', wait=20)
+    wins['j' if s == 'h' else 'h'].minimise(); draw(s); W(1); step(s, 1245, 12, lambda: [g for g in golds(wins[s].shot()) if 150 < g[1] < 230 and g[2] > 200 and abs(g[0] - 640) < 30], 'menu', wait=60, tries=3)
 def big(s): return next((g for g in golds(wins[s].shot()) if g[2] > 200 and abs(g[0] - 640) < 30 and g[1] < 240), None)
 def out_by(s, tag, up):
     "the menu, the button `up` pixels above Keep playing, then Yes"
-    menu(s); shot(f'{tag}-menu', s); y = big(s)[1]; step(s, 640, y - up, lambda: (big(s) or (0, y))[1] < y - 20, 'the question', wait=25); shot(f'{tag}-sure', s)
-    y = big(s)[1]; step(s, 640, y + up, lambda: not big(s), 'Yes', wait=25); W(4); shot(f'{tag}-after', s)
+    menu(s); shot(f'{tag}-menu', s); y = big(s)[1]; step(s, 640, y - up, lambda: (big(s) or (0, y))[1] < y - 20, 'the question', wait=40, tries=3); shot(f'{tag}-sure', s)
+    y = big(s)[1]; step(s, 640, y + up, lambda: not big(s), 'Yes', wait=40, tries=3); W(4); shot(f'{tag}-after', s)
 def leave_match(s, tag): out_by(s, tag, 76)
 def give_up(s, tag): out_by(s, tag, 38)
 def e_surrender(): match('surrender'); run(20); give_up('j', 'surrender'); ends('surrender'); [leave_program(s) for s in 'hj']; tailof('h', 2); keep('surrender')
 def leave_program(s): xbutton(s); gone(s)
-def e_leave(): match('leave'); leave_match('j', 'leave'); W(3); ends('leave')
-def e_window(): match('window'); draw('j'); W(1); xbutton('j'); gone('j'); W(6); ends('window', 'h')
+def e_leave(): match('leave', work=False); leave_match('j', 'leave'); W(3); ends('leave')
+def e_window(): match('window', work=False); draw('j'); W(1); xbutton('j'); gone('j'); W(6); ends('window', 'h')
 def offered(s='j'): return next((g for g in golds(wins[s].shot()) if g[2] > 200 and g[1] < 560 and g[0] < 1000), None)
 def way_back(s, tag, press_=True):
-    client(s, keep=True); g = until('the offer', lambda: back.focus(wins[s]) is not None and offered(s), 60); W(1); shot(f'{tag}-offer', s)
+    hide('j' if s == 'h' else 'h'); client(s, keep=True); g = until('the offer', lambda: back.focus(wins[s]) is not None and offered(s), 60); W(1); shot(f'{tag}-offer', s)
     if g and press_: step(s, g[0], g[1], lambda: not offered(s), 'Back into the match')
     return g
 def e_cut():
     "cut for 40 s, mended, cut again; Ada leaves after 25 s; mended: what does Ben read?"
-    match('cut'); ROAD.go(None); t = time.time(); say('CUT'); [(time.sleep(max(0, t + x - time.time())), shot(f'cut-{x}')) for x in (6, 36)]; ROAD.go('127.0.0.1'); say('MENDED'); W(4); shot('cut-mended'); run(20); shot('cut-goes-on'); say('clocks', clock('h'), clock('j'))
+    match('cut'); ROAD.go(None); t = time.time(); say('CUT'); [(time.sleep(max(0, t + x - time.time())), shot(f'cut-{x}')) for x in (6, 36)]; ROAD.go('127.0.0.1'); say('MENDED'); W(4); shot('cut-mended'); run(20); shot('cut-goes-on'); pass
     run(5); ROAD.go(None); say('CUT AGAIN'); time.sleep(25); leave_match('h', 'cut'); ROAD.go('127.0.0.1'); say('MENDED'); time.sleep(12); ends('cut')
 def e_crash(s='j', tag='crash'):
     "one game crashes in the match, comes back, they play on, the host surrenders"
     o = 'h' if s == 'j' else 'j'; match(tag); run(15); crash(procs[s].pid); gone(s); tailof(s, 4); procs.pop(s); draw(o); W(8); shot(tag + '-waits', o); way_back(s, tag)
-    r = until('plays again', lambda: linked(s) and clock(s) is not None, 150); say('BACK' if r else 'NOT BACK'); W(3); shot(tag + '-back'); run(20); say('clocks', clock('h'), clock('j')); give_up('h', tag); ends(tag, 'hj')
+    r = until('plays again', lambda: 'back in its match' in log(s), 200); say('BACK' if r else 'NOT BACK'); W(3); shot(tag + '-back'); run(20); pass; give_up('h', tag); ends(tag, 'hj')
 def e_hostcrash(): e_crash('h', 'hostcrash')
 def e_gone():
     "Ben's game is killed; Ada leaves the interrupted match; Ben comes back"
-    match('gone'); procs['j'].kill(); gone('j'); procs.pop('j'); draw('h'); time.sleep(25); shot('gone-waits', 'h'); leave_match('h', 'gone'); W(2); way_back('j', 'gone'); time.sleep(20); shot('gone-told'); ends('gone')
+    match('gone', work=False); procs['j'].kill(); gone('j'); procs.pop('j'); draw('h'); time.sleep(25); shot('gone-waits', 'h'); leave_match('h', 'gone'); W(2); way_back('j', 'gone'); time.sleep(20); shot('gone-told'); ends('gone')
 def e_defeat():
     "Ben's workers destroy his own hall, which this scene has made weak in the unpacked files"
     r = Path(os.environ.get('SPACE_SCUFFLE_ASSETS', a.package / 'assets')); f = r / 'catalog/structures.ron'; t = f.read_text(encoding='utf-8'); i = t.index('slug: "foundry_core_dome"')
@@ -608,6 +613,7 @@ def secrets():
     hexes = {h for x in t.values() for h in re.findall(r'\b[0-9a-f]{16,}\b', x)}; say('LONG NUMBERS', list(hexes)[:10]); say('ADDRESSES', sorted({x for y in t.values() for x in re.findall(r'\b\d+\.\d+\.[\d.…]+(?::\d+)?', y)})[:40])
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC); threading.Thread(target=sample, daemon=True).start()
 if back.OS == 'win' and 'start' in SC: loader(True); icd('none')
+if 'vk' in SC and back.OS == 'win': loader(True); icd('lvp'); fake(True); ENV.update(h=CARD, j=CARD)      # software Vulkan draws twice as fast as Windows' own drawer
 SCENES = dict(files=files_, start=start, programs=ends_of_program, joins=joins, wrong=wrong, surrender=e_surrender, leave=e_leave, window=e_window, cut=e_cut, crash=e_crash, gone=e_gone, hostcrash=e_hostcrash, control=control, defeat=e_defeat, secrets=secrets)
 for name in SC:
     if name in SCENES:

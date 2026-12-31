@@ -73,7 +73,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then pwsh -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true; fi
 
       - name: Vulkan loader, software driver, test layer and validation layer
-        if: contains(inputs.play, 'start')
+        if: contains(inputs.play, 'start') || contains(inputs.play, 'vk')
         run: |
           ls -la /c/Windows/System32/vulkan* 2>&1 || true
           d="$RUNNER_TEMP/vk"; mkdir -p "$d"; cd "$d"
