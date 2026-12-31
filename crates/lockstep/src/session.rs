@@ -938,8 +938,49 @@ impl Lockstep {
     /// who shows that they want back into it ([`Self::coming_back`]) is answered on either side, one
     /// who shows that they give it up ends it ([`EndReason::PeerGaveUp`]), and
     /// so is a guest who waits for this host to come back.
+    ///
+    /// The accepted guest gets the offer wherever it asks from, until it has answered one. `sender`
+    /// is the machine that the datagram came from.
     #[must_use]
-    pub fn answer_elsewhere(&mut self, datagram: &[u8]) -> Option<Vec<u8>> {
+    pub fn answer_elsewhere(&mut self, sender: IpAddr, datagram: &[u8]) -> Option<Vec<u8>> {
+        self.offer_elsewhere(sender, datagram)
+            .or_else(|| self.answer_other(datagram))
+    }
+
+    /// Host whose offer nobody has answered yet: the answer to its guest's hello from another address
+    /// than the one the offer goes to.
+    ///
+    /// The hello that the yes was given to may have come from a port that the guest's router has
+    /// closed since, or have been a copy that somebody else sent. The offer then never reaches the
+    /// guest, which so has no update to show where it is. As at the door, the offer is only for an
+    /// address that has its pass.
+    fn offer_elsewhere(&self, sender: IpAddr, datagram: &[u8]) -> Option<Vec<u8>> {
+        let Stage::Linked(link) = &self.stage else {
+            return None;
+        };
+        if link.answered {
+            return None;
+        }
+        let Ok(Message::Hello { token, pass, .. }) = Message::decode(datagram, OPEN_KEY) else {
+            return None;
+        };
+        if token != link.peer_token {
+            return None;
+        }
+        let own_pass = pass_of(self.token, sender);
+        let answer = if pass == own_pass {
+            Message::Offer {
+                token: self.token,
+                setup: link.setup.clone(),
+            }
+        } else {
+            Message::Pass(own_pass)
+        };
+        Some(answer.encode(token))
+    }
+
+    /// [`Self::answer_elsewhere`] for all but the guest that waits for the offer.
+    fn answer_other(&mut self, datagram: &[u8]) -> Option<Vec<u8>> {
         if let Some(answer) = self.answer_return(datagram) {
             return Some(answer);
         }
@@ -956,7 +997,8 @@ impl Lockstep {
         };
         if let Stage::Linked(link) = &mut self.stage {
             if token == link.peer_token {
-                // The guest of this match, at a new address. Its updates show where it is.
+                // The guest of this match, at a new address. It has the offer, and its updates show
+                // where it is.
                 return None;
             }
             if name == link.setup.guest.name {
@@ -1196,7 +1238,7 @@ impl Lockstep {
         match Message::decode(datagram, OPEN_KEY) {
             Ok(Message::Hello { token, .. }) if token == link.peer_token => true,
             Ok(Message::Hello { .. } | Message::Return { .. }) => {
-                let answer = self.answer_elsewhere(datagram);
+                let answer = self.answer_other(datagram);
                 let is_answered = answer.is_some();
                 self.outbox
                     .extend(answer.filter(|_| self.outbox.len() < MAX_REPLIES));

@@ -20,7 +20,9 @@ use lockstep::{
     ReturnStage, Side, Slug, Step, Turn, UdpLink, Wait, WonBy, OUTAGE_LIMIT, OUTAGE_NOTICE,
     PAUSE_ALLOWANCE, RESUME_COUNTDOWN,
 };
-use network::{guest_config, host_config, offered, play_due, AnyError, Pair, TestResult, Weather};
+use network::{
+    guest_config, host_config, machine, offered, play_due, AnyError, Pair, TestResult, Weather,
+};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use sim_types::{EntityId, PlayerCommand, PlayerId, Tick, TickBundle, UnitOrder};
@@ -1006,7 +1008,7 @@ fn a_stranger_without_the_proof_learns_and_changes_nothing() -> TestResult {
         let question = stranger.outgoing().ok_or("it asks")?;
         let partner = &mut game.pair.sides[side];
         assert!(!partner.receive_from_elsewhere(&question));
-        assert_eq!(partner.answer_elsewhere(&question), None);
+        assert_eq!(partner.answer_elsewhere(machine(7), &question), None);
         assert_eq!(partner.coming_back_stage(), None);
         stranger.advance(Duration::from_secs(1));
         // From the peer's own address, as from a program behind the same router.
@@ -1133,7 +1135,7 @@ fn a_match_is_given_up_with_its_proof_only_and_in_vain_once_the_partner_has_gone
         let word = stranger.outgoing().ok_or("it gives up")?;
         let partner = &mut game.pair.sides[side];
         assert!(!partner.receive_from_elsewhere(&word));
-        assert_eq!(partner.answer_elsewhere(&word), None);
+        assert_eq!(partner.answer_elsewhere(machine(7), &word), None);
         let sender = network::machine(game.pair.address[other(side)]);
         game.pair.sides[side].receive(sender, &word);
     }
@@ -1384,7 +1386,7 @@ fn a_side_that_is_behind_still_comes_to_the_end_by_itself() -> TestResult {
         // It tells what its own world shows to one who asks.
         let mut asks = returning(winner, &game.host, game.key, 78)?;
         let question = asks.outgoing().ok_or("it asks")?;
-        let answer = game.pair.sides[late].answer_elsewhere(&question);
+        let answer = game.pair.sides[late].answer_elsewhere(machine(7), &question);
         asks.receive(network::machine(0), &answer.ok_or("an answer")?);
         let told = EndReason::NoMatch(Some(defeat.from_peer()));
         assert_eq!(asks.phase(), Phase::Ended(&told), "seed {seed}");
@@ -1406,10 +1408,12 @@ fn a_stranger_does_not_learn_who_won() -> TestResult {
             let mut stranger = returning(other(side), &game.host, MatchKey::of(1, 2), 77)?;
             let question = stranger.outgoing().ok_or("it asks")?;
             assert!(!partner.receive_from_elsewhere(&question));
-            assert_eq!(partner.answer_elsewhere(&question), None);
+            assert_eq!(partner.answer_elsewhere(machine(7), &question), None);
             let mut known = returning(other(side), &game.host, game.key, 78)?;
             let question = known.outgoing().ok_or("it asks")?;
-            let answer = partner.answer_elsewhere(&question).ok_or("an answer")?;
+            let answer = partner
+                .answer_elsewhere(machine(7), &question)
+                .ok_or("an answer")?;
             // The answer is of no use to another session, and says the same a second time.
             stranger.receive(network::machine(0), &answer);
             assert_eq!(stranger.phase(), Phase::Returning);

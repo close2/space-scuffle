@@ -398,11 +398,11 @@ fn a_stranger_cannot_take_the_peers_place() -> TestResult {
     assert_eq!(pair.sides[0].outage_left(), left, "it is no sign of life");
     // Eve is answered like anybody, and says nothing about Ben.
     let hello = attempts.last().ok_or("a hello")?;
-    assert!(pair.sides[0].answer_elsewhere(hello).is_some());
+    assert!(pair.sides[0].answer_elsewhere(machine(7), hello).is_some());
     assert_eq!(pair.sides[0].gone_hint(), None);
     // As Ben she changes what the host reads, and nothing else.
     let hello = Lockstep::join(guest_config("b")?, 3).outgoing();
-    let answer = pair.sides[0].answer_elsewhere(&hello.ok_or("a hello")?);
+    let answer = pair.sides[0].answer_elsewhere(machine(7), &hello.ok_or("a hello")?);
     assert!(answer.is_some());
     assert_eq!(pair.sides[0].gone_hint(), Some(GoneHint::AsksAgain));
     assert_eq!(pair.sides[0].outage_left(), left);
@@ -467,7 +467,7 @@ fn a_host_that_still_plays_gives_no_hint_and_the_peers_return_takes_one_back() -
     for _ in 0..1_000 {
         play(&mut pair, &mut ledgers, Duration::from_millis(5))?;
         for (_, datagram) in pair.network.arrivals(pair.now, there) {
-            assert_eq!(pair.sides[0].answer_elsewhere(&datagram), None);
+            assert_eq!(pair.sides[0].answer_elsewhere(machine(7), &datagram), None);
             pair.sides[0].receive_from_elsewhere(&datagram);
         }
     }
@@ -478,7 +478,7 @@ fn a_host_that_still_plays_gives_no_hint_and_the_peers_return_takes_one_back() -
     pair.network.weather.cut = true;
     play(&mut pair, &mut ledgers, 5 * SECOND)?;
     assert!(pair.sides[0]
-        .answer_elsewhere(&hello.ok_or("a hello")?)
+        .answer_elsewhere(machine(7), &hello.ok_or("a hello")?)
         .is_some());
     assert_eq!(pair.sides[0].gone_hint(), Some(GoneHint::AsksAgain));
     pair.network.weather.cut = false;
