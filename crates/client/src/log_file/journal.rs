@@ -242,6 +242,8 @@ impl Journal {
             return;
         };
         let tick = battle.map_or(0, |battle| battle.tick);
+        // Nothing is left to interrupt once the match is decided, though the line may still come and go.
+        let is_decided = battle.is_some_and(|battle| battle.result.is_over());
         // A pause that the end of the session cuts short is not over.
         if line.end.is_none() {
             let who = ["This player", "The other player"];
@@ -257,7 +259,7 @@ impl Journal {
             lines
                 .push("This game was closed in a match and looks for the way back into it.".into());
         }
-        if line.is_interrupted && !self.was_interrupted {
+        if line.is_interrupted && !self.was_interrupted && !is_decided {
             lines.push(format!(
                 "The match is interrupted at tick {tick}: the other player is not heard."
             ));
@@ -266,7 +268,7 @@ impl Journal {
         // a further stall makes it longer: the length is told again, as the notice shows it.
         let news = line.interruption.filter(|it| it.ago.is_zero());
         let told = self.news.map(|told| told.length);
-        if let Some(over) = news.filter(|over| told != Some(over.length)) {
+        if let Some(over) = news.filter(|over| !is_decided && told != Some(over.length)) {
             let why = if over.returned {
                 "the other player's game was closed and is back"
             } else {
@@ -803,6 +805,38 @@ mod tests {
         battle.commands.activate(SessionGeneration::FIRST)?;
         assert_eq!(view_match(&battle, None, None), None);
         Ok(())
+    }
+
+    #[test]
+    fn a_line_that_comes_and_goes_after_the_end_is_no_news() {
+        let mut journal = Journal::default();
+        let decided = MatchView {
+            result: MatchResult::Draw { tick: Tick(9) },
+            ..at(9)
+        };
+        let cut = LineView {
+            is_interrupted: true,
+            ..LINE
+        };
+        let back = LineView {
+            interruption: Some(Interruption {
+                length: Duration::from_secs(4),
+                ago: Duration::ZERO,
+                returned: false,
+            }),
+            ..LINE
+        };
+        let pictures = [
+            (Some(at(8)), Some(LINE)),
+            (Some(decided), Some(LINE)),
+            (Some(decided), Some(cut)),
+            (Some(decided), Some(back)),
+            (Some(decided), Some(LINE)),
+        ];
+        assert_eq!(
+            told(&mut journal, &pictures),
+            ["The match is over at tick 9: a draw, nobody has won."]
+        );
     }
 
     #[test]

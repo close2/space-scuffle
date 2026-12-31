@@ -151,7 +151,8 @@ jobs:
           echo "$said"
           grep -q 'Unpack the whole archive' <<< "$said"
 
-      - name: The start file names the log of a game that failed
+      # A stand-in program ends with the code of a crash; the test prints what the player reads on Windows.
+      - name: The start file writes a crash into the log and names the file to send
         run: python3 -m unittest discover -s tools/package -k StartAndArchive
 
       - name: Test what a match over a network needs and no GPU
