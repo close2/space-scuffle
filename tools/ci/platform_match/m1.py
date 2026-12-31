@@ -276,6 +276,7 @@ def quits():
     leaves('cmdq', cmd_q if back.OS == 'mac' else lambda: procs['j'].terminate())
     if 'j' in procs: return
     client('j', keep=True); W(3); g = offered(); say('OFFERED the way back:', g); shot('cmdq-ben-again')
+    if g: step('j', g[0], g[1], lambda: not offered(), 'Back into the match'); [(time.sleep(6), shot(f'cmdq-back-{n}')) for n in range(4)]; logs('j')
 def killed():
     "Ben's program is killed in the match and comes back; then he gives up"
     if not begin('kill', 'twin_terraces'): return

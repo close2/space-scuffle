@@ -165,6 +165,26 @@ def retina():
     say('to the other screen', W.place(int(b.origin.x) + 60, int(b.origin.y) + 60)); time.sleep(5); shot('retina-first-screen'); logtail(6); back.focus(W)
     if match('retina-match'): time.sleep(5); state('retina'); title('green'); time.sleep(6); shot('retina-full'); state('retina full'); key('f', 'ctrl', 'cmd'); time.sleep(4)
     key('q', 'cmd'); gone('retina'); v.kill()
-for f in (rights, unpack, refused, unmark, first, quit_, retina): scene(f)
+def hover(x, y, secs=2.5): W.at = (x, y); W.mouse(Q.kCGEventMouseMoved, 0); time.sleep(secs)
+def second():
+    "camera places by Ctrl+F1 to F4; full screen and back by the button at the top edge and by Globe+F; the small window minimised, hidden, resized; the red button"
+    back.widen(); sh('open', FOLDER / 'play.command')
+    if not game('second') or not match('second'): return desk('x-no-game')
+    back.focus(W); spots = ((25, 575), (150, 575), (25, 700), (150, 690))
+    for k, p in enumerate(spots, 1):
+        click(*p); W.move(640, 300); time.sleep(.5); key(f'F{k}', 'ctrl'); time.sleep(1.2); desk(f'stored-F{k}'); say('front', W.active()); key('Escape'); time.sleep(.6); shot(f'after-escape-F{k}'); back.focus(W); click(640, 400)
+    click(90, 632); W.move(640, 300)
+    for k in range(1, 5): key(f'F{k}'); time.sleep(1); shot(f'recalled-F{k}')
+    title('green'); time.sleep(5); desk('full'); state('full'); hover(900, 0); desk('top-edge'); screen_click(54, 38); time.sleep(5); desk('back-by-green'); state('back by the green button')
+    if W.b['Width'] < 1900:
+        W.post(Q.CGEventCreateKeyboardEvent(None, 3, True), Q.kCGEventFlagMaskSecondaryFn); W.post(Q.CGEventCreateKeyboardEvent(None, 3, False), Q.kCGEventFlagMaskSecondaryFn); time.sleep(5); state('Globe+F')
+        if W.b['Width'] > 1900: hover(900, 0); screen_click(54, 38); time.sleep(5); state('back again')
+    title('yellow'); time.sleep(4); desk('minimised'); say('minimised', W.iconic(), 'front', W.active()); time.sleep(8); back.focus(W); time.sleep(2); state('restored'); shot('restored')
+    key('m', 'cmd'); time.sleep(3); say('Cmd+M: minimised', W.iconic()); back.focus(W); time.sleep(2); key('h', 'cmd'); time.sleep(4); say('Cmd+H: front', W.active()); desk('hidden'); back.focus(W); time.sleep(2); state('shown again')
+    for w, h in ((1600, 900), (801, 451), (400, 300), (1280, 720)): say(w, h, W.resize(w, h)); time.sleep(3); shot(f'size-{w}x{h}')
+    key('w', 'cmd'); time.sleep(3); say('Cmd+W: the program is', 'there' if pid() else 'gone'); title('red') if pid() else None; gone('red')
+if ZIP.is_dir(): FOLDER = ZIP; scene(second)
+else:
+    for f in (rights, unpack, refused, unmark, first, quit_, retina): scene(f)
 if pid(): os.kill(pid(), 9)
 sh('ls', '-la', CONF); (OUT / 'player-logs').mkdir(exist_ok=True); [sh('cp', x, OUT / 'player-logs', quiet=True) for x in CONF.glob('*')]; say('end'); os._exit(0)
