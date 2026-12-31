@@ -232,11 +232,11 @@ def whole():
     "the package as it is; both build for some minutes, the armies meet, Ada's army destroys everything of Ben's"
     if not begin('whole', 'sunken_quarry'): return
     for s in 'hj':
-        e = dict(os.environ, PID=str(procs[s].pid), WID=str(wins[s].h), SIDE=s, SLOW='1', OUT=str(OUT), PYTHONIOENCODING='utf-8')
+        e = dict(os.environ, PID=str(procs[s].pid), WID=str(wins[s].h), SIDE=s, SLOW='1.8', OUT=str(OUT), PYTHONIOENCODING='utf-8')
         bots[s] = sp.Popen([sys.executable, '-u', str(Path(__file__).parent / 'bot.py')], env=e, cwd=Path(__file__).parent, stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(OUT / f'bot-{s}.log', 'w'), text=True, encoding='utf-8')
     b = time.time(); last = 0; n = 1; goal = a.minutes * 60; k = 0; met = 0; SPOTS = [(81.5, 82.5), (81, 88), (73, 87), (70, 92), (63, 92), (87, 71), (92, 74), (78, 74), (67, 80), (72, 72), (90, 90), (65, 90)]
     while time.time() < b + a.wall and not over():
-        for s, secs in (('h', 24 if last < goal else 8), ('j', 7 if last < goal else 3)):
+        for s, secs in (('h', 26 if last < goal else 10), ('j', 16 if last < goal else 5)):
             r = ask(s, f'turn {secs}'); m = re.match(r'done (\S+) (\d+) (-?\d+) (.*)', r)
             if m and int(m[3]) > 0: last = int(m[3])
             say(s, r, '| game/wall %.2f' % (last / max(1, time.time() - b)))
@@ -244,7 +244,8 @@ def whole():
         if last >= n * 60: shot(f'whole-minute{n}'); n = last // 60 + 1
         if last >= goal and not over():
             if not met: met = 1; say('both armies to the middle', ask('h', "do amove(48,48); key('F1')"), ask('j', "do amove(48,48); key('F1')")); [(W(5), ask('h', "do look(48,48)"), shot(f'fight-{i}')) for i in range(5)]; continue
-            x, z = SPOTS[k % len(SPOTS)]; k += 1; say('Ada attacks', x, z, ask('h', f"do amove({x},{z}); look({x},{z})")); W(6); shot(f'attack-{k}', 'h')
+            x, z = SPOTS[k % len(SPOTS)]; k += 1; say('Ada attacks', x, z, ask('h', f"do amove({x},{z}); look({x},{z})"))
+            if k > 3 and k % 2: say('Space, and there', ask('h', "do key('F5'); key('space'); W(.6); key('q'); W(.2); cl(640,300)")); W(6); shot(f'attack-{k}', 'h')
     if not over(): say('NO END BY DESTRUCTION: Ben gives up'); sure_surrender()
     for q in bots.values(): q.kill()
     bots.clear(); result('whole'); say('winner in Ada\'s log and in Ben\'s, above')
