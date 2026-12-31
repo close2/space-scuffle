@@ -486,7 +486,10 @@ impl NetScreens {
         }
         if matches!(report.phase, Phase::Playing(_)) {
             let left = report.outage_left.unwrap_or(OUTAGE_LIMIT);
-            self.stood = report.has_ticked.then(|| OUTAGE_LIMIT.saturating_sub(left));
+            // The countdown after an interruption is a part of it: this game saw the
+            // interruption, and so it never reads as none while the countdown runs.
+            let stood = OUTAGE_LIMIT.saturating_sub(left).max(report.countdown_left);
+            self.stood = report.has_ticked.then_some(stood);
         }
         match (report.phase, &mut self.view) {
             (Phase::Waiting, _) => self.observe_guests(report),

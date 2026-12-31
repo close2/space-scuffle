@@ -75,6 +75,7 @@ pub(super) fn submission_reason(error: &SubmissionError) -> &'static str {
         SubmissionError::InvalidTarget(_) => "the target is unavailable or friendly",
         SubmissionError::NoDestination => "there is no walkable ground there",
         SubmissionError::MatchOver => "the match is over",
+        SubmissionError::OrderQueueFull => "a selected unit's order queue is full",
         SubmissionError::PlayerDefeated(_) => "you have been defeated",
         SubmissionError::InvalidStructure(_) => "this structure is unavailable",
         SubmissionError::SiteRefused(refusal) => site_reason(*refusal),

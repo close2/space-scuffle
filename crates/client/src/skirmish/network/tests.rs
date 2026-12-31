@@ -1387,6 +1387,24 @@ fn a_session_that_ends_in_its_match_says_so_over_it() -> TestResult {
     Ok(())
 }
 
+/// This game saw the interruption that the countdown ends, so what the other one says of it is
+/// not in doubt.
+#[test]
+fn a_player_who_leaves_in_the_countdown_left_an_interrupted_match() -> TestResult {
+    let agreed = setup("pit")?;
+    let left = Duration::from_secs(3);
+    let resuming = Some(Wait::Resuming(left));
+    let mut net = playing(None)?;
+    net.observe(&SessionReport {
+        countdown_left: left,
+        ..report(Phase::Playing(&agreed), resuming)
+    });
+    net.observe(&report(Phase::Ended(&EndReason::PeerGaveUp), None));
+    let sign = net.match_sign().ok_or("a sign")?;
+    assert_eq!(sign.lines[0], "The match was interrupted when they did.");
+    Ok(())
+}
+
 /// The words name ten minutes only to a player who has waited for so long, and no winner of a match that
 /// never began: one that is paused before its first tick ends sooner.
 #[test]
