@@ -55,11 +55,12 @@ jobs:
           compression-level: 0
           retention-days: 3
 
-  probe:
-    name: WSL probe
-    if: inputs.do == 'probe'
+  play:
+    name: Match between Windows and Linux
+    if: ${{ !cancelled() && inputs.do == 'play' && (needs.linux.result == 'success' || inputs.linux_run != '') }}
+    needs: linux
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 59
     defaults:
       run:
         shell: bash
@@ -67,44 +68,52 @@ jobs:
       WSL_UTF8: 1
       MSYS_NO_PATHCONV: 1
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           sparse-checkout: tools/ci
-      - name: What is there
+      - name: Linux beside Windows
         run: |
-          timeout 60 wsl.exe --version || true; timeout 60 wsl.exe --status || true; timeout 60 wsl.exe -l -v || true
-          pwsh -NoProfile -Command "(Get-ComputerInfo).OsName; (Get-CimInstance Win32_Processor).Name; Get-NetFirewallProfile | Select Name,Enabled,DefaultInboundAction | Format-Table | Out-String"
-      - name: Fetch Ubuntu
+          curl -sfL -o ubuntu.tar.gz https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz
+          mkdir -p /d/wsl2; timeout 200 wsl.exe --import two 'D:\wsl2' ubuntu.tar.gz --version 2; rm ubuntu.tar.gz
+          here="/mnt/$(pwd | sed 's#^/##')/tools/ci/two_systems"; echo "HERE=$here" >> "$GITHUB_ENV"
+          wsl.exe -d two -u root -- bash "$here/linux_setup.sh"
+          timeout 200 wsl.exe -d two -u root -- bash "$here/probe_linux.sh" || true
+      - name: The two packages
         run: |
-          curl -sfL -o ubuntu.tar.gz https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz || curl -sfL -o ubuntu.tar.gz https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.4-base-amd64.tar.gz
-          ls -l ubuntu.tar.gz
-      - name: Version 2
+          mkdir -p /d/pk; run=${{ inputs.linux_run || github.run_id }}
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN/artifacts" --jq '.artifacts[] | select(.name | contains("windows")) | .id' | head -n 1)
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > /d/pk/windows.zip
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "linux-package") | .id' | head -n 1)
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > /d/pk/linux.zip; ls -l /d/pk
+          into="/c/Users/Zoë O'Brien/Downloads"; mkdir -p "$into"; 7z x -y -bso0 'D:\pk\windows.zip' -o"$(cygpath -w "$into")"
+          player=$(cd "$into"/* && pwd); "$player/space-scuffle" --content-identity; echo "PLAYER=$(cygpath -m "$player")" >> "$GITHUB_ENV"
+          wsl.exe -d two -u root -- bash "$HERE/linux_unpack.sh"
+          # What the button "Allow" in the firewall's question does for a player.
+          pwsh -NoProfile -Command "New-NetFirewallRule -DisplayName game -Direction Inbound -Program '$(cygpath -w "$player/space-scuffle.exe")' -Action Allow | Out-Null"
+      - name: Tools of the player at the Windows screen, and software Vulkan
+        run: |
+          python -m venv /d/py; /d/py/Scripts/python.exe -m pip install -q pillow numpy psutil
+          pwsh -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true
+          mkdir -p /d/vk; cd /d/vk
+          curl -sfL -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          curl -sfL -o rt.zip https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip
+          printf '%s\n' '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c *mesa.7z' 'c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f *rt.zip' | sha256sum -c -
+          7z x -y -bso0 mesa.7z x64/lvp_icd.x86_64.json x64/vulkan_lvp.dll; mv x64/* .
+          7z e -y -bso0 rt.zip 'VulkanRT-X64-1.4.370.0-Components/x64/vulkan-1.dll'; cp -n vulkan-1.dll /c/Windows/System32/ || true
+          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v 'D:\vk\lvp_icd.x86_64.json' /t REG_DWORD /d 0 /f /reg:64
+      - name: Play
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 48
         run: |
-          mkdir -p /d/wsl2; timeout 200 wsl.exe --import two 'D:\wsl2' ubuntu.tar.gz --version 2; echo "import: $?"
-          timeout 100 wsl.exe -d two -u root -- uname -a; echo "start: $?"
-          here="/mnt/$(pwd | sed 's#^/##')/tools/ci/two_systems"; echo "$here"
-          timeout 400 wsl.exe -d two -u root -- bash "$here/linux_setup.sh"; echo "setup: $?"
-          timeout 200 wsl.exe -d two -u root -- bash "$here/probe_linux.sh"
-          timeout 20 wsl.exe -d two -u root -- bash -c 'ip -4 addr show eth0; ip route'
-      - name: Between the two (version 2)
-        continue-on-error: true
-        timeout-minutes: 4
-        run: |
-          here="/mnt/$(pwd | sed 's#^/##')/tools/ci/two_systems"; py=$(command -v python)
-          lin=$(wsl.exe -d two -u root -- hostname -I | tr -d '\r' | awk '{print $1}'); win=$(wsl.exe -d two -u root -- ip route show default | tr -d '\r' | awk '{print $3}'); echo "linux $lin windows $win"
-          echo "== Windows asks Linux"; wsl.exe -d two -u root -- python3 "$here/udp.py" listen 0.0.0.0 7250 & sleep 3; "$py" tools/ci/two_systems/udp.py ask "$lin" 7250; wait
-          echo "== Linux asks Windows"; "$py" tools/ci/two_systems/udp.py listen 0.0.0.0 7250 & sleep 3; wsl.exe -d two -u root -- python3 "$here/udp.py" ask "$win" 7250; wait
-          echo "== again with a rule in the firewall"; pwsh -NoProfile -Command "New-NetFirewallRule -DisplayName two -Direction Inbound -Protocol UDP -LocalPort 7250-7260 -Action Allow | Out-Null"
-          "$py" tools/ci/two_systems/udp.py listen 0.0.0.0 7250 & sleep 3; wsl.exe -d two -u root -- python3 "$here/udp.py" ask "$win" 7250; wait
-      - name: Version 1
+          mkdir -p out; lin=$(wsl.exe -d two -u root -- hostname -I | tr -d '\r' | awk '{print $1}'); win=$(wsl.exe -d two -u root -- ip route show default | tr -d '\r' | awk '{print $3}'); echo "linux $lin windows $win"
+          far=$(wsl.exe -d two -u root -- bash "$HERE/linux_where.sh" | tr -d '\r')
+          /d/py/Scripts/python.exe -X utf8 -B tools/ci/two_systems/two.py out/match --near "$PLAYER" "C:/Users/Zoë O'Brien" --far "${far%/}" '/home/Jörg Weiß' --farip "$lin" --nearip "$win" ${{ inputs.play }} \
+            -- wsl.exe -d two -u root -- bash "$HERE/linux_side.sh" 77 4 2>&1 | tee out/drive.log
+      - name: Keep pictures, logs and records
         if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 9
-        run: |
-          mkdir -p /d/wsl1; timeout 200 wsl.exe --import one 'D:\wsl1' ubuntu.tar.gz --version 1; echo "import: $?"
-          timeout 60 wsl.exe -d one -u root -- uname -a; echo "start: $?"
-          here="/mnt/$(pwd | sed 's#^/##')/tools/ci/two_systems"
-          timeout 300 wsl.exe -d one -u root -- bash "$here/linux_setup.sh"; echo "setup: $?"
-          timeout 120 wsl.exe -d one -u root -- bash "$here/probe_linux.sh"
+        uses: actions/upload-artifact@v4
+        with:
+          name: match
+          path: out
+          retention-days: 7
