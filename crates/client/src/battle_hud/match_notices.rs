@@ -10,7 +10,8 @@
 //!
 //! # How it fits
 //! ```text
-//! CollectIntent        draw_match_notices, after the panels and before the world is measured
+//! CollectIntent        draw_match_notices, after the panels and the network match's sign, and before the
+//!                      world is measured
 //! PreparePresentation  refresh_match_notices, after refresh_hud_model
 //! ```
 //! Unlike the lines of the [`feed`](super::feed), which report an event and fade, a notice stands
@@ -18,6 +19,9 @@
 //! the end of the match, so it is said for [`OPPONENT_REVEALED_SECONDS`] when it begins and no
 //! more, and an interruption is told for [`INTERRUPTION_TOLD`] once it is over. The first
 //! hint goes when it has done its work. A notice takes no input, so a click on it lands in the world.
+//!
+//! The sign of a match that is paused or interrupted has the same place. Where the two would meet, the
+//! notices stand right above it, or below it if there is no room above.
 //!
 //! # Invariants
 //! - The notices follow the presented snapshot, so they agree with the clock and the result window.
@@ -44,12 +48,16 @@ use super::panels::message;
 use super::HudGeometry;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::session::BattleSession;
-use crate::net_match::{Interruption, NetMatch};
+use crate::net_match::{Interruption, NetMatch, INTERRUPTION_TOLD};
+use crate::skirmish::network::draw::NetGeometry;
 use crate::skirmish::network::NetScreens;
 
 /// Gap between the top of the world and the notices, in egui points. It leaves room above for the
 /// note on a refused site.
 const NOTICE_MARGIN: f32 = 52.0;
+
+/// Gap between the notices and the sign they would otherwise cover, in egui points.
+const SIGN_GAP: f32 = 8.0;
 
 /// Backdrop of the notices, so they read on any ground.
 const NOTICE_BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(190);
@@ -64,10 +72,6 @@ const NOTICES: usize = 4;
 /// How long the line about a revealed opponent stays after the reveal begins, in seconds of
 /// real time, as the feed's lines age.
 pub const OPPONENT_REVEALED_SECONDS: f32 = 10.0;
-
-/// How long the line about an interruption stays once the match goes on. Whoever wakes a computer
-/// may have to unlock it first.
-pub const INTERRUPTION_TOLD: Duration = Duration::from_secs(20);
 
 /// What one notice says to the viewer. Times are whole seconds, rounded up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +88,8 @@ enum Notice {
     RevealIn { seconds: u64, can_found: bool },
     /// The viewer's structures are revealed; `can_found` while they can end it.
     Revealed { can_found: bool },
-    /// Another player's structures are revealed.
+    /// Another player's structures are revealed, and Space looks at them
+    /// ([`crate::minimap::revealed`]).
     OpponentRevealed,
     /// What a newcomer needs next.
     Hint(Hint),
@@ -127,7 +132,7 @@ impl Notice {
             }
             Self::OpponentRevealed => {
                 line.push_str(peer.unwrap_or("An opponent"));
-                line.push_str(" has no town hall: their buildings are revealed");
+                line.push_str(" has no town hall: their buildings are revealed. Space looks there");
             }
             Self::Hint(hint) => hint.write(line, catalog),
         }
@@ -202,7 +207,7 @@ fn notices(
 }
 
 /// The players other than `viewer` whom `frame` shows revealed, one bit per player slot.
-fn revealed_opponents(frame: &RenderSnapshot, viewer: PlayerId) -> u64 {
+pub(crate) fn revealed_opponents(frame: &RenderSnapshot, viewer: PlayerId) -> u64 {
     let own = viewer.slot().map(sim_types::PlayerSlot::index);
     frame
         .players
@@ -336,6 +341,7 @@ pub fn draw_match_notices(
     mut contexts: EguiContexts<'_, '_>,
     notices: Res<'_, MatchNotices>,
     fonts: Res<'_, HudFonts>,
+    net: Option<Res<'_, NetGeometry>>,
     mut geometry: ResMut<'_, HudGeometry>,
 ) {
     if notices.lines().next().is_none() {
@@ -349,28 +355,79 @@ pub fn draw_match_notices(
         fonts: &fonts,
         pictures: None,
     };
+    let sign = net.and_then(|net| net.sign).or(geometry.paused);
+    geometry.match_notices = draw_lines(ctx, &notices, sign, &art);
+}
+
+/// Draws the lines of `notices` clear of `sign`, and returns the place of their backdrop, or `None` if
+/// there is no room for them.
+///
+/// They are measured unseen first: an area knows only the size it had on the frame before.
+fn draw_lines(
+    ctx: &egui::Context,
+    notices: &MatchNotices,
+    sign: Option<egui::Rect>,
+    art: &HudArt<'_>,
+) -> Option<egui::Rect> {
     let world = ctx.available_rect();
+    let draw = |ui: &mut egui::Ui| {
+        let frame = egui::Frame::new()
+            .fill(NOTICE_BACKDROP)
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(10, 6));
+        let framed = frame.show(ui, |ui| {
+            for line in notices.lines() {
+                ui.add(message(line, NOTICE_COLOR, art).extend());
+            }
+        });
+        framed.response.rect
+    };
     let area = egui::Area::new(egui::Id::new("battle_match_notices"))
-        .pivot(egui::Align2::CENTER_TOP)
-        .fixed_pos(world.center_top() + egui::vec2(0.0, NOTICE_MARGIN))
+        .fixed_pos(world.left_top())
         .interactable(false)
         .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(NOTICE_BACKDROP)
-                .corner_radius(4)
-                .inner_margin(egui::Margin::symmetric(10, 6))
-                .show(ui, |ui| {
-                    for line in notices.lines() {
-                        let line = message(line, NOTICE_COLOR, &art);
-                        ui.add(line.extend());
-                    }
-                });
+            let unseen = egui::UiBuilder::new()
+                .id_salt("match_notices_measure")
+                .max_rect(world)
+                .sizing_pass()
+                .invisible();
+            let size = draw(&mut ui.new_child(unseen)).size();
+            let place = notice_place(world, size, sign)?;
+            let placed = egui::UiBuilder::new()
+                .id_salt("match_notices_lines")
+                .max_rect(place);
+            Some(draw(&mut ui.new_child(placed)))
         });
-    geometry.match_notices = Some(area.response.rect);
+    area.inner
+}
+
+/// Where in `world` notices of `size` stand: near its top, or beside `sign` if that is in the way:
+/// above it if they fit there, because below it they would cover the middle of the view, else below it.
+/// `None` if the sign leaves no room; it is what the player must read then.
+fn notice_place(
+    world: egui::Rect,
+    size: egui::Vec2,
+    sign: Option<egui::Rect>,
+) -> Option<egui::Rect> {
+    let at = |top: f32| {
+        let corner = egui::pos2(world.center().x - size.x / 2.0, top);
+        egui::Rect::from_min_size(corner, size)
+    };
+    let usual = at(world.top() + NOTICE_MARGIN);
+    let Some(sign) = sign.filter(|sign| sign.expand(SIGN_GAP).intersects(usual)) else {
+        return Some(usual);
+    };
+    let above = at(sign.top() - SIGN_GAP - size.y);
+    if above.top() >= world.top() {
+        return Some(above);
+    }
+    let below = at(sign.bottom() + SIGN_GAP);
+    (below.bottom() <= world.bottom()).then_some(below)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::panels::{COMMAND_PANEL_HEIGHT, RESOURCE_BAR_HEIGHT};
     use super::*;
     use sim_types::Tick;
 
@@ -408,7 +465,7 @@ mod tests {
         assert_eq!(both.len(), 2);
         assert_eq!(
             both[1],
-            "An opponent has no town hall: their buildings are revealed"
+            "An opponent has no town hall: their buildings are revealed. Space looks there"
         );
 
         // The viewer's own trouble comes before an opponent's.
@@ -427,7 +484,7 @@ mod tests {
 
     #[test]
     fn a_revealed_opponent_is_told_when_it_begins_and_then_no_more() {
-        let line = "An opponent has no town hall: their buildings are revealed";
+        let line = "An opponent has no town hall: their buildings are revealed. Space looks there";
         let mut screen = MatchNotices::default();
         let mut frame = RenderSnapshot::default();
         let mut at = |frame: &RenderSnapshot, now: f32| {
@@ -570,7 +627,7 @@ mod tests {
             at(Some("Ben"), 0.0),
             [
                 "Ben is back. The match stood still for 1 min 19 s",
-                "Ben has no town hall: their buildings are revealed"
+                "Ben has no town hall: their buildings are revealed. Space looks there"
             ]
         );
         // A name that changes, as when a letter can be drawn only later, is written anew.
@@ -595,5 +652,78 @@ mod tests {
             tick: Tick(9),
         };
         assert_eq!(shown(&frame), [""; 0]);
+    }
+
+    /// The signs are as high as that of a pause, of a countdown and of an interruption that asks for a new
+    /// address, and stand where they do in a window of that size.
+    #[test]
+    fn the_notices_and_the_sign_of_a_standing_match_do_not_overlap() {
+        let art = HudArt {
+            fonts: &HudFonts::default(),
+            pictures: None,
+        };
+        let catalog = CommandCatalog::default();
+        let back = Some(Notice::OpponentBack(84));
+        let stalemate = Some(Notice::StalemateIn(30));
+        let reveal = Some(Notice::RevealIn {
+            seconds: 9,
+            can_found: true,
+        });
+        let mut hidden = Vec::new();
+        for window in [
+            [1920.0, 1080.0],
+            [1280.0, 720.0],
+            [800.0, 600.0],
+            [640.0, 360.0],
+        ] {
+            for sign_height in [60.0, 130.0, 330.0] {
+                for wanted in [[back, None, None, None], [back, stalemate, reveal, None]] {
+                    let mut notices = MatchNotices::default();
+                    notices.show(wanted, &catalog);
+                    let context = egui::Context::default();
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            window.into(),
+                        )),
+                        ..egui::RawInput::default()
+                    };
+                    let mut place = None;
+                    let mut world = egui::Rect::NOTHING;
+                    let mut sign = egui::Rect::NOTHING;
+                    let _ = context.run(input, |context| {
+                        egui::TopBottomPanel::top("top")
+                            .exact_height(RESOURCE_BAR_HEIGHT)
+                            .show(context, |_| {});
+                        egui::TopBottomPanel::bottom("bottom")
+                            .exact_height(COMMAND_PANEL_HEIGHT)
+                            .show(context, |_| {});
+                        world = context.available_rect();
+                        let middle = world.top() + 0.22 * world.height();
+                        let top = (middle - sign_height / 2.0).max(0.0);
+                        sign = egui::Rect::from_min_size(
+                            egui::pos2(world.center().x - 220.0, top),
+                            egui::vec2(440.0, sign_height),
+                        );
+                        place = draw_lines(context, &notices, Some(sign), &art);
+                    });
+                    let Some(place) = place else {
+                        hidden.push((window, sign_height));
+                        continue;
+                    };
+                    assert!(!place.intersects(sign), "{place:?} covers {sign:?}");
+                    assert!(world.y_range().contains(place.top()), "{place:?}");
+                    assert!(world.y_range().contains(place.bottom()), "{place:?}");
+                }
+            }
+        }
+        // Only a window that is itself hardly higher than the sign has no room for both.
+        assert_ne!(hidden.len(), 0);
+        for (window, sign_height) in hidden {
+            assert!(
+                window[1] < 400.0 && sign_height > 100.0,
+                "{window:?}, {sign_height}"
+            );
+        }
     }
 }

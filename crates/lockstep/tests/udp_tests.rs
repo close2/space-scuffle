@@ -15,11 +15,11 @@ mod sockets;
 #[cfg(target_os = "linux")]
 use lockstep::LastGuest;
 use lockstep::{
-    EndReason, GoneHint, Lockstep, MatchKey, Phase, ReopenError, UdpLink, MAX_DATAGRAM,
-    PROTOCOL_VERSION,
+    EndReason, GoneHint, Lockstep, MatchKey, NoWinner, Outcome, Phase, ReopenError, Side, UdpLink,
+    MAX_DATAGRAM, MAX_PLACES, PROTOCOL_VERSION,
 };
 use network::{guest_config, host_config, offered, play_due, welcome, TestResult};
-use sim_types::Tick;
+use sim_types::{EntityId, PlayerCommand, PlayerId, Tick, UnitOrder};
 use sockets::run_until;
 use std::net::{SocketAddr, UdpSocket};
 use std::thread::sleep;
@@ -218,6 +218,125 @@ fn a_program_that_is_gone_is_told_from_one_that_stands_still() -> TestResult {
         }
         assert!(sides[left].outage_left().is_some(), "it ends nothing");
         assert_eq!(sides[left].gone_hint(), Some(GoneHint::PortClosed));
+    }
+    Ok(())
+}
+
+/// How long a computer may stand still in these tests, in session time: longer than the first load of
+/// a match on a slow one took (52 s).
+const STANDSTILL: Duration = Duration::from_secs(60);
+
+/// Gives ten orders to a large army, which take more than one datagram.
+fn order_army(side: &mut Lockstep, player_id: PlayerId) -> TestResult {
+    for _ in 0..10 {
+        side.submit(PlayerCommand {
+            player_id,
+            entities: (0..200).map(|unit| EntityId(900_000 + unit)).collect(),
+            order: UnitOrder::Stop,
+            queue: false,
+        })?;
+    }
+    Ok(())
+}
+
+/// Runs `side` for [`STANDSTILL`] while its peer reads nothing. The system has taken every datagram
+/// before the call that sends it returns, so nothing is waited for.
+fn wait_alone(
+    link: &mut UdpLink,
+    side: &mut Lockstep,
+    mut each_frame: impl FnMut() -> TestResult,
+) -> TestResult {
+    for _ in 0..STANDSTILL.as_millis() / FRAME.as_millis() {
+        client_frame(link, side)?;
+        each_frame()?;
+    }
+    Ok(())
+}
+
+/// The one who stands still finds the goodbye although the other program is gone by then: what that
+/// one said while it waited has left room for it in the socket.
+#[test]
+fn a_goodbye_is_heard_after_a_standstill_of_a_minute() -> TestResult {
+    for (still, leaver) in [(0, PlayerId(1)), (1, PlayerId(0))] {
+        let host_link = UdpLink::host("127.0.0.1:0")?;
+        let guest_link = UdpLink::join(host_link.local_address()?)?;
+        let mut links = [host_link, guest_link];
+        let mut sides = [
+            Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+            Lockstep::join(guest_config("b")?, 2_222),
+        ];
+        play_beyond(20, &mut links, &mut sides, || Ok(()))?;
+        let [host_link, guest_link] = links;
+        let [host, guest] = sides;
+        let (mut link, mut side, mut gone_link, mut gone) = if still == 0 {
+            (host_link, host, guest_link, guest)
+        } else {
+            (guest_link, guest, host_link, host)
+        };
+        order_army(&mut gone, leaver)?;
+        wait_alone(&mut gone_link, &mut gone, || Ok(()))?;
+        gone.close();
+        for _ in 0..5 {
+            gone_link.receive(&mut gone, FRAME * 2)?;
+            gone_link.send(&mut gone)?;
+        }
+        drop((gone_link, gone));
+        let gave_up = Phase::Ended(&EndReason::PeerGaveUp);
+        run_until(0, FRAME, || {
+            client_frame(&mut link, &mut side)?;
+            Ok(side.phase() == gave_up)
+        })?;
+        assert_eq!(side.phase(), gave_up, "side {still}");
+    }
+    Ok(())
+}
+
+/// Everything a side sends to a silent peer in a minute, orders for a large army under way and the
+/// knocks included, fits into a socket that nobody reads. Linux keeps 222
+/// datagrams of up to some 300 bytes, or 93 longer ones (measured on 6.12); Windows gives 65,536 bytes.
+#[test]
+fn what_a_silent_peer_is_sent_in_a_minute_fits_into_its_socket() -> TestResult {
+    const MOST_DATAGRAMS: usize = 185;
+    const MOST_BYTES: usize = 30_000;
+    for (waiting, player_id) in [(0, PlayerId(0)), (1, PlayerId(1))] {
+        let host_link = UdpLink::host("127.0.0.1:0")?;
+        let address = host_link.local_address()?;
+        // The line between the two, which can hold back and count what the waiting side says.
+        let line = UdpSocket::bind("127.0.0.1:0")?;
+        line.set_nonblocking(true)?;
+        let guest_link = UdpLink::join(line.local_addr()?)?;
+        let guest_address = guest_link.local_address()?;
+        let mut links = [host_link, guest_link];
+        let mut sides = [
+            Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+            Lockstep::join(guest_config("b")?, 2_222),
+        ];
+        let mut buffer = [0; MAX_DATAGRAM + 1];
+        play_beyond(20, &mut links, &mut sides, || {
+            while let Ok((length, from)) = line.recv_from(&mut buffer) {
+                let to = if from == address {
+                    guest_address
+                } else {
+                    address
+                };
+                line.send_to(&buffer[..length], to)?;
+            }
+            Ok(())
+        })?;
+        while line.recv_from(&mut buffer).is_ok() {}
+        order_army(&mut sides[waiting], player_id)?;
+        let (mut knocks, mut datagrams, mut bytes) = (0, 0, 0);
+        wait_alone(&mut links[waiting], &mut sides[waiting], || {
+            while let Ok((length, _)) = line.recv_from(&mut buffer) {
+                knocks += usize::from(length == 1);
+                datagrams += 1;
+                bytes += length;
+            }
+            Ok(())
+        })?;
+        println!("side {waiting}: {datagrams} datagrams, {knocks} of them knocks, {bytes} bytes");
+        assert!(knocks > 0 && datagrams <= MOST_DATAGRAMS, "{datagrams}");
+        assert!(bytes <= MOST_BYTES, "{bytes}");
     }
     Ok(())
 }
@@ -456,6 +575,342 @@ fn a_host_that_comes_back_finds_its_guest_at_a_new_port() -> TestResult {
     Ok(())
 }
 
+/// Whether every computer with this system can answer from further addresses that need no setting up.
+/// Says so if a test is left out.
+fn has_more_addresses() -> bool {
+    if cfg!(target_os = "linux") {
+        return true;
+    }
+    println!(
+        "left out: Windows takes what is sent to 127.0.0.2 and refuses to send from there, and macOS \
+         has 127.0.0.1 alone"
+    );
+    false
+}
+
+/// The guest writes to an address that the host's system would not choose, and a stranger to a third.
+#[test]
+fn a_host_answers_everybody_from_the_address_they_wrote_to() -> TestResult {
+    if !has_more_addresses() {
+        return Ok(());
+    }
+    let host_link = UdpLink::host("0.0.0.0:0")?;
+    let port = host_link.local_address()?.port();
+    let written_to = SocketAddr::from(([127, 0, 0, 2], port));
+    let of_stranger = SocketAddr::from(([127, 0, 0, 3], port));
+    let mut links = [host_link, UdpLink::join(written_to)?];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+        Lockstep::join(guest_config("b")?, 2_222),
+    ];
+    let stranger = UdpSocket::bind("127.0.0.1:0")?;
+    stranger.set_nonblocking(true)?;
+    let question = Lockstep::join(guest_config("b")?, 4_444)
+        .outgoing()
+        .ok_or("it asks")?;
+    play_beyond(1, &mut links, &mut sides, || Ok(()))?;
+    let mut answers = 0;
+    play_beyond(100, &mut links, &mut sides, || {
+        stranger.send_to(&question, of_stranger)?;
+        while let Ok((_, sender)) = stranger.recv_from(&mut [0; MAX_DATAGRAM]) {
+            assert_eq!(sender, of_stranger);
+            answers += 1;
+        }
+        Ok(())
+    })?;
+    assert!(answers > 0, "a stranger hears that the host is busy");
+    // The guest would have followed the host to any other address.
+    assert_eq!(links[1].peer_address(), Some(written_to));
+    Ok(())
+}
+
+/// The guest's router lets in only what comes from the address that the guest writes to. That changes,
+/// the host's game is closed and comes back, and at last the host's old address leads nowhere, though its
+/// computer still has it.
+#[test]
+fn a_host_answers_from_the_address_its_guest_writes_to_now() -> TestResult {
+    if !has_more_addresses() {
+        return Ok(());
+    }
+    let socket = || -> std::io::Result<UdpSocket> {
+        let socket = UdpSocket::bind("127.0.0.1:0")?;
+        socket.set_nonblocking(true)?;
+        Ok(socket)
+    };
+    let host_link = UdpLink::host("0.0.0.0:0")?;
+    let port = host_link.local_address()?.port();
+    let home = |last| SocketAddr::from(([127, 0, 0, last], port));
+    let (inside, outside) = (socket()?, socket()?);
+    let guest_link = UdpLink::join(inside.local_addr()?)?;
+    let guest_address = guest_link.local_address()?;
+    let mut links = [host_link, guest_link];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+        Lockstep::join(guest_config("b")?, 2_222),
+    ];
+    // `only` is the address the router lets in, and the guest writes to whichever it hears.
+    let mut written_to = home(2);
+    let mut tick = 0;
+    for (step, only) in [2, 3, 3, 1].map(home).into_iter().enumerate() {
+        match step {
+            0 | 1 => written_to = only,
+            2 => {
+                let key = sides[0].match_key().ok_or("a match")?;
+                links[0] = UdpLink::host("127.0.0.1:0")?;
+                let own = SocketAddr::from(([0, 0, 0, 0], port));
+                links[0] = UdpLink::reopen(own, outside.local_addr()?, Duration::ZERO)?;
+                sides[0] = returning(0, key, 3_333)?;
+            }
+            _ => {}
+        }
+        let mut refused = 0;
+        play_beyond(tick + 50, &mut links, &mut sides, || {
+            let mut buffer = [0; MAX_DATAGRAM];
+            while let Ok((length, _)) = inside.recv_from(&mut buffer) {
+                outside.send_to(&buffer[..length], written_to)?;
+            }
+            while let Ok((length, sender)) = outside.recv_from(&mut buffer) {
+                if sender == only {
+                    written_to = only;
+                    inside.send_to(&buffer[..length], guest_address)?;
+                } else {
+                    refused += 1;
+                }
+            }
+            Ok(())
+        })?;
+        assert_eq!(written_to, only);
+        // At most what was on its way when the address changed.
+        assert!(step > 1 || refused < 10, "{refused} refused at {only}");
+        tick = sides[0].tick().ok_or("a tick")?.0;
+    }
+    Ok(())
+}
+
+/// The internet between a guest and a host whose home gets a new address. The guest's router lets in
+/// only what comes from an address the guest has written to.
+struct Homes {
+    host: SocketAddr,
+    /// The host's home at its old address and at its new one, as the guest sees it.
+    addresses: [UdpSocket; 2],
+    /// Where the guest was heard at each of them.
+    guests: [Option<SocketAddr>; 2],
+    /// The router's side towards the host.
+    outside: UdpSocket,
+    has_moved: bool,
+}
+
+impl Homes {
+    fn new(host: SocketAddr) -> Result<Self, network::AnyError> {
+        let socket = || -> std::io::Result<UdpSocket> {
+            let socket = UdpSocket::bind("127.0.0.1:0")?;
+            socket.set_nonblocking(true)?;
+            Ok(socket)
+        };
+        Ok(Self {
+            host,
+            addresses: [socket()?, socket()?],
+            guests: [None; 2],
+            outside: socket()?,
+            has_moved: false,
+        })
+    }
+
+    fn address(&self, has_moved: bool) -> std::io::Result<SocketAddr> {
+        self.addresses[usize::from(has_moved)].local_addr()
+    }
+
+    fn pass_on(&mut self) -> TestResult {
+        let mut buffer = [0; MAX_DATAGRAM];
+        let now = usize::from(self.has_moved);
+        for (place, address) in self.addresses.iter().enumerate() {
+            while let Ok((length, guest)) = address.recv_from(&mut buffer) {
+                self.guests[place] = Some(guest);
+                if place == now {
+                    self.outside.send_to(&buffer[..length], self.host)?;
+                }
+            }
+        }
+        while let Ok((length, _)) = self.outside.recv_from(&mut buffer) {
+            if let Some(guest) = self.guests[now] {
+                self.addresses[now].send_to(&buffer[..length], guest)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A match over [`Homes`] that has run for a while, and them.
+fn match_between_homes() -> Result<([UdpLink; 2], [Lockstep; 2], Homes), network::AnyError> {
+    let host_link = UdpLink::host("127.0.0.1:0")?;
+    let mut homes = Homes::new(host_link.local_address()?)?;
+    let mut links = [host_link, UdpLink::join(homes.address(false)?)?];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+        Lockstep::join(guest_config("b")?, 2_222),
+    ];
+    play_beyond(20, &mut links, &mut sides, || homes.pass_on())?;
+    Ok((links, sides, homes))
+}
+
+/// Runs frames of real length until `done`, while whoever listens at the wrong address throws what it
+/// hears and nonsense back. Returns all it has heard.
+fn run_with_a_stranger(
+    links: &mut [UdpLink; 2],
+    sides: &mut [Lockstep; 2],
+    homes: &mut Homes,
+    stranger: &UdpSocket,
+    done: impl Fn(&[Lockstep; 2], usize) -> bool,
+) -> Result<Vec<Vec<u8>>, network::AnyError> {
+    let mut heard = Vec::new();
+    let mut buffer = [0; MAX_DATAGRAM];
+    run_until(0, FRAME, || {
+        homes.pass_on()?;
+        while let Ok((length, guest)) = stranger.recv_from(&mut buffer) {
+            stranger.send_to(&buffer[..length], guest)?;
+            stranger.send_to(b"SL let me in", guest)?;
+            heard.push(buffer[..length].to_vec());
+        }
+        for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+            client_frame(link, session)?;
+        }
+        Ok(done(sides, heard.len()))
+    })?;
+    assert!(done(sides, heard.len()), "{:?}", sides[1].phase());
+    Ok(heard)
+}
+
+/// The host's home gets a new address in the middle of a match. The guest's player types a wrong one
+/// and then the right one, with the game still open or closed meanwhile.
+#[test]
+fn a_guest_finds_its_host_at_a_new_address_after_a_wrong_one() -> TestResult {
+    for is_closed in [false, true] {
+        let (mut links, mut sides, mut homes) = match_between_homes()?;
+        let key = sides[1].match_key().ok_or("a match")?;
+        let tick = sides[1].tick().ok_or("a tick")?.0;
+        let stranger = UdpSocket::bind("127.0.0.1:0")?;
+        stranger.set_nonblocking(true)?;
+        let wrong = [stranger.local_addr()?];
+        homes.has_moved = true;
+        let are_apart =
+            |sides: &[Lockstep; 2], _| sides.iter().all(|it| it.outage_left().is_some());
+        run_with_a_stranger(&mut links, &mut sides, &mut homes, &stranger, are_apart)?;
+        let old = homes.address(false)?;
+        if is_closed {
+            links[1] = UdpLink::join(old)?;
+            sides[1] = returning(1, key, 3_333)?;
+        }
+        let left = sides[0].outage_left();
+
+        links[1].look_at(&wrong);
+        let is_heard = |_: &[Lockstep; 2], heard| heard >= 5;
+        let heard = run_with_a_stranger(&mut links, &mut sides, &mut homes, &stranger, is_heard)?;
+        assert_eq!(
+            links[1].peer_address(),
+            Some(old),
+            "nobody else is believed"
+        );
+        assert!(sides[0].outage_left() < left, "the host waits as before");
+        let shows_key = |it: &Vec<u8>| it.windows(8).any(|bytes| bytes == key.to_bytes());
+        assert!(!heard.iter().any(shows_key));
+
+        let right = homes.address(true)?;
+        links[1].look_at(&[right]);
+        play_beyond(tick + 20, &mut links, &mut sides, || homes.pass_on())?;
+        assert_eq!(links[1].peer_address(), Some(right));
+        assert_eq!(sides[1].match_key(), Some(key));
+        // The place that did not have it is left alone from then on.
+        let mut buffer = [0; MAX_DATAGRAM];
+        while stranger.recv_from(&mut buffer).is_ok() {}
+        let now = sides[1].tick().ok_or("a tick")?.0;
+        play_beyond(now + 20, &mut links, &mut sides, || homes.pass_on())?;
+        assert!(stranger.recv_from(&mut buffer).is_err());
+    }
+    Ok(())
+}
+
+/// The host's home has lost its IPv4 address and is reached over IPv6 from then on, with the guest's
+/// game still open or closed meanwhile.
+#[test]
+fn a_guest_finds_its_host_at_an_address_of_the_other_family() -> TestResult {
+    if !has_ipv6() {
+        return Ok(());
+    }
+    for is_closed in [false, true] {
+        let (mut links, mut sides, mut homes) = match_between_homes()?;
+        let key = sides[1].match_key().ok_or("a match")?;
+        let tick = sides[1].tick().ok_or("a tick")?.0;
+        homes.addresses[1] = UdpSocket::bind("[::1]:0")?;
+        homes.addresses[1].set_nonblocking(true)?;
+        homes.has_moved = true;
+        let stranger = UdpSocket::bind("127.0.0.1:0")?;
+        stranger.set_nonblocking(true)?;
+        let are_apart =
+            |sides: &[Lockstep; 2], _| sides.iter().all(|it| it.outage_left().is_some());
+        run_with_a_stranger(&mut links, &mut sides, &mut homes, &stranger, are_apart)?;
+        if is_closed {
+            links[1] = UdpLink::join(homes.address(false)?)?;
+            sides[1] = returning(1, key, 3_333)?;
+        }
+        let right = homes.address(true)?;
+        links[1].look_at(&[right]);
+        play_beyond(tick + 20, &mut links, &mut sides, || homes.pass_on())?;
+        assert_eq!(links[1].peer_address(), Some(right));
+        assert_eq!(sides[1].match_key(), Some(key));
+    }
+    Ok(())
+}
+
+/// The peer comes back at its known address while its player has given another one, which is then
+/// written to no longer.
+#[test]
+fn a_host_that_is_back_at_its_old_address_is_not_looked_for_any_more() -> TestResult {
+    let (mut links, mut sides, mut homes) = match_between_homes()?;
+    let tick = sides[1].tick().ok_or("a tick")?.0;
+    let stranger = UdpSocket::bind("127.0.0.1:0")?;
+    stranger.set_nonblocking(true)?;
+    homes.has_moved = true;
+    let are_apart = |sides: &[Lockstep; 2], _| sides.iter().all(|it| it.outage_left().is_some());
+    run_with_a_stranger(&mut links, &mut sides, &mut homes, &stranger, are_apart)?;
+    links[1].look_at(&[stranger.local_addr()?]);
+    homes.has_moved = false;
+    play_beyond(tick + 20, &mut links, &mut sides, || homes.pass_on())?;
+    let mut buffer = [0; MAX_DATAGRAM];
+    while stranger.recv_from(&mut buffer).is_ok() {}
+    play_beyond(tick + 60, &mut links, &mut sides, || homes.pass_on())?;
+    assert!(stranger.recv_from(&mut buffer).is_err());
+    assert_eq!(links[1].peer_address(), Some(homes.address(false)?));
+    Ok(())
+}
+
+/// The host has left the match before the guest, whose game was closed, asks at the new address.
+#[test]
+fn a_guest_reads_at_the_new_address_that_the_match_is_over() -> TestResult {
+    let (mut links, mut sides, mut homes) = match_between_homes()?;
+    let key = sides[1].match_key().ok_or("a match")?;
+    links[1] = UdpLink::join(homes.address(false)?)?;
+    sides[1] = returning(1, key, 3_333)?;
+    homes.has_moved = true;
+    for _ in 0..200 {
+        sides[0].advance(FRAME);
+    }
+    assert!(sides[0].outage_left().is_some());
+    sides[0].leave();
+    links[1].look_at(&[homes.address(true)?]);
+    let is_over = |sides: &[Lockstep; 2]| matches!(sides[1].phase(), Phase::Ended(_));
+    run_until(0, FRAME, || {
+        homes.pass_on()?;
+        for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+            client_frame(link, session)?;
+        }
+        Ok(is_over(&sides))
+    })?;
+    let gave_up = Outcome::Nobody(NoWinner::GaveUp(Side::Peer));
+    let over = EndReason::NoMatch(Some(gave_up));
+    assert_eq!(sides[1].phase(), Phase::Ended(&over));
+    Ok(())
+}
+
 /// The host's game was closed. Its player gives the match up and hosts the next one on the same port
 /// at once, which another guest joins.
 #[test]
@@ -524,6 +979,18 @@ fn a_host_that_comes_back_without_an_address_says_nothing_to_a_stranger() -> Tes
     Ok(())
 }
 
+/// Opens a port that this test has just let go of. A program that another test starts holds the
+/// sockets of all tests for the moment until it runs, so the first tries may find the port in use.
+fn once_free<T, E>(mut open: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+    for _ in 0..100 {
+        if let Ok(opened) = open() {
+            return Ok(opened);
+        }
+        sleep(FRAME);
+    }
+    open()
+}
+
 #[test]
 fn a_port_in_use_is_told_and_not_shared() -> TestResult {
     let peer: SocketAddr = "127.0.0.1:7250".parse()?;
@@ -534,7 +1001,7 @@ fn a_port_in_use_is_told_and_not_shared() -> TestResult {
     let late = UdpLink::reopen(own, peer, Duration::from_secs(60));
     assert!(matches!(late, Err(ReopenError::Taken(taken)) if taken == own));
     drop(holder);
-    let link = UdpLink::reopen(own, peer, Duration::from_secs(60))?;
+    let link = once_free(|| UdpLink::reopen(own, peer, Duration::from_secs(60)))?;
     assert_eq!(link.local_address()?, own);
     assert_eq!(link.peer_address(), Some(peer));
     // Kept for documentation, so no computer has it.
@@ -587,6 +1054,183 @@ fn a_name_with_both_kinds_of_address_is_joined_over_the_one_that_answers() -> Te
         drop(link);
         UdpLink::reopen(own, place, Duration::ZERO)?;
     }
+    Ok(())
+}
+
+/// The numbers of a computer whose name stands for several.
+struct Numbers {
+    /// Whoever has the ones that lead nowhere: they read all and throw it back, with nonsense.
+    strangers: Vec<UdpSocket>,
+    /// How many datagrams each of them has got.
+    heard: Vec<usize>,
+}
+
+impl Numbers {
+    fn new(strangers: usize) -> Result<Self, network::AnyError> {
+        let socket = |_| -> std::io::Result<UdpSocket> {
+            let socket = UdpSocket::bind("127.0.0.1:0")?;
+            socket.set_nonblocking(true)?;
+            Ok(socket)
+        };
+        Ok(Self {
+            strangers: (0..strangers).map(socket).collect::<Result<_, _>>()?,
+            heard: vec![0; strangers],
+        })
+    }
+
+    fn addresses(&self) -> std::io::Result<Vec<SocketAddr>> {
+        self.strangers.iter().map(UdpSocket::local_addr).collect()
+    }
+
+    fn answer(&mut self) -> TestResult {
+        let mut buffer = [0; MAX_DATAGRAM];
+        for (stranger, heard) in self.strangers.iter().zip(&mut self.heard) {
+            while let Ok((length, guest)) = stranger.recv_from(&mut buffer) {
+                stranger.send_to(&buffer[..length], guest)?;
+                stranger.send_to(b"SL let me in", guest)?;
+                *heard += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A port where nobody listens, so that a system that tells of it refuses what is sent there.
+fn closed_port() -> std::io::Result<SocketAddr> {
+    UdpSocket::bind("127.0.0.1:0")?.local_addr()
+}
+
+/// The host is at one of the numbers. The others belong to somebody else, or refuse what they get.
+#[test]
+fn a_name_with_several_numbers_is_joined_at_the_one_that_answers() -> TestResult {
+    for (before, after, is_one_refused) in
+        [(1, 0, false), (0, 1, false), (0, 1, true), (3, 2, false)]
+    {
+        let case = format!("{before} before, {after} after, one refused: {is_one_refused}");
+        let host_link = UdpLink::host("127.0.0.1:0")?;
+        let home = host_link.local_address()?;
+        let mut numbers = Numbers::new(before + after)?;
+        let mut places = numbers.addresses()?;
+        places.insert(before, home);
+        if is_one_refused {
+            places.insert(0, closed_port()?);
+        }
+        let mut links = [host_link, UdpLink::join(&places[..])?];
+        let mut sides = [
+            Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+            Lockstep::join(guest_config("b")?, 2_222),
+        ];
+        play_beyond(5, &mut links, &mut sides, || numbers.answer())?;
+        assert_eq!(links[1].peer_address(), Some(home), "{case}");
+        // From here on the host alone is written to.
+        let heard = numbers.heard.clone();
+        play_beyond(50, &mut links, &mut sides, || numbers.answer())?;
+        assert_eq!(numbers.heard, heard, "{case}");
+        // The first four are asked, and no more.
+        let asked = numbers.heard.iter().filter(|heard| **heard > 0).count();
+        assert_eq!(asked, (before + after).min(3), "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_name_whose_numbers_are_all_dead_is_asked_until_the_time_is_up() -> TestResult {
+    let mut numbers = Numbers::new(2)?;
+    let mut places = numbers.addresses()?;
+    places.insert(0, closed_port()?);
+    let mut link = UdpLink::join(&places[..])?;
+    let mut guest = Lockstep::join(guest_config("b")?, 1);
+    run_until(1_000, FRAME, || {
+        numbers.answer()?;
+        client_frame(&mut link, &mut guest)?;
+        Ok(guest.phase() == Phase::Ended(&EndReason::NoAnswer))
+    })?;
+    assert_eq!(guest.phase(), Phase::Ended(&EndReason::NoAnswer));
+    assert!(numbers.heard.iter().all(|heard| *heard > 10));
+    Ok(())
+}
+
+/// Two numbers lead to the host, and what the guest sends to each arrives from another address, as from a
+/// computer with a VPN.
+#[test]
+fn a_guest_who_reaches_the_host_at_two_numbers_asks_once() -> TestResult {
+    if !has_more_addresses() {
+        return Ok(());
+    }
+    let host_link = UdpLink::host("0.0.0.0:0")?;
+    let home = SocketAddr::from(([127, 0, 0, 1], host_link.local_address()?.port()));
+    let mut ways = Vec::new();
+    for own in ["127.0.0.2:0", "127.0.0.3:0"] {
+        let way = UdpSocket::bind(own)?;
+        way.set_nonblocking(true)?;
+        ways.push(way);
+    }
+    let places = [ways[0].local_addr()?, ways[1].local_addr()?];
+    let guest_link = UdpLink::join(&places[..])?;
+    let guest_address = guest_link.local_address()?;
+    let mut passed = [0; 2];
+    let mut pass_on = || -> TestResult {
+        let mut buffer = [0; MAX_DATAGRAM];
+        for (way, passed) in ways.iter().zip(&mut passed) {
+            while let Ok((length, sender)) = way.recv_from(&mut buffer) {
+                let is_guest = sender == guest_address;
+                *passed += usize::from(is_guest);
+                let to = if is_guest { home } else { guest_address };
+                way.send_to(&buffer[..length], to)?;
+            }
+        }
+        Ok(())
+    };
+    let mut links = [host_link, guest_link];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+        Lockstep::join(guest_config("b")?, 2_222),
+    ];
+    // The host's player takes their time.
+    let mut asked = 0;
+    run_until(0, FRAME, || {
+        pass_on()?;
+        for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+            link.receive(session, FRAME)?;
+            link.send(session)?;
+        }
+        if let Some(question) = sides[0].question() {
+            assert_eq!(question.others, 0);
+            asked += 1;
+        }
+        Ok(asked > 50)
+    })?;
+    assert!(asked > 50, "{:?}", sides[1].phase());
+    play_beyond(20, &mut links, &mut sides, &mut pass_on)?;
+    assert_eq!(sides[0].last_guest(), None);
+    let kept = links[1].peer_address().ok_or("a host")?;
+    let other = usize::from(kept == places[0]);
+    assert!((1..5).contains(&passed[other]), "{passed:?}");
+    Ok(())
+}
+
+#[test]
+fn a_name_stands_for_at_most_four_numbers_of_each_kind_in_the_order_of_the_system() -> TestResult {
+    let v4 = |last| SocketAddr::from(([192, 0, 2, last], 7250));
+    let v6 = |last| SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, last], 7250));
+    let given = [
+        v6(9),
+        v4(6),
+        v4(1),
+        v4(6),
+        v6(2),
+        v4(5),
+        v4(2),
+        v4(4),
+        v4(3),
+        v6(1),
+        v6(9),
+        v6(3),
+        v6(4),
+    ];
+    let known = [v4(6), v4(1), v4(5), v4(2), v6(9), v6(2), v6(1), v6(3)];
+    assert_eq!(UdpLink::look_up(&given[..])?, known);
+    assert_eq!(known.len(), MAX_PLACES);
     Ok(())
 }
 
@@ -686,15 +1330,15 @@ fn a_port_in_use_in_one_family_is_not_half_open() -> TestResult {
         let own = both.local_address()?;
         assert!(both.speaks_from(own, peer) && both.speaks_from(own, other));
         drop(both);
-        let holder = UdpLink::reopen(own, peer, Duration::ZERO)?;
+        let holder = once_free(|| UdpLink::reopen(own, peer, Duration::ZERO))?;
         assert!(holder.speaks_from(own, peer) && !holder.speaks_from(own, other));
         let refused = UdpLink::host(own).map(|_| ()).map_err(|error| error.kind());
         assert_eq!(refused, Err(std::io::ErrorKind::AddrInUse));
-        let mut back = UdpLink::reopen(own, other, Duration::ZERO)?;
+        let mut back = once_free(|| UdpLink::reopen(own, other, Duration::ZERO))?;
         assert!(back.is_at(own) && holder.is_at(own));
         assert!(back.open_rest(own).is_err());
         drop(holder);
-        back.open_rest(own)?;
+        once_free(|| back.open_rest(own))?;
         assert!(back.speaks_from(own, peer) && back.speaks_from(own, other));
         assert_eq!(back.local_address()?, own);
     }

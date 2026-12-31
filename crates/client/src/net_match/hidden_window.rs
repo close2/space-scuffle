@@ -9,7 +9,8 @@
 //! # How
 //! While the window is hidden it has no [`RawHandleWrapper`], as Bevy does itself when Android
 //! suspends a program: the renderer drops the window's surface and presents nothing, and the
-//! frame loop goes on at its unfocused rate. The window counts as hidden
+//! frame loop goes on at its unfocused rate. What is drawn into an image and not into the window is not
+//! dropped with it: [`Unseen`] tells whoever draws such a picture to leave it. The window counts as hidden
 //! - while it is minimised. Each frame of a match asks the system, since not every system sends
 //!   word of it; Wayland cannot say;
 //! - when the system says that it is covered;
@@ -87,6 +88,10 @@ impl Sight {
     }
 }
 
+/// Marks the window while the renderer does not have it, since nobody can see it.
+#[derive(Component, Debug)]
+pub struct Unseen;
+
 /// What a window gets back when it is seen again.
 struct Withdrawn {
     handle: RawHandleWrapper,
@@ -149,13 +154,19 @@ pub fn rest_hidden_window(
             handle: handle.clone(),
             focused_mode,
         });
-        commands.entity(entity).remove::<RawHandleWrapper>();
+        commands
+            .entity(entity)
+            .remove::<RawHandleWrapper>()
+            .insert(Unseen);
     } else if let Some(withdrawn) = state.withdrawn.take() {
         info!("The window is drawn again");
         if let (Some(settings), Some(mode)) = (settings.as_mut(), withdrawn.focused_mode) {
             settings.focused_mode = mode;
         }
-        commands.entity(entity).insert(withdrawn.handle);
+        commands
+            .entity(entity)
+            .insert(withdrawn.handle)
+            .remove::<Unseen>();
     }
 }
 

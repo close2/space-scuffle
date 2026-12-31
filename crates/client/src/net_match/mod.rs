@@ -40,6 +40,7 @@ mod carrier;
 pub mod farewells;
 pub mod hidden_window;
 mod interruption;
+pub mod look_up;
 pub mod trial;
 
 use std::io;
@@ -59,9 +60,10 @@ use crate::battle_pipeline::session::BattleSession;
 
 pub use carrier::Carrier;
 use farewells::Farewells;
-pub use interruption::Interruption;
+use interruption::Clocks;
 use interruption::Interruptions;
 use interruption::LineState;
+pub use interruption::{Interruption, INTERRUPTION_TOLD};
 
 /// Goodbyes sent at once by [`NetMatch::hang_up`], so that one lost datagram does not leave the
 /// other player waiting.
@@ -232,6 +234,18 @@ impl NetMatch {
         self.session.outage_left()
     }
 
+    /// Whether the other player is not heard, so that they may be anywhere. See
+    /// [`Lockstep::is_peer_lost`].
+    pub(crate) fn is_peer_lost(&self) -> bool {
+        self.session.is_peer_lost()
+    }
+
+    /// Whether the match has begun here: its first tick has run, in this game or in the one that was closed.
+    #[must_use]
+    pub fn has_ticked(&self) -> bool {
+        self.session.tick().is_some_and(|next| next.0 > 0)
+    }
+
     /// What speaks for the other player's game having been closed, in which case an interrupted
     /// match goes on only if they come back into it. See [`Lockstep::gone_hint`].
     #[must_use]
@@ -244,6 +258,18 @@ impl NetMatch {
     #[must_use]
     pub fn coming_back_stage(&self) -> Option<ReturnStage> {
         self.session.coming_back_stage()
+    }
+
+    /// Whether this side looks for the other player of the match its game was closed in, who has not
+    /// answered yet.
+    #[must_use]
+    pub fn is_looking(&self) -> bool {
+        self.is_returning() && self.coming_back_stage() == Some(ReturnStage::Asks)
+    }
+
+    /// Ends that search and tells the other player nothing. See [`Lockstep::stop_looking`].
+    pub(crate) fn stop_looking(&mut self) {
+        self.session.stop_looking();
     }
 
     /// Whether this side is on the way back into the match its game was closed in.
@@ -270,6 +296,17 @@ impl NetMatch {
         self.session.input_delay()
     }
 
+    /// How long the way to the other player and back takes. See [`Lockstep::round_trip`].
+    #[must_use]
+    pub fn round_trip(&self) -> Option<Duration> {
+        self.session.round_trip()
+    }
+
+    /// Time since a tick was due that has not run yet.
+    pub(crate) fn behind(&self) -> Duration {
+        self.session.unused_time().unwrap_or_default()
+    }
+
     /// Time the local player may still pause the match.
     #[must_use]
     pub fn pause_left(&self) -> Option<Duration> {
@@ -280,6 +317,13 @@ impl NetMatch {
     #[must_use]
     pub fn peer_pause_left(&self) -> Option<Duration> {
         self.session.peer_pause_left()
+    }
+
+    /// What is left of the countdown after an interruption, under a pause too. A pause counts only
+    /// from its end on.
+    #[must_use]
+    pub fn countdown_left(&self) -> Option<Duration> {
+        self.session.countdown_left()
     }
 
     /// Pauses the match for both players, or ends the local player's pause.
@@ -390,6 +434,23 @@ impl NetMatch {
         self.socket()?.peer_address()
     }
 
+    /// The local end of what goes to the other player ([`UdpLink::address_towards_peer`]).
+    pub(crate) fn address_towards_peer(&mut self) -> Option<SocketAddr> {
+        self.socket()?.address_towards_peer()
+    }
+
+    /// Whether the other player is in this home network.
+    pub(crate) fn is_peer_near(&mut self) -> bool {
+        self.socket().is_some_and(|socket| socket.is_peer_near())
+    }
+
+    /// Asks for the lost other player at `places` too ([`UdpLink::look_at`]).
+    pub(crate) fn look_at(&mut self, places: &[SocketAddr]) {
+        if let Some(socket) = self.socket() {
+            socket.look_at(places);
+        }
+    }
+
     fn socket(&mut self) -> Option<&mut UdpLink> {
         self.carrier.as_mut()?.socket()
     }
@@ -432,8 +493,9 @@ impl NetMatch {
         carrier.part(self.session.take_farewell())
     }
 
-    /// Takes in what arrived and lets `elapsed` real time pass.
-    pub(crate) fn receive(&mut self, elapsed: Duration) {
+    /// Takes in what arrived and lets `elapsed` real time pass. `age` is how long ago the clock
+    /// that measured it was read.
+    pub(crate) fn receive(&mut self, elapsed: Duration, age: Duration) {
         self.ran.clear();
         if let (None, Some(carrier)) = (&self.carrier_error, &mut self.carrier) {
             let result = carrier.receive(&mut self.session, elapsed);
@@ -448,11 +510,16 @@ impl NetMatch {
                 Some(ReturnStage::Asks) | None => LineState::Interrupted,
             }
         };
+        let clocks = Clocks {
+            calendar: SystemTime::now(),
+            age,
+            elapsed,
+        };
         self.interruptions.follow(
             self.session.newest_heard(),
             state,
-            SystemTime::now(),
-            elapsed,
+            clocks,
+            self.session.resumes_in().is_some(),
         );
     }
 
@@ -538,7 +605,8 @@ impl NetMatch {
     }
 
     /// Takes this side's place in the match with the world rebuilt to `tick`, which has `checksum`.
-    /// If it is not the other side's world, the match ends, and [`Self::rejoin_error`] says why.
+    /// The match ends if that is not the other side's world, and if the record was not run to its end,
+    /// which [`Self::rejoin_error`] says.
     pub(crate) fn rejoin(&mut self, tick: Tick, checksum: u64) {
         if let Err(error) = self.session.rejoin(tick, checksum) {
             error!("The match cannot be entered again: {error}");
@@ -584,7 +652,10 @@ impl Drop for NetMatch {
 )]
 pub fn receive_net_match(time: Res<'_, Time<Real>>, net: Option<ResMut<'_, NetMatch>>) {
     if let Some(mut net) = net {
-        net.receive(time.delta());
+        let age = time
+            .last_update()
+            .map_or(Duration::ZERO, |read| read.elapsed());
+        net.receive(time.delta(), age);
     }
 }
 

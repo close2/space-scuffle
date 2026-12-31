@@ -29,6 +29,7 @@ pub mod autocast;
 mod casts;
 pub mod channels;
 mod commands;
+pub(crate) mod crowd_place;
 pub mod death_spawns;
 pub(crate) mod footprint_switch;
 mod garrison_orders;
@@ -133,7 +134,8 @@ pub struct SimWorld {
     pub next_boarding_seq: u64,
     /// Static terrain grid, cliffs, and placed building footprint blocks.
     pub map: SimMap,
-    /// Dynamic clearance A* pathfinder and Simple Stupid Funnel string-puller.
+    /// The navigation mesh with its segment, contact and reachability queries, and the
+    /// clearance field.
     pub pathfinder: Pathfinder,
     /// Per-player Fog of War visibility maps, one per [`sim_types::PlayerSlot`].
     pub vision_maps: PerPlayer<PlayerVisionMap>,
@@ -587,7 +589,7 @@ impl SimWorld {
     // 10-Phase Deterministic Pipeline Implementation
     // =========================================================================
     /// Builds what movement keeps about the map (walls, labels and portal graphs of every radius
-    /// class), which the first tick otherwise builds: up to about half a second on a large map in a
+    /// class, and the ground mesh), which the first tick otherwise builds: up to about half a second on a large map in a
     /// dev build. For a host that sets up a match away from its frame loop.
     ///
     /// Changes no result: a world ticks alike whether this was called or not. Call it once every
@@ -597,6 +599,7 @@ impl SimWorld {
     /// The failure the first tick would have reported as a diagnostic.
     pub fn prepare_movement(&mut self) -> Result<(), crate::movement::MovementInvariant> {
         crate::movement::cleanroom::prepare_ahead(self)?;
+        self.pathfinder.prepare_ground_mesh();
         Ok(())
     }
 

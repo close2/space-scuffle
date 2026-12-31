@@ -11,9 +11,9 @@
 //!   ring with half the barrier left and at least [`SHELL_LOW_PIXELS`] pixels with a twentieth
 //!   left, and at most [`TOLERATED_PIXELS`] once the barrier is down or without its layers.
 //!   Then a creature whose block names a death dies beside a resource node, pictured with and
-//!   without effect layers, each with and without the map's node billboards: the node's own
-//!   light must be the same over the stain as over the bare floor (it is drawn after the
-//!   marks), and the floor round it must stay stained (review 2, A2-5).
+//!   without effect layers, each with and without the map's node billboards: where the node's
+//!   picture hides the stain it must look the same over the stain as over the bare floor (it
+//!   is drawn after the marks), and the floor round it must stay stained (review 2, A2-5).
 //! - **A battle** ([`status_battle_child`]): at once, one of the player's units stimmed and
 //!   running, one slowed and walking, one charging an enemy across clear ground, one with a
 //!   barrier under an enemy's fire, and a row of dying units (those whose blocks name a death,
@@ -200,10 +200,16 @@ const SHOTS: [Shot; 10] = [
 /// Seconds the clock runs before the first node shot: the death's flash, globs and vapour
 /// are over (they end by 1.8 s) and only its ground marks are left.
 const NODE_SETTLE_SECONDS: f64 = 2.2;
-/// Share of the node's drawn pixels whose own light the marks may dim: anti-aliased edges.
+/// Share of the node's inner pixels over the stain that may still show it: the picture is
+/// alpha-blended, and a gap between two crystals can be half transparent. Measured on both
+/// drivers: about 1 % with the marks under the node, 97 % with them drawn over it.
 const NODE_TOLERATED_SHARE: f64 = 0.05;
-/// A pixel is the node's own when the node adds at least this many levels to it.
-const NODE_LIGHT_LEVEL: u8 = 24;
+/// The node or the stain plainly covers a pixel of the bare floor when it changes one of its
+/// channels by at least this many levels, lighter or darker.
+const NODE_COVER_LEVEL: u8 = 24;
+/// The stain shows on a pixel when it changes one of its channels by more than this, in levels:
+/// half of what counts as covering the floor.
+const STAIN_SHOWS_LEVEL: u8 = 12;
 
 impl Shot {
     fn file(self) -> String {
@@ -236,7 +242,7 @@ struct PoseReport {
     unit: UnitView,
     published: Vec<Published>,
     /// The patch round the node measured, on screen: `[centre x, centre y, half width, half
-    /// height]` of an ellipse round the node's foot, window pixels.
+    /// height]` of an ellipse round the node, window pixels.
     node_disc: [f32; 4],
     /// Whether the creature beside the node died (its death published).
     node_death: bool,
@@ -368,52 +374,51 @@ fn the_outer_shell_is_drawn_only_while_the_barrier_has_absorption_left() -> Test
         "the creature beside the node died: {report:?}"
     );
     // The node is drawn after the ground marks (its billboard is a transparent item and the
-    // marks are the first ones): its own light, what it adds over the floor, must be the same
-    // over the stained floor as over the bare one, and the floor round it must stay stained.
+    // marks are the first ones), and its picture is opaque but for its anti-aliased outline. So
+    // inside the outline it must look the same over the stained floor as over the bare one,
+    // although the stain is there without the node, and the floor round it must stay stained.
     let (stain, stain_hidden) = (shot(Shot::NodeStain)?, shot(Shot::NodeStainHidden)?);
     let (bare, bare_hidden) = (shot(Shot::NodeBare)?, shot(Shot::NodeBareHidden)?);
-    let light = |with: &image::RgbImage, without: &image::RgbImage, x: u32, y: u32| {
-        let (a, b) = (with.get_pixel(x, y).0, without.get_pixel(x, y).0);
-        [0, 1, 2].map(|c| i16::from(a[c]) - i16::from(b[c]))
+    let differs = |a: &image::RgbImage, b: &image::RgbImage, x: u32, y: u32| {
+        change(a.get_pixel(x, y).0, b.get_pixel(x, y).0)
     };
-    let (mut node_pixels, mut dimmed, mut floor_stained, mut node_changed) =
-        (0_usize, 0_usize, 0_usize, 0_usize);
+    let node_covers = |x: u32, y: u32| differs(&bare, &bare_hidden, x, y) >= NODE_COVER_LEVEL;
+    // The outline is one pixel wide: a pixel is inside when the node covers its neighbours too.
+    let inside_node = |x: u32, y: u32| {
+        (x.saturating_sub(1)..=(x + 1).min(bare.width() - 1)).all(|x| {
+            (y.saturating_sub(1)..=(y + 1).min(bare.height() - 1)).all(|y| node_covers(x, y))
+        })
+    };
+    let (mut hiding, mut painted_over, mut floor_stained) = (0_usize, 0_usize, 0_usize);
     for_disc(&bare, report.node_disc, |x, y| {
-        let own = light(&bare, &bare_hidden, x, y);
-        if own
-            .iter()
-            .any(|level| *level >= i16::from(NODE_LIGHT_LEVEL))
-        {
-            node_pixels += 1;
-            let over_stain = light(&stain, &stain_hidden, x, y);
-            if (0..3).any(|c| over_stain[c] < own[c] - 12) {
-                dimmed += 1;
-            }
-            if change(stain.get_pixel(x, y).0, bare.get_pixel(x, y).0) > 12 {
-                node_changed += 1;
-            }
-        } else if change(
-            stain_hidden.get_pixel(x, y).0,
-            bare_hidden.get_pixel(x, y).0,
-        ) > 12
-        {
+        if differs(&stain_hidden, &bare_hidden, x, y) < NODE_COVER_LEVEL {
+            return;
+        }
+        let stain_shows = differs(&stain, &bare, x, y) > STAIN_SHOWS_LEVEL;
+        if inside_node(x, y) {
+            hiding += 1;
+            painted_over += usize::from(stain_shows);
+        } else if !node_covers(x, y) && stain_shows {
             floor_stained += 1;
         }
     });
     eprintln!(
-        "driver {driver}: a death's marks beside a resource node: the node draws {node_pixels} \
-         pixels of its patch; its own light is dimmed on {dimmed} of them; {node_changed} of \
-         them change colour (the floor seen through its additive billboard); {floor_stained} \
-         pixels of floor round it are stained"
+        "driver {driver}: a death's marks beside a resource node: the node's picture lies over \
+         {hiding} pixels of the stain, outline left out; the stain shows on {painted_over} of \
+         them ({:.1} %) and on {floor_stained} pixels of floor round the node",
+        100.0 * painted_over as f64 / hiding.max(1) as f64
     );
-    assert!(node_pixels >= 30, "the node is in its patch: {node_pixels}");
+    assert!(
+        hiding >= 100,
+        "the node stands over part of the stain: {hiding}"
+    );
     assert!(
         floor_stained >= 100,
         "the stain lies round the node: {floor_stained}"
     );
     assert!(
-        (dimmed as f64) <= NODE_TOLERATED_SHARE * node_pixels as f64,
-        "the marks paint over the node: {dimmed} of {node_pixels}"
+        (painted_over as f64) <= NODE_TOLERATED_SHARE * hiding as f64,
+        "the marks paint over the node: {painted_over} of {hiding}"
     );
     Ok(())
 }
@@ -995,7 +1000,8 @@ struct PoseStaging {
     phase: PosePhase,
     spot: Vec2,
     unit: Option<EntityId>,
-    /// The resource node's billboard centre (Bevy world) and size.
+    /// The point a click on the resource node is measured from, about the middle of its picture
+    /// (Bevy world), and the picture's size.
     node: Option<(Vec3, f32)>,
     /// The creature standing beside it, whose block names a death.
     creature: Option<EntityId>,
@@ -1080,17 +1086,10 @@ fn spawn_beside(world: &mut SimWorld, (centre, size): (Vec3, f32)) -> Option<Ent
         })
 }
 
-/// The screen ellipse `[centre x, centre y, half width, half height]` of the ground disc of
-/// `radius` round the billboard centred at `centre` (Bevy world) of `size`, whose foot is on
-/// the ground.
-fn ground_disc(
-    centre: Vec3,
-    size: f32,
-    radius: f32,
-    camera: (&Camera, &GlobalTransform),
-) -> [f32; 4] {
+/// The screen ellipse `[centre x, centre y, half width, half height]` of the level disc of
+/// `radius` round `centre` (Bevy world).
+fn ground_disc(centre: Vec3, radius: f32, camera: (&Camera, &GlobalTransform)) -> [f32; 4] {
     let (camera, transform) = camera;
-    let foot = centre - Vec3::Y * size * 0.5;
     let offset = camera
         .physical_viewport_rect()
         .map_or(Vec2::ZERO, |rect| rect.min.as_vec2());
@@ -1099,9 +1098,9 @@ fn ground_disc(
             .world_to_viewport(transform, point)
             .map_or(Vec2::ZERO, |at| at + offset)
     };
-    let middle = project(foot);
-    let across = (project(foot + Vec3::X * radius) - middle).length();
-    let along = (project(foot + Vec3::Z * radius) - middle).length();
+    let middle = project(centre);
+    let across = (project(centre + Vec3::X * radius) - middle).length();
+    let along = (project(centre + Vec3::Z * radius) - middle).length();
     [middle.x, middle.y, across, along]
 }
 
@@ -1121,7 +1120,7 @@ fn record_pose(
     if SHOTS[index] == Shot::Standing {
         staging.report.unit = unit_view(bubble, camera);
         if let Some((centre, size)) = staging.node {
-            staging.report.node_disc = ground_disc(centre, size, size * 0.9, camera);
+            staging.report.node_disc = ground_disc(centre, size * 0.9, camera);
         }
     }
     if SHOTS[index] == Shot::NodeStainHidden {

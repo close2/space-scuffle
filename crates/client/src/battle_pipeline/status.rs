@@ -75,6 +75,7 @@ pub(super) fn submission_reason(error: &SubmissionError) -> &'static str {
         SubmissionError::InvalidTarget(_) => "the target is unavailable or friendly",
         SubmissionError::NoDestination => "there is no walkable ground there",
         SubmissionError::MatchOver => "the match is over",
+        SubmissionError::OrderQueueFull => "a selected unit's order queue is full",
         SubmissionError::PlayerDefeated(_) => "you have been defeated",
         SubmissionError::InvalidStructure(_) => "this structure is unavailable",
         SubmissionError::SiteRefused(refusal) => site_reason(*refusal),
@@ -115,8 +116,7 @@ const NEEDS_CREEP_REASON: &str = "must be built on creep";
 const UNPOWERED_SITE_REASON: &str = "must be placed in a power field";
 
 /// The reason for a module's site that touches no structure it could serve.
-const NOTHING_TO_SERVE_REASON: &str =
-    "it must touch a building it works for that has no such module yet";
+const NOTHING_TO_SERVE_REASON: &str = "it must touch a free building it works for";
 
 /// Says why a site cannot be ordered, in the words of the matching [`BuildRejection`].
 #[must_use]
@@ -224,6 +224,25 @@ fn write_production_reason(output: &mut String, error: &ProductionAdmissionError
         ProductionAdmissionError::Invariant(_) => "the battle cannot process this order",
     };
     output.push_str(reason);
+}
+
+/// Whether `outcome` is the refusal of an order for want of supply.
+#[must_use]
+pub const fn lacks_supply(outcome: &AdmissionOutcome) -> bool {
+    match outcome {
+        AdmissionOutcome::Production(outcome) => {
+            matches!(outcome.result, Err(ProductionAdmissionError::Supply { .. }))
+        }
+        AdmissionOutcome::Game(outcome) => matches!(
+            outcome.result,
+            Err(
+                GameCommandError::Production(ProductionAdmissionError::Supply { .. })
+                    | GameCommandError::Morph(MorphAdmissionError::Supply { .. })
+                    | GameCommandError::WarpIn(WarpInAdmissionError::Supply { .. })
+            )
+        ),
+        AdmissionOutcome::Movement(_) => false,
+    }
 }
 
 const fn placement_reason(reason: PlacementFailureReason) -> &'static str {

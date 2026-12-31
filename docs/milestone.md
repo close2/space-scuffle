@@ -12,15 +12,18 @@ screen on both.
 - Built and on `main` since 2026-12-25: hosting, joining, the match itself, pause, surrender, leaving, a lost connection
   and the result. Played between two client windows on one machine.
 
-**Untested, and what is left to do:**
+**Untested, and what is left to do** (2026-12-31):
 
-- two computers, over a home network and over the internet;
-- a router with a forwarded port (IPv4) or an opened one (IPv6), and the system's firewall prompt;
-- the client on a real Windows or macOS computer. On GitHub's machines, without a real graphics card, it builds, passes
-  the network tests, has the same content identity as on Linux and draws the setup screen, a match and a battle, on
-  macOS with its fight (2026-12-26, `client-platforms.yml`, started by hand). Untested there: a real graphics card
-  (Vulkan on Windows; only Direct3D 12 was tried), its speed,
-  mouse and keyboard, a whole match, and a match between two systems.
+- two people on two real computers, over a home network and over the internet, with a router (a forwarded IPv4 port or an opened
+  IPv6 one) and the system's firewall question. Packages come from `client-platforms.yml`, started by hand;
+- real graphics cards and drivers, a high-resolution (Retina) screen, and sound that somebody hears;
+- a match between two different systems.
+
+Done on GitHub's Windows and Mac machines, always two games on one computer and without a real card: the packages, started as
+a player would, played whole matches, on the Mac one to destruction. Every end, closed games and comebacks read the same on both
+sides, 33 of 33 joins on Windows succeeded, and the records replay equal on Linux at every tick.
+
+If something goes wrong, the game keeps a log a player can send (`log-<date>-<time>.txt`, its place is on the Controls page).
 
 **Not in scope until this is done:** searching for differences from StarCraft II, new media work the owner has not asked
 for, new gate or process tooling, and other ways for two players to find each other (Q0282 leaves them for later).

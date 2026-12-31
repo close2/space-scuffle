@@ -95,14 +95,6 @@ pub enum RejoinError {
         /// The partner's.
         partner: Tick,
     },
-    /// The rebuilt world differs from the partner's, so the record or the game's files are wrong.
-    #[error("the rebuilt world is {rebuilt:016x}, the partner's {partner:016x}")]
-    WrongWorld {
-        /// The rebuilt world's checksum.
-        rebuilt: u64,
-        /// The partner's.
-        partner: u64,
-    },
 }
 
 /// The token and the pass of a player of the match of `key` who asks with `datagram` to come back into

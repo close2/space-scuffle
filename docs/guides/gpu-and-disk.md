@@ -106,7 +106,7 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   `gate_lock.rs` and `gate_queue.rs` and `crates/gate/tests/gate_lock_tests.rs` pin the order, the admission below
   and the clean-up.
 - **One `quick` gate may run beside a `package` or `full` gate.** It is admitted when the slice's `anon` is below
-  the threshold when it starts: `SPACE_SCUFFLE_GATE_BESIDE_ANON_GIB` (default 70 GiB of the 90 GB slice limit; `0`
+  the threshold when it starts: `SPACE_SCUFFLE_GATE_BESIDE_ANON_GIB` (default 50 GiB of the 70 GiB slice limit; `0`
   turns it off), read from the `memory.stat` named by `SPACE_SCUFFLE_GATE_ANON_STAT` (default: the gate's own
   limited cgroup, here `/sys/fs/cgroup/user.slice/user-1002.slice/memory.stat`). Every `quick` and `merge` gate
   also holds the side lock `~/scratch/gate.lock.side`, so at most one `quick` gate runs and a landing runs alone.
@@ -116,7 +116,7 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   queues as a `package` gate (`--as quick` or `--as merge` for another priority) and exits with the command's
   status. A bare `flock ~/scratch/gate.lock …` still excludes gates but bypasses the queue, so a waiting `flock`
   can take the lock ahead of a landing; use it only where the gate tool cannot build. Before other heavy runs,
-  check the `anon` line of the slice's `memory.stat` and keep it below about 70 GiB of the 90 GB limit
+  check the `anon` line of the slice's `memory.stat` and keep it below about 50 GiB of the 70 GiB limit
   (`memory.current` also counts reclaimable page cache).
 - **The matting tool runs on the CPU only, inside its own environment.** `tools/matting/run` keeps its Python, packages
   and caches under `MATTING_HOME` (default `~/scratch/matting-env/`): about 0.8 GiB for the model-free frame, about

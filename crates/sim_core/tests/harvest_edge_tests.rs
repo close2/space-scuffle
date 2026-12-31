@@ -10,7 +10,7 @@
 //! workers a field earn the saturation curve plan `2026-11-23-harvest-occupancy` §6 derives from
 //! the one-worker take periods (one gatherer at a time, B-61); that a field leaves the map on the take that empties it (its cells
 //! walkable, the mesh rebuilt, a unit able to walk through) while a geyser stays; and that a field
-//! that has left applies no ring; and that a field whose nearest corner lies against another
+//! that has left applies no ring; that a mesh built late is the one the change left; and that a field whose nearest corner lies against another
 //! field is mined from the nearest place a worker can stand at, on a flat map and at Sunken
 //! Quarry's two such fields.
 //!
@@ -30,7 +30,7 @@
 use std::error::Error;
 
 use sim_core::SimWorld;
-use sim_map::{CliffLevel, GameMap, MapCell, MapFile, PlacedFootprint, ResourceNode};
+use sim_map::{CliffLevel, GameMap, MapCell, MapFile, NavMesh, PlacedFootprint, ResourceNode};
 use sim_types::{
     EntityId, PlacementFlag, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, ResourceNodeId,
     SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
@@ -383,6 +383,88 @@ fn a_mined_out_field_leaves_the_map() -> TestResult {
     assert!(world.is_position_pathable_from(world.entities[&walker].position, across));
     // The other field stands.
     assert!(world.map.resources()[1].placed.is_some());
+    Ok(())
+}
+
+/// The digest of every held class's mesh, built from `world`'s map as it stands.
+fn eager_digests(world: &SimWorld) -> Result<Vec<Option<u64>>, Box<dyn Error>> {
+    let classes: Vec<_> = world.pathfinder.classes().collect();
+    assert!(classes.len() > 1, "the shipped catalog has cliff movers");
+    Ok(classes
+        .into_iter()
+        .map(|class| NavMesh::build_for(&world.map, class).map(|mesh| mesh.digest()))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(Some)
+        .collect())
+}
+
+/// The digest of every held class's mesh as the pathfinder answers it, which builds them.
+fn read_digests(world: &SimWorld) -> Result<Vec<Option<u64>>, Box<dyn Error>> {
+    let mut digests = Vec::new();
+    for class in world.pathfinder.classes() {
+        digests.push(world.pathfinder.navmesh_for(class)?.map(NavMesh::digest));
+    }
+    Ok(digests)
+}
+
+/// When a mesh is built decides nothing: a match whose meshes are all read on every tick and the
+/// same match left to itself agree on every checksum, through a mined-out field and a foundation,
+/// and every mesh read is the one an eager build of the map gives.
+#[test]
+fn a_mesh_built_late_is_the_mesh_built_at_the_change() -> TestResult {
+    let start = || -> Result<(SimWorld, UnitTypeId), Box<dyn Error>> {
+        let mut world = sim_fixtures::try_world(
+            flat(vec![
+                node(ResourceKind::Mineral, (12, 4), 5),
+                node(ResourceKind::Mineral, (12, 8), 1_500),
+            ]),
+            3,
+        )?;
+        let (worker_type, hall_type) = kinds(&world)?;
+        world.player_resources[PlayerSlot::ALL[0]].minerals = 1_000;
+        world.spawn_structure(hall_type, ME, 2, 2)?;
+        let place = |x, y| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+        let miner = world.spawn_unit(worker_type, ME, place(10, 4))?;
+        let builder = world.spawn_unit(worker_type, ME, place(24, 26))?;
+        harvest(&mut world, vec![miner], ResourceNodeId(0));
+        step(
+            &mut world,
+            vec![PlayerCommand {
+                player_id: ME,
+                entities: vec![builder],
+                order: UnitOrder::Build {
+                    structure_type: hall_type,
+                    cell_x: 28,
+                    cell_y: 28,
+                },
+                queue: false,
+            }],
+        );
+        Ok((world, hall_type))
+    };
+    let (mut read, _) = start()?;
+    let (mut left, hall_type) = start()?;
+    let mut version = left.pathfinder.nav_version();
+    let first = version;
+    for tick in 0..600 {
+        step(&mut read, Vec::new());
+        step(&mut left, Vec::new());
+        assert_eq!(read.last_checksum(), left.last_checksum(), "tick {tick}");
+        let digests = read_digests(&read)?;
+        if read.pathfinder.nav_version() != version {
+            version = read.pathfinder.nav_version();
+            assert_eq!(digests, eager_digests(&read)?, "tick {tick}");
+        }
+    }
+    assert_eq!(version, first + 2, "the field left, the foundation came");
+    assert!(left.map.resources()[0].placed.is_none());
+    let halls = left
+        .entities
+        .values()
+        .filter(|e| e.unit_type_id == hall_type);
+    assert_eq!(halls.count(), 2);
+    assert_eq!(read_digests(&left)?, eager_digests(&left)?);
     Ok(())
 }
 

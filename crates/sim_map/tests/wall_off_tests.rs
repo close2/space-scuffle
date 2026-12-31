@@ -18,6 +18,8 @@ mod arena;
 
 #[path = "support/radii.rs"]
 mod radii;
+#[path = "support/way.rs"]
+mod way;
 use radii::{LARGE_RADIUS, SMALL_RADIUS};
 
 use sim_map::{
@@ -25,6 +27,7 @@ use sim_map::{
     PlacementFailureReason, RampDir,
 };
 use sim_types::{EntityId, SimScalar, SimVec2};
+use way::way_exists;
 
 #[test]
 fn test_building_placement_invariants() {
@@ -150,8 +153,8 @@ fn test_ramp_wall_off_geometry() {
         radius: LARGE_RADIUS,
     };
 
-    assert!(pathfinder.find_path(&map, &req_small).is_ok());
-    assert!(pathfinder.find_path(&map, &req_large).is_ok());
+    assert!(way_exists(&mut pathfinder, &map, req_small));
+    assert!(way_exists(&mut pathfinder, &map, req_large));
 
     // Place complete wall-off at top of ramp:
     // Ramp exit is x in 12..15 at y = 15.
@@ -172,14 +175,8 @@ fn test_ramp_wall_off_geometry() {
     pathfinder.recompute_clearance(&map);
 
     // Fully walled off: neither can path through
-    assert!(matches!(
-        pathfinder.find_path(&map, &req_small),
-        Err(MapError::NoPathFound { .. })
-    ));
-    assert!(matches!(
-        pathfinder.find_path(&map, &req_large),
-        Err(MapError::NoPathFound { .. })
-    ));
+    assert!(!way_exists(&mut pathfinder, &map, req_small));
+    assert!(!way_exists(&mut pathfinder, &map, req_large));
 
     // Create a 1-cell diagonal choke gap by shifting Structure 2 to (14, 16)
     map.remove_structure(EntityId(2)).unwrap();
@@ -192,19 +189,15 @@ fn test_ramp_wall_off_geometry() {
     pathfinder.recompute_clearance(&map);
 
     // Diagonal gap at (13, 15) allows Small unit (Marine) through
-    let small_path = pathfinder.find_path(&map, &req_small);
     assert!(
-        small_path.is_ok(),
-        "Small unit should slip through diagonal 1-cell wall-off gap: {:?}",
-        small_path
+        way_exists(&mut pathfinder, &map, req_small),
+        "Small unit should slip through diagonal 1-cell wall-off gap"
     );
 
     // Large unit (Siege Tank) requires 2x2 clearance, which is blocked by the 1-cell gap
-    let large_path = pathfinder.find_path(&map, &req_large);
     assert!(
-        matches!(large_path, Err(MapError::NoPathFound { .. })),
-        "Large unit must be blocked by 1-cell gap: {:?}",
-        large_path
+        !way_exists(&mut pathfinder, &map, req_large),
+        "Large unit must be blocked by 1-cell gap"
     );
 }
 
@@ -455,28 +448,14 @@ fn banded_wall(
     map
 }
 
-/// Whether a disc of `radius` routes from the north-west corner region to the south-east one,
-/// and every leg of the route passes the segment predicate at that radius.
+/// Whether a disc of `radius` has a way from `start` to `goal` on `map`.
 fn routes(map: &GameMap, start: SimVec2, goal: SimVec2, radius: SimScalar) -> bool {
-    let mut pathfinder = Pathfinder::new(map);
     let request = PathRequest {
         start,
         goal,
         radius,
     };
-    match pathfinder.find_path(map, &request) {
-        Ok(path) => {
-            for pair in path.waypoints.windows(2) {
-                assert!(
-                    pathfinder.segment_is_passable(map, &request.into(), pair[0], pair[1]),
-                    "leg {pair:?} at {radius:?}"
-                );
-            }
-            true
-        }
-        Err(MapError::NoPathFound { .. }) => false,
-        Err(other) => panic!("unexpected routing error {other:?}"),
-    }
+    way_exists(&mut Pathfinder::new(map), map, request)
 }
 
 /// S10, the owner's case (Q0087): two 2×2 contours corner to corner leave a diagonal gap of
@@ -559,89 +538,105 @@ fn face_adjacent_contours_are_tight() {
     assert!(!routes(&map, start, goal, radius_256(16)));
 }
 
-/// An FNV-1a digest of every waypoint's raw coordinates of the routes through the diagonal
-/// depot wall for `t = k / 256`, `k` in `ks`, both orientations.
-fn route_bytes_digest(ks: std::ops::RangeInclusive<i64>) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    let mut eat = |value: i64| {
-        for byte in value.to_le_bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
-        }
-    };
-    for mirror in [false, true] {
-        let (map, start, goal) = diagonal_depot_wall(mirror);
-        for k in ks.clone() {
-            let request = PathRequest {
-                start,
-                goal,
-                radius: radius_256(k),
-            };
-            let route = Pathfinder::new(&map)
-                .find_route_mesh(&map, &request.into())
-                .expect("invariant: these discs fit the gap");
-            assert!(!route.fallback, "t = {k}/256, mirror {mirror}");
-            for p in &route.waypoints {
-                eat(p.x.raw());
-                eat(p.y.raw());
-            }
-        }
-    }
-    hash
-}
-
-/// The route bytes of [`route_bytes_digest`] for `k` in 64 to 84, recorded on the tree before the
-/// fitted retry of plan `2026-11-18-contour-footprints` Amendment 1 (`0xfeff_042e_30b7_7389`).
-///
-/// Re-recorded for plan `2026-12-16-refine-cycle-closure` WP3 (B-289; the base `1274885e`
-/// reproduces the old value): the funnel's refinement closes its cycles instead of stopping at its
-/// round bound. Ten of the 42 routes change, each with a pull that cycled to the bound on the base
-/// (P-3's buckets), from (3.5, 18.5) to (18.5, 3.5) and from (5.5, 20.5) to (20.5, 5.5): `k` 78 on
-/// both, K2, 21.412 -> 21.410; `k` 79 to 84 on the first and 83 and 84 on the second, K4, 21.409
-/// to 21.414 -> 21.419 to 21.465 (6 points become 8). No other route moves.
-const ROUTES_WITH_ROOM_FOR_THE_MARGIN: u64 = 0xa908_57a9_893e_2229;
-
-/// Amendment 1 guard: a channel whose spare width `w - 2t` is at least one corner margin (here
-/// `k ≤ 84`, spare 0.0509 and more) never reaches the fitted retry, so its route is byte for byte
-/// the route of the pull at the full margin, as recorded before the retry existed and re-recorded
-/// only for changes to that pull (plan `2026-12-16-refine-cycle-closure`).
+/// A disc with a quarter of the corner margin to spare: it fits the 2×2 diagonal gap (`1/√2`)
+/// with `w - 2t = CORNER_SAFETY_MARGIN / 4`, so there is a way; a hair more than the gap, none.
 #[test]
-fn a_channel_with_room_for_the_margin_keeps_its_route() {
-    assert_eq!(
-        route_bytes_digest(64..=84),
-        ROUTES_WITH_ROOM_FOR_THE_MARGIN,
-        "digest {:#x}",
-        route_bytes_digest(64..=84)
-    );
-}
-
-/// Amendment 1: a channel whose spare width is a quarter of the corner margin. The disc fits the
-/// 2×2 diagonal gap (`1/√2`) with `w - 2t = CORNER_SAFETY_MARGIN / 4`; the shrunk and pinned
-/// pulls at the full margin cannot pass it, so the fitted retry does: the route is no fallback
-/// and every leg passes the segment predicate.
-#[test]
-fn the_fitted_retry_passes_a_channel_with_a_quarter_margin_to_spare() {
+fn the_gap_passes_a_disc_with_a_quarter_margin_to_spare() {
     // √2 / 2 in raw Q32.32 units, rounded down: 3,037,000,499.97...
     let gap = SimScalar::from_raw(3_037_000_499);
     let spare = SimScalar::from_raw(sim_map::CORNER_SAFETY_MARGIN.raw() / 4);
-    let radius = (gap - spare) / 2;
     for mirror in [false, true] {
         let (map, start, goal) = diagonal_depot_wall(mirror);
-        let request = PathRequest {
-            start,
-            goal,
-            radius,
-        };
-        let mut pathfinder = Pathfinder::new(&map);
-        let route = pathfinder
-            .find_route_mesh(&map, &request.into())
-            .expect("invariant: the disc fits the gap");
-        assert!(!route.fallback, "mirror {mirror}: {route:?}");
-        for pair in route.waypoints.windows(2) {
-            assert!(
-                pathfinder.segment_is_passable(&map, &request.into(), pair[0], pair[1]),
-                "leg {pair:?}"
-            );
-        }
+        assert!(routes(&map, start, goal, (gap - spare) / 2), "{mirror}");
+        assert!(!routes(&map, start, goal, (gap + spare) / 2), "{mirror}");
+    }
+}
+
+// --- Gaps in plain walls, exact on the mesh (from the removed `funnel_tests.rs`).
+
+fn at(x: f64, y: f64) -> SimVec2 {
+    SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y))
+}
+
+/// A wall across the map with one opening of `gap` cells at `x = 8`.
+fn wall_with_gap(gap: u32) -> GameMap {
+    let mut map = GameMap::new(20, 12, MapCell::default_ground(CliffLevel(1))).unwrap();
+    for x in (0..20).filter(|&x| !(8..8 + gap).contains(&x)) {
+        map.cell_mut(x, 6).unwrap().flags = CellFlags::empty();
+    }
+    map
+}
+
+#[test]
+fn a_gap_of_exactly_two_radii_passes_and_a_hair_less_does_not() {
+    let (start, goal) = (at(8.5, 2.5), at(8.5, 10.5));
+    for (gap, radius) in [(1, SimScalar::HALF), (2, SimScalar::ONE)] {
+        let map = wall_with_gap(gap);
+        assert!(
+            routes(&map, start, goal, radius),
+            "gap {gap} must admit radius {radius}"
+        );
+        let wider = radius + SimScalar::EPSILON;
+        assert!(
+            !routes(&map, start, goal, wider),
+            "gap {gap} must refuse radius {wider}"
+        );
+    }
+}
+
+#[test]
+fn a_diagonal_gap_between_wall_corners_is_exact() {
+    // Row 5 is blocked for x < 6 and row 7 for x >= 7: the only way up passes between the
+    // corners (6, 6) and (7, 7), sqrt(2) = 1.41421 apart.
+    let mut map = GameMap::new(14, 12, MapCell::default_ground(CliffLevel(1))).unwrap();
+    for x in 0..6 {
+        map.cell_mut(x, 5).unwrap().flags = CellFlags::empty();
+    }
+    for x in 7..14 {
+        map.cell_mut(x, 7).unwrap().flags = CellFlags::empty();
+    }
+    for y in 5..=7 {
+        map.cell_mut(13, y).unwrap().flags = CellFlags::empty();
+    }
+    let (start, goal) = (at(10.5, 2.5), at(2.5, 10.5));
+    assert!(routes(
+        &map,
+        start,
+        goal,
+        SimScalar::from_num(7071) / 10_000
+    ));
+    assert!(!routes(
+        &map,
+        start,
+        goal,
+        SimScalar::from_num(7072) / 10_000
+    ));
+}
+
+#[test]
+fn structures_touching_at_a_corner_block_every_radius() {
+    // A barrier of column 7 above y = 9 and column 8 below y = 7, closed by two one-cell
+    // structures at (7, 8) and (8, 7) that touch only at the point (8, 8).
+    let mut map = GameMap::new(18, 16, MapCell::default_ground(CliffLevel(1))).unwrap();
+    for y in 9..16 {
+        map.cell_mut(7, y).unwrap().flags = CellFlags::empty();
+    }
+    for y in 0..7 {
+        map.cell_mut(8, y).unwrap().flags = CellFlags::empty();
+    }
+    for (id, cell) in [(1, (7, 8)), (2, (8, 7))] {
+        map.place_structure(
+            EntityId(id),
+            cell,
+            sim_map::StructureFootprint::square(1, 1),
+        )
+        .unwrap();
+    }
+    let (start, goal) = (at(3.5, 7.5), at(14.5, 7.5));
+    for radius in [0.05, 0.25, 0.375, 0.5] {
+        assert!(
+            !routes(&map, start, goal, SimScalar::from_num(radius)),
+            "radius {radius}"
+        );
     }
 }

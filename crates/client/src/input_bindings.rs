@@ -29,8 +29,47 @@ pub const PAN_LEFT_KEYS: [KeyCode; 2] = [KeyCode::KeyA, KeyCode::ArrowLeft];
 /// Pans the camera toward the right of the screen.
 pub const PAN_RIGHT_KEYS: [KeyCode; 2] = [KeyCode::KeyD, KeyCode::ArrowRight];
 
-/// Recalls a camera bookmark; with [`CONTROL_MODIFIERS`] held, saves it.
+/// Recalls a camera bookmark; with the modifiers of [`KeyboardSystem::stores_camera_place`] held,
+/// saves it.
 pub const CAMERA_BOOKMARK_KEYS: [KeyCode; 4] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4];
+
+/// The kind of system whose keyboard the client reads. As a resource it stands in for the system
+/// the client was built for.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyboardSystem {
+    /// macOS, which keeps Ctrl with F1 to F4 for itself.
+    Mac,
+    /// Windows and Linux.
+    WindowsOrLinux,
+}
+
+impl KeyboardSystem {
+    /// The system this client was built for.
+    pub const BUILT_FOR: Self = if cfg!(target_os = "macos") {
+        Self::Mac
+    } else {
+        Self::WindowsOrLinux
+    };
+
+    /// Whether the held modifiers make one of the [`CAMERA_BOOKMARK_KEYS`] save the place in view.
+    /// Ctrl does everywhere. Shift does on a Mac only: elsewhere players hold it to queue orders
+    /// and press these keys meanwhile to look at where the next order goes. Alt is not free, as
+    /// Alt+F4 closes the window.
+    #[must_use]
+    pub fn stores_camera_place(self, keyboard: &ButtonInput<KeyCode>) -> bool {
+        any_pressed(keyboard, &CONTROL_MODIFIERS)
+            || self == Self::Mac && any_pressed(keyboard, &SHIFT_MODIFIERS)
+    }
+
+    /// How [`PLAYER_CONTROLS`] names storing a camera place and looking at it.
+    #[must_use]
+    pub const fn camera_place_control(self) -> &'static str {
+        match self {
+            Self::Mac => "Shift + F1–F4, then F1–F4",
+            Self::WindowsOrLinux => "Ctrl + F1–F4, then F1–F4",
+        }
+    }
+}
 
 /// Selects the player's whole army. `StarCraft` II's `F2` holds a camera bookmark here, so this is
 /// the next function key free.
@@ -157,14 +196,19 @@ pub const MINIMAP_COLOR_KEY: KeyCode = KeyCode::KeyF;
 pub const MINIMAP_PING_KEY: KeyCode = KeyCode::KeyG;
 
 /// Jumps the camera to the latest "under attack" alert, and on further presses to each older one
-/// (`StarCraft` II's Space; plan `2026-12-01-minimap` D-13, S10).
+/// (`StarCraft` II's Space; plan `2026-12-01-minimap` D-13, S10). While an opponent's buildings
+/// are revealed it goes round them once no newer alert waits.
 pub const ALERT_JUMP_KEY: KeyCode = KeyCode::Space;
 
-/// Selects the next worker with nothing to do and centres the camera on it.
+/// Selects the next worker with nothing to do and centres the camera on it; with
+/// [`CONTROL_MODIFIERS`] held, selects all of them and leaves the camera where it is.
 pub const IDLE_WORKER_KEY: KeyCode = KeyCode::KeyI;
 
 /// The letter of [`IDLE_WORKER_KEY`], as a button shows it.
 pub const IDLE_WORKER_KEY_LABEL: &str = "I";
+
+/// Shows the next own hall with its resource field (`StarCraft` II's Backspace).
+pub const BASE_KEY: KeyCode = KeyCode::Backspace;
 
 /// Every key acted on only with [`ALT_MODIFIERS`] held, grouped by action. A chord is its own
 /// binding: `Alt+T` is not the card position `T`.
@@ -175,7 +219,7 @@ pub const ALT_ACTION_KEYS: [&[KeyCode]; 3] = [
 ];
 
 /// Every action key, grouped by the action that owns it.
-pub const ACTION_KEYS: [&[KeyCode]; 15] = [
+pub const ACTION_KEYS: [&[KeyCode]; 16] = [
     &PAN_FORWARD_KEYS,
     &PAN_BACK_KEYS,
     &PAN_LEFT_KEYS,
@@ -190,6 +234,7 @@ pub const ACTION_KEYS: [&[KeyCode]; 15] = [
     &CONTROL_GROUP_KEYS,
     &[ALERT_JUMP_KEY],
     &[IDLE_WORKER_KEY],
+    &[BASE_KEY],
     &[ARMY_KEY],
 ];
 
@@ -198,13 +243,13 @@ pub const BATTLE_CONTROLS_HELP: &str = "Left click selects, drag boxes, Shift ad
 Ctrl+click selects all of that type in view, F5 the whole army (twice jumps to it). Right click: \
 each unit does what it can with the target (moves, attacks, follows, gathers, builds or boards), \
 Shift queues; with a structure it sets the rally, and Shift adds a rally waypoint. H holds, X \
-stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell; comma and period set a structure's rally points. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it (twice jumps to it). On the minimap, \
-left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker; Alt+click \
+stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell; comma and period set a structure's rally points. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it (twice jumps to it). Ctrl+F1-F4 (on a Mac, Shift) stores a camera place, F1-F4 looks at it. On the minimap, \
+left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker (Ctrl+I selects all), Backspace to the next own base; Alt+click \
 pings; Alt+F and Alt+T toggle colours and terrain.";
 
 /// What a player's devices do, as the setup screen and the match menu list it: the control and its
 /// effect.
-pub const PLAYER_CONTROLS: [(&str, &str); 17] = [
+pub const PLAYER_CONTROLS: [(&str, &str); 18] = [
     ("Left click, drag", "Select; Shift adds"),
     (
         "Double click, Ctrl + click",
@@ -225,17 +270,21 @@ pub const PLAYER_CONTROLS: [(&str, &str); 17] = [
     ),
     ("U", "Build: the structures a selected worker can raise"),
     (
-        "W A S D, arrows",
-        "Move the view; also the window's edges and middle drag",
+        "W A S D, arrows, wheel",
+        "Move the view, also by edges and middle drag; zoom",
     ),
-    ("Mouse wheel", "Zoom in, and back out"),
+    (
+        KeyboardSystem::BUILT_FOR.camera_place_control(),
+        "Store a place on the map and look at it again",
+    ),
     (
         "Ctrl + 0–9, then 0–9",
         "Set and recall a control group; press twice to look at it",
     ),
     ("Shift + 0–9", "Add the selection to a control group"),
-    ("I", "Next idle worker"),
-    ("Space", "Look at the latest alert"),
+    ("I, Ctrl + I", "Next idle worker, or all of them"),
+    ("Backspace", "Look at your base; again for the next one"),
+    ("Space", "Look at the latest alert or a revealed building"),
     ("Shift", "Queue an order after the current one"),
     (
         "O, P, M",

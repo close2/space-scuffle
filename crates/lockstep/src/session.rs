@@ -40,7 +40,7 @@ use crate::again::{MatchKey, Whereabouts};
 use crate::countdown::COUNTED_SILENCE;
 use crate::door::{pass_of, Answer, Asking, Door, LastGuest, Question};
 use crate::farewell::{Farewell, Reception};
-use crate::gone::{GoneHint, Suspicion};
+use crate::gone::{GoneHint, Silence, Suspicion};
 use crate::identity::{Identity, Label, MatchSetup, RulesDigest, Seat, Slug};
 use crate::link::Link;
 use crate::message::{
@@ -61,8 +61,11 @@ use returning::Returning;
 /// How long a guest asks before it gives up.
 pub const JOIN_LIMIT: Duration = Duration::from_secs(15);
 
-/// How long the two sides have to build their starting worlds once the match is agreed.
-pub const LOADING_LIMIT: Duration = Duration::from_secs(120);
+/// How long the two sides have to build their starting worlds once the match is agreed. First
+/// matches on Windows without a graphics card took 59 to 91 s (Windows runner, 2026-12-28), and a
+/// weaker computer takes longer. It is generous because whoever waits may leave at any time, and a
+/// peer that is gone is noticed after [`LOADING_SILENCE`].
+pub const LOADING_LIMIT: Duration = Duration::from_secs(300);
 
 /// How long a host that has answered a guest may be silent while the guest asks on, and a guest
 /// when it is offered the match. Neither program is busy then, so the silent one is gone. It is
@@ -70,8 +73,11 @@ pub const LOADING_LIMIT: Duration = Duration::from_secs(120);
 pub const ASKING_SILENCE: Duration = Duration::from_secs(10);
 
 /// How long a side that builds its starting world may be silent: longer than a slow computer may
-/// stand still over it.
-pub const LOADING_SILENCE: Duration = Duration::from_secs(30);
+/// stand still over it. The program steps its session once a frame, and one frame of a computer that
+/// draws the first picture without a graphics card took 41 and 52 s (Windows runner, 2026-12-28).
+/// A peer that is really gone is noticed as late, but whoever waits may leave at any time. It is
+/// shorter than [`LOADING_LIMIT`], which ends the loading of a peer that answers.
+pub const LOADING_SILENCE: Duration = Duration::from_secs(90);
 
 /// How long a match that has begun waits for a peer that is silent, or that answers but sends no
 /// turn. A router takes two to four minutes to start again and its line some more. Waiting long
@@ -87,6 +93,20 @@ pub(crate) const REPEAT: Duration = Duration::from_millis(40);
 /// Time between two repeats of a hello or an offer.
 pub(crate) const HANDSHAKE_REPEAT: Duration = Duration::from_millis(200);
 
+/// How long the peer must be silent for this side to say only that it is there, and no longer to
+/// repeat what is not confirmed, which may be long. A poor line does not lose six updates in a row.
+const QUIET_AFTER: Duration = Duration::from_millis(250);
+
+/// The same while the peer gets the record: it speaks only every [`HANDSHAKE_REPEAT`].
+const QUIET_AFTER_RECORD: Duration = Duration::from_secs(1);
+
+/// The part of the peer's silence that may pass between two repeats: once the line is back, the match
+/// waits for one of them, at most a tenth of the time it has stood.
+const QUIET_SHARE: u32 = 10;
+
+/// Longest time between two repeats to a silent peer.
+const QUIET_REPEAT: Duration = Duration::from_millis(750);
+
 /// Longest time one call may let pass, so that a machine waking from sleep does not find every
 /// limit exceeded before it has read what arrived.
 pub(crate) const LONGEST_STEP: Duration = Duration::from_secs(1);
@@ -94,6 +114,10 @@ pub(crate) const LONGEST_STEP: Duration = Duration::from_secs(1);
 /// Datagrams of the peer read each second. An honest one sends about 25, or up to 100 when it
 /// orders whole armies about.
 const DATAGRAMS_PER_SECOND: u32 = 250;
+
+/// Time from one package for a returning side ([`Lockstep::admit_return`]) to the next. Writing one
+/// copies the whole record, which a hostile player could otherwise ask for thousands of times a second.
+const RECORD_PAUSE: Duration = Duration::from_secs(1);
 
 /// Most answers to hellos waiting to be sent.
 const MAX_REPLIES: usize = 8;
@@ -168,6 +192,10 @@ pub enum EndReason {
     /// or when the other one left. With how it ended, if the other side knows. Without that the match
     /// may only be one that cannot be entered again.
     NoMatch(Option<Outcome>),
+    /// The other player left and says that the match was decided so, from this side's point of view. This
+    /// side has run every turn of theirs and its caller has not noted that ([`Lockstep::set_outcome`]), so
+    /// nobody won.
+    Disputed(Outcome),
 }
 
 /// Where a session stands.
@@ -251,10 +279,12 @@ pub struct Lockstep {
     /// Whether something is to be sent without waiting for the next repeat.
     due: bool,
     since_sent: Duration,
-    /// Time since the peer was heard, or since a guest began to ask.
-    silence: Duration,
+    /// The peer's, or the host's since a guest began to ask.
+    silence: Silence,
     /// Position in the running second, and the datagrams read in it.
     second: (Duration, u32),
+    /// Time until another package may be written, by [`RECORD_PAUSE`].
+    record_pause: Duration,
     dropped: u64,
 }
 
@@ -294,8 +324,9 @@ impl Lockstep {
             outbox: VecDeque::new(),
             due: true,
             since_sent: Duration::ZERO,
-            silence: Duration::ZERO,
+            silence: Silence::default(),
             second: (Duration::ZERO, 0),
+            record_pause: Duration::ZERO,
             dropped: 0,
         }
     }
@@ -392,6 +423,13 @@ impl Lockstep {
         self.play().map(Play::delay)
     }
 
+    /// Time a turn and its answer were under way lately, to a quarter of a tick, with what each side
+    /// waits for its next picture. `None` until both sides have measured it.
+    #[must_use]
+    pub fn round_trip(&self) -> Option<Duration> {
+        self.play().and_then(Play::round_trip)
+    }
+
     /// The next tick to run.
     #[must_use]
     pub fn tick(&self) -> Option<Tick> {
@@ -434,10 +472,22 @@ impl Lockstep {
     pub fn outage_left(&self) -> Option<Duration> {
         let play = self.play().filter(|play| play.tick() > 0)?;
         if self.awaits_return() {
-            return Some(OUTAGE_LIMIT.saturating_sub(self.silence));
+            return Some(OUTAGE_LIMIT.saturating_sub(self.silence.length()));
         }
-        let outage = self.silence.max(play.waited());
+        let outage = self.silence.length().max(play.waited());
         (outage >= OUTAGE_NOTICE).then(|| OUTAGE_LIMIT.saturating_sub(outage))
+    }
+
+    /// Whether the other player of a match that has begun is not heard, so that they may be anywhere:
+    /// for [`OUTAGE_NOTICE`] in a running match, and on the way back into one until they let this
+    /// side in.
+    #[must_use]
+    pub fn is_peer_lost(&self) -> bool {
+        match &self.stage {
+            Stage::Returning(back) => !back.is_heard(),
+            Stage::Linked(link) => link.play.tick() > 0 && self.silence.length() >= OUTAGE_NOTICE,
+            Stage::Open | Stage::Ended { .. } => false,
+        }
     }
 
     /// Time until a match goes on whose interruption is over, or `None` while none is counted. A
@@ -445,6 +495,13 @@ impl Lockstep {
     #[must_use]
     pub fn resumes_in(&self) -> Option<Duration> {
         self.play()?.resumes_in()
+    }
+
+    /// What is left of the countdown after an interruption, under a pause too. A pause counts only
+    /// from its end on.
+    #[must_use]
+    pub fn countdown_left(&self) -> Option<Duration> {
+        self.play()?.countdown.left()
     }
 
     /// What speaks for the other player's game having been closed, in which case the interrupted
@@ -541,7 +598,8 @@ impl Lockstep {
     /// The next tick's commands, or why no tick runs now.
     ///
     /// When the other player has left, their last turns still run, so that a match the leaver saw
-    /// to its end ends here as well. The session ends when no turn of theirs is left.
+    /// to its end ends here as well. The session ends when no turn of theirs is left. If they say that the
+    /// match was decided, it waits a little longer for [`Self::set_outcome`].
     pub fn next_tick(&mut self) -> Step {
         let Stage::Linked(link) = &mut self.stage else {
             return Step::Wait(Wait::NoMatch);
@@ -549,13 +607,14 @@ impl Lockstep {
         let step = link.play.next();
         match step {
             // A turn was sealed with it; the peer needs it as soon as possible.
-            Step::Run(_) => self.due = true,
+            Step::Run(_) => {
+                self.due = true;
+                link.left_for = Duration::ZERO;
+            }
             Step::Wait(Wait::NotDue | Wait::Unfinished) => {}
             Step::Wait(_) if link.peer_left => {
-                // A peer that saw the end which this side has not come to says how it was.
-                let reason = match link.told.filter(|_| link.outcome.is_none()) {
-                    Some(outcome) => EndReason::NoMatch(Some(outcome)),
-                    None => EndReason::PeerLeft,
+                let Some(reason) = link.ending_after_peer() else {
+                    return Step::Wait(Wait::NotDue);
                 };
                 self.end(reason, Some(Goodbye::Heard));
                 return Step::Wait(Wait::NoMatch);
@@ -576,7 +635,7 @@ impl Lockstep {
         Ok(())
     }
 
-    const fn is_host(&self) -> bool {
+    pub(crate) const fn is_host(&self) -> bool {
         matches!(self.role, Role::Host(..))
     }
 
@@ -643,7 +702,7 @@ impl Lockstep {
     }
 
     /// Takes what the ended session still has to say to its peer, for whoever keeps the socket.
-    /// `None` when the peer knows, when there is no peer, and while the session is not over. The
+    /// `None` when the peer knows and does not come back to ask, when there is no peer, and while the session is not over. The
     /// session itself says nothing more.
     pub fn take_farewell(&mut self) -> Option<Farewell> {
         match &mut self.stage {
@@ -686,12 +745,10 @@ impl Lockstep {
         if let Some(link) = &mut link {
             link.outcome = decided.or_else(|| of_ending(&reason, goodbye));
         }
-        self.stage = Stage::Ended {
-            reason,
-            farewell: link
-                .zip(goodbye)
-                .map(|(link, goodbye)| Farewell::parting(self.token, link, goodbye)),
-        };
+        let farewell = link
+            .zip(goodbye)
+            .map(|(link, goodbye)| Farewell::parting(self.token, link, goodbye, &reason));
+        self.stage = Stage::Ended { reason, farewell };
         self.outbox.clear();
     }
 
@@ -700,6 +757,7 @@ impl Lockstep {
         let elapsed = elapsed.min(LONGEST_STEP);
         self.since_sent += elapsed;
         self.second.0 += elapsed;
+        self.record_pause = self.record_pause.saturating_sub(elapsed);
         if self.second.0 >= Duration::from_secs(1) {
             self.second = (Duration::ZERO, 0);
         }
@@ -708,9 +766,8 @@ impl Lockstep {
             Stage::Linked(link) if !link.answered => HANDSHAKE_REPEAT,
             _ => REPEAT,
         };
-        self.due |= self.since_sent >= repeat;
-        self.silence += elapsed;
-        let silence = self.silence;
+        let silence = self.silence.pass(elapsed);
+        self.due |= self.since_sent >= repeat_to_silent(repeat, silence);
         match &mut self.stage {
             Stage::Open => {
                 let (limit, reason) = match &mut self.role {
@@ -725,10 +782,15 @@ impl Lockstep {
                 }
             }
             Stage::Linked(link) => {
-                link.play.advance(elapsed, silence < OUTAGE_NOTICE);
+                // Whoever is on the way back is heard, but does not play yet. Before the first tick
+                // there is nothing to interrupt (`outage_left`), and a pause counts.
+                let is_interrupted =
+                    link.play.tick() > 0 && (silence >= OUTAGE_NOTICE || link.shipment.is_some());
+                link.play.advance(elapsed, is_interrupted);
                 if let Some(shipment) = &mut link.shipment {
                     shipment.advance(elapsed);
                 }
+                link.left_for += elapsed;
                 let ending = if link.play.tick() == 0 {
                     link.arranging += elapsed;
                     arrangement_ending(link, silence)
@@ -756,6 +818,11 @@ impl Lockstep {
                 }
             }
         }
+    }
+
+    /// Whether [`Self::outgoing`] has something for the peer now.
+    pub(crate) fn is_about_to_speak(&self) -> bool {
+        self.due || !self.outbox.is_empty()
     }
 
     /// The next datagram to send to the peer, or nothing until more time has passed. The caller
@@ -796,12 +863,18 @@ impl Lockstep {
             Stage::Returning(back) => {
                 self.outbox.push_back(back.speak(self.token));
                 self.outbox
-                    .extend(back.show_place(self.token, self.silence));
+                    .extend(back.show_place(self.token, self.silence.length()));
             }
             Stage::Linked(link) => {
+                let quiet_after = match link.shipment {
+                    Some(_) => QUIET_AFTER_RECORD,
+                    None => QUIET_AFTER,
+                };
+                let is_quiet = self.silence.length() >= quiet_after;
+                // A silent peer gets only a sign: once it answers, it gets the rest.
                 // At a low frame rate some part of the record is always due, and the rest must not wait
                 // for that: a partner who has crashed again finds this side by it.
-                if link.write_pieces(&mut self.outbox) {
+                if is_quiet || link.write_pieces(&mut self.outbox) {
                     self.outbox.push_back(link.write_sign(None));
                 } else {
                     link.write_updates(None, &mut self.outbox);
@@ -810,7 +883,7 @@ impl Lockstep {
                 // question to that host's player, and the host of this match knows its token. One
                 // that comes back finds this side by it, wherever it is now.
                 if let Role::Guest(guest, _) = &self.role {
-                    if link.play.tick() > 0 && link.suspicion.asks(self.silence) {
+                    if link.play.tick() > 0 && link.suspicion.asks(self.silence.length()) {
                         let waits = Some(waiting_proof(link.key, self.token));
                         self.outbox.push_back(hello(self.token, 0, waits, guest));
                     }
@@ -865,8 +938,49 @@ impl Lockstep {
     /// who shows that they want back into it ([`Self::coming_back`]) is answered on either side, one
     /// who shows that they give it up ends it ([`EndReason::PeerGaveUp`]), and
     /// so is a guest who waits for this host to come back.
+    ///
+    /// The accepted guest gets the offer wherever it asks from, until it has answered one. `sender`
+    /// is the machine that the datagram came from.
     #[must_use]
-    pub fn answer_elsewhere(&mut self, datagram: &[u8]) -> Option<Vec<u8>> {
+    pub fn answer_elsewhere(&mut self, sender: IpAddr, datagram: &[u8]) -> Option<Vec<u8>> {
+        self.offer_elsewhere(sender, datagram)
+            .or_else(|| self.answer_other(datagram))
+    }
+
+    /// Host whose offer nobody has answered yet: the answer to its guest's hello from another address
+    /// than the one the offer goes to.
+    ///
+    /// The hello that the yes was given to may have come from a port that the guest's router has
+    /// closed since, or have been a copy that somebody else sent. The offer then never reaches the
+    /// guest, which so has no update to show where it is. As at the door, the offer is only for an
+    /// address that has its pass.
+    fn offer_elsewhere(&self, sender: IpAddr, datagram: &[u8]) -> Option<Vec<u8>> {
+        let Stage::Linked(link) = &self.stage else {
+            return None;
+        };
+        if link.answered {
+            return None;
+        }
+        let Ok(Message::Hello { token, pass, .. }) = Message::decode(datagram, OPEN_KEY) else {
+            return None;
+        };
+        if token != link.peer_token {
+            return None;
+        }
+        let own_pass = pass_of(self.token, sender);
+        let answer = if pass == own_pass {
+            Message::Offer {
+                token: self.token,
+                setup: link.setup.clone(),
+            }
+        } else {
+            Message::Pass(own_pass)
+        };
+        Some(answer.encode(token))
+    }
+
+    /// [`Self::answer_elsewhere`] for all but the guest that waits for the offer.
+    fn answer_other(&mut self, datagram: &[u8]) -> Option<Vec<u8>> {
         if let Some(answer) = self.answer_return(datagram) {
             return Some(answer);
         }
@@ -883,7 +997,8 @@ impl Lockstep {
         };
         if let Stage::Linked(link) = &mut self.stage {
             if token == link.peer_token {
-                // The guest of this match, at a new address. Its updates show where it is.
+                // The guest of this match, at a new address. It has the offer, and its updates show
+                // where it is.
                 return None;
             }
             if name == link.setup.guest.name {
@@ -895,8 +1010,8 @@ impl Lockstep {
 
     /// Takes one datagram from the network that came from the peer, or from anyone while there is
     /// no peer. `sender` is the machine it came from. [`Self::receive_from_elsewhere`] takes the
-    /// others.
-    pub fn receive(&mut self, sender: IpAddr, datagram: &[u8]) {
+    /// others. Returns whether it was understood: anything else is counted as [`Self::dropped`].
+    pub fn receive(&mut self, sender: IpAddr, datagram: &[u8]) -> bool {
         let understood = match (&mut self.stage, &self.role) {
             (Stage::Ended { farewell, .. }, _) => farewell.as_mut().is_some_and(|farewell| {
                 farewell.receive(datagram) != Reception::Foreign
@@ -912,6 +1027,7 @@ impl Lockstep {
         if !understood {
             self.dropped = self.dropped.saturating_add(1);
         }
+        understood
     }
 
     /// Host without a guest: a hello, which is answered with the way its question stands, or a
@@ -942,11 +1058,12 @@ impl Lockstep {
             let own_pass = pass_of(self.token, sender);
             let is_expected = again
                 .is_some_and(|proof| self.last_match.is_some_and(|key| key.proof(token) == proof));
-            let answer = if let Some(refusal) = misfit(host, &identity, &loadout) {
+            // First of all, so that a forged address gets the shortest answer whatever is asked.
+            let answer = if pass != own_pass {
+                Message::Pass(own_pass)
+            } else if let Some(refusal) = misfit(host, &identity, &loadout) {
                 door.last_guest = Some(LastGuest::TurnedAway(refusal.clone()));
                 Message::Refuse(refusal)
-            } else if pass != own_pass {
-                Message::Pass(own_pass)
             } else {
                 let answer = if is_expected {
                     Answer::Yes
@@ -964,6 +1081,10 @@ impl Lockstep {
                 }
             };
             answer.encode(token)
+        } else if datagram.len() <= version_notice().len() {
+            // The notice of another host, whose address somebody has forged. The two would answer each
+            // other's for ever.
+            return false;
         } else {
             // The bare notice tells the guest; the host's own player reads it here.
             let refusal = Refusal::Build(host.identity.build.clone());
@@ -1004,11 +1125,11 @@ impl Lockstep {
                 if asking.setup.as_deref() != Some(&setup) {
                     asking.setup = Some(Box::new(setup));
                 }
-                self.silence = Duration::ZERO;
+                self.silence.end();
             }
             Ok(Message::Busy) => {
                 asking.busy = true;
-                self.silence = Duration::ZERO;
+                self.silence.end();
             }
             Ok(Message::Offer { token, setup }) => {
                 let ours = is_ours(&setup);
@@ -1027,7 +1148,7 @@ impl Lockstep {
         self.stage = Stage::Linked(Box::new(link));
         self.outbox.clear();
         self.due = true;
-        self.silence = Duration::ZERO;
+        self.silence.end();
     }
 
     /// Either side with a peer: its updates, and repeats of the handshake.
@@ -1055,7 +1176,7 @@ impl Lockstep {
         let Stage::Linked(link) = &mut self.stage else {
             return false;
         };
-        let silence = std::mem::take(&mut self.silence);
+        let silence = self.silence.end();
         link.suspicion = Suspicion::default();
         link.answered = true;
         // Whoever was on the way back plays again.
@@ -1078,12 +1199,21 @@ impl Lockstep {
             (Some(goodbye @ (Goodbye::Left | Goodbye::Decided(_))), Stage::Linked(link))
                 if link.play.has_begun() =>
             {
-                link.peer_left = true;
-                if let Goodbye::Decided(outcome) = goodbye {
-                    link.told = Some(outcome.from_peer());
-                }
-                // Nobody is left to wait for, and their last turns still count.
-                link.play.countdown.stop();
+                link.note_left(match goodbye {
+                    Goodbye::Decided(outcome) => Some(outcome.from_peer()),
+                    _ => None,
+                });
+            }
+            // Nothing is decided before the first tick.
+            (Some(Goodbye::Decided(_)), _) => {
+                self.end(EndReason::PeerLeft, Some(Goodbye::Heard));
+            }
+            // Whoever has run ticks has the match, and it did start.
+            (Some(Goodbye::Unplayable), Stage::Linked(link)) if link.play.tick() > 0 => {
+                link.note_left(None);
+            }
+            (Some(Goodbye::NotLoaded), Stage::Linked(link)) if link.play.tick() > 0 => {
+                self.end(EndReason::TimedOut, Some(Goodbye::Heard));
             }
             (Some(goodbye), _) => {
                 if let Some(reason) = reason_of(goodbye) {
@@ -1108,7 +1238,7 @@ impl Lockstep {
         match Message::decode(datagram, OPEN_KEY) {
             Ok(Message::Hello { token, .. }) if token == link.peer_token => true,
             Ok(Message::Hello { .. } | Message::Return { .. }) => {
-                let answer = self.answer_elsewhere(datagram);
+                let answer = self.answer_other(datagram);
                 let is_answered = answer.is_some();
                 self.outbox
                     .extend(answer.filter(|_| self.outbox.len() < MAX_REPLIES));
@@ -1181,6 +1311,15 @@ fn setup_with(host: &HostConfig, name: Label, loadout: Slug) -> MatchSetup {
             loadout,
         },
     }
+}
+
+/// Time between two repeats to a peer that has been silent for `silence`, if it is `usual` to one that
+/// answers.
+///
+/// The peer's computer may stand still, and then what this side says waits in a socket that nobody
+/// reads. Linux keeps 222 short datagrams there, and one that is full drops the goodbye that may follow.
+fn repeat_to_silent(usual: Duration, silence: Duration) -> Duration {
+    usual.max((silence / QUIET_SHARE).min(QUIET_REPEAT))
 }
 
 /// Why a match that is not on its first tick yet is given up, and what the peer is told, once the

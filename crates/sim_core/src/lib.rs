@@ -58,7 +58,7 @@ pub use combat::{
 pub use entity::{
     stance_cloak, ActiveBuff, ActiveProjectile, BarrierState, Cargo, Entity, LastSeen,
     MovementMemory, PendingLine, PendingLineView, PendingStrikes, StrikeMagazineState, ThrowDraw,
-    UnitTask, UnloadHere, WeaponPhase,
+    UnitTask, UnloadHere, WeaponPhase, MAX_QUEUED_ORDERS,
 };
 pub use error::{CollisionClassLayersFault, CollisionClassNameFault, SimCoreError, SimResult};
 pub use spatial_hash::{SpatialHashGrid, GRID_HEIGHT, GRID_WIDTH, SPATIAL_CELL_SIZE};

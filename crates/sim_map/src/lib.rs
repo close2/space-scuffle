@@ -45,12 +45,10 @@ pub use map_format::{
     MIN_MAP_DIMENSION, WATCHTOWER_ENTITY_ID_BASE,
 };
 pub use navmesh::{
-    funnel::Side, predicates::LatticePoint, search::MeshRoute, segment::WallContact, EdgeKind,
-    NavMesh, NavMeshError, TriangleKind, TriangleLabel,
+    predicates::LatticePoint, segment::WallContact, EdgeKind, NavMesh, NavMeshError, TriangleKind,
+    TriangleLabel,
 };
-pub use pathfinding::{
-    PathRequest, PathRequestWithVision, PathResult, Pathfinder, CORNER_SAFETY_MARGIN,
-};
+pub use pathfinding::{PathRequest, PathRequestWithVision, Pathfinder, CORNER_SAFETY_MARGIN};
 pub use sim_types::VisibilityState;
 pub use traversal::TerrainClass;
 pub use validation::{
@@ -58,7 +56,9 @@ pub use validation::{
     MapValidationWarning, MIN_RECOMMENDED_RAMP_WIDTH, MIN_START_LOCATIONS,
     MIN_START_SEPARATION_CELLS, RESOURCE_ASSOCIATION_RADIUS_CELLS, VALIDATION_PATH_RADIUS,
 };
-pub use vision::{watchtower_source, PlayerVisionMap, VisionSource, MAX_SIGHT_RADIUS_CELLS};
+pub use vision::{
+    watchtower_source, PlayerVisionMap, SightCache, VisionSource, MAX_SIGHT_RADIUS_CELLS,
+};
 
 /// Canonical type alias for [`GameMap`] matching simulation core naming conventions.
 pub type SimMap = GameMap;

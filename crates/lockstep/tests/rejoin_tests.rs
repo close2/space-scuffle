@@ -16,11 +16,13 @@ mod network;
 mod world;
 
 use lockstep::{
-    EndReason, HostConfig, Lockstep, MatchKey, NoWinner, Outcome, Phase, RejoinError, ReturnStage,
-    Side, Slug, Step, Turn, UdpLink, Wait, WonBy, OUTAGE_LIMIT, OUTAGE_NOTICE, PAUSE_ALLOWANCE,
-    RESUME_COUNTDOWN,
+    Desync, EndReason, HostConfig, Lockstep, MatchKey, NoWinner, Outcome, Phase, RejoinError,
+    ReturnStage, Side, Slug, Step, Turn, UdpLink, Wait, WonBy, OUTAGE_LIMIT, OUTAGE_NOTICE,
+    PAUSE_ALLOWANCE, RESUME_COUNTDOWN,
 };
-use network::{guest_config, host_config, offered, play_due, AnyError, Pair, TestResult, Weather};
+use network::{
+    guest_config, host_config, machine, offered, play_due, AnyError, Pair, TestResult, Weather,
+};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use sim_types::{EntityId, PlayerCommand, PlayerId, Tick, TickBundle, UnitOrder};
@@ -152,7 +154,7 @@ fn a_real_match_goes_on_after_either_side_was_closed() -> TestResult {
 }
 
 #[test]
-fn a_world_that_is_not_the_partners_is_refused() -> TestResult {
+fn a_world_that_is_not_the_partners_ends_the_match_on_both_sides() -> TestResult {
     let mut game = Match::new(55)?;
     let refused = game.pair.sides[0].rejoin(Tick(0), 0);
     assert_eq!(refused, Err(RejoinError::NotReplaying));
@@ -184,16 +186,18 @@ fn a_world_that_is_not_the_partners_is_refused() -> TestResult {
         turn.bundle.commands.clear();
         world.step_into(&turn.bundle, &mut snapshot);
     }
-    let wrong = session.rejoin(Tick(world.current_tick), world.last_checksum());
-    assert!(matches!(wrong, Err(RejoinError::WrongWorld { .. })));
-    // The right one is still taken, once.
-    let Err(RejoinError::WrongWorld { partner, .. }) = wrong else {
-        return Err("checked above".into());
-    };
-    let tick = Tick(world.current_tick);
-    assert_eq!(session.rejoin(tick, partner), Ok(()));
-    let again = session.rejoin(tick, partner);
+    let (tick, checksum) = (Tick(world.current_tick), world.last_checksum());
+    assert_eq!(session.rejoin(tick, checksum), Ok(()));
+    let again = session.rejoin(tick, checksum);
     assert_eq!(again, Err(RejoinError::NotReplaying));
+
+    let theirs = game.player(0)?.checksums[tick.0 as usize];
+    game.pair.run(Duration::from_secs(5), |_, _| Ok(()))?;
+    let found = |ours, theirs| EndReason::Desync(Desync { tick, ours, theirs });
+    let ends = [found(theirs, checksum), found(checksum, theirs)];
+    for (side, end) in game.pair.sides.iter().zip(&ends) {
+        assert_eq!(side.phase(), Phase::Ended(end));
+    }
     Ok(())
 }
 
@@ -403,6 +407,43 @@ fn crashes_at_any_moment_of_the_way_back_are_survived() -> TestResult {
     Ok(())
 }
 
+/// The partner's long frames are not the silence of the player who comes back, who would get no part of
+/// the record then, and the other way round.
+#[test]
+fn a_player_comes_back_however_slowly_a_side_draws() -> TestResult {
+    for frame in [
+        [300, 300],
+        [500, 500],
+        [1_000, 1_000],
+        [3_000, 3_000],
+        [15, 1_000],
+        [1_000, 15],
+        [15, 3_000],
+        [3_000, 15],
+    ] {
+        for lost in 0..2 {
+            let mut game = ToyMatch::running(3, Weather::CLEAR, 30_000)?;
+            game.replayed = 200;
+            game.pair.frame = frame;
+            game.run(12_000)?;
+            let tick = game.toys[lost].record.len();
+            game.restart(lost, game.pair.address[lost])?;
+            let mut waited = 0;
+            while game.toys.iter().any(|toy| toy.record.len() < tick + 20) {
+                assert!(
+                    waited < 240,
+                    "{frame:?}, side {lost}: {:?}",
+                    game.pair.sides
+                );
+                game.run(3_000)?;
+                waited += 3;
+            }
+            game.common();
+        }
+    }
+    Ok(())
+}
+
 /// The seeds of [`everything_at_once_is_survived`]: a few, or those of `LOCKSTEP_MIX=first..end`.
 fn mixed_seeds() -> Result<Range<u64>, AnyError> {
     let Ok(range) = std::env::var("LOCKSTEP_MIX") else {
@@ -511,21 +552,29 @@ fn a_host_that_comes_back_finds_a_guest_that_has_moved() -> TestResult {
     Ok(())
 }
 
-/// The line carries the short datagrams and not the parts of the record. The player who comes back reads
-/// that they can try again, so the partner has to wait on.
+/// The line carries the short datagrams and not the parts of the record. The player who comes back looks
+/// on for 40 seconds, or stops and tries again, so the partner has to wait on.
 #[test]
 fn a_way_back_that_nobody_answered_does_not_end_the_match() -> TestResult {
-    let mut game = ToyMatch::running(3, Weather::ROUGH, 30_000)?;
-    game.pair.network.weather.longest = 200;
-    game.restart(1, 101)?;
-    game.run_until_let_in(1)?;
-    game.run(20_000)?;
-    assert_eq!(game.end(1), Some(&EndReason::NoAnswer));
-    assert_eq!(game.end(0), None);
-    game.pair.network.weather.longest = usize::MAX;
-    game.restart(1, 201)?;
-    game.run(20_000)?;
-    game.common();
+    for stops in [false, true] {
+        let mut game = ToyMatch::running(3, Weather::ROUGH, 30_000)?;
+        let tick = game.toys[0].record.len();
+        game.pair.network.weather.longest = 200;
+        game.restart(1, 101)?;
+        game.run_until_let_in(1)?;
+        game.run(40_000)?;
+        assert_eq!([game.end(0), game.end(1)], [None; 2]);
+        if stops {
+            game.pair.sides[1].stop_looking();
+            assert_eq!(game.end(1), Some(&EndReason::TimedOut));
+            game.run(5_000)?;
+            assert_eq!(game.end(0), None, "it was told nothing");
+            game.restart(1, 201)?;
+        }
+        game.pair.network.weather.longest = usize::MAX;
+        game.run(20_000)?;
+        assert!(game.common() > tick + 100, "stops: {stops}");
+    }
     Ok(())
 }
 
@@ -608,6 +657,149 @@ fn a_crash_in_a_pause_does_not_spend_the_pause() -> TestResult {
     game.common();
     let left = game.pair.sides[1].pause_left().ok_or("a match")?;
     assert!(left + 5 * SECOND > PAUSE_ALLOWANCE, "{left:?}");
+    Ok(())
+}
+
+/// What `[own, peer]` may still pause by the count of `session`.
+fn allowances(session: &Lockstep) -> Result<[Duration; 2], AnyError> {
+    let own = session.pause_left().ok_or("a match")?;
+    Ok([own, session.peer_pause_left().ok_or("a match")?])
+}
+
+/// Runs until both sides play and nothing counts down. Asserts that no pause got shorter meanwhile.
+fn run_past_the_countdown(game: &mut ToyMatch, stayed: usize) -> TestResult {
+    let before = allowances(&game.pair.sides[stayed])?;
+    let mut has_counted = [false; 2];
+    for _ in 0..2_000 {
+        let left = game.pair.sides.each_ref().map(Lockstep::countdown_left);
+        for side in 0..2 {
+            has_counted[side] |= left[side].is_some();
+        }
+        if has_counted == [true; 2] && left == [None; 2] {
+            let after = allowances(&game.pair.sides[stayed])?;
+            for (before, after) in before.into_iter().zip(after) {
+                assert!(
+                    before.abs_diff(after) < SECOND,
+                    "{before:?}, then {after:?}"
+                );
+            }
+            return Ok(());
+        }
+        game.run(35)?;
+    }
+    Err("the match does not go on".into())
+}
+
+/// Asserts that both sides count the pauses alike but for `margin`.
+fn assert_count_alike(game: &ToyMatch, margin: Duration) -> TestResult {
+    let [host, [own, peer]] = [
+        allowances(&game.pair.sides[0])?,
+        allowances(&game.pair.sides[1])?,
+    ];
+    for (host, guest) in host.into_iter().zip([peer, own]) {
+        assert!(host.abs_diff(guest) < margin, "{host:?} and {guest:?}");
+    }
+    Ok(())
+}
+
+/// Asserts that the pause of `side` stands and counts on both sides, and that the match goes on once
+/// it is ended.
+fn assert_pause_counts_and_ends(game: &mut ToyMatch, side: usize) -> TestResult {
+    let ticks = game.common();
+    let before = allowances(&game.pair.sides[side])?;
+    game.run(10_000)?;
+    assert_eq!(game.common(), ticks, "it stands");
+    let step = game.pair.sides[other(side)].next_tick();
+    let (by_us, by_peer) = (false, true);
+    assert_eq!(step, Step::Wait(Wait::Paused { by_us, by_peer }));
+    let after = allowances(&game.pair.sides[side])?;
+    assert!(before[0].abs_diff(after[0]).abs_diff(10 * SECOND) < SECOND);
+    assert_eq!(before[1], after[1]);
+    game.pair.sides[side].set_paused(false)?;
+    game.run(5_000)?;
+    assert!(game.common() > ticks + 80);
+    Ok(())
+}
+
+/// The player who stayed pauses while nobody answers, while the other one runs the past again, or in
+/// the countdown.
+#[test]
+fn a_pause_costs_nothing_while_the_other_player_is_not_back() -> TestResult {
+    for (stayed, moment) in (0..2).flat_map(|side| (0..3).map(move |moment| (side, moment))) {
+        let lost = other(stayed);
+        let mut game = ToyMatch::running(5, Weather::ROUGH, 5_000)?;
+        game.pair.asleep[lost] = true;
+        game.run(10_000)?;
+        if moment == 0 {
+            game.pair.sides[stayed].set_paused(true)?;
+        }
+        game.run(200_000)?;
+        game.pair.asleep[lost] = false;
+        game.replayed = 0;
+        game.restart(lost, 101)?;
+        game.run_until(stayed, |stage| matches!(stage, ReturnStage::Replays { .. }))?;
+        if moment == 1 {
+            game.pair.sides[stayed].set_paused(true)?;
+        }
+        game.run(200_000)?;
+        game.replayed = 20;
+        if moment == 2 {
+            while game.pair.sides[stayed].countdown_left().is_none() {
+                game.run(5)?;
+            }
+            game.pair.sides[stayed].set_paused(true)?;
+        }
+        run_past_the_countdown(&mut game, stayed)?;
+        let [own, _] = allowances(&game.pair.sides[stayed])?;
+        assert!(own + SECOND > PAUSE_ALLOWANCE, "{own:?} at {moment}");
+        assert_count_alike(&game, SECOND)?;
+        assert_pause_counts_and_ends(&mut game, stayed)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pause_from_before_an_interruption_goes_on_with_what_it_had_left() -> TestResult {
+    for stayed in 0..2 {
+        let lost = other(stayed);
+        let mut game = ToyMatch::running(6, Weather::ROUGH, 5_000)?;
+        game.pair.sides[stayed].set_paused(true)?;
+        game.run(60_000)?;
+        game.pair.asleep[lost] = true;
+        game.run(200_000)?;
+        game.pair.asleep[lost] = false;
+        game.restart(lost, 101)?;
+        run_past_the_countdown(&mut game, stayed)?;
+        let [own, _] = allowances(&game.pair.sides[stayed])?;
+        // The silence is an interruption only after a while.
+        let spent = PAUSE_ALLOWANCE.abs_diff(own);
+        assert!(spent > 59 * SECOND && spent < 65 * SECOND, "{spent:?}");
+        assert_count_alike(&game, SECOND)?;
+        assert_pause_counts_and_ends(&mut game, stayed)?;
+    }
+    Ok(())
+}
+
+/// The line breaks just before the other side can hear of the pause, so only one side counts the time
+/// until it is noticed.
+#[test]
+fn a_pause_that_the_line_swallows_stands_once_it_is_back() -> TestResult {
+    for side in 0..2 {
+        let mut game = ToyMatch::running(8, Weather::CLEAR, 5_000)?;
+        game.pair.sides[side].set_paused(true)?;
+        game.pair.network.weather.cut = true;
+        game.run(200_000)?;
+        game.pair.network.weather.cut = false;
+        run_past_the_countdown(&mut game, side)?;
+        assert_count_alike(&game, OUTAGE_NOTICE + SECOND)?;
+        assert_pause_counts_and_ends(&mut game, side)?;
+        // Spent on one side first, it ends on both.
+        let ticks = game.common();
+        game.pair.sides[side].set_paused(true)?;
+        game.run(u64::try_from(PAUSE_ALLOWANCE.as_millis())?)?;
+        assert!(game.common() > ticks + 100);
+        assert_eq!([game.end(0), game.end(1)], [None, None]);
+    }
     Ok(())
 }
 
@@ -816,11 +1008,11 @@ fn a_stranger_without_the_proof_learns_and_changes_nothing() -> TestResult {
         let question = stranger.outgoing().ok_or("it asks")?;
         let partner = &mut game.pair.sides[side];
         assert!(!partner.receive_from_elsewhere(&question));
-        assert_eq!(partner.answer_elsewhere(&question), None);
+        assert_eq!(partner.answer_elsewhere(machine(7), &question), None);
         assert_eq!(partner.coming_back_stage(), None);
         stranger.advance(Duration::from_secs(1));
         // From the peer's own address, as from a program behind the same router.
-        let sender = network::machine(game.pair.address[other(side)]);
+        let sender = machine(game.pair.address[other(side)]);
         let repeat = stranger.outgoing().ok_or("it asks again")?;
         game.pair.sides[side].receive(sender, &repeat);
         assert_eq!(game.pair.sides[side].coming_back_stage(), None);
@@ -835,9 +1027,11 @@ fn a_stranger_without_the_proof_learns_and_changes_nothing() -> TestResult {
     game.run(10_000)?;
     assert_eq!(game.pair.sides[0].coming_back_stage(), None);
     assert!(matches!(game.pair.sides[1].phase(), Phase::Returning));
-    game.run(6_000)?;
-    assert_eq!(game.end(1), Some(&EndReason::NoAnswer));
+    game.run(30_000)?;
+    assert!(matches!(game.pair.sides[1].phase(), Phase::Returning));
     assert!(matches!(game.pair.sides[0].phase(), Phase::Playing(_)));
+    game.run(570_000)?;
+    assert_eq!(game.end(1), Some(&EndReason::NoAnswer));
     Ok(())
 }
 
@@ -941,8 +1135,8 @@ fn a_match_is_given_up_with_its_proof_only_and_in_vain_once_the_partner_has_gone
         let word = stranger.outgoing().ok_or("it gives up")?;
         let partner = &mut game.pair.sides[side];
         assert!(!partner.receive_from_elsewhere(&word));
-        assert_eq!(partner.answer_elsewhere(&word), None);
-        let sender = network::machine(game.pair.address[other(side)]);
+        assert_eq!(partner.answer_elsewhere(machine(7), &word), None);
+        let sender = machine(game.pair.address[other(side)]);
         game.pair.sides[side].receive(sender, &word);
     }
     let tick = game.common();
@@ -1087,6 +1281,21 @@ fn a_returning_player_learns_why_a_match_ended_undecided() -> TestResult {
     game.run(5_000)?;
     let told = EndReason::NoMatch(Some(Outcome::Nobody(NoWinner::Outage)));
     assert_eq!(game.end(lost), Some(&told));
+
+    // The two worlds parted, and one of the games was closed before its player had read so.
+    for lost in 0..2 {
+        let mut game = ToyMatch::running(3, Weather::ROUGH, 3_000)?;
+        game.toys[lost].mix(1);
+        game.run(2_000)?;
+        for side in 0..2 {
+            let end = game.end(side);
+            assert!(matches!(end, Some(EndReason::Desync(_))), "{end:?}");
+        }
+        game.restart(lost, 101)?;
+        game.run(5_000)?;
+        let told = EndReason::NoMatch(Some(Outcome::Nobody(NoWinner::Apart)));
+        assert_eq!(game.end(lost), Some(&told), "side {lost}");
+    }
     Ok(())
 }
 
@@ -1104,13 +1313,85 @@ fn a_partner_who_leaves_a_decided_match_does_not_give_it_up() -> TestResult {
     let told = EndReason::NoMatch(Some(won(Side::Peer, WonBy::Destruction)));
     assert_eq!(game.end(1), Some(&told));
 
-    // Nor for one whose game was never closed and who has not come to the end.
-    let mut game = ToyMatch::running(4, Weather::ROUGH, 3_000)?;
-    game.pair.sides[0].set_outcome(won(Side::Own, WonBy::Surrender));
-    game.pair.sides[0].leave();
-    game.run(5_000)?;
-    let told = EndReason::NoMatch(Some(won(Side::Peer, WonBy::Surrender)));
-    assert_eq!(game.end(1), Some(&told));
+    Ok(())
+}
+
+/// Each side leaves with a word of how the match was decided, which the other one's world does not show.
+#[test]
+fn a_word_of_the_end_that_this_sides_match_does_not_show_makes_no_winner() -> TestResult {
+    let words = [
+        won(Side::Own, WonBy::Destruction),
+        won(Side::Own, WonBy::Surrender),
+        won(Side::Own, WonBy::Leaving),
+        Outcome::Nobody(NoWinner::Stalemate),
+        Outcome::Nobody(NoWinner::BothFell),
+    ];
+    for (seed, word) in (0..).zip(words) {
+        for liar in 0..2 {
+            let mut game = ToyMatch::running(seed, Weather::ROUGH, 3_000)?;
+            game.pair.sides[liar].set_outcome(word);
+            game.pair.sides[liar].leave();
+            game.run(5_000)?;
+            let disputed = EndReason::Disputed(word.from_peer());
+            assert_eq!(game.end(other(liar)), Some(&disputed), "seed {seed}");
+        }
+    }
+    // Whoever says that they lost has left a running match all the same.
+    for loser in 0..2 {
+        let mut game = ToyMatch::running(9, Weather::ROUGH, 3_000)?;
+        game.pair.sides[loser].set_outcome(won(Side::Peer, WonBy::Destruction));
+        game.pair.sides[loser].leave();
+        game.run(5_000)?;
+        assert_eq!(game.end(other(loser)), Some(&EndReason::PeerLeft));
+    }
+    Ok(())
+}
+
+/// The winner sees the end some ticks before the other side and leaves at once. The other side may have
+/// paused meanwhile: its last turns run all the same, and its own world has the word.
+#[test]
+fn a_side_that_is_behind_still_comes_to_the_end_by_itself() -> TestResult {
+    let defeat = won(Side::Peer, WonBy::Destruction);
+    let mut led = [0; 2];
+    for seed in 0..24 {
+        let mut game = ToyMatch::running(seed, Weather::ROUGH, 3_000)?;
+        // Whoever is ahead sees the end first.
+        while game.toys[0].record.len() == game.toys[1].record.len() {
+            game.run(5)?;
+        }
+        let winner = usize::from(game.toys[1].record.len() > game.toys[0].record.len());
+        let late = other(winner);
+        led[winner] += 1;
+        let end = game.toys[winner].record.len();
+        if seed % 4 > 1 {
+            game.pair.sides[late].set_paused(true)?;
+        }
+        game.pair.sides[winner].set_outcome(defeat.from_peer());
+        game.pair.sides[winner].leave();
+        for _ in 0..1_000 {
+            game.run(5)?;
+            // A window draws the verdict a little after the tick.
+            if game.toys[late].record.len() >= end && game.end(late).is_none() {
+                game.run(100)?;
+                game.pair.sides[late].set_outcome(defeat);
+            }
+        }
+        let ran = game.toys[late].record.len();
+        assert!(
+            ran >= end,
+            "seed {seed}: {ran} of {end}, {:?}",
+            game.end(late)
+        );
+        assert_eq!(game.end(late), Some(&EndReason::PeerLeft), "seed {seed}");
+        // It tells what its own world shows to one who asks.
+        let mut asks = returning(winner, &game.host, game.key, 78)?;
+        let question = asks.outgoing().ok_or("it asks")?;
+        let answer = game.pair.sides[late].answer_elsewhere(machine(7), &question);
+        asks.receive(machine(0), &answer.ok_or("an answer")?);
+        let told = EndReason::NoMatch(Some(defeat.from_peer()));
+        assert_eq!(asks.phase(), Phase::Ended(&told), "seed {seed}");
+    }
+    assert!(led.iter().all(|&count| count > 3), "{led:?}");
     Ok(())
 }
 
@@ -1127,18 +1408,96 @@ fn a_stranger_does_not_learn_who_won() -> TestResult {
             let mut stranger = returning(other(side), &game.host, MatchKey::of(1, 2), 77)?;
             let question = stranger.outgoing().ok_or("it asks")?;
             assert!(!partner.receive_from_elsewhere(&question));
-            assert_eq!(partner.answer_elsewhere(&question), None);
+            assert_eq!(partner.answer_elsewhere(machine(7), &question), None);
             let mut known = returning(other(side), &game.host, game.key, 78)?;
             let question = known.outgoing().ok_or("it asks")?;
-            let answer = partner.answer_elsewhere(&question).ok_or("an answer")?;
+            let answer = partner
+                .answer_elsewhere(machine(7), &question)
+                .ok_or("an answer")?;
             // The answer is of no use to another session, and says the same a second time.
-            stranger.receive(network::machine(0), &answer);
+            stranger.receive(machine(0), &answer);
             assert_eq!(stranger.phase(), Phase::Returning);
-            known.receive(network::machine(0), &answer);
-            known.receive(network::machine(0), &answer);
+            known.receive(machine(0), &answer);
+            known.receive(machine(0), &answer);
             let told = EndReason::NoMatch(Some(won(Side::Peer, WonBy::Destruction)));
             assert_eq!(known.phase(), Phase::Ended(&told));
         }
+    }
+    Ok(())
+}
+
+/// The partner's computer stands still. The other player closes the window meanwhile, which says that the
+/// match is given up and leaves them the way back. The partner reads it and leaves its screen.
+#[test]
+fn a_partner_who_was_told_of_giving_up_still_answers_for_as_long_as_one_may_ask() -> TestResult {
+    let won = won(Side::Own, WonBy::Destruction);
+    for (seed, side, decided) in [(1, 0, None), (2, 1, None), (3, 0, Some(won))] {
+        let mut game = ToyMatch::running(seed, Weather::CLEAR, 3_000)?;
+        game.pair.asleep[side] = true;
+        game.run(4_000)?;
+        assert!(game.pair.sides[other(side)].outage_left().is_some());
+        game.pair.sides[other(side)].close();
+        game.pair.asleep[side] = false;
+        if let Some(outcome) = decided {
+            // The last turns that the partner had already decide the match.
+            game.pair.sides[side].set_outcome(outcome);
+        }
+        game.run(1_000)?;
+        assert_eq!(game.end(side), Some(&EndReason::PeerGaveUp));
+        game.pair.asleep[other(side)] = true;
+        game.run(60_000)?;
+        let farewell = game.pair.sides[side].take_farewell().ok_or("an answer")?;
+
+        let mut kept = UdpLink::host("127.0.0.1:0")?;
+        let place = kept.local_address()?;
+        let mut links = [UdpLink::join(place)?, UdpLink::join(place)?];
+        kept.carry(links[1].local_address()?, farewell);
+        let mut asking = [
+            returning(other(side), &game.host, MatchKey::of(1, 2), 77)?,
+            returning(other(side), &game.host, game.key, 78)?,
+        ];
+        let gave_up = Outcome::Nobody(NoWinner::GaveUp(Side::Own));
+        let outcome = decided.map_or(gave_up, Outcome::from_peer);
+        let told = EndReason::NoMatch(Some(outcome));
+        // The stranger always asks first.
+        for _ in 0..3_000 {
+            for (link, session) in links.iter_mut().zip(&mut asking) {
+                link.send(session)?;
+            }
+            kept.linger(Duration::ZERO)?;
+            for (link, session) in links.iter_mut().zip(&mut asking) {
+                link.receive(session, Duration::from_millis(1))?;
+            }
+            if asking[1].phase() == Phase::Ended(&told) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(asking[1].phase(), Phase::Ended(&told));
+        assert_eq!(asking[0].phase(), Phase::Returning, "a stranger");
+        assert_eq!(asking[0].dropped(), 0, "a stranger is not answered");
+
+        assert!(kept.has_farewells(), "it can be asked again");
+        kept.forget_returning();
+        assert!(!kept.has_farewells(), "another match is next");
+    }
+    Ok(())
+}
+
+/// Both leave while neither hears the other, and both wait then for a question. That ends by the clock,
+/// although each still hears the other.
+#[test]
+fn two_players_who_both_gave_up_fall_silent() -> TestResult {
+    let mut game = ToyMatch::running(3, Weather::CLEAR, 3_000)?;
+    game.pair.network.weather.cut = true;
+    game.run(4_000)?;
+    for side in &mut game.pair.sides {
+        side.leave();
+    }
+    game.pair.network.weather.cut = false;
+    game.run(u64::try_from(OUTAGE_LIMIT.as_millis())? + 5_000)?;
+    for side in &mut game.pair.sides {
+        assert!(side.take_farewell().is_none());
     }
     Ok(())
 }

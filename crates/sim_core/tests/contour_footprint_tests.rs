@@ -581,7 +581,7 @@ fn every_shipped_ground_archetype_meets_the_corner_gap_by_its_terrain_radius() {
             goal,
             radius: t,
         };
-        let routes = pathfinder.find_path(&world.map, &request).is_ok();
+        let routes = pathfinder.reaches(&world.map, &request.into()) == Ok(true);
         let fits = 8.0 * f64::from(t.to_f32()).powi(2) <= 1.0;
         assert_eq!(
             routes,

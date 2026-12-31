@@ -26,7 +26,7 @@
 //!   copied once per session generation ([`CommandCatalog::label_placeholders`]), so drawing it
 //!   allocates nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sim_core::catalog::EffectNode;
 use sim_core::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABILITY_SLUG};
@@ -38,7 +38,7 @@ use sim_types::{
 };
 
 use super::card_names::CardNames;
-use super::card_words::{healed_units, listed, CardWords, CommandWords};
+use super::card_words::{healed_units, listed, CardWords, CommandWords, MapObjectWords};
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::{
     cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget, ZoneKey,
@@ -321,8 +321,12 @@ pub struct CommandCatalog {
     /// The targets of the mobile units' morphs, each with its number within its faction
     /// ([`unit_morphs`]).
     unit_morphs: BTreeMap<UnitTypeId, usize>,
+    /// See [`Self::is_ordered_unit`].
+    ordered_units: BTreeSet<UnitTypeId>,
     /// What the commands that are no authored ability do.
     commands: CommandWords,
+    /// What a click on a thing of the map says of it.
+    map_objects: MapObjectWords,
 }
 
 /// The card's words for one autocast (plan `2026-12-07-autocast-toggle` D-8, Amendment 1 D-A3).
@@ -335,6 +339,14 @@ pub struct AutocastLabels {
     /// For a toggle, its two captions: the action that switches it on and the one that switches
     /// it off. `None` for a right-click `AutoCast` switch.
     pub toggle: Option<ToggleNames>,
+}
+
+/// The mobile units of `archetypes` that one of them makes on an order.
+fn ordered_units(archetypes: &BTreeMap<UnitTypeId, ArchetypeCommands>) -> BTreeSet<UnitTypeId> {
+    let sources = archetypes.values();
+    let products = sources.flat_map(|source| [&source.trains, &source.morphs, &source.warps]);
+    let is_mobile = |unit: &UnitTypeId| archetypes.get(unit).is_some_and(|unit| unit.mobile);
+    products.flatten().copied().filter(is_mobile).collect()
 }
 
 impl CommandCatalog {
@@ -350,24 +362,26 @@ impl CommandCatalog {
     ) -> Self {
         let modes = intern_modes(units);
         let casts = intern_casts(units, &CardWords::default());
+        let archetypes: BTreeMap<_, _> = units
+            .archetypes()
+            .map(|archetype| {
+                let id = archetype.unit_type_id;
+                let mut commands = commands_of(archetype, units, upgrades, unpresentable(id));
+                commands.summary = summary_of(archetype, units, upgrades, &commands);
+                let larva = archetype.capabilities.larva.as_ref();
+                commands.larva_products = larva
+                    .and_then(|spec| units.get(spec.larva).ok())
+                    .map_or_else(Vec::new, |larva| hatching_of(larva, units));
+                commands.larva = larva_words(archetype, units);
+                commands.modes = mode_commands(archetype, upgrades, &modes);
+                commands.casts =
+                    cast_commands(archetype, units, upgrades, (&casts, &CardWords::default()));
+                (id, commands)
+            })
+            .collect();
         Self {
-            archetypes: units
-                .archetypes()
-                .map(|archetype| {
-                    let id = archetype.unit_type_id;
-                    let mut commands = commands_of(archetype, units, upgrades, unpresentable(id));
-                    commands.summary = summary_of(archetype, units, upgrades, &commands);
-                    let larva = archetype.capabilities.larva.as_ref();
-                    commands.larva_products = larva
-                        .and_then(|spec| units.get(spec.larva).ok())
-                        .map_or_else(Vec::new, |larva| hatching_of(larva, units));
-                    commands.larva = larva_words(archetype, units);
-                    commands.modes = mode_commands(archetype, upgrades, &modes);
-                    commands.casts =
-                        cast_commands(archetype, units, upgrades, (&casts, &CardWords::default()));
-                    (id, commands)
-                })
-                .collect(),
+            ordered_units: ordered_units(&archetypes),
+            archetypes,
             upgrades: upgrades
                 .upgrades()
                 .map(|upgrade| {
@@ -388,6 +402,7 @@ impl CommandCatalog {
             autocasts: intern_autocasts(units),
             unit_morphs: unit_morphs(units),
             commands: CommandWords::default(),
+            map_objects: MapObjectWords::default(),
         }
     }
 
@@ -492,6 +507,13 @@ impl CommandCatalog {
         }
     }
 
+    /// Whether `unit_type` is a mobile unit that something trains, hatches into, warps in or morphs
+    /// into: one a player orders and waits for.
+    #[must_use]
+    pub fn is_ordered_unit(&self, unit_type: UnitTypeId) -> bool {
+        self.ordered_units.contains(&unit_type)
+    }
+
     /// What to tell a player who lacks the larva that hatches `product`; `None` for a product no
     /// larva hatches.
     #[must_use]
@@ -532,6 +554,13 @@ impl CommandCatalog {
             }
         }
         self.commands.clone_from(&words.commands);
+        self.map_objects.clone_from(&words.map_objects);
+    }
+
+    /// What a click on a thing of the map says of it.
+    #[must_use]
+    pub const fn map_object_words(&self) -> &MapObjectWords {
+        &self.map_objects
     }
 
     /// What the commands that are no authored ability do, in one sentence each.

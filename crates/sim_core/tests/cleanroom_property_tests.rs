@@ -165,8 +165,7 @@ fn resolve(bodies: &mut [ContactBody], walls: &WallDistanceField) -> Result<(), 
         &mut NeighbourGrid::default(),
         (&terrains(walls), &[]),
         PARAMS,
-        &mut Vec::new(),
-        &mut Vec::new(),
+        &mut contact::ContactScratch::default(),
     )
     .map_err(|e| TestCaseError::fail(format!("{e:?}")))
 }

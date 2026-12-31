@@ -18,6 +18,9 @@
 //! - A test executable runs with its package root as working directory and with
 //!   `CARGO_MANIFEST_DIR`, `CARGO_PKG_NAME` and `CARGO` set as Cargo sets them, never with the
 //!   `gate` package's own values inherited from `cargo run`.
+//! - A process that may run a test (a test executable, a fixed step such as the doc tests or a
+//!   catalog command) sees what a test sees on CI: every variable of [`CI_TEST_ENV`] the caller
+//!   did not set.
 //! - Every process writes to its own log file; nothing a test prints is lost or interleaved.
 //!   Progress lines are printed whole under the lanes' mutex; only their order varies.
 //! - A killed target's whole process tree is killed, found through parent pids (`memory.rs`).
@@ -138,6 +141,23 @@ pub fn clean_env(command: &mut Command) {
     }
 }
 
+/// The variables, name and value, that CI sets for its whole workflow and that change what a test
+/// sees: the `env:` block of `.github/workflows/ci.yml` without what concerns only the runner
+/// (`CARGO_TERM_COLOR`, and the choice of `SPACE_SCUFFLE_GPU_TEST_DRIVER` for a machine without a
+/// GPU). This is the only place the gate names them; `tests/lane_run_tests.rs` holds it to the
+/// workflow. A value the caller set wins.
+pub const CI_TEST_ENV: [(&str, &str); 2] =
+    [("RUST_BACKTRACE", "1"), ("SPACE_SCUFFLE_VIRTUAL_GPU", "1")];
+
+/// Gives `command` each variable of [`CI_TEST_ENV`] that the caller's environment lacks.
+fn ci_test_env(command: &mut Command) {
+    for (name, value) in CI_TEST_ENV {
+        if std::env::var_os(name).is_none() {
+            command.env(name, value);
+        }
+    }
+}
+
 /// Creates `path` for writing, mapping the error.
 fn create(path: &Path) -> Result<File, GateError> {
     File::create(path).map_err(|source| GateError::Io {
@@ -166,6 +186,7 @@ pub fn run_logged(
     })?;
     let mut command = Command::new(program);
     clean_env(&mut command);
+    ci_test_env(&mut command);
     let status = command
         .args(args)
         .envs(env)
@@ -592,6 +613,7 @@ impl Running<'_> {
         }
         let mut command = Command::new(exe);
         clean_env(&mut command);
+        ci_test_env(&mut command);
         command
             .args(test_arguments(job))
             .current_dir(&dir)
@@ -1001,6 +1023,28 @@ pub fn mark_flakes(results: &mut [TargetResult], reruns: &[TargetResult]) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_fixed_step_sees_the_variables_of_ci_and_its_own_value_wins() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let log = dir.path().join("step.log");
+        let script = ["-c", "echo \"sees $SPACE_SCUFFLE_VIRTUAL_GPU\""].map(String::from);
+        let callers = std::env::var("SPACE_SCUFFLE_VIRTUAL_GPU").unwrap_or_else(|_| "1".into());
+        for (own, expected) in [
+            (None, callers.as_str()),
+            (Some("of-the-step"), "of-the-step"),
+        ] {
+            let env = own
+                .map(|value| ("SPACE_SCUFFLE_VIRTUAL_GPU".to_string(), value.to_string()))
+                .into_iter()
+                .collect();
+            let ran = run_logged("sh", &script, &env, dir.path(), &log);
+            assert!(ran.map_err(std::io::Error::other)?);
+            let text = std::fs::read_to_string(&log).unwrap_or_default();
+            assert!(text.ends_with(&format!("sees {expected}\n")), "{text}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn failed_test_names_are_read_from_the_log() {

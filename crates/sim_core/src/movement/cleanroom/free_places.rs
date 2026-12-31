@@ -23,7 +23,9 @@
 //! # Invariants
 //! - Integer only; the points come in an order that depends on their coordinates alone.
 //! - The work is bounded: at most `(2 * MAX_SPAN + 1)²` lattice points, each visited a fixed
-//!   number of times, a sort of the holders and one of the free points.
+//!   number of times, a sort of the holders and a heap of the free points.
+
+use std::collections::BinaryHeap;
 
 use sim_map::fields::{sphere_trace, Trace, WallDistanceField};
 use sim_types::{SimScalar, SimVec2};
@@ -144,22 +146,13 @@ fn crowd(holders: &[Holder], target: SimVec2, spacing: SimScalar) -> (Vec<Holder
     (near, reach)
 }
 
-/// Marks the lattice points of `patch` that walls or the bodies of `near` leave no room on.
-fn blocked_points(
+/// Marks the lattice points of `patch` that the bodies of `near` leave no room on.
+fn held_points(
     patch: &Patch,
     search: &Search<'_>,
     near: &[Holder],
 ) -> Result<Vec<bool>, CleanroomMathError> {
     let mut blocked = vec![false; patch.side() * patch.side()];
-    if let Some((walls, clearance)) = search.walls {
-        for j in -patch.span..=patch.span {
-            for i in -patch.span..=patch.span {
-                if let Some(k) = patch.index(i, j) {
-                    blocked[k] = walls.sample(patch.point(i, j)?) <= clearance + 6;
-                }
-            }
-        }
-    }
     for holder in near {
         let reach = holder.radius + search.radius;
         let offset = holder.at - patch.target;
@@ -283,35 +276,105 @@ pub fn free_points(
         row,
         span,
     };
-    let blocked = blocked_points(&patch, search, &near)?;
+    let held = held_points(&patch, search, &near)?;
     let shadows = Shadows::cast(&patch, search, &near);
-    let mut candidates: Vec<(bool, SimScalar, SimScalar, SimScalar)> = Vec::new();
-    for j in -span..=span {
-        for i in -span..=span {
-            if patch.index(i, j).is_none_or(|k| blocked[k]) {
+    let reachable = |&point: &SimVec2| {
+        search.walls.is_none_or(|(walls, clearance)| {
+            sphere_trace(walls, search.target, point, clearance) == Trace::Clear
+        })
+    };
+    let (best, whole) = ranked(&patch, search, &held, &shadows, count)?;
+    let places: Vec<SimVec2> = best
+        .iter()
+        .map(Candidate::point)
+        .filter(reachable)
+        .collect();
+    if whole || places.len() == best.len() {
+        return Ok(places);
+    }
+    // One of the best cannot be reached: the next best take its place, so rank them all.
+    let (all, _) = ranked(&patch, search, &held, &shadows, usize::MAX)?;
+    let places = all.iter().map(Candidate::point).filter(reachable);
+    Ok(places.take(count).collect())
+}
+
+/// A free lattice point as it is ranked: whether it lies in a holder's shadow, its key (module
+/// documentation), then its x and y; the smallest is the best place. World units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Candidate(bool, SimScalar, SimScalar, SimScalar);
+
+impl Candidate {
+    fn point(&self) -> SimVec2 {
+        SimVec2::new(self.2, self.3)
+    }
+}
+
+/// The lattice indices of one axis of a patch of `span`, from the middle outwards.
+fn outwards(span: i32) -> impl Iterator<Item = i32> {
+    std::iter::once(0).chain((1..=span).flat_map(|d| [d, -d]))
+}
+
+/// The `keep` best free points of `patch`, the best first: the points that neither `held` (a
+/// holder's body, [`held_points`]) nor a wall leaves no room on, reachable or not. With them,
+/// whether these are all the free points there are; if not, every free point left out ranks
+/// after every one returned.
+// PERFORMANCE RATIONALE:
+// Why: nearly every search asks for one place; a wall sample, a root and a sort over the whole
+// patch (up to 9,409 points) for it was 7.8 % of a late step of a 400-unit match.
+// What: a heap holds the `keep` best. Once it is full and its worst lies in no shadow, a point
+// with a larger key is dropped before its wall sample, root and shadow test: `key > worst` is
+// `length(out) >= worst + half + EPSILON`, which `shorter_than` decides exactly without a root.
+// Trade-off: only the head of the ranking is known; when one of its points cannot be reached,
+// `free_points` ranks the patch again in full. The tests compare with a sort of the whole patch.
+// The points are visited from the middle outwards: the heap fills with near points and the
+// test bites early.
+fn ranked(
+    patch: &Patch,
+    search: &Search<'_>,
+    held: &[bool],
+    shadows: &Shadows,
+    keep: usize,
+) -> Result<(Vec<Candidate>, bool), CleanroomMathError> {
+    let mut best: BinaryHeap<Candidate> = BinaryHeap::new();
+    let mut whole = true;
+    for j in outwards(patch.span) {
+        for i in outwards(patch.span) {
+            if patch.index(i, j).is_none_or(|k| held[k]) {
                 continue;
             }
             let point = patch.point(i, j)?;
             let out = point - search.target;
-            let key = length(out) - SimScalar::from_raw(out.dot(search.toward).raw() / 2);
-            candidates.push((shadows.covers(point), key, point.x, point.y));
+            let half = SimScalar::from_raw(out.dot(search.toward).raw() / 2);
+            let full = best.len() >= keep;
+            let worst = best.peek().copied().filter(|_| full);
+            if full && worst.is_none() {
+                return Ok((Vec::new(), false));
+            }
+            if worst.is_some_and(|Candidate(shadow, key, ..)| {
+                !shadow && !shorter_than(out, key + half + SimScalar::EPSILON)
+            }) {
+                whole = false;
+                continue;
+            }
+            if search
+                .walls
+                .is_some_and(|(walls, clearance)| walls.sample(point) <= clearance + 6)
+            {
+                continue;
+            }
+            let candidate = Candidate(shadows.covers(point), length(out) - half, point.x, point.y);
+            if worst.is_some_and(|worst| candidate >= worst) {
+                whole = false;
+            } else {
+                if full {
+                    whole = false;
+                    best.pop();
+                }
+                best.push(candidate);
+            }
         }
     }
-    candidates.sort_unstable();
-    let mut places = Vec::with_capacity(count);
-    for (_, _, x, y) in candidates {
-        if places.len() >= count {
-            break;
-        }
-        let point = SimVec2::new(x, y);
-        let reachable = search.walls.is_none_or(|(walls, clearance)| {
-            sphere_trace(walls, search.target, point, clearance) == Trace::Clear
-        });
-        if reachable {
-            places.push(point);
-        }
-    }
-    Ok(places)
+    Ok((best.into_sorted_vec(), whole))
 }
 
 #[cfg(test)]
@@ -361,6 +424,125 @@ mod tests {
             }
         }
         out
+    }
+
+    /// The places as they were first written: every free point of the patch ranked by one sort.
+    fn by_sorting_the_patch(
+        search: &Search<'_>,
+        holders: &[Holder],
+        count: usize,
+    ) -> Result<(Vec<SimVec2>, usize), CleanroomMathError> {
+        let row = mul_toward_zero(search.spacing, milli(866))?;
+        let (near, reach) = crowd(holders, search.target, search.spacing);
+        let rows = i32::try_from(reach.raw() / row.raw().max(1) + 1).unwrap_or(MAX_SPAN);
+        let span = rows.saturating_add(root_up(count) + MARGIN).min(MAX_SPAN);
+        let patch = Patch {
+            target: search.target,
+            spacing: search.spacing,
+            row,
+            span,
+        };
+        let held = held_points(&patch, search, &near)?;
+        let shadows = Shadows::cast(&patch, search, &near);
+        let mut candidates = Vec::new();
+        for j in -span..=span {
+            for i in -span..=span {
+                let point = patch.point(i, j)?;
+                let walled = search
+                    .walls
+                    .is_some_and(|(walls, clearance)| walls.sample(point) <= clearance + 6);
+                if walled || patch.index(i, j).is_none_or(|k| held[k]) {
+                    continue;
+                }
+                let out = point - search.target;
+                let key = length(out) - SimScalar::from_raw(out.dot(search.toward).raw() / 2);
+                candidates.push((shadows.covers(point), key, point.x, point.y));
+            }
+        }
+        candidates.sort_unstable();
+        let (mut places, mut refused) = (Vec::new(), 0);
+        for (_, _, x, y) in candidates {
+            if places.len() >= count {
+                break;
+            }
+            let point = SimVec2::new(x, y);
+            if search.walls.is_none_or(|(walls, clearance)| {
+                sphere_trace(walls, search.target, point, clearance) == Trace::Clear
+            }) {
+                places.push(point);
+            } else {
+                refused += 1;
+            }
+        }
+        Ok((places, refused))
+    }
+
+    /// An 81 x 81 point field (20 x 20 world units) with a wall two points thick along
+    /// x = 11.5 world units, from the north edge down to y = 12.
+    fn walled() -> Result<WallDistanceField, Box<dyn std::error::Error>> {
+        let lattice = sim_map::fields::FineLattice::with_points(81, 81)?;
+        let mut mask = sim_map::fields::WallMask::open(lattice);
+        for y in 0..48 {
+            for x in 46..48 {
+                mask.set(y * 81 + x);
+            }
+        }
+        Ok(WallDistanceField::build(&mask))
+    }
+
+    #[test]
+    fn the_best_few_are_the_head_of_the_sorted_patch() -> Result<(), Box<dyn std::error::Error>> {
+        let walls = walled()?;
+        let towards = [
+            SimVec2::ZERO,
+            SimVec2::new(-SimScalar::ONE, SimScalar::ZERO),
+            SimVec2::new(SimScalar::ONE, SimScalar::ZERO),
+            SimVec2::new(milli(600), milli_signed(-800)),
+            SimVec2::new(SimScalar::ZERO, SimScalar::ONE),
+        ];
+        let mut refusals = 0;
+        for side in [0, 1, 3, 6] {
+            for (target, walls) in [(SimVec2::ZERO, None), (at(10_000, 10_000), Some(&walls))] {
+                let holders: Vec<Holder> = block(side)
+                    .into_iter()
+                    .map(|h| Holder {
+                        at: h.at + target,
+                        radius: h.radius,
+                    })
+                    .collect();
+                for toward in towards {
+                    let search = Search {
+                        target,
+                        toward,
+                        walls: walls.map(|walls| (walls, 24)),
+                        ..search()
+                    };
+                    for count in [0, 1, 2, 7, 40, 10_000] {
+                        let (expected, refused) = by_sorting_the_patch(&search, &holders, count)?;
+                        let places = free_points(&search, &holders, count)?;
+                        assert_eq!(places, expected, "{side} {toward:?} {count}");
+                        refusals += usize::from(refused > 0 && count < 100);
+                    }
+                }
+            }
+        }
+        // Without this the comparison would never meet a best point that cannot be reached.
+        assert!(refusals > 10, "{refusals}");
+        Ok(())
+    }
+
+    #[test]
+    fn equal_keys_fall_as_in_the_sorted_patch() -> Result<(), CleanroomMathError> {
+        // Units that stand on the commanded point: the six points round it have one key.
+        let search = Search {
+            toward: SimVec2::ZERO,
+            ..search()
+        };
+        for count in 1..=7 {
+            let expected = by_sorting_the_patch(&search, &[holder(0, 0)], count)?.0;
+            assert_eq!(free_points(&search, &[holder(0, 0)], count)?, expected);
+        }
+        Ok(())
     }
 
     #[test]

@@ -17,6 +17,7 @@ use bevy_egui::{egui, EguiContexts};
 
 use super::faces::FactionFaces;
 use super::network::draw::{draw_sign, NetGeometry};
+use super::network::pace::TimeLeft;
 use super::network::parting::Parting;
 use super::network::view::NetButton;
 use super::network::{back_out, NetScreens};
@@ -143,13 +144,14 @@ pub(super) fn match_loading_screen(
                         }
                         ui.add_space(forms.points(8.0));
                         forms.bar(ui, BAR_SIZE, progress.fraction);
-                        ui.label(step_words(progress.step));
+                        ui.label(step_words(progress.step, net.catch_up_left()));
                         ui.add_space(forms.points(12.0));
                         if let Some(sign) = &question {
                             (geometry.back, geometry.exit) = (None, None);
                             let (lines, ready) = ((sign, forms::LINE_SIZE), geometry.ready);
                             let places = &mut net_geometry;
-                            answer = draw_sign(ui, &forms, lines, &faces, ready, places);
+                            let typed = &mut String::new();
+                            answer = draw_sign(ui, &forms, lines, typed, &faces, ready, places);
                         } else {
                             let back = peer.map(|_| is_back);
                             chosen = draw_ways_out(ui, &forms, back, &mut geometry);
@@ -214,9 +216,14 @@ const fn title(step: LoadStep, is_back: bool) -> &'static str {
     }
 }
 
-/// What the player reads about `step`.
-fn step_words(step: LoadStep) -> String {
-    match step {
+/// Said under every step that comes before the first picture: the screen stands still while that
+/// is drawn. A first match took up to 2.7 minutes to show on a computer without a graphics card.
+const PATIENCE: &str = "This can take a minute or two the first time.";
+
+/// What the player reads about `step`, and of a past that is run again how long that still takes, if
+/// that can be told.
+fn step_words(step: LoadStep, catch_up: Option<TimeLeft>) -> String {
+    let words = match step {
         LoadStep::Map => "Preparing the map".into(),
         LoadStep::Units { received, total } => format!("Loading units: {received} of {total}"),
         LoadStep::Picture => "Preparing the picture".into(),
@@ -225,7 +232,39 @@ fn step_words(step: LoadStep) -> String {
             write_clock(&mut words, clock_seconds(done));
             words.push_str(" of ");
             write_clock(&mut words, clock_seconds(of));
-            words
+            if let Some(left) = catch_up {
+                words.push_str(". ");
+                words.push_str(&left.words());
+            }
+            return words;
         }
+    };
+    format!("{words}\n{PATIENCE}")
+}
+
+#[cfg(test)]
+mod tests {
+    use sim_types::Tick;
+
+    use super::*;
+
+    #[test]
+    fn every_step_before_the_first_picture_asks_for_patience() {
+        let units = LoadStep::Units {
+            received: 3,
+            total: 8,
+        };
+        for (step, first) in [
+            (LoadStep::Map, "Preparing the map"),
+            (units, "Loading units: 3 of 8"),
+            (LoadStep::Picture, "Preparing the picture"),
+        ] {
+            assert_eq!(step_words(step, None), format!("{first}\n{PATIENCE}"));
+        }
+        let catch_up = LoadStep::CatchUp {
+            done: Tick(0),
+            of: Tick(25),
+        };
+        assert!(!step_words(catch_up, None).contains(PATIENCE));
     }
 }

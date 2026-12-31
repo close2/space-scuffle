@@ -17,6 +17,9 @@
 //! not authoritative inputs. The invalid source state behind a diagnostic is hashed.
 
 mod encoding;
+mod parts;
+
+pub use self::parts::part_checksums;
 
 use self::encoding::{Canonical, Encoder};
 use crate::entity::{ActiveProjectile, Entity};

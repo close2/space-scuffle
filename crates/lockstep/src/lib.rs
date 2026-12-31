@@ -22,6 +22,7 @@
 //! - `countdown`: the seconds before an interrupted match goes on.
 //! - `farewell`: [`Farewell`], the goodbye of an ended session until the peer has confirmed it.
 //! - `giving_up`: a player whose game was closed tells the partner that they do not come back.
+//! - `port`: one UDP socket, and the address of this computer that each datagram was sent to.
 //! - `sockets`: a UDP port of this computer, open in IPv4, IPv6 or both.
 //! - `udp`: [`UdpLink`], a session's datagrams over a UDP port, and the farewells of earlier ones.
 //!
@@ -51,6 +52,7 @@ mod order;
 mod outcome;
 mod pace;
 mod play;
+mod port;
 mod rejoin;
 mod session;
 mod sockets;
@@ -78,5 +80,5 @@ pub use session::{
     CallError, EndReason, GuestConfig, HostConfig, Lockstep, Phase, ASKING_SILENCE, JOIN_LIMIT,
     LOADING_LIMIT, LOADING_SILENCE, OUTAGE_LIMIT, OUTAGE_NOTICE,
 };
-pub use udp::{ReopenError, UdpLink};
+pub use udp::{ReopenError, UdpLink, MAX_PLACES};
 pub use wire::WireError;

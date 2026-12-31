@@ -2897,3 +2897,48 @@ fn a_refused_recharge_says_why() -> TestResult {
     assert_eq!(refusal(&world, near), Some(SubmissionError::ShieldsFull));
     Ok(())
 }
+
+#[test]
+fn an_order_behind_a_full_queue_is_refused_aloud_once() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let full = soldier(&mut world, 0)?;
+    let free = soldier(&mut world, 1)?;
+    let target = SimVec2::new(SimScalar::from_i32(40), SimScalar::from_i32(40));
+    let walk = |unit, queued| command(unit, ME, UnitOrder::Move { target }, queued);
+    let refusals = |queue: &BattleCommandQueue| queue.latest_refusal().map(|(serial, _)| serial);
+    queue.submit(&world, walk(full, false))?;
+    for _ in 1..MAX_QUEUED_ORDERS {
+        queue.submit(&world, walk(full, true))?;
+    }
+    run_tick(&mut world, &mut queue)?;
+    assert_eq!(refusals(&queue), None, "the last one had room");
+
+    let both = PlayerCommand {
+        entities: vec![free, full],
+        ..walk(full, true)
+    };
+    for _ in 0..3 {
+        queue.submit(&world, both.clone())?;
+    }
+    assert_eq!(
+        queue.latest_refusal(),
+        Some((1, &SubmissionError::OrderQueueFull))
+    );
+    assert_eq!(
+        queue.status(),
+        "3 orders queued",
+        "the other unit's orders count"
+    );
+
+    // An order that is not queued makes room, and a queue filled again is told of again.
+    queue.submit(&world, walk(full, false))?;
+    run_tick(&mut world, &mut queue)?;
+    for _ in 1..MAX_QUEUED_ORDERS {
+        queue.submit(&world, walk(full, true))?;
+    }
+    run_tick(&mut world, &mut queue)?;
+    assert_eq!(refusals(&queue), Some(1));
+    queue.submit(&world, walk(full, true))?;
+    assert_eq!(refusals(&queue), Some(2));
+    Ok(())
+}

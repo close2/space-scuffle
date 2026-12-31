@@ -37,7 +37,7 @@
 //! between two points outside every closed triangle meets none. A step-0 class never crosses
 //! either edge, so ground pays nothing for the test.
 
-use crate::grid::{CellFlags, GameMap, RampDir, RampProfile, MAX_RAMP_RUN_CELLS};
+use crate::grid::{GameMap, RampDir, RampProfile, MAX_RAMP_RUN_CELLS};
 use sim_types::SimVec2;
 
 type Cell = (u32, u32);
@@ -344,16 +344,8 @@ impl GameMap {
         let (Ok(a), Ok(b)) = (self.cell(from.0, from.1), self.cell(to.0, to.1)) else {
             return false;
         };
-        // A placed structure or resource node removes GROUND_PATHABLE from otherwise usable
-        // terrain. Physical and perceived occupancy are deliberately enforced by the caller.
-        let terrain_usable = |flags: CellFlags| {
-            flags.intersects(
-                CellFlags::GROUND_PATHABLE
-                    | CellFlags::OCCUPIED_BY_STRUCTURE
-                    | CellFlags::OCCUPIED_BY_RESOURCE,
-            ) && !flags.contains(CellFlags::UNPASSABLE_CLIFF)
-        };
-        if !terrain_usable(a.flags) || !terrain_usable(b.flags) {
+        // Physical and perceived occupancy are deliberately enforced by the caller.
+        if !a.flags.is_usable_ground() || !b.flags.is_usable_ground() {
             return false;
         }
         // PERFORMANCE RATIONALE:
@@ -462,7 +454,7 @@ fn ramp_joins_landing(profile: RampProfile, displacement: (i64, i64), level: u8)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CliffLevel, MapCell};
+    use crate::{CellFlags, CliffLevel, MapCell};
     use sim_types::SimScalar;
 
     #[test]

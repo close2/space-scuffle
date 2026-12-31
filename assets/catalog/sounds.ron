@@ -1,0 +1,62 @@
+// The sounds of the game: which clips an event plays and how often. Presentation only: two players may differ
+// in it. Read by the client at startup; editing it needs no rebuild (charter §3.3).
+//
+// An entry exists only for clips that exist under `assets/audio/`; one whose file is missing stops the start of
+// the game. A battle effect of `effects.ron` plays the sound of its own name, but for what `shots` says;
+// the interface and the alerts play the names of part 3 of docs/media/missing-audio.md (`ui_click`), buildings and
+// work those of part 4 (`egg_hatch`), and a unit answers with `units/<slug>/select` and `units/<slug>/order`.
+// `shots`, `abilities` and `launches` may name a sound of that page before its clip is there: then an ability or
+// a launch is silent, and a shot sounds as its effect.
+//
+// To add a clip, take it in from the media repository (docs/media/missing-audio.md) and enter what it prints here:
+//   python3 tools/sounds/take_in.py --media ~/scratch/media-pipeline trial/claw_rake_01.wav
+// Never copy a clip by hand: its origin would be missing (assets/audio/origins.json), and a test finds that.
+//
+//   files     variants of one sound, relative to `assets/audio/`, Ogg Vorbis or WAV, mono or stereo
+//   gain      factor on the clip's own level, above 0 and at most 4
+//   repeat    seconds that must pass before the same sound starts again
+//   at_once   how many of it may sound at the same time
+//   loop      whether it goes on for as long as its cause does (default: false)
+//
+// `gather_minerals` and `deliver_cargo` go on all match long: a gain of at most 0.3 and a repeat of at least 0.3.
+(
+    format_version: 1,
+    // How many sounds may be heard at the same time, 1 to 64.
+    voices: 32,
+    // Shots that sound otherwise than their effect: those `unit` fires with the weapon of its mode `mode`, or of
+    // no mode.
+    shots: [
+        (unit: "railgun_crawler", mode: Some("siege_mode"), effect: "cannon_tracer", sound: "railgun_siege"),
+        (unit: "spore_matriarch", effect: "acid_spit", sound: "brood_launch"),
+        (unit: "dread_nosferatu", effect: "acid_spit", sound: "brood_launch"),
+    ],
+    // Abilities without an effect of their own: a loop sounds while `unit` restores another one with it, any other
+    // sound when `unit` begins to prepare it.
+    abilities: [
+        (unit: "repair_shuttle", ability: "Heal", sound: "heal_beam"),
+        (unit: "welder_drone", ability: "Repair", sound: "engineer_repair"),
+        (unit: "star_dreadnought", ability: "Singularity Cannon", sound: "singularity_cannon"),
+    ],
+    // Units that sound when the unit that carries them lets them go.
+    launches: [
+        (unit: "saucer_interceptor", sound: "interceptor_launch"),
+    ],
+    sounds: [
+        // What thirty units do at once has a small gain, few voices and a pause; what is rare and matters is loud.
+        // A death stands about 3 dB over the shots beside it. Its pop has a high peak, so it can hardly be louder without
+        // the mixer pressing the whole battle together, and the siege gun is held down instead.
+        (name: "gauss_tracer", files: ["battle/gauss_tracer_02.ogg"], gain: 0.7, repeat: 0.3, at_once: 3),
+        (name: "railgun_siege", files: ["battle/railgun_siege_01.ogg"], gain: 0.5, repeat: 0.15, at_once: 2),
+        (name: "plasma_bolt", files: ["battle/plasma_bolt_02.ogg"], gain: 0.7, repeat: 0.08, at_once: 3),
+        (name: "acid_spit", files: ["battle/acid_spit_01.ogg"], gain: 0.8, repeat: 0.3, at_once: 3),
+        (name: "claw_rake", files: ["battle/claw_rake_01.ogg"], gain: 0.8, repeat: 0.06, at_once: 3),
+        (name: "rocket_hit", files: ["battle/rocket_hit_02.ogg"], gain: 0.8, repeat: 0.4, at_once: 3),
+        (name: "glass_shatter", files: ["battle/glass_shatter_01.ogg"], gain: 1.5, repeat: 0.08, at_once: 4),
+        // The interface and the units' answers are heard whole and beside the battle, not over it; the alert over it.
+        (name: "ui_click", files: ["interface/ui_click_02.ogg"], gain: 2.0, repeat: 0.05, at_once: 2),
+        (name: "alert_base_attack", files: ["interface/alert_base_attack_02.ogg"], gain: 1.4, repeat: 1.0, at_once: 1),
+        (name: "units/pulse_bot/select", files: ["units/pulse_bot/select_01.ogg"], gain: 1.4, repeat: 0.1, at_once: 1),
+        (name: "units/razor_mantis/select", files: ["units/razor_mantis/select_01.ogg"], gain: 1.7, repeat: 0.1, at_once: 1),
+        (name: "units/crypt_stalker/select", files: ["units/crypt_stalker/select_01.ogg"], gain: 1.0, repeat: 0.1, at_once: 1),
+    ],
+)

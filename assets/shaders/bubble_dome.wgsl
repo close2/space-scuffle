@@ -36,6 +36,7 @@
 #import bevy_pbr::mesh_view_bindings::{view, globals}
 #import bevy_pbr::forward_io::{Vertex, VertexOutput}
 #import bevy_pbr::mesh_functions
+#import bevy_pbr::mesh_bindings::mesh
 #import bevy_pbr::view_transformations::position_world_to_clip
 // Both modules declare the sampler at one binding, so a shader may take it from one of them only.
 #ifdef TONEMAP_IN_SHADER
@@ -178,6 +179,7 @@ const FLAG_MEDIA_ALPHA: u32 = 2048u;   // 1 << 11: The atlas carries straight al
 const FLAG_LOOK_SHIFT: u32 = 12u;      // bits 12-13: 0 the videos, else 1 + the index in still_looks
 const FLAG_LOOK_MASK: u32 = 3u;
 const FLAG_MODEL: u32 = 16384u;        // 1 << 14: the unit wears a 3D model; only its shots and struck shield are drawn here
+const FLAG_INSTANCE_LANES: u32 = 32768u; // 1 << 15: heading and build progress come with the mesh instance
 
 // The lanes of a bubble in a still look (client::bubble_look::BubbleStills::restyle), which plays no
 // flipbook: frame_base is the still's layer, anim_period and anim_origin the loop of its shots and
@@ -206,6 +208,23 @@ const STILL_GAUGE: u32 = 512u;         // a building that could work: it has a g
 const STILL_WORKS: u32 = 1024u;        // it works: build_progress is the gauge's level
 const STILL_MORPHS: u32 = 2048u;       // that work changes it
 const STILL_UNPOWERED: u32 = 4096u;
+
+// The bubble's heading in radians: of its mesh instance where client::bubble_shader::InstanceLanes put it, in the
+// bits of the lightmap's rectangle that no bubble has, else of its uniform.
+fn own_heading(instance: u32) -> f32 {
+    if ((bubble.feature_flags & FLAG_INSTANCE_LANES) != 0u) {
+        return bitcast<f32>(mesh[instance].lightmap_uv_rect.x);
+    }
+    return bubble.heading_angle_rad;
+}
+
+// The built share of the bubble's shell, or its gauge's level, from the same place.
+fn own_progress(instance: u32) -> f32 {
+    if ((bubble.feature_flags & FLAG_INSTANCE_LANES) != 0u) {
+        return bitcast<f32>(mesh[instance].lightmap_uv_rect.y);
+    }
+    return bubble.build_progress;
+}
 
 // The bubble's look: 0 the videos, else 1 + the index in still_looks.
 fn still_look() -> u32 {
@@ -549,7 +568,8 @@ fn still_fragment(
     point.hidden = (signs & STILL_HIDDEN) != 0u;
 
     // Motion: 0 standing to 1 on its way, eased over a few ticks, and where it goes on the screen.
-    let heading = vec3<f32>(cos(bubble.heading_angle_rad), 0.0, sin(bubble.heading_angle_rad));
+    let heading_angle = own_heading(in.instance_index);
+    let heading = vec3<f32>(cos(heading_angle), 0.0, sin(heading_angle));
     point.ahead = normalize(vec2<f32>(dot(heading, right), -dot(heading, up)) + vec2<f32>(1e-5, 0.0));
     let eased = clamp(still_since(bubble.shield_hit_flash) / 6144.0, 0.0, 1.0);
     let settled = select(1.0 - eased, eased, (signs & STILL_MOVING) != 0u);
@@ -592,7 +612,7 @@ fn still_fragment(
         point.aura = shell.rim;
         point.gauge = select(-1.0, 0.0, (signs & STILL_GAUGE) != 0u);
         if (point.raising || (signs & STILL_WORKS) != 0u) {
-            point.gauge = clamp(bubble.build_progress, 0.0, 1.0);
+            point.gauge = clamp(own_progress(in.instance_index), 0.0, 1.0);
         }
     }
     point.r = r;
@@ -802,7 +822,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var lens_uv = vec2<f32>(0.5, 0.5) + disk * lens_scale;
 
     // Facing-aware horizontal mirroring (aligned with screen_right)
-    let heading_dir = vec3<f32>(cos(bubble.heading_angle_rad), 0.0, sin(bubble.heading_angle_rad));
+    let heading_angle = own_heading(in.instance_index);
+    let heading_dir = vec3<f32>(cos(heading_angle), 0.0, sin(heading_angle));
     if (dot(heading_dir, screen_right) < 0.0) {
         lens_uv.x = 1.0 - lens_uv.x;
     }
@@ -865,12 +886,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Progressive Construction Scanline Fill
     if (bubble.anim_state == 0u) { // Constructing
         let fill_height = construction_height(in.world_position.y, sphere_center.y, bubble.radius, bubble.shape_kind);
-        if (fill_height > bubble.build_progress) {
+        let progress = own_progress(in.instance_index);
+        if (fill_height > progress) {
             let grid_line = step(0.92, fract(fill_height * 20.0)) + step(0.92, fract(in.uv.x * 20.0));
             video_color = vec3<f32>(0.1, 0.6, 1.0) * min(grid_line, 1.0);
             // The unbuilt part of a matted structure shows only its grid lines.
             coverage = select(coverage, min(grid_line, 1.0), media_alpha);
-        } else if (abs(fill_height - bubble.build_progress) < 0.02) {
+        } else if (abs(fill_height - progress) < 0.02) {
             video_color += vec3<f32>(1.0, 0.9, 0.4) * 0.8;
             coverage = select(coverage, 1.0, media_alpha);
         }

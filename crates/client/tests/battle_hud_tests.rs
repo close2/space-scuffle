@@ -193,6 +193,50 @@ fn the_idle_worker_button_and_key_walk_the_idle_workers_and_show_each() {
     }
 }
 
+#[test]
+fn ctrl_with_the_idle_worker_key_or_button_selects_them_all_and_keeps_the_view() {
+    let mut harness = skirmish();
+    let workers = workers(&harness, LOCAL_PLAYER);
+    let mut every = workers.clone();
+    every.sort_unstable();
+    submit(&mut harness, LOCAL_PLAYER, &workers, UnitOrder::Stop);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    let enemy_corner = harness.simulated_position(structure_of(&harness, ENEMY));
+    harness.look_at(enemy_corner);
+    harness.step(1);
+    let at = harness.unit_on_screen(workers[0]);
+
+    let key = client::input_bindings::IDLE_WORKER_KEY;
+    harness.with_key_held(KeyCode::ControlLeft, |harness| harness.tap_key(key));
+    harness.step(2);
+    assert_eq!(harness.selection().ids(), every);
+    assert_eq!(harness.unit_on_screen(workers[0]), at, "the view moved");
+
+    harness.select(workers[0]);
+    let button = point(hud(&harness).idle_workers.expect("all workers idle"));
+    harness.with_key_held(KeyCode::ControlRight, |harness| {
+        harness.click(MouseButton::Left, button);
+        harness.step(2);
+    });
+    assert_eq!(harness.selection().ids(), every);
+    assert_eq!(harness.unit_on_screen(workers[0]), at, "the view moved");
+
+    // One sent back to work is not selected by the next press.
+    submit(
+        &mut harness,
+        LOCAL_PLAYER,
+        &workers[..1],
+        UnitOrder::HoldPosition,
+    );
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    harness.with_key_held(KeyCode::ControlLeft, |harness| harness.tap_key(key));
+    harness.step(2);
+    every.retain(|&id| id != workers[0]);
+    assert_eq!(harness.selection().ids(), every);
+}
+
 /// The lines at the top of the world, after checking that they cover no other part of the HUD.
 fn notices(harness: &Harness) -> Vec<String> {
     let geometry = hud(harness);

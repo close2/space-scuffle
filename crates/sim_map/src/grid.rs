@@ -197,6 +197,19 @@ bitflags! {
     }
 }
 
+impl CellFlags {
+    /// Whether the cell's terrain is ground a unit may enter, whatever stands on it: a placed
+    /// structure or resource node removes `GROUND_PATHABLE` from otherwise usable terrain, and
+    /// stands on such terrain only.
+    pub(crate) const fn is_usable_ground(self) -> bool {
+        self.intersects(
+            Self::GROUND_PATHABLE
+                .union(Self::OCCUPIED_BY_STRUCTURE)
+                .union(Self::OCCUPIED_BY_RESOURCE),
+        ) && !self.contains(Self::UNPASSABLE_CLIFF)
+    }
+}
+
 /// Properties of a single 1x1 tile on the map.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapCell {
@@ -528,6 +541,33 @@ impl GameMap {
     /// Counts one footprint change ([`Self::footprint_revision`]).
     const fn footprints_changed(&mut self) {
         self.footprint_revision = self.footprint_revision.wrapping_add(1);
+    }
+
+    /// Whether this map has the size and the terrain of `other`, whatever stands on either: every
+    /// cell has the same level, ramp, kind and flags, but for the flags a footprint changes.
+    /// Of those only whether the ground is usable counts, as
+    /// [`Self::terrain_step_is_connected`] reads it.
+    #[must_use]
+    pub(crate) fn has_terrain_of(&self, other: &Self) -> bool {
+        let terrain = |cell: &MapCell| {
+            let footprint = CellFlags::BUILDABLE
+                | CellFlags::GROUND_PATHABLE
+                | CellFlags::OCCUPIED_BY_STRUCTURE
+                | CellFlags::OCCUPIED_BY_RESOURCE;
+            (
+                cell.cliff_level,
+                cell.ramp,
+                cell.terrain_kind,
+                cell.flags.difference(footprint),
+                cell.flags.is_usable_ground(),
+            )
+        };
+        (self.width, self.height) == (other.width, other.height)
+            && self
+                .cells
+                .iter()
+                .zip(&other.cells)
+                .all(|(mine, theirs)| terrain(mine) == terrain(theirs))
     }
 
     /// Returns a reference to all placed structures on the map.

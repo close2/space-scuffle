@@ -27,6 +27,8 @@
 //!   load that fails leaves it as it was. Whatever a match needs before it is shown is checked
 //!   before the commit: a damaged atlas or map picture ends the load with the reason.
 //! - A match is committed only for the session generation it was prepared for.
+//! - It is committed only after a frame on which the loading screen was up and nothing of it drawn
+//!   yet, so what that screen says is read through the long first frame of the match.
 //! - The clock of a committed match starts on the frame that uncovers it, so a player misses no
 //!   tick, and the ticks are those of a match committed at once.
 //! - Only the load begun last is ever committed: [`MatchLoad`] holds the receiving ends of its
@@ -64,6 +66,11 @@ const PREPARE_STEPS: usize = 2 + PreparedBattle::STEPS;
 /// Shares of the loading bar: the map, the atlases, and what is left for the first picture.
 const MAP_SHARE: f32 = 0.45;
 const MEDIA_SHARE: f32 = 0.45;
+
+/// A match is committed no earlier than on this frame of following its load. The loading screen
+/// stood alone on the frame before, so its words are in the window before the first frame of the
+/// match, which can stand still for most of a minute.
+const FIRST_COMMIT_FRAME: u8 = 3;
 
 /// Why a match did not load.
 #[derive(Debug, thiserror::Error)]
@@ -151,7 +158,9 @@ struct Preparing {
     media: Media,
     ready: Option<Box<(BattleDefinition, PreparedBattle)>>,
     /// The pictures of its map objects, asked for once the match is ready.
-    sprites: Option<[Handle<Image>; 3]>,
+    sprites: Option<Vec<Handle<Image>>>,
+    /// Frames that have followed this load, counted up to [`FIRST_COMMIT_FRAME`].
+    frames: u8,
 }
 
 #[derive(Default)]
@@ -418,6 +427,7 @@ impl LoadConditions<'_> {
             media: Media::Unasked,
             ready: None,
             sprites: None,
+            frames: 0,
         })
     }
 }
@@ -495,6 +505,13 @@ fn prepare(
 }
 
 impl Preparing {
+    /// Counts one frame of following the load, and says whether a ready match may be committed on
+    /// it ([`FIRST_COMMIT_FRAME`]).
+    fn count_frame(&mut self) -> bool {
+        self.frames = self.frames.saturating_add(1).min(FIRST_COMMIT_FRAME);
+        self.frames == FIRST_COMMIT_FRAME
+    }
+
     /// Takes in what the thread reported and stores a frame's share of its images. `Ok(true)` once
     /// the match and everything it shows are there.
     fn advance(&mut self, images: &mut Assets<Image>) -> Result<bool, MatchLoadError> {
@@ -540,13 +557,14 @@ pub fn finish_match_load(
     let Phase::Preparing(preparing) = &mut load.phase else {
         return;
     };
+    let shown = preparing.count_frame();
     // Both are asked every frame, so the pictures load while the atlases do.
     let advanced = preparing.advance(stage.images());
     let sprites = preparing.has_sprites(&stage);
     match advanced.and_then(|all| Ok(sprites? && all)) {
         Ok(false) => return,
         // Textures prepared ahead may still be on their way to the assets.
-        Ok(true) if held || preload.is_some_and(|preload| preload.is_storing()) => return,
+        Ok(true) if held || !shown || preload.is_some_and(|preload| preload.is_storing()) => return,
         Ok(true) => {}
         Err(error) => {
             load.fail(error);
@@ -604,6 +622,7 @@ mod tests {
                 media: Media::Unasked,
                 ready: None,
                 sprites: None,
+                frames: 0,
             })),
             ..MatchLoad::default()
         };
@@ -628,6 +647,18 @@ mod tests {
         assert!(reports.send(Report::Media(media.clone())).is_ok());
         assert!(matches!(advance(&mut load), Some(Ok(false))));
         assert_eq!(load.awaited(), Some(&media));
+    }
+
+    #[test]
+    fn a_match_is_committed_only_after_the_loading_screen_was_seen() {
+        let (mut load, _reports, _images) = preparing();
+        let mut count = || match &mut load.phase {
+            Phase::Preparing(preparing) => Some(preparing.count_frame()),
+            Phase::Idle | Phase::Presenting => None,
+        };
+        // The frame that asked for the match, the frame of the words, then the commit.
+        let may_commit = [(); 4].map(|()| count());
+        assert_eq!(may_commit, [false, false, true, true].map(Some));
     }
 
     #[test]

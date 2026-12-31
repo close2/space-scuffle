@@ -442,10 +442,8 @@ fn state_change_resets_the_loop() {
         assert!(frames < 100, "the worker never walked");
     }
     let began = presented_tick(&harness);
-    assert_eq!(
-        phase(&harness, worker),
-        FlipbookPhase::new(AnimState::Walk, began)
-    );
+    let walk = phase(&harness, worker);
+    assert_eq!((walk.action, walk.since), (AnimState::Walk, began));
     let lanes = uniform(&harness, worker).flipbook_lanes();
     assert_eq!(
         flipbook_layer(clock(&harness), &lanes),
@@ -763,16 +761,17 @@ const GROUPING_TICKS: u32 = 1_200;
 /// The same ticks at one and at five ticks per frame give the same Attack and Constructing
 /// lanes, which come from the record alone (D-5).
 ///
-/// A free loop's start is observed per rendered frame. Where the grouped run saw the action
-/// begin, it starts at most four ticks (the ticks a frame skips) after the exact start. Where the
-/// action was interrupted only between two grouped frames, the grouped run never saw the
-/// interruption and keeps its earlier start: then every tick it presented since that start shows
-/// the same action in the exact run too.
+/// A free loop's start and the end of a hold (`client::held_action`) are observed per rendered frame.
+/// The grouped run sees every fifth tick, so it notices a change, and then the end of its wait, up to
+/// four ticks late each. An interruption between two of its frames it never sees, and it keeps the
+/// earlier start.
 #[test]
 fn frame_grouping_does_not_change_attack() {
+    /// Most ticks by which the grouped run shows a change after the exact one.
+    const LATEST: u32 = 8;
     let one = record_run(Duration::from_millis(40), GROUPING_TICKS);
     let five = record_run(Duration::from_millis(200), GROUPING_TICKS);
-    let (mut compared, mut attacks, mut late, mut unseen) = (0, 0, 0, 0);
+    let (mut compared, mut attacks, mut late, mut unseen, mut waiting) = (0, 0, 0, 0, 0);
     for (tick, grouped) in &five {
         let Some(single) = one.get(tick) else {
             continue;
@@ -780,46 +779,47 @@ fn frame_grouping_does_not_change_attack() {
         for (id, observed) in grouped {
             let reference = single.get(id).expect("the same entities at the same tick");
             let action = observed.phase.action;
-            assert_eq!(action, reference.phase.action, "{id:?} at {tick:?}");
+            if action != reference.phase.action {
+                waiting += 1;
+                let recently = Tick(tick.0.saturating_sub(LATEST))..*tick;
+                assert!(
+                    one.range(recently).any(|(_, frame)| frame
+                        .get(id)
+                        .is_some_and(|seen| seen.phase.action == action)),
+                    "{id:?} at {tick:?}: {action:?} for {:?}",
+                    reference.phase.action
+                );
+                continue;
+            }
             compared += 1;
             if matches!(action, AnimState::Attack | AnimState::Constructing) {
-                attacks += u32::from(action == AnimState::Attack);
-                assert_eq!(observed.lanes, reference.lanes, "{id:?} at {tick:?}");
+                // Where a held attack stands still depends on the frame that saw its swing end.
+                let stands = |seen: &Observed| seen.phase.hold.stopped_swing().is_some();
+                if !stands(observed) && !stands(reference) {
+                    attacks += u32::from(action == AnimState::Attack);
+                    assert_eq!(observed.lanes, reference.lanes, "{id:?} at {tick:?}");
+                }
                 continue;
             }
             let (grouped_since, exact_since) = (observed.phase.since, reference.phase.since);
             if grouped_since >= exact_since {
                 late += 1;
                 assert!(
-                    grouped_since.0 - exact_since.0 <= 4,
+                    grouped_since.0 - exact_since.0 <= LATEST,
                     "{id:?} at {tick:?}: starts {grouped_since:?} and {exact_since:?}"
                 );
             } else {
                 unseen += 1;
-                for (between, frame) in five.range(grouped_since..=*tick) {
-                    assert_eq!(
-                        frame.get(id).map(|seen| seen.phase.action),
-                        Some(action),
-                        "{id:?} at {between:?} in the grouped run"
-                    );
-                    assert_eq!(
-                        one.get(between)
-                            .and_then(|frame| frame.get(id))
-                            .map(|seen| seen.phase.action),
-                        Some(action),
-                        "{id:?} at {between:?}: the grouped run missed a change it presented"
-                    );
-                }
             }
         }
     }
     println!(
-        "{compared} (bubble, tick) pairs compared: {attacks} attacking, {late} free loops \
-         within four ticks of the exact start, {unseen} kept across an unseen interruption"
+        "{compared} (bubble, tick) pairs compared: {attacks} attacking, {late} free loops started \
+         late, {unseen} kept across an unseen interruption; {waiting} actions held longer"
     );
     assert!(
-        compared > 0 && attacks > 0,
-        "{compared} compared, {attacks} attacks"
+        compared > 0 && attacks > 0 && waiting * 20 < compared && unseen * 20 < compared,
+        "{compared} compared, {attacks} attacks, {waiting} waiting, {unseen} unseen"
     );
 }
 
@@ -1050,5 +1050,67 @@ fn a_unit_of_a_faction_new_to_the_session_is_made_resident_and_drawn_with_its_at
     assert!(
         untextured <= 1,
         "the unit waits at most one frame for its upload, waited {untextured}"
+    );
+}
+
+/// Two bands of the shipped melee unit fight in the video look. No clip but the strike's beginning
+/// interrupts another within the hold, and a strike is drawn from its first tick on.
+#[test]
+fn a_melee_shows_no_clip_for_a_moment_and_no_strike_late() {
+    /// Ticks a clip that is not cut off by a strike is shown at the least.
+    const LEAST: u32 = 6;
+    let mut harness = boot(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let home = harness.simulated_position(harness.local_army()[0]);
+    let kind = harness
+        .world()
+        .catalog
+        .id_by_slug("razor_mantis")
+        .expect("the shipped melee unit");
+    let mut band = Vec::new();
+    for index in 0..16_u8 {
+        let (side, row) = (index % 2, f32::from(index / 2));
+        let at = home + Vec2::new(f32::from(side) * 5.0 - 2.5, 0.9 * row - 7.0);
+        let spawned =
+            harness
+                .world_mut()
+                .spawn_unit(kind, PlayerId(side), battle_harness::sim_position(at));
+        band.extend(spawned);
+    }
+    harness.resume();
+    let mut shown: BTreeMap<EntityId, FlipbookPhase> = BTreeMap::new();
+    let (mut strikes, mut changes) = (0, 0);
+    for _ in 0..250 {
+        harness.step(1);
+        let now = presented_tick(&harness);
+        for &id in &band {
+            let Some(record) = try_record(&harness, id) else {
+                continue;
+            };
+            let phase = phase(&harness, id);
+            let struck = record
+                .attack_swing
+                .is_some_and(|swing| swing.elapsed_ticks <= swing.damage_point_ticks);
+            if struck && record.anim_state == AnimState::Attack {
+                strikes += 1;
+                assert_eq!(phase.action, AnimState::Attack, "{id:?} at {now:?}");
+            }
+            let before = shown
+                .insert(id, phase)
+                .filter(|old| old.action != phase.action);
+            if let Some(before) = before {
+                changes += 1;
+                let lasted = now.0 - before.since.0;
+                assert!(
+                    lasted >= LEAST || struck,
+                    "{id:?} showed {:?} for {lasted} ticks before {:?} at {now:?}",
+                    before.action,
+                    phase.action
+                );
+            }
+        }
+    }
+    assert!(
+        strikes > 50 && changes > 20,
+        "{strikes} strikes, {changes} changes"
     );
 }

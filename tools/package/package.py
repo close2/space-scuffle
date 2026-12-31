@@ -38,7 +38,7 @@ DEVELOPMENT_ONLY = (
 )
 
 # Files that are compressed already; deflating them again costs minutes and saves next to nothing.
-COMPRESSED = (".png", ".jpg", ".ktx2")
+COMPRESSED = (".png", ".jpg", ".ktx2", ".ogg")
 
 # Licences that ask for nothing beside a program without its source: Boost's exempts machine-executable code.
 NO_TEXT_NEEDED = ("CC0-1.0", "BSL-1.0")
@@ -59,27 +59,69 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
+# The game keeps the log of its last starts beside its settings (crates/client/src/log_file). A crash leaves no word
+# in it, so the start file writes the code of every failure into the newest, unless that one was there before: then
+# the game did not get as far as making one. It names the file without the user's name, which the screen shows else.
+START_SCRIPT = """#!/bin/sh
+# Starts the game from any directory, and says what to do and which file to send when it failed.
+cd "$(dirname "$0")" || exit 1
+newest_log() {
+    for log in "{logs}"/log-*.txt; do :; done
+    [ -f "$log" ] && echo "$log"
+}
+before=$(newest_log)
+./space-scuffle --play "$@"
+status=$?
+if [ "$status" -ne 0 ]; then
+    echo
+    echo "The game stopped by itself, with code $status."
+    echo "If it did not start at all, {advice}, restart the computer and try again."
+    log=$(newest_log)
+    if [ -n "$log" ] && [ "$log" != "$before" ]; then
+        echo "If that does not help, or if it stopped while you played, send us this file:"
+        case $log in
+            "$HOME"/*) echo "~${log#"$HOME"}" ;;
+            *) echo "$log" ;;
+        esac
+{find}        { echo "The game ended with code $status." >>"$log"; } 2>/dev/null ||
+            echo "Tell us the code $status too: it could not be written into the file."
+    else
+        echo "If that does not help, or if it stopped while you played, send us the text above."
+    fi
+fi >&2
+exit "$status"
+"""
+
 # Per system: the start file, its text, and what a player there must know before the first start.
 START = {
     "linux": (
         "play",
-        '#!/bin/sh\n# Starts the game from any directory.\ncd "$(dirname "$0")" && exec ./space-scuffle --play "$@"\n',
+        START_SCRIPT.replace("{advice}", "update the graphics driver (it must offer Vulkan)").replace(
+            "{logs}", "${XDG_CONFIG_HOME:-$HOME/.config}/space-scuffle"
+        ).replace("{find}", ""),
         "Start `play`. The graphics driver must offer Vulkan. If the system reports a missing GLIBC version, it is\n"
         "older than the one the game was built on.\n",
     ),
     "macos": (
         "play.command",
-        '#!/bin/sh\n# Starts the game from any directory.\ncd "$(dirname "$0")" && exec ./space-scuffle --play "$@"\n',
+        START_SCRIPT.replace("{advice}", "update macOS").replace(
+            "{logs}", "$HOME/Library/Application Support/space-scuffle"
+        ).replace("{find}", '        echo "To find it: in the Finder choose Go, Go to Folder, and paste that line."\n'),
         """1. You need a Mac with an Apple chip (M1 or newer). An Intel Mac cannot run this package.
 2. Unpack the zip file with a double-click, if your browser has not done it already.
-3. The game is not signed, so macOS refuses to open what you downloaded. Open Terminal, type
-   `xattr -dr com.apple.quarantine ` with a space at the end, drag this folder into the window and press Return.
+3. The game is not signed, so macOS refuses to open what you downloaded. Where it says so, press "Done", not
+   "Move to Trash". Open Terminal and type this line, with a space at the end:
+
+   xattr -dr com.apple.quarantine
+
+   Do not press Return yet: drag this folder into the window first, then press Return.
    This takes away the mark "downloaded from the internet" from the files in this folder, and from no others.
 4. Double-click "play.command". A Terminal window opens beside the game; leave it open.
 5. If macOS asks whether space-scuffle may accept incoming connections or find devices on your network, allow it.
 
-Instead of step 3 you can try to open play.command, and after each refusal go to System Settings, "Privacy &
-Security", and press "Open Anyway". Since macOS 15 a right-click and "Open" no longer gets past the refusal.
+Instead of step 3 you can try to open play.command, and after each refusal press "Done", go to System Settings,
+"Privacy & Security", and press "Open Anyway". Since macOS 15 a right-click and "Open" no longer gets past the
+refusal.
 The automatic test starts this package on a Mac, but without that mark: nobody has tried these steps on a
 person's Mac.
 """,
@@ -88,18 +130,49 @@ person's Mac.
         "play.bat",
         # A crash of Windows' own kind ends with a negative status, which `if errorlevel 1` does not see.
         # Opened from inside the zip, Explorer unpacks the start file alone.
+        # Without delayed expansion a "!" in a folder's name is a letter like any other.
         "\r\n".join((
             "@echo off",
             "rem Starts the game from any directory; the window stays open when it failed.",
+            "setlocal DisableDelayedExpansion",
             'if not exist "%~dp0space-scuffle.exe" goto unpack',
+            "call :newest before",
             '"%~dp0space-scuffle.exe" --play %*',
-            'if not "%errorlevel%"=="0" pause',
-            "exit /b %errorlevel%",
+            "set code=%errorlevel%",
+            'if "%code%"=="0" exit /b 0',
+            "call :newest log",
+            'if "%log%"=="%before%" set "log="',
+            # With this code the game has said itself what to do (NO_GRAPHICS_EXIT_CODE).
+            'if "%code%"=="3" goto send',
+            "echo.",
+            "echo The game stopped by itself, with code %code%.",
+            "echo If it did not start at all, update the graphics driver, restart the computer and try again.",
+            ":send",
+            "if not defined log goto picture",
+            "echo If that does not help, or if it stopped while you played, send us this file:",
+            "echo %%APPDATA%%\\space-scuffle\\%log%",
+            "echo To find it, paste %%APPDATA%%\\space-scuffle into the address bar of the Explorer and press Enter.",
+            '2>nul (>>"%APPDATA%\\space-scuffle\\%log%" echo The game ended with code %code%.) || '
+            "echo Tell us the code %code% too: it could not be written into the file.",
+            "goto wait",
+            ":picture",
+            "echo If that does not help, or if it stopped while you played, send us a picture of this window.",
+            "echo Your Windows user name may be in it: cover it if you like.",
+            ":wait",
+            "pause",
+            "exit /b %code%",
             ":unpack",
             'echo Unpack the whole archive first: right-click the zip file, choose "Extract All",',
             "echo then open play.bat in the new folder.",
             "pause",
             "exit /b 1",
+            # The names sort by time, so the last one is the newest.
+            ":newest",
+            'set "%1="',
+            # The shell that runs `dir` puts the folder in: a "%" in its name would not survive being read twice.
+            """for /f "delims=" %%f in ('dir /b /on "%%APPDATA%%\\space-scuffle\\log-*.txt" 2^>nul') """
+            'do set "%1=%%f"',
+            "exit /b 0",
             "",
         )),
         """1. Unpack the whole archive first: right-click the zip file and choose "Extract All". Starting the game from
@@ -119,9 +192,17 @@ person's Mac.
    through firewall".
 
 The game needs Windows 10 or 11 (64-bit) and a graphics card with DirectX 12 or Vulkan. There is nothing else
-to install. If the game does not start, the black window stays and says why; a newer graphics driver may help.
+to install. The game tries Vulkan first and takes DirectX 12 by itself if the Vulkan driver fails. If neither
+works, the black window stays and says why; a newer graphics driver may help.
 """,
     ),
+}
+
+# Per system: how a player gets to the folder of the logs.
+LOGS = {
+    "linux": "  ~/.config/space-scuffle",
+    "macos": "  ~/Library/Application Support/space-scuffle\n(in the Finder: Go, Go to Folder, and paste that line)",
+    "windows": "  %APPDATA%\\space-scuffle\n(paste that line into the address bar of the Explorer and press Enter)",
 }
 
 
@@ -158,8 +239,8 @@ def shipped_assets(tracked):
     return sorted(name for name in known if needed(name))
 
 
-def build_client(root, system):
-    """Builds the release client and returns its path."""
+def build_client(root, system, commit):
+    """Builds the release client, whose log names `commit`, and returns its path."""
     cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
     sysroot = run(["rustc", "--print", "sysroot"], cwd=root).strip()
     # Panic messages name source files: keep this machine's directories out of them. The last match counts.
@@ -168,7 +249,7 @@ def build_client(root, system):
     if system == "windows":
         # A player's Windows may lack the Visual C++ runtime.
         flags += ["-C", "target-feature=+crt-static"]
-    environment = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
+    environment = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags), "SPACE_SCUFFLE_COMMIT": commit}
     command = "cargo build --release --locked -p client --bin client --message-format json-render-diagnostics"
     for line in run(command.split(), cwd=root, env=environment).splitlines():
         message = json.loads(line)
@@ -246,14 +327,22 @@ def write_licences(folder, root, libraries):
     shutil.copyfile(standard, licences / "rust-standard-library.html")
 
 
-def readme(title, commit, note):
-    """The first text a player reads; `commit` names the version."""
+def readme(title, commit, system):
+    """The first text a player reads on `system`; `commit` names the version."""
+    note = START[system][2]
     return f"""{title}
 
 {note}
 PLAYING WITH A FRIEND
 To play against somebody on another computer, read {GUIDE_COPY}. Both need the same version of the game;
 their systems may differ. This package is version {commit}: your friend's folder name must contain the same.
+
+IF SOMETHING GOES WRONG
+The game writes what happens into a text file, and keeps those of the last five starts. Send us the newest file,
+of both players if you played with a friend. They lie in this folder, with names that begin with "log-":
+{LOGS[system]}
+The time in a name is that of Greenwich (UTC). Your user name, whole internet addresses and what would let somebody
+into a match are not in it.
 
 GETTING THE GAME FOR WINDOWS OR FOR A MAC
 1. Sign in at github.com. A free account is enough; without one there is no download.
@@ -265,7 +354,7 @@ Friends take their files from the same entry: then both have the same version.
 LICENCES
 The game is under the licence in LICENSE.txt. The texts for the libraries in it are in licences/, that of the
 font Barlow Semi Condensed is beside it in assets/fonts/. Where the clips, pictures and models come from is told
-by the provenance.ron files beside them.
+by the provenance.ron files beside them, and where the sounds come from by assets/audio/origins.json.
 """
 
 
@@ -322,7 +411,7 @@ def make_package(out):
 
     # Before the long build, because a library without a licence text ends here.
     libraries = crate_licences(linked_crates(root, metadata), (root / "LICENSE").read_text(encoding="utf-8"))
-    client = build_client(root, system)
+    client = build_client(root, system, commit)
     folder = out / title
     if folder.exists():
         shutil.rmtree(folder)
@@ -334,10 +423,10 @@ def make_package(out):
         target = folder / "assets" / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / "assets" / name, target)
-    start, script, note = START[system]
+    start, script, _ = START[system]
     (folder / start).write_bytes(script.encode())
     (folder / start).chmod(0o755)
-    (folder / "README.txt").write_text(readme(title, commit, note), encoding="utf-8")
+    (folder / "README.txt").write_text(readme(title, commit, system), encoding="utf-8")
     shutil.copyfile(root / GUIDE, folder / GUIDE_COPY)
     write_licences(folder, root, libraries)
 

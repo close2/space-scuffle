@@ -16,8 +16,12 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bevy::input::keyboard::Key;
+use bevy::input::ButtonState;
 use bevy::prelude::*;
 use client::battle_hud::feed::BattleFeed;
 use client::battle_hud::match_notices::MatchNotices;
@@ -29,8 +33,10 @@ use client::battle_selection::BattleSelection;
 use client::bubble_look::BubbleLook;
 use client::camera::RtsCamera;
 use client::command_log::MatchRecord;
+use client::command_replay::{replay, Outcome};
 use client::content_identity::{build_label, identity};
 use client::net_match::farewells::Farewells;
+use client::net_match::look_up::NameServer;
 use client::net_match::trial::NetTrial;
 use client::net_match::{NetMatch, RanTick};
 use client::runtime_battle::loading::MatchLoad;
@@ -46,7 +52,7 @@ use client::skirmish::network::view::{
 };
 use client::skirmish::network::{NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
-use client::skirmish::{SetupPhase, SkirmishSetup};
+use client::skirmish::{Notice, SetupPhase, SkirmishSetup, Tone};
 use lockstep::{
     EndReason, GuestConfig, HostConfig, Identity, Label, LastGuest, Lockstep, Phase, Refusal,
     RulesDigest, Seat, Slug, Step, UdpLink,
@@ -98,7 +104,7 @@ fn setup(harness: &Harness) -> &SkirmishSetup {
 }
 
 fn failure(harness: &Harness) -> &str {
-    setup(harness).failure.as_deref().unwrap_or_default()
+    setup(harness).notice.as_deref().unwrap_or_default()
 }
 
 fn address(harness: &Harness) -> Option<SocketAddr> {
@@ -200,13 +206,36 @@ fn assert_closed(harness: &Harness, address: SocketAddr) {
     UdpSocket::bind(address).expect("the port must be free again");
 }
 
-/// Lets both clients play until each has run `ticks`, and returns what they ran.
+/// The first tick both sides ran and how many both did, or `None` while a side has run none.
+///
+/// After an interruption one side goes on before the other and stays ahead for some seconds. It counts
+/// from a later tick, and what it runs at the end the other has not run yet.
+fn in_common(ran: &[Vec<RanTick>; 2]) -> Option<(u32, usize)> {
+    let [ours, theirs] = ran.each_ref().map(|ran| {
+        let ends = ran.first().zip(ran.last());
+        ends.map(|(first, last)| (first.bundle.tick.0, last.bundle.tick.0 + 1))
+    });
+    let (ours, theirs) = ours.zip(theirs)?;
+    let first = ours.0.max(theirs.0);
+    let end = ours.1.min(theirs.1);
+    Some((first, end.saturating_sub(first) as usize))
+}
+
+/// The ticks each side ran, for the message of a failure: the first, the last and how many.
+fn spans(ran: &[Vec<RanTick>; 2]) -> [String; 2] {
+    ran.each_ref().map(|ran| {
+        let ends = [ran.first(), ran.last()].map(|tick| tick.map(|tick| tick.bundle.tick.0));
+        format!("{ends:?}, {} ticks", ran.len())
+    })
+}
+
+/// Lets both clients play until there are `ticks` that both have run, and returns what they ran.
 fn play(clients: &mut [&mut Harness; 2], ticks: usize, march_at: usize) -> [Vec<RanTick>; 2] {
     let mut ran = [Vec::new(), Vec::new()];
     let mut ordered = [false; 2];
     let begun = Instant::now();
-    while ran.iter().any(|ran| ran.len() < ticks) {
-        assert!(begun.elapsed() < LIMIT, "{:?}", ran.map(|ran| ran.len()));
+    while in_common(&ran).is_none_or(|(_, both)| both < ticks) {
+        assert!(begun.elapsed() < LIMIT, "{:?}", spans(&ran));
         let frame = Instant::now();
         for (side, client) in clients.iter_mut().enumerate() {
             client.step(1);
@@ -275,8 +304,7 @@ fn two_clients_play_from_the_setup_to_a_goodbye() {
     agree(&mut ada, &mut ben, place);
 
     let ran = play(&mut [&mut ada, &mut ben], TICKS, 50);
-    let common = ran[0].len().min(ran[1].len());
-    assert_eq!(ran[0][..common], ran[1][..common]);
+    assert_equal_worlds(&ran, TICKS);
     let given = |player| {
         let commands = ran[0].iter().flat_map(|tick| &tick.bundle.commands);
         commands
@@ -313,6 +341,13 @@ fn two_clients_play_from_the_setup_to_a_goodbye() {
     assert_closed(&ada, place);
 }
 
+/// Makes the world of `harness` differ from the one it should be.
+fn shift_a_unit(harness: &mut Harness) {
+    let unit = harness.world().entities.keys().next().copied().unwrap();
+    let entities = &mut harness.world_mut().entities;
+    entities.get_mut(&unit).unwrap().position.x += SimScalar::from_i32(1);
+}
+
 #[test]
 fn a_match_that_comes_apart_ends_on_both_sides_and_is_written_down() {
     let records = tempfile::tempdir().unwrap();
@@ -323,20 +358,41 @@ fn a_match_that_comes_apart_ends_on_both_sides_and_is_written_down() {
     let place = host(&mut ada);
     agree(&mut ada, &mut ben, place);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
-    let unit = ada.world().entities.keys().next().copied().unwrap();
-    let position = &mut ada.world_mut().entities.get_mut(&unit).unwrap().position;
-    position.x += SimScalar::from_i32(1);
+    shift_a_unit(&mut ada);
     until(&mut [&mut ada, &mut ben], "the difference", |all| {
         all.iter().all(|client| net(client).is_over())
     });
-    for client in [&ada, &ben] {
+    let records = [&ada, &ben].map(|client| {
         let sign = net(client).match_sign().unwrap();
         assert_eq!(sign.title, "The two games no longer agree");
         let named = sign.lines.last().unwrap();
         let path = named.strip_prefix("The match is recorded in ").unwrap();
-        let record = MatchRecord::read(Path::new(path)).unwrap();
-        assert!(record.desync.is_some());
-    }
+        MatchRecord::read(Path::new(path)).unwrap()
+    });
+    let [adas, bens] = records.each_ref().map(|record| record.desync.unwrap());
+    assert_eq!(
+        (adas.tick, adas.ours, adas.theirs),
+        (bens.tick, bens.theirs, bens.ours)
+    );
+
+    // The two files alone tell whose world went wrong, when, and in which part.
+    let [adas_run, bens_run] = records
+        .each_ref()
+        .map(|record| replay(record, &assets()).unwrap());
+    let healthy = u32::try_from(records[1].ticks.len()).unwrap();
+    assert_eq!(bens_run.outcome, Outcome::Matches { ticks: healthy });
+    assert_eq!(bens_run.parts, Some(Vec::new()));
+    let differs = Outcome::Differs {
+        tick: adas.tick,
+        recorded: adas.ours,
+        replayed: adas.theirs,
+    };
+    assert_eq!(adas_run.outcome, differs);
+    let parts = adas_run.parts.unwrap();
+    let differs_in = |name| parts.iter().any(|part| part.as_str() == name);
+    assert!(differs_in("units and structures"), "{parts:?}");
+    assert!(!differs_in("economy"), "{parts:?}");
+    assert!(!differs_in("random numbers"), "{parts:?}");
 }
 
 fn hud(harness: &Harness) -> &HudGeometry {
@@ -662,7 +718,7 @@ fn a_match_is_not_asked_for_without_its_map_and_the_host_waits_on() {
     let text = std::fs::read_to_string(assets().join(&map)).unwrap();
     std::fs::write(&copy, format!("{text}\n// changed\n")).unwrap();
     let mut screen = ben.app.world_mut().resource_mut::<SkirmishSetup>();
-    screen.failure = None;
+    screen.notice = None;
     screen.content = client::skirmish::content::SkirmishContent::discover(
         root.path(),
         &BattleDefinition::load(
@@ -692,7 +748,7 @@ fn a_guest_that_is_declined_reads_it_and_may_ask_again() {
     assert_eq!(net(&ada).question(), None);
     assert!(net(&ada).is_on());
 
-    ben.app.world_mut().resource_mut::<SkirmishSetup>().failure = None;
+    ben.app.world_mut().resource_mut::<SkirmishSetup>().notice = None;
     agree(&mut ada, &mut ben, place);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
 }
@@ -872,7 +928,7 @@ fn a_host_that_stops_waiting_is_gone_and_a_port_in_use_is_named() {
     let taken = UdpSocket::bind(LOCAL).unwrap();
     let occupied = taken.local_addr().unwrap();
     ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some(occupied);
-    ada.app.world_mut().resource_mut::<SkirmishSetup>().failure = None;
+    ada.app.world_mut().resource_mut::<SkirmishSetup>().notice = None;
     ask(&mut ada, Pane::Host, "Ada", "");
     until(&mut [&mut ada], "the reason", |all| !net(all[0]).is_on());
     let words = failure(&ada);
@@ -1110,7 +1166,7 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
     let own_end = address(&ben).unwrap();
     // A crash says no goodbye, which dropping the match would, and lets go of the files.
     let _silent = ben.app.world_mut().remove_resource::<NetMatch>();
-    drop(ben.app.world_mut().remove_resource::<SessionLink>());
+    crash(ben.app.world_mut().remove_resource::<SessionLink>());
 
     until(&mut [&mut ada], "an interruption", |all| {
         session(all[0]).unwrap().outage_left().is_some()
@@ -1155,10 +1211,8 @@ fn the_ticket_of_a_crashed_game_leads_back_into_its_match() {
         if read.last() != Some(&words) {
             read.push(words);
         }
-        // The notice of it waits for the end of the countdown, and by then a machine that has
-        // stalled for seconds tells of that instead.
-        let latest = crate::session(&ada).unwrap().interruption();
-        told |= latest.is_some_and(|latest| latest.returned);
+        let notices = ada.app.world().resource::<MatchNotices>();
+        told |= notices.lines().any(|line| line.starts_with("Ben is back."));
         std::thread::sleep(FRAME);
     }
     assert!(ada.world().current_tick > 20);
@@ -1229,10 +1283,25 @@ fn a_window_closed_while_the_match_is_interrupted_leaves_the_ticket_and_a_leave_
     }
 }
 
-/// Ends `client` as a crash does: nobody is told, and its socket and files are let go of.
-fn crash(client: Harness) {
+/// macOS ends a game on Cmd+Q without an `AppExit`: winit only says that its loop ends, and Bevy then
+/// clears the world.
+#[test]
+fn a_game_that_ends_without_an_exit_has_left_its_match_and_keeps_no_ticket() {
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let (mut ada, mut ben) = playing_from(ada, ben);
+    assert_eq!(tickets(homes[1].path()), 1);
+    ben.app.world_mut().clear_all();
+    assert_eq!(tickets(homes[1].path()), 0);
+    until(&mut [&mut ada], "the news", |all| net(all[0]).is_over());
+    assert_eq!(net(&ada).match_sign().unwrap().title, "Victory");
+}
+
+/// Ends `gone`, a client or a part of one, as a crash does: nobody is told, and its socket and files are
+/// let go of.
+fn crash<T>(gone: T) {
     let crashed = catch_unwind(AssertUnwindSafe(move || {
-        let _gone = client;
+        let _gone = gone;
         resume_unwind(Box::new("a crash"));
     }));
     assert!(crashed.is_err());
@@ -1260,16 +1329,21 @@ fn feed_lines(harness: &Harness) -> usize {
     feed.lines().count()
 }
 
-/// Checks that both sides had the same world after every tick that both `ran`.
+/// Checks that neither side left a tick out, and that both had the same world after each of the ticks
+/// that both `ran`, `at_least` so many.
 fn assert_equal_worlds(ran: &[Vec<RanTick>; 2], at_least: usize) {
-    let first = ran[0][0].bundle.tick.max(ran[1][0].bundle.tick);
-    let [ours, theirs] = [0, 1].map(|side| {
-        let ticks = ran[side].iter();
-        ticks.skip_while(|tick| tick.bundle.tick < first)
+    for side in ran {
+        let follows = |pair: &[RanTick]| pair[1].bundle.tick.0 == pair[0].bundle.tick.0 + 1;
+        assert!(side.windows(2).all(follows), "a gap: {:?}", spans(ran));
+    }
+    let (first, both) = in_common(ran).expect("both sides ran");
+    assert!(both >= at_least, "{both} ticks: {:?}", spans(ran));
+    let [ours, theirs] = ran.each_ref().map(|ran| {
+        let ticks = ran.iter();
+        ticks.skip_while(|tick| tick.bundle.tick.0 < first)
     });
-    let both: Vec<_> = ours.zip(theirs).collect();
-    assert!(both.len() >= at_least, "{} ticks", both.len());
-    assert!(both.iter().all(|(ours, theirs)| ours == theirs));
+    let mut pairs = ours.zip(theirs);
+    assert!(pairs.all(|(ours, theirs)| ours == theirs));
 }
 
 /// The guest's game crashes twice, then, in another match, the host's. Each time its player goes back into the match from the setup
@@ -1319,7 +1393,7 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
             // Orders of the closed game are still on their way when this one is given.
             march(&mut lost);
             let ran = play(&mut [&mut partner, &mut lost], 300, 20);
-            assert_equal_worlds(&ran, 250);
+            assert_equal_worlds(&ran, 300);
             assert_eq!(setup(&lost).phase(), SetupPhase::Closed);
             assert_eq!(tickets(home.path()), 2);
         }
@@ -1335,6 +1409,50 @@ fn a_player_whose_game_crashed_goes_back_into_the_match_from_the_setup_screen() 
         click(&mut ben, |hud| hud.play_again);
         assert_plays_again(&mut ada, &mut ben, place);
     }
+}
+
+/// The news of the comeback and the sign of the pause that stands then are both to be read, and whoever
+/// comes back into it can leave.
+#[test]
+fn a_comeback_into_a_pause_is_told_beside_the_sign_of_the_pause() {
+    let home = tempfile::tempdir().unwrap();
+    let boots = [(); 2].map(|()| boot_with_tickets(home.path()));
+    let [ada, ben] = boots;
+    let (mut ada, ben) = playing_from(ada, ben);
+    crash(ben);
+    until(&mut [&mut ada], "an interruption", |all| {
+        session(all[0]).unwrap().outage_left().is_some()
+    });
+    let mut screens = ada.app.world_mut().resource_mut::<NetScreens>();
+    screens.set_paused(true);
+    let mut ben = restart(&mut ada, home.path());
+    go_back(&mut ada, &mut ben);
+    let is_paused = |client: &Harness| {
+        let sign = net(client).match_sign();
+        sign.is_some_and(|sign| sign.title == "Paused")
+    };
+    until(&mut [&mut ada, &mut ben], "the notice", |all| {
+        let notices = all[0].app.world().resource::<MatchNotices>();
+        let told = notices.lines().any(|line| line.starts_with("Ben is back."));
+        told && is_paused(all[0])
+    });
+    for (width, height) in [(1280.0, 720.0), (1024.0, 768.0), (640.0, 480.0)] {
+        let world = ada.app.world_mut();
+        let mut windows = world.query::<&mut Window>();
+        windows.single_mut(world).resolution.set(width, height);
+        // One frame for the new size, one for the sign to know its own.
+        ada.step(3);
+        let sign = ada.app.world().resource::<NetGeometry>().sign.unwrap();
+        let notices = hud(&ada).match_notices.unwrap();
+        assert!(!notices.intersects(sign), "{notices:?} covers {sign:?}");
+        let panel = hud(&ada).bottom.unwrap();
+        assert!(!notices.intersects(panel), "{notices:?} covers {panel:?}");
+    }
+    until(&mut [&mut ada, &mut ben], "a button to leave", |all| {
+        let geometry = all[1].app.world().resource::<NetGeometry>();
+        geometry.ready && geometry.buttons[NetButton::Leave as usize].is_some()
+    });
+    assert!(is_paused(&ben));
 }
 
 /// The host opens both families as in play, and Ben comes over IPv6. After Ada's crash her port is open
@@ -1357,7 +1475,7 @@ fn a_host_on_both_families_comes_back_over_ipv6_and_hosts_on_both_again() {
     let mut ada = restart(&mut ben, home.path());
     go_back(&mut ben, &mut ada);
     let ran = play(&mut [&mut ada, &mut ben], 150, 20);
-    assert_equal_worlds(&ran, 100);
+    assert_equal_worlds(&ran, 150);
 
     assert_eq!(decide(&mut ada, &mut ben), place);
     click(&mut ada, |hud| hud.play_again);
@@ -1398,10 +1516,15 @@ fn a_player_who_comes_back_has_the_control_groups_and_the_camera_of_before() {
     // Nearer than a match opens with, as the wheel does.
     (camera.target, camera.distance) = (place, 14.0);
     ben.step(1);
+    let saved = view(&mut ben);
+    ben.with_key_held(KeyCode::ControlLeft, |ben| ben.tap_key(KeyCode::F3));
+    let mut camera = cameras.single_mut(ben.app.world_mut());
+    camera.target = place + Vec2::new(6.0, 4.0);
+    ben.step(1);
     let before = view(&mut ben);
-    assert!(before.0.distance(place) < 1.0, "{before:?}");
-    // A fixed part, a count for each group and the four units.
-    let full = 9 + 12 + 10 * 2 + 4 * 4 + 8;
+    assert!(before.0.distance(saved.0) > 3.0, "{before:?}");
+    // A fixed part, a count for each group, the four units and one saved place of four.
+    let full = 9 + 12 + 10 * 2 + 4 * 4 + 4 + 12 + 8;
     until(&mut [&mut ada, &mut ben], "the groups' file", |_| {
         let files = kept_files(home, "groups");
         files.iter().any(|it| it.metadata().unwrap().len() == full)
@@ -1422,6 +1545,8 @@ fn a_player_who_comes_back_has_the_control_groups_and_the_camera_of_before() {
     assert_eq!(ben.selection().ids(), &own[..1]);
     ben.tap_key(KeyCode::Digit7);
     assert_eq!(ben.selection().ids(), &own[1..]);
+    ben.tap_key(KeyCode::F3);
+    assert_eq!(view(&mut ben), saved);
     assert_eq!(kept_files(home, "groups").len(), 1, "for another crash");
 
     decide(&mut ada, &mut ben);
@@ -1446,25 +1571,308 @@ fn is_on_choices(harness: &Harness) -> bool {
     start.is_some() && !net(harness).is_on()
 }
 
+/// What a player reads who looks for the other one to come back into their match.
+fn searching_words(harness: &Harness) -> String {
+    let sign = net(harness).lobby_sign(&setup(harness).content);
+    sign.map_or_else(String::new, |sign| sign.lines.join("\n"))
+}
+
+/// Lets `client`, who looks for a partner who does not answer, do so for 40 seconds.
+fn look_in_vain(client: &mut Harness) {
+    press(client, NetButton::GoBack);
+    until(&mut [client], "a socket", |all| session(all[0]).is_some());
+    client.step(1_000);
+    let words = searching_words(client);
+    assert!(words.contains("it waits for you for up to "), "{words}");
+    assert!(words.contains("Nobody has answered yet."), "{words}");
+}
+
+/// The partner's computer sleeps. Whoever comes back looks for it for 40 seconds, cancels, looks again,
+/// and the match goes on where it stood, for either side.
 #[test]
-fn a_partner_who_does_not_answer_can_be_asked_again() {
-    let (ada, [_, home]) = crashed_guest();
+fn a_partner_who_does_not_answer_is_looked_for_until_the_player_cancels() {
+    for lost in [0, 1] {
+        let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+        let (ada, ben) = playing_from(ada, ben);
+        let (crashed, mut partner) = if lost == 0 { (ada, ben) } else { (ben, ada) };
+        crash(crashed);
+        let home = homes[lost].path();
+        let mut idle = boot(&assets());
+        let mut back = restart(&mut idle, home);
+        look_in_vain(&mut back);
+        press(&mut back, NetButton::Cancel);
+        back.step(3);
+        assert!(net(&back).offers_way_back(), "offered again at once");
+        assert_eq!((failure(&back), tickets(home)), ("", 1));
+        look_in_vain(&mut back);
+        until(&mut [&mut partner, &mut back], "the match again", |all| {
+            matches!(net(all[1]).view(), NetView::Playing(_))
+        });
+        let ran = play(&mut [&mut partner, &mut back], 50, usize::MAX);
+        assert_equal_worlds(&ran, 50);
+    }
+}
+
+#[test]
+fn a_search_ends_when_the_partner_cannot_wait_any_longer() {
+    let (_ada, [_, home]) = crashed_guest();
     let mut idle = boot(&assets());
     let mut ben = restart(&mut idle, home.path());
-    let silent = ada;
-    press(&mut ben, NetButton::GoBack);
-    until(&mut [&mut ben], "the end of the try", |all| {
-        !net(all[0]).is_on()
+    look_in_vain(&mut ben);
+    let ticket = kept_files(home.path(), "ticket").remove(0);
+    let file = std::fs::File::options().write(true).open(ticket).unwrap();
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    file.set_modified(long_ago).unwrap();
+    ben.step(3);
+    assert!(is_on_choices(&ben));
+    let words = "The connection to Ada was lost for too long. The match has no winner.";
+    assert_eq!(failure(&ben), words);
+    assert_eq!(tickets(home.path()), 0);
+}
+
+/// The internet between a guest and the home of a host, which has one of two addresses, or for a while
+/// none. A thread passes on what goes over the one it has.
+struct MovingHome {
+    addresses: [SocketAddr; 2],
+    now: Arc<AtomicUsize>,
+    is_open: Arc<AtomicBool>,
+}
+
+impl MovingHome {
+    fn new(host: SocketAddr) -> Self {
+        Self::moving_to(LOCAL, host)
+    }
+
+    /// A home whose second address is of the family of `second`.
+    fn moving_to(second: &str, host: SocketAddr) -> Self {
+        let socket = |address| {
+            let socket = UdpSocket::bind(address).unwrap();
+            socket.set_nonblocking(true).unwrap();
+            socket
+        };
+        let (doors, outside) = ([socket(LOCAL), socket(second)], socket(LOCAL));
+        let addresses = doors.each_ref().map(|door| door.local_addr().unwrap());
+        let now = Arc::new(AtomicUsize::new(0));
+        let is_open = Arc::new(AtomicBool::new(true));
+        let (at, runs) = (Arc::clone(&now), Arc::clone(&is_open));
+        std::thread::spawn(move || {
+            let mut buffer = [0; 2_048];
+            // The guest's router lets in only what comes from where the guest has written to.
+            let mut guests = [None; 2];
+            while runs.load(Ordering::Relaxed) {
+                let now = at.load(Ordering::Relaxed);
+                for (place, door) in doors.iter().enumerate() {
+                    while let Ok((length, guest)) = door.recv_from(&mut buffer) {
+                        guests[place] = Some(guest);
+                        if place == now {
+                            outside.send_to(&buffer[..length], host).ok();
+                        }
+                    }
+                }
+                while let Ok((length, _)) = outside.recv_from(&mut buffer) {
+                    if let Some(Some(guest)) = guests.get(now) {
+                        doors[now].send_to(&buffer[..length], guest).ok();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        Self {
+            addresses,
+            now,
+            is_open,
+        }
+    }
+
+    /// Cuts the home off until it [moves](Self::move_away).
+    fn cut_off(&self) {
+        self.now.store(2, Ordering::Relaxed);
+    }
+
+    fn move_away(&self) {
+        self.now.store(1, Ordering::Relaxed);
+    }
+
+    /// Has it again at the address it had at first.
+    fn move_back(&self) {
+        self.now.store(0, Ordering::Relaxed);
+    }
+}
+
+impl Drop for MovingHome {
+    fn drop(&mut self) {
+        self.is_open.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Presses Enter in the field of a sign once its buttons take a press.
+fn enter_address(client: &mut Harness) {
+    client.step(1);
+    until(&mut [client], "a field to type in", |all| {
+        let geometry = all[0].app.world().resource::<NetGeometry>();
+        geometry.ready && geometry.address.is_some()
     });
-    assert!(failure(&ben).starts_with("Ada's game does not answer."));
-    until(&mut [&mut ben], "another offer", |all| {
-        net(all[0]).offers_way_back() && all[0].app.world().resource::<NetGeometry>().ready
+    let field = client.app.world().resource::<NetGeometry>().address;
+    let center = field.expect("the sign has a field").center();
+    client.click(MouseButton::Left, Vec2::new(center.x, center.y));
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        client.queue_typed(KeyCode::Enter, Key::Enter, state);
+        client.step(1);
+    }
+}
+
+fn type_host_address(client: &mut Harness, address: &str) {
+    let mut screens = client.app.world_mut().resource_mut::<NetScreens>();
+    screens.host_address = address.into();
+}
+
+/// The host's address changes in the middle of the match. The guest types the new one over the
+/// standing match. Then it changes once more while the guest's game is closed, which comes back after a
+/// wrong address.
+#[test]
+fn a_guest_goes_on_with_a_host_whose_address_has_changed() {
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [mut ada, mut ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let target = host(&mut ada);
+    let first = MovingHome::new(target);
+    agree(&mut ada, &mut ben, first.addresses[0]);
+    play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    let at_start = kept_files(homes[1].path(), "ticket");
+    assert_eq!(at_start.len(), 1);
+    first.move_away();
+    let asks = |all: &[&mut Harness]| {
+        let sign = net(all[1]).match_sign();
+        sign.is_some_and(|sign| sign.buttons.contains(&NetButton::Seek))
+    };
+    until(&mut [&mut ada, &mut ben], "the field", asks);
+    let old = first.addresses[0].to_string();
+    assert_eq!(net(&ben).host_address, old);
+    let new = first.addresses[1];
+    type_host_address(&mut ben, &new.to_string());
+    enter_address(&mut ben);
+    let goes_on = |all: &[&mut Harness]| all.iter().all(|it| standing_words(it).is_empty());
+    until(&mut [&mut ada, &mut ben], "the match again", goes_on);
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 50);
+
+    // The ticket is written anew with the address of now, as another file. The running game locks it,
+    // which on Windows keeps everybody else from reading it: what it says shows after the crash.
+    let is_anew = |_: &[&mut Harness]| {
+        let now = kept_files(homes[1].path(), "ticket");
+        now.len() == 1 && now != at_start
+    };
+    until(&mut [&mut ada, &mut ben], "another ticket", is_anew);
+    crash(ben);
+    drop(first);
+    let second = MovingHome::new(target);
+    let mut ben = restart(&mut ada, homes[1].path());
+    assert_eq!(net(&ben).host_address, new.to_string());
+    let nobody = UdpSocket::bind(LOCAL).unwrap();
+    let wrong = nobody.local_addr().unwrap().to_string();
+    type_host_address(&mut ben, &wrong);
+    enter_address(&mut ben);
+    until(&mut [&mut ada, &mut ben], "a hint", |all| {
+        searching_words(all[1]).contains("press \"Cancel\" and type it into the field")
     });
-    // Ada's computer slept. The match goes on where it stood.
-    let mut ada = silent;
+    press(&mut ben, NetButton::Cancel);
+    until(&mut [&mut ada, &mut ben], "another offer", |all| {
+        net(all[1]).offers_way_back() && all[1].app.world().resource::<NetGeometry>().ready
+    });
+    assert_eq!(net(&ben).host_address, wrong, "to be corrected");
+    type_host_address(&mut ben, &second.addresses[0].to_string());
     go_back(&mut ada, &mut ben);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 40);
+    assert_equal_worlds(&ran, 50);
+}
+
+/// The name the guest knows the host's home by.
+const NAME: &str = "ada.example:7250";
+
+/// Has `client` ask a name server that answers with `numbers` as they are then.
+fn name_server(client: &mut Harness, numbers: &Arc<Mutex<Vec<SocketAddr>>>) {
+    let numbers = Arc::clone(numbers);
+    let names = NameServer::of(move |_, _| Ok(numbers.lock().unwrap().clone()));
+    client.app.insert_resource(names);
+}
+
+/// Two clients in a match whose guest has joined by [`NAME`], and what that stands for.
+fn playing_by_name(
+    homes: &[tempfile::TempDir; 2],
+) -> ([Harness; 2], MovingHome, Arc<Mutex<Vec<SocketAddr>>>) {
+    let [mut ada, mut ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let home = MovingHome::new(host(&mut ada));
+    let numbers = Arc::new(Mutex::new(vec![home.addresses[0]]));
+    name_server(&mut ben, &numbers);
+    ask(&mut ben, Pane::Join, "Ben", NAME);
+    until(&mut [&mut ada, &mut ben], "a question", |all| {
+        net(all[0]).question().is_some()
+    });
+    press(&mut ada, NetButton::Accept);
+    play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    ([ada, ben], home, numbers)
+}
+
+/// The host is cut off, and the name stands for where it was: nobody is found there before it is heard
+/// again.
+#[test]
+fn a_guest_reads_that_a_name_still_leads_to_the_old_address() {
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let ([mut ada, mut ben], home, _) = playing_by_name(&homes);
+    home.cut_off();
+    until(&mut [&mut ada, &mut ben], "the field", |all| {
+        let sign = net(all[1]).match_sign();
+        sign.is_some_and(|sign| sign.buttons.contains(&NetButton::Seek))
+    });
+    assert_eq!(net(&ben).host_address, NAME);
+    press(&mut ben, NetButton::Seek);
+    let line = "The name ada.example still leads to the address where Ada was before.";
+    until(&mut [&mut ada, &mut ben], "how it stands", |all| {
+        standing_words(all[1]).contains(line)
+    });
+    ben.step(25);
+    assert!(standing_words(&ben).contains(line), "and nobody is found");
+    home.move_back();
+    until(&mut [&mut ada, &mut ben], "the match again", |all| {
+        all.iter().all(|it| standing_words(it).is_empty())
+    });
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 50);
+    assert_eq!(net(&ben).host_address, NAME);
+}
+
+/// The host moves in the middle of a match, and once more while the guest's game is closed. Each time the
+/// name lags behind it and nobody types or presses anything over the standing match.
+#[test]
+fn a_guest_who_joined_by_a_name_finds_a_host_that_moved_by_itself() {
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let ([mut ada, mut ben], home, numbers) = playing_by_name(&homes);
+    home.move_away();
+    let lags = |all: &[&mut Harness]| standing_words(all[1]).contains("still leads to the address");
+    until(&mut [&mut ada, &mut ben], "how it stands", lags);
+    *numbers.lock().unwrap() = vec![home.addresses[1]];
+    until(&mut [&mut ada, &mut ben], "the match again", |all| {
+        all.iter().all(|it| standing_words(it).is_empty())
+    });
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 50);
+    assert_eq!(net(&ben).host_address, NAME);
+
+    crash(ben);
+    home.move_back();
+    let mut ben = restart(&mut ada, homes[1].path());
+    name_server(&mut ben, &numbers);
+    press(&mut ben, NetButton::GoBack);
+    until(&mut [&mut ada, &mut ben], "the search", |all| {
+        let sign = net(all[1]).lobby_sign(&setup(all[1]).content);
+        sign.is_some_and(|sign| sign.lines.join(" ").contains("ada.example"))
+    });
+    *numbers.lock().unwrap() = vec![home.addresses[0]];
+    until(&mut [&mut ada, &mut ben], "the match once more", |all| {
+        matches!(net(all[1]).view(), NetView::Playing(_))
+    });
+    let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+    assert_equal_worlds(&ran, 50);
 }
 
 #[test]
@@ -1489,6 +1897,11 @@ fn a_match_that_is_over_or_given_up_is_not_offered_again() {
     assert_eq!(tickets(home.path()), 0);
 }
 
+/// The tone of what `harness`'s setup screen says.
+fn tone(harness: &Harness) -> Option<Tone> {
+    setup(harness).notice.as_ref().map(Notice::tone)
+}
+
 /// Has `back`, whose game was closed, ask for its match, and returns what it reads in place of it.
 fn reads_on_the_way_back(partner: &mut Harness, back: &mut Harness) -> String {
     press(back, NetButton::GoBack);
@@ -1496,6 +1909,74 @@ fn reads_on_the_way_back(partner: &mut Harness, back: &mut Harness) -> String {
         is_on_choices(all[1])
     });
     failure(back).to_owned()
+}
+
+/// Ada's world goes wrong in a tick that Ben's game does not live to compare. The world that Ben's next
+/// game rebuilds shows it, and both sides read and write down what they would have in a running match.
+#[test]
+fn a_rebuilt_world_that_differs_is_written_down_on_both_sides() {
+    let records = tempfile::tempdir().unwrap();
+    let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [mut ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+    let is_recorded = |client: &mut Harness| {
+        client.app.world_mut().resource_mut::<NetTrial>().record_to = Some(records.path().into());
+    };
+    is_recorded(&mut ada);
+    let (mut ada, mut ben) = playing_from(ada, ben);
+    // Ada already has the turn for the next tick, and Ben's game has not run it.
+    until(&mut [&mut ada, &mut ben], "equal ticks", |all| {
+        all[0].world().current_tick == all[1].world().current_tick
+    });
+    let healthy = ada.world().current_tick;
+    shift_a_unit(&mut ada);
+    until(&mut [&mut ada], "a tick without Ben", |all| {
+        all[0].world().current_tick > healthy
+    });
+    assert!(!net(&ada).is_over());
+    crash(ben);
+
+    let mut ben = restart(&mut ada, homes[1].path());
+    is_recorded(&mut ben);
+    let bens_words = reads_on_the_way_back(&mut ada, &mut ben);
+    until(&mut [&mut ada, &mut ben], "the news", |all| {
+        net(all[0]).is_over()
+    });
+    let adas = net(&ada).match_sign().unwrap();
+    let files = std::fs::read_dir(records.path()).unwrap().count();
+    assert_eq!(adas.title, "The two games no longer agree");
+    assert!(
+        bens_words.starts_with("The two games no longer agree. The match with Ada has no winner."),
+        "{bens_words}"
+    );
+    assert_eq!(files, 2);
+    for home in &homes {
+        assert_eq!(tickets(home.path()), 0);
+    }
+    let read = |words: &str| {
+        let (_, path) = words.split_once("The match is recorded in ").unwrap();
+        MatchRecord::read(Path::new(path)).unwrap()
+    };
+    let records = [read(adas.lines.last().unwrap()), read(&bens_words)];
+    let [ours, theirs] = records.each_ref().map(|record| record.desync.unwrap());
+    assert_eq!(
+        (ours.tick, ours.ours, ours.theirs),
+        (theirs.tick, theirs.theirs, theirs.ours)
+    );
+    assert_eq!(records[1].ticks.len(), theirs.tick.0 as usize);
+
+    // The file of the one who stayed holds the tick in which it began.
+    let [adas_run, bens_run] = records
+        .each_ref()
+        .map(|record| replay(record, &assets()).unwrap());
+    let ticks = theirs.tick.0;
+    assert_eq!(bens_run.outcome, Outcome::Matches { ticks });
+    assert_eq!(bens_run.parts, Some(Vec::new()));
+    let first = sim_types::Tick(healthy + 1);
+    assert!(matches!(adas_run.outcome, Outcome::Differs { tick, .. } if tick == first));
+    let parts = adas_run.parts.unwrap();
+    assert!(parts
+        .iter()
+        .any(|part| part.as_str() == "units and structures"));
 }
 
 /// Ben's game crashes when Ada's already has the turn with their surrender, so that the match ends
@@ -1532,9 +2013,71 @@ fn a_player_whose_match_ended_without_them_reads_who_won() {
         let mut ben = restart(&mut ada, homes[1].path());
         assert_eq!(
             reads_on_the_way_back(&mut ada, &mut ben),
-            "Ada won the match. You surrendered."
+            "Ada's game says that Ada won the match: you surrendered."
         );
+        assert_eq!(tone(&ben), Some(Tone::Result));
         assert_eq!(tickets(homes[1].path()), 0);
+    }
+}
+
+/// One computer stands still for some seconds. The other player closes the window meanwhile, which gives
+/// the interrupted match up and leaves the ticket. The first one reads so, goes back to the setup screen, and
+/// can still say how the match ended, host or guest, until they turn to another match.
+#[test]
+fn a_player_who_was_told_that_the_other_gave_up_still_answers_from_the_setup_screen() {
+    for (host_closes, hosts_again) in [(false, false), (true, false), (false, true)] {
+        let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [ada, ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+        let (ada, ben) = playing_from(ada, ben);
+        let (mut stays, mut closes, home, [own, name]) = if host_closes {
+            (ben, ada, homes[0].path(), ["Ben", "Ada"])
+        } else {
+            (ada, ben, homes[1].path(), ["Ada", "Ben"])
+        };
+        let place = address(&stays).unwrap();
+        until(&mut [&mut closes], "an interruption", |all| {
+            session(all[0]).unwrap().outage_left().is_some()
+        });
+        close(&mut closes);
+        drop(closes);
+        assert_eq!(tickets(home), 1);
+        until(&mut [&mut stays], "the news", |all| net(all[0]).is_over());
+        let sign = net(&stays).match_sign().unwrap();
+        assert_eq!(sign.title, format!("{name} left the match"));
+        let mut screen = stays.app.world_mut().resource_mut::<SkirmishSetup>();
+        screen.request_open();
+        until(&mut [&mut stays], "the choices", |all| {
+            is_on_choices(all[0])
+        });
+        // Long enough for all that is said without being asked.
+        stays.step(60);
+        let waits = |client: &Harness| !client.app.world().resource::<Farewells>().is_empty();
+        assert!(waits(&stays), "it can be asked");
+        if hosts_again {
+            stays
+                .app
+                .world_mut()
+                .resource_mut::<NetTrial>()
+                .host_address = Some(place);
+            assert_eq!(host(&mut stays), place);
+            assert!(!waits(&stays));
+        }
+        let mut back = restart(&mut stays, home);
+        if hosts_again {
+            press(&mut back, NetButton::GoBack);
+            until(&mut [&mut stays, &mut back], "no answer", |all| {
+                searching_words(all[1]).contains("Nobody has answered yet.")
+            });
+            assert!(net(&stays).is_on(), "it waits for a guest");
+            continue;
+        }
+        let words = reads_on_the_way_back(&mut stays, &mut back);
+        assert_eq!(
+            words,
+            format!("You left the match with {own} while it was interrupted. It has no winner.")
+        );
+        assert_eq!(tone(&back), Some(Tone::Result));
+        assert_eq!(tickets(home), 0);
     }
 }
 
@@ -1557,6 +2100,7 @@ fn two_players_who_both_come_back_read_that_the_match_is_lost() {
             failure(client),
             format!("Your game and {peer}'s were both closed. The match cannot go on and has no winner.")
         );
+        assert_eq!(tone(client), Some(Tone::Result));
     }
     for home in homes {
         assert_eq!(tickets(home.path()), 0);
@@ -1606,6 +2150,7 @@ fn a_match_against_the_computer_leaves_the_offer_until_its_time_is_over() {
     ben.step(3);
     assert!(is_on_choices(&ben));
     assert!(failure(&ben).contains("match with Ada has run out"));
+    assert_eq!(tone(&ben), Some(Tone::Result));
     assert_eq!(tickets(home.path()), 0);
     // It is said once, and goes when the player picks something.
     let other = places(&ben).2;
@@ -1660,6 +2205,105 @@ fn a_match_given_up_is_over_for_the_other_player_too() {
     }
 }
 
+/// The host's address has changed while the guest's game was closed. The guest types the new one, in
+/// either family, and gives the match up.
+#[test]
+fn a_host_that_moved_hears_that_the_match_is_given_up() {
+    let mut families = vec![LOCAL];
+    match UdpSocket::bind("[::1]:0") {
+        Ok(_) => families.push("[::1]:0"),
+        Err(error) => println!("IPv6 is left out: this computer has none ({error})"),
+    }
+    for family in families {
+        let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [mut ada, mut ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+        let home = MovingHome::moving_to(family, host(&mut ada));
+        agree(&mut ada, &mut ben, home.addresses[0]);
+        play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+        crash(ben);
+        home.move_away();
+        let mut ben = restart(&mut ada, homes[1].path());
+        type_host_address(&mut ben, &home.addresses[1].to_string());
+        press(&mut ben, NetButton::GiveUp);
+        press(&mut ben, NetButton::YesGiveUp);
+        until(&mut [&mut ada, &mut ben], "the news", |all| {
+            net(all[0]).is_over()
+        });
+        assert_eq!(net(&ada).match_sign().unwrap().title, "Ben left the match");
+    }
+}
+
+/// Whoever is at the wrong address gets the word that gives the match up and nothing else.
+#[test]
+fn a_host_that_did_not_move_hears_of_giving_up_whatever_address_was_typed() {
+    let stranger = UdpSocket::bind(LOCAL).unwrap();
+    stranger.set_nonblocking(true).unwrap();
+    let wrong = stranger.local_addr().unwrap().to_string();
+    for typed in [wrong.as_str(), "http://ada", "nobody.invalid"] {
+        let (mut ada, [_, home]) = crashed_guest();
+        let mut ben = restart(&mut ada, home.path());
+        type_host_address(&mut ben, typed);
+        press(&mut ben, NetButton::GiveUp);
+        press(&mut ben, NetButton::YesGiveUp);
+        until(&mut [&mut ada, &mut ben], "the news", |all| {
+            net(all[0]).is_over()
+        });
+        assert_eq!(net(&ada).match_sign().unwrap().title, "Ben left the match");
+    }
+    let mut buffer = [0; 2_048];
+    let heard: Vec<_> = std::iter::from_fn(|| {
+        stranger
+            .recv(&mut buffer)
+            .ok()
+            .map(|it| buffer[..it].to_vec())
+    })
+    .collect();
+    let word = heard.first().expect("the word that gives the match up");
+    assert!(heard.iter().all(|it| it == word), "{heard:?}");
+}
+
+/// The host is cut off when the guest, who looks for it at the new address too, leaves the standing match
+/// or the way back into it. The first words are lost, and the host is at that address a moment later.
+#[test]
+fn a_host_that_moved_hears_that_the_guest_left_while_looking_for_it() {
+    for is_closed in [false, true] {
+        let homes = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [mut ada, mut ben] = [0, 1].map(|side| boot_with_tickets(homes[side].path()));
+        let home = MovingHome::new(host(&mut ada));
+        agree(&mut ada, &mut ben, home.addresses[0]);
+        play(&mut [&mut ada, &mut ben], 50, usize::MAX);
+        home.cut_off();
+        let new = home.addresses[1].to_string();
+        if is_closed {
+            crash(ben);
+            ben = restart(&mut ada, homes[1].path());
+            type_host_address(&mut ben, &new);
+            press(&mut ben, NetButton::GoBack);
+            until(&mut [&mut ada, &mut ben], "the way back", |all| {
+                address(all[1]).is_some()
+            });
+        } else {
+            until(&mut [&mut ada, &mut ben], "the field", |all| {
+                let sign = net(all[1]).match_sign();
+                sign.is_some_and(|sign| sign.buttons.contains(&NetButton::Seek))
+            });
+            type_host_address(&mut ben, &new);
+            press(&mut ben, NetButton::Seek);
+        }
+        ben.step(5);
+        assert!(net(&ben).is_on());
+        ben.app.world_mut().resource_mut::<NetScreens>().leave();
+        ben.step(5);
+        assert!(!net(&ben).is_on());
+        std::thread::sleep(Duration::from_millis(100));
+        home.move_away();
+        until(&mut [&mut ada, &mut ben], "the news", |all| {
+            net(all[0]).is_over()
+        });
+        assert_eq!(net(&ada).match_sign().unwrap().title, "Ben left the match");
+    }
+}
+
 /// Something else has the port of the closed game. A match given up is told from another port once
 /// the window closes, and one that is gone back into goes on from another port after a while.
 #[test]
@@ -1684,18 +2328,20 @@ fn a_port_that_stays_taken_keeps_nobody_from_going_back_or_giving_up() {
             go_back(&mut ada, &mut ben);
             assert_ne!(address(&ben).unwrap(), own);
             let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-            assert_equal_worlds(&ran, 40);
+            assert_equal_worlds(&ran, 50);
         }
     }
 }
 
 #[test]
-fn a_player_on_the_way_back_can_leave_before_an_answer_and_while_the_map_loads() {
+fn a_player_on_the_way_back_can_give_up_before_an_answer_and_while_the_map_loads() {
     let (mut ada, [_, home]) = crashed_guest();
     let mut ben = restart(&mut ada, home.path());
     press(&mut ben, NetButton::GoBack);
-    press(&mut ben, NetButton::Leave);
-    press(&mut ben, NetButton::YesLeave);
+    press(&mut ben, NetButton::Cancel);
+    assert_eq!(tickets(home.path()), 1);
+    press(&mut ben, NetButton::GiveUp);
+    press(&mut ben, NetButton::YesGiveUp);
     ben.step(2);
     assert!(is_on_choices(&ben));
     assert_eq!(tickets(home.path()), 0);
@@ -1769,7 +2415,7 @@ fn another_version_of_the_game_leaves_the_way_back_to_the_right_one() {
     assert!(is_on_choices(&wrong));
     go_back(&mut ada, &mut ben);
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 40);
+    assert_equal_worlds(&ran, 50);
     assert_eq!(tickets(home.path()), 1);
 }
 
@@ -1869,5 +2515,5 @@ fn clicking_on_at_one_place_never_ends_an_interrupted_match() {
     assert_eq!(net(&ben).parting(), None);
     assert!(!net(&ada).is_over());
     let ran = play(&mut [&mut ada, &mut ben], 50, usize::MAX);
-    assert_equal_worlds(&ran, 40);
+    assert_equal_worlds(&ran, 50);
 }

@@ -18,6 +18,7 @@
 //!   system withholds, is an error in either family: no port is half open without a word.
 //! - An address leaves here in one form ([`settled`]), so that equal ones compare equal.
 
+use crate::port::{Port, Way};
 use socket2::{Domain, Socket, Type};
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV6, UdpSocket};
@@ -55,7 +56,7 @@ fn half(address: SocketAddr, in_ipv6: bool) -> SocketAddr {
 }
 
 /// Opens `address` in its own family alone.
-fn open_one(address: SocketAddr) -> io::Result<UdpSocket> {
+fn open_one(address: SocketAddr) -> io::Result<Port> {
     let socket = if address.is_ipv6() {
         let socket = Socket::new(Domain::IPV6, Type::DGRAM, None)?;
         socket.set_only_v6(true)?;
@@ -64,15 +65,14 @@ fn open_one(address: SocketAddr) -> io::Result<UdpSocket> {
     } else {
         UdpSocket::bind(address)?
     };
-    socket.set_nonblocking(true)?;
-    Ok(socket)
+    Port::new(socket)
 }
 
 /// A UDP port of this computer, open in one family or both. No call blocks.
 #[derive(Debug, Default)]
 pub(crate) struct Sockets {
-    v4: Option<UdpSocket>,
-    v6: Option<UdpSocket>,
+    v4: Option<Port>,
+    v6: Option<Port>,
     /// Whether IPv6 was read last. They take turns, so a flood in one does not silence the other.
     read_v6: bool,
 }
@@ -96,14 +96,19 @@ impl Sockets {
         }
     }
 
-    /// Opens the half of `own` that speaks to `peer`.
+    /// Opens the half of `own` that speaks to `peer`. An `own` of the other family has none, which is
+    /// [`ErrorKind::AddrNotAvailable`].
     pub(crate) fn open_towards(own: SocketAddr, peer: SocketAddr) -> io::Result<Self> {
-        let socket = open_one(half(own, peer.is_ipv6()))?;
+        let own = half(own, peer.is_ipv6());
+        if own.is_ipv6() != peer.is_ipv6() {
+            return Err(ErrorKind::AddrNotAvailable.into());
+        }
+        let port = open_one(own)?;
         let mut sockets = Self::default();
-        if socket.local_addr()?.is_ipv6() {
-            sockets.v6 = Some(socket);
+        if own.is_ipv6() {
+            sockets.v6 = Some(port);
         } else {
-            sockets.v4 = Some(socket);
+            sockets.v4 = Some(port);
         }
         Ok(sockets)
     }
@@ -121,7 +126,7 @@ impl Sockets {
         }
         if self.v6.is_none() {
             self.v6 = match open_one(address) {
-                Ok(socket) => Some(socket),
+                Ok(port) => Some(port),
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -143,7 +148,7 @@ impl Sockets {
         self.v6 = self.v6.take().or(other.v6);
     }
 
-    fn of(&self, in_ipv6: bool) -> Option<&UdpSocket> {
+    fn of(&self, in_ipv6: bool) -> Option<&Port> {
         if in_ipv6 {
             self.v6.as_ref()
         } else {
@@ -151,41 +156,59 @@ impl Sockets {
         }
     }
 
+    /// Whether a port is open here in one family.
+    pub(crate) const fn has_family(&self, in_ipv6: bool) -> bool {
+        if in_ipv6 {
+            self.v6.is_some()
+        } else {
+            self.v4.is_some()
+        }
+    }
+
+    /// The local address in one family: `[::]` for IPv6 also where only that is open.
+    pub(crate) fn address_in(&self, in_ipv6: bool) -> Option<SocketAddr> {
+        self.of(in_ipv6)?.local_address().ok()
+    }
+
     /// The local address, `[::]` with the port if that is open in both families.
     pub(crate) fn local_address(&self) -> io::Result<SocketAddr> {
-        let socket = self.v6.as_ref().or(self.v4.as_ref());
-        socket.ok_or(ErrorKind::NotConnected)?.local_addr()
+        let port = self.v6.as_ref().or(self.v4.as_ref());
+        port.ok_or(ErrorKind::NotConnected)?.local_address()
     }
 
     /// Whether the half of `own` in one family is open here.
     pub(crate) fn has_half(&self, own: SocketAddr, in_ipv6: bool) -> bool {
-        self.of(in_ipv6)
-            .and_then(|socket| socket.local_addr().ok())
+        self.address_in(in_ipv6)
             .is_some_and(|address| address == half(own, in_ipv6))
     }
 
-    /// Reads one datagram, and where it came from. [`ErrorKind::WouldBlock`] if there is none.
-    pub(crate) fn receive(&mut self, buffer: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+    /// Reads one datagram, and the way it came. [`ErrorKind::WouldBlock`] if there is none.
+    pub(crate) fn receive(&mut self, buffer: &mut [u8]) -> io::Result<(usize, Way)> {
         for _ in 0..2 {
             self.read_v6 = !self.read_v6;
-            let Some(socket) = self.of(self.read_v6) else {
+            let port = if self.read_v6 {
+                &mut self.v6
+            } else {
+                &mut self.v4
+            };
+            let Some(port) = port else {
                 continue;
             };
-            match socket.recv_from(buffer) {
+            match port.receive(buffer) {
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {}
-                result => return result.map(|(length, sender)| (length, settled(sender))),
+                result => return result,
             }
         }
         Err(ErrorKind::WouldBlock.into())
     }
 
-    /// Sends one datagram. One that the system cannot take now is lost like any other, and so is
+    /// Sends one datagram along `way`. One that the system cannot take now is lost like any other, and so is
     /// one to a family that is not open here.
-    pub(crate) fn send(&self, datagram: &[u8], address: SocketAddr) -> io::Result<()> {
-        let Some(socket) = self.of(address.is_ipv6()) else {
+    pub(crate) fn send(&self, datagram: &[u8], way: Way) -> io::Result<()> {
+        let Some(port) = self.of(way.peer.is_ipv6()) else {
             return Ok(());
         };
-        match socket.send_to(datagram, address) {
+        match port.send(datagram, way) {
             Err(error) if is_final(System::HERE, error.raw_os_error()) => Err(error),
             _ => Ok(()),
         }

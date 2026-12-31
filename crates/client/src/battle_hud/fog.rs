@@ -45,7 +45,7 @@ use bevy::prelude::*;
 use super::model::HudModel;
 use crate::battle_pipeline::fog::{presence_of, BattleFog, Presence};
 use crate::battle_pipeline::session::BattleSession;
-use crate::battle_selection::BattleSelection;
+use crate::battle_selection::{BattleSelection, MapObjectId};
 use crate::bubble_shader::BubbleInstance;
 use crate::scene_controller::LiveBattleBubble;
 
@@ -85,7 +85,7 @@ pub fn refresh_battle_fog(
 }
 
 /// Hides what the viewer cannot see, and stops inspecting an enemy that has gone or gone
-/// undetected.
+/// undetected, or at a resource node the viewer has seen spent.
 ///
 /// A unit is judged at the position it is drawn at, which is what the player would see. Only a
 /// [`Presence::Shown`] unit's bubble is drawn: a shimmering unit's look is its shimmer effect.
@@ -104,6 +104,11 @@ pub fn apply_battle_fog(
     mut selection: ResMut<'_, BattleSelection>,
     mut bubbles: Query<'_, '_, (&mut BubbleInstance, &mut Visibility), With<LiveBattleBubble>>,
 ) {
+    if let (Some(MapObjectId::Node(node)), Some(fog)) = (selection.map_object(), fog.as_deref()) {
+        if fog.node_last_seen(node) == Some(0) {
+            selection.leave_map_object();
+        }
+    }
     for (mut bubble, mut visibility) in &mut bubbles {
         let presence = presence_of(fog.as_deref(), &bubble.0);
         visibility.set_if_neq(if presence.draws_bubble() {

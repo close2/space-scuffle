@@ -32,6 +32,8 @@ struct Lobby {
     peer: Option<Address>,
     /// The guests' programs and where they run.
     guests: Vec<(Address, Lockstep)>,
+    /// Where copies of all that the guests say come from too, if anywhere.
+    copier: Option<Address>,
     network: Network,
     now: u64,
     /// Sessions made so far, for tokens.
@@ -44,6 +46,7 @@ impl Lobby {
             host: Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
             peer: None,
             guests: Vec::new(),
+            copier: None,
             network: Network::new(weather, 9),
             now: 0,
             made: 0,
@@ -79,6 +82,9 @@ impl Lobby {
                 session.advance(FRAME);
                 while let Some(datagram) = session.outgoing() {
                     self.network.send(self.now, *address, HOST, &datagram);
+                    if let Some(copier) = self.copier {
+                        self.network.send(self.now, copier, HOST, &datagram);
+                    }
                 }
             }
         }
@@ -90,7 +96,7 @@ impl Lobby {
         if self.peer.is_some_and(|peer| peer != from) {
             if self.host.receive_from_elsewhere(datagram) {
                 self.peer = Some(from);
-            } else if let Some(answer) = self.host.answer_elsewhere(datagram) {
+            } else if let Some(answer) = self.host.answer_elsewhere(machine(from), datagram) {
                 self.network.send(self.now, HOST, from, &answer);
             }
             return;
@@ -400,5 +406,57 @@ fn who_does_not_receive_at_its_address_gets_no_question_and_short_answers() -> T
     assert_eq!(host.question(), None);
     host.receive(machine(0), &hello);
     assert!(host.question().is_some());
+    Ok(())
+}
+
+/// A second port of the guest's own router, or a program beside it, sends copies of all it says. The
+/// host may take one of them for the hello that its yes is for.
+#[test]
+fn a_guest_whose_hellos_are_copied_gets_its_match_in_whatever_order_they_arrive() -> TestResult {
+    let weather = Weather {
+        delay: 10,
+        jitter: 60,
+        ..Weather::CLEAR
+    };
+    for seed in 0..1_000 {
+        let mut lobby = Lobby::open(weather)?;
+        lobby.network = Network::new(weather, seed);
+        lobby.copier = Some(101);
+        lobby.join(1, "Ben")?;
+        lobby.run(SECOND)?;
+        lobby.say(true)?;
+        lobby.run(A_MOMENT)?;
+        assert!(offered(&lobby.host).is_some(), "seed {seed}");
+        assert!(offered(&lobby.guests[0].1).is_some(), "seed {seed}");
+        lobby.copier = None;
+        lobby.run(SECOND)?;
+        assert_eq!(lobby.peer, Some(1), "seed {seed}");
+    }
+    Ok(())
+}
+
+/// The guest's router, or the network it is in, changes just as the host says yes.
+#[test]
+fn a_guest_that_moves_before_the_offer_arrives_gets_it_where_it_is() -> TestResult {
+    for now_at in [101, 2] {
+        let mut lobby = Lobby::open(Weather::CLEAR)?;
+        lobby.network.log = Some(Vec::new());
+        lobby.join(1, "Ben")?;
+        lobby.run(SECOND)?;
+        lobby.say(true)?;
+        let log = lobby.network.log.take().unwrap_or_default();
+        let hello = log.iter().rfind(|(from, _, _)| *from == 1);
+        let (_, _, hello) = hello.ok_or("a hello")?;
+        lobby.take(1, hello);
+        assert_eq!(lobby.peer, Some(1));
+
+        // At another machine its pass is worth nothing, so a forged sender gets no offer.
+        let answer = lobby.host.answer_elsewhere(machine(2), hello);
+        assert!(answer.is_some_and(|answer| answer.len() < hello.len() / 2));
+        lobby.guests[0].0 = now_at;
+        lobby.run(A_MOMENT)?;
+        assert!(offered(&lobby.guests[0].1).is_some(), "at {now_at}");
+        assert_eq!(lobby.peer, Some(now_at));
+    }
     Ok(())
 }

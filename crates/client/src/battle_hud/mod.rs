@@ -12,13 +12,14 @@
 //! CollectIntent        battle_hud_system, battle_result_system, draw_match_notices, then
 //!                      lab_ui_system computes the world rectangle
 //!                      apply_hud_intent, before take_turns
-//! InputTurn            select_idle_worker and collect_card_keys, after collect_key_intent
+//! InputTurn            select_idle_worker, show_next_base and collect_card_keys, after collect_key_intent
 //! PreparePresentation  sync_live_battle_system, refresh_hud_model, refresh_battle_fog,
 //!                      apply_battle_fog, refresh_hud_focus, collect_battle_feed,
 //!                      refresh_command_card, refresh_queue_panel, refresh_result_screen,
 //!                      refresh_match_notices;
 //!                      sync_attack_snapshots after refresh_battle_fog
-//! Present              update_placement_preview, update_planned_sites, update_power_rings,
+//! Present              update_placement_preview, update_planned_sites, update_module_hosts,
+//!                      update_power_rings,
 //!                      update_zone_rings
 //! ```
 //! `apply_battle_fog` alone also runs under `Sandbox`, where there is no fog, because a housed
@@ -41,6 +42,7 @@
 
 pub mod actions;
 pub mod attack_snapshots;
+pub mod base_view;
 pub mod borrowed_letters;
 pub mod card;
 pub mod card_names;
@@ -56,6 +58,7 @@ pub mod idle_workers;
 pub mod look;
 pub mod match_notices;
 pub mod model;
+pub mod module_hosts;
 pub mod panels;
 pub mod placement;
 pub mod planned_sites;
@@ -77,6 +80,7 @@ use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
 use crate::bubble_look::BubbleLook;
 use crate::input_bindings::COMMAND_CARD_SLOTS;
+use crate::sound::volume::SoundVolume;
 use crate::unit_haze::UnitHaze;
 
 /// Visible rectangles of HUD surfaces and controls, in egui points, recorded each frame.
@@ -136,6 +140,8 @@ pub struct HudGeometry {
     pub match_notices: Option<egui::Rect>,
     /// The note saying why the site under the pointer is refused.
     pub site_note: Option<egui::Rect>,
+    /// The name, line and sentence of the watchtower or resource node looked at.
+    pub map_object_card: Option<egui::Rect>,
     /// The "No power" line at the top of the selection column.
     pub power_line: Option<egui::Rect>,
     /// The focused module's or served structure's line in the selection column.
@@ -186,6 +192,8 @@ pub struct HudGeometry {
     pub menu_looks: [Option<egui::Rect>; BubbleLook::ALL.len()],
     /// The match menu's choices of haze, in the order of [`UnitHaze::ALL`].
     pub menu_haze: [Option<egui::Rect>; UnitHaze::ALL.len()],
+    /// The match menu's volumes, in the order of [`SoundVolume::ALL`]; none in a game without sound.
+    pub menu_volumes: [Option<egui::Rect>; SoundVolume::ALL.len()],
     /// The button of the match menu that closes it.
     pub menu_close: Option<egui::Rect>,
     /// The button of the match menu that asks whether to give the match up.
@@ -266,6 +274,7 @@ impl Plugin for BattleHudPlugin {
             .init_resource::<model::HudModel>()
             .init_resource::<feed::BattleFeed>()
             .init_resource::<planned_sites::PlannedSiteMarkers>()
+            .init_resource::<module_hosts::ModuleHostMarkers>()
             .init_resource::<card::CommandCard>()
             .init_resource::<queue::QueuePanel>()
             .init_resource::<actions::HudIntent>()
@@ -281,7 +290,11 @@ impl Plugin for BattleHudPlugin {
             .init_resource::<held_back::PowerLosses>()
             .add_systems(
                 InputTurn,
-                (idle_workers::select_idle_worker, actions::collect_card_keys)
+                (
+                    idle_workers::select_idle_worker,
+                    base_view::show_next_base,
+                    actions::collect_card_keys,
+                )
                     .chain()
                     .after(collect_key_intent)
                     .run_if(resource_equals(BattleProfile::Player)),
@@ -313,6 +326,7 @@ impl Plugin for BattleHudPlugin {
                         .in_set(BattleSet::PreparePresentation),
                     placement::update_placement_preview.in_set(BattleSet::Present),
                     planned_sites::update_planned_sites.in_set(BattleSet::Present),
+                    module_hosts::update_module_hosts.in_set(BattleSet::Present),
                     // After the minimap's alerts, which empty their log for a new session.
                     held_back::report_power_losses
                         .after(crate::minimap::collect_alerts)

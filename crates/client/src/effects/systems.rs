@@ -746,12 +746,24 @@ fn dispatch_combat_event(
         };
         if let Some(handle) = runtime.spawn(catalog, &shot, now) {
             runtime.set_fog_clip(handle, clip);
+            runtime.set_shooter(handle, event.source());
         }
     }
     if let Some(ready) = spawn_request_struck(&event, struck_radius, tables, catalog)
         .and_then(|request| lines.push(request))
     {
         let burn = runtime.spawn(catalog, &ready, now);
+        if let (
+            Some(death),
+            CombatEventVisual::BubbleShatter {
+                is_dome: true,
+                unit_type,
+                ..
+            },
+        ) = (burn, &event)
+        {
+            runtime.set_fallen(death, *unit_type);
+        }
         // A held beam's burn follows the beam's end (review round 2, R3-1).
         if let (true, Some(burn), Some(beams)) = (held, burn, beams) {
             beams.attach_burn(&event, burn);

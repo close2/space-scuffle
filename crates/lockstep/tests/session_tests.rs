@@ -8,10 +8,10 @@
 mod network;
 
 use lockstep::{
-    CallError, EndReason, GoneHint, GuestConfig, LastGuest, Lockstep, Phase, Refusal, RulesDigest,
-    Step, SubmitError, Turn, Wait, LOADING_LIMIT, LOADING_SILENCE, MAX_COMMANDS_PER_TURN,
-    MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT, PAUSE_ALLOWANCE, PROTOCOL_VERSION,
-    RESUME_COUNTDOWN,
+    CallError, EndReason, GoneHint, GuestConfig, LastGuest, Lockstep, Outcome, Phase, Refusal,
+    RulesDigest, Side, Step, SubmitError, Turn, Wait, WonBy, LOADING_LIMIT, LOADING_SILENCE,
+    MAX_COMMANDS_PER_TURN, MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT, OUTAGE_NOTICE,
+    PAUSE_ALLOWANCE, PROTOCOL_VERSION, RESUME_COUNTDOWN,
 };
 use network::{
     guest_config, host_config, identity, label, machine, offered, play_due, Pair, TestResult,
@@ -107,6 +107,93 @@ fn a_match_over_a_poor_network_runs_at_full_speed() -> TestResult {
     Ok(())
 }
 
+/// Milliseconds between two frames of the host and of the guest: programs that draw one to three
+/// pictures a second, or fewer, against one of the same kind and against a quick one.
+const SLOW_FRAMES: [[u64; 2]; 14] = [
+    [300, 300],
+    [500, 500],
+    [1_000, 1_000],
+    [3_000, 3_000],
+    [300, 1_000],
+    [3_000, 500],
+    [15, 300],
+    [300, 15],
+    [15, 500],
+    [500, 15],
+    [15, 1_000],
+    [1_000, 15],
+    [15, 3_000],
+    [3_000, 15],
+];
+
+/// Ticks the slower side of `frame` can run in a minute: it catches up with at most a quarter of a
+/// second in each of its frames.
+fn most_ticks_a_minute(frame: [u64; 2]) -> u64 {
+    60_000 / frame[0].max(frame[1]) * (250 / 40)
+}
+
+/// A side that reads what arrived once in a long frame does not take the frame for the silence of the
+/// peer, or both would only say that they are there and wait for each other's turns.
+#[test]
+fn a_match_starts_and_goes_on_however_slowly_a_side_draws() -> TestResult {
+    for weather in [Weather::CLEAR, Weather::ROUGH] {
+        for frame in SLOW_FRAMES {
+            let is_poor = weather.loss > 0;
+            // A side that speaks every 3 s is silent for 6 s when one datagram is lost, which is an
+            // interruption.
+            if is_poor && frame.contains(&3_000) {
+                continue;
+            }
+            let mut pair = pair(weather)?;
+            pair.frame = frame;
+            let mut ledgers = <[Ledger; 2]>::default();
+            play(&mut pair, &mut ledgers, 60 * SECOND)?;
+            let before = ledgers.each_ref().map(|ledger| ledger.ticks);
+            play(&mut pair, &mut ledgers, 60 * SECOND)?;
+            let share = if is_poor { 70 } else { 95 };
+            let least = most_ticks_a_minute(frame) * share / 100;
+            for (ledger, before) in ledgers.iter().zip(before) {
+                let ran = ledger.ticks - before;
+                let is_enough = before > 0 && u64::from(ran) >= least;
+                assert!(is_enough, "{frame:?}: {before}, then {ran} of {least}");
+            }
+            assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+        }
+    }
+    Ok(())
+}
+
+/// Long frames of this side do not hide a peer that is gone: it is noticed a frame or two after the
+/// time that a quick side takes.
+#[test]
+fn a_side_that_draws_slowly_still_misses_a_silent_peer_in_time() -> TestResult {
+    // A frame counts as a second at most, so the slowest ones here are of that length.
+    for frame in SLOW_FRAMES.into_iter().filter(|it| !it.contains(&3_000)) {
+        let mut pair = pair(Weather::CLEAR)?;
+        pair.frame = frame;
+        let mut ledgers = <[Ledger; 2]>::default();
+        play(&mut pair, &mut ledgers, 30 * SECOND)?;
+        pair.network.weather.cut = true;
+        let heard = pair.network.sent.0;
+        let slack = Duration::from_millis(2 * frame[0].max(frame[1]));
+        play(&mut pair, &mut ledgers, OUTAGE_NOTICE + slack)?;
+        let is_missed = |side: &Lockstep| side.outage_left().is_some();
+        assert!(pair.sides.iter().all(is_missed), "{frame:?}");
+        // Little is said to it meanwhile: its socket may have to keep that.
+        play(&mut pair, &mut ledgers, 60 * SECOND)?;
+        let said = pair.network.sent.0 - heard;
+        assert!(said < 20_000, "{frame:?}: {said} bytes");
+        play(
+            &mut pair,
+            &mut ledgers,
+            OUTAGE_LIMIT.saturating_sub(60 * SECOND),
+        )?;
+        let lost = Some(&EndReason::TimedOut);
+        assert_eq!(pair.sides.each_ref().map(end), [lost, lost], "{frame:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn on_a_good_network_the_delay_shrinks_to_its_least() -> TestResult {
     let mut pair = pair(Weather::CLEAR)?;
@@ -196,6 +283,30 @@ fn an_outage_of_minutes_is_waited_out_and_an_endless_one_ends_the_match() -> Tes
     Ok(())
 }
 
+/// A side says little to a silent peer, but often enough that nobody waits for it once the line is
+/// back.
+#[test]
+fn a_match_goes_on_half_a_second_after_a_short_cut() -> TestResult {
+    for cut in (1..=20).map(|quarters| quarters * SECOND / 4) {
+        let mut pair = pair(Weather::CLEAR)?;
+        let mut ledgers = <[Ledger; 2]>::default();
+        play(&mut pair, &mut ledgers, 5 * SECOND)?;
+        pair.network.weather.cut = true;
+        play(&mut pair, &mut ledgers, cut)?;
+        let stood = ledgers.each_ref().map(|ledger| ledger.ticks);
+        pair.network.weather.cut = false;
+        play(&mut pair, &mut ledgers, SECOND * 6 / 10)?;
+        let is_heard = |side: &Lockstep| side.outage_left().is_none();
+        assert!(pair.sides.iter().all(is_heard), "{cut:?}");
+        // One that seemed as long as the countdown is followed by it.
+        if cut + SECOND / 2 < RESUME_COUNTDOWN {
+            let goes_on = |side: usize| ledgers[side].ticks > stood[side];
+            assert!(goes_on(0) && goes_on(1), "{cut:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Both sides stand once more after a long interruption and not after a hiccup, whichever ways of
 /// the line had failed, and whether or not one side was away without noticing it.
 #[test]
@@ -264,11 +375,10 @@ fn a_stranger_cannot_take_the_peers_place() -> TestResult {
     play(&mut pair, &mut ledgers, 5 * SECOND)?;
     // What the guest sends now is read on its way and lost; what it sends later arrives.
     let mut attempts = Vec::new();
-    for _ in 0..20 {
+    while attempts.len() < 20 {
         pair.sides[1].advance(Duration::from_millis(40));
         attempts.extend(std::iter::from_fn(|| pair.sides[1].outgoing()));
     }
-    assert!(attempts.len() >= 20);
     play(&mut pair, &mut ledgers, SECOND)?;
     // The line fails, and the stranger offers copies, a changed copy, and a hello of its own.
     pair.network.weather.cut = true;
@@ -288,11 +398,11 @@ fn a_stranger_cannot_take_the_peers_place() -> TestResult {
     assert_eq!(pair.sides[0].outage_left(), left, "it is no sign of life");
     // Eve is answered like anybody, and says nothing about Ben.
     let hello = attempts.last().ok_or("a hello")?;
-    assert!(pair.sides[0].answer_elsewhere(hello).is_some());
+    assert!(pair.sides[0].answer_elsewhere(machine(7), hello).is_some());
     assert_eq!(pair.sides[0].gone_hint(), None);
     // As Ben she changes what the host reads, and nothing else.
     let hello = Lockstep::join(guest_config("b")?, 3).outgoing();
-    let answer = pair.sides[0].answer_elsewhere(&hello.ok_or("a hello")?);
+    let answer = pair.sides[0].answer_elsewhere(machine(7), &hello.ok_or("a hello")?);
     assert!(answer.is_some());
     assert_eq!(pair.sides[0].gone_hint(), Some(GoneHint::AsksAgain));
     assert_eq!(pair.sides[0].outage_left(), left);
@@ -357,7 +467,7 @@ fn a_host_that_still_plays_gives_no_hint_and_the_peers_return_takes_one_back() -
     for _ in 0..1_000 {
         play(&mut pair, &mut ledgers, Duration::from_millis(5))?;
         for (_, datagram) in pair.network.arrivals(pair.now, there) {
-            assert_eq!(pair.sides[0].answer_elsewhere(&datagram), None);
+            assert_eq!(pair.sides[0].answer_elsewhere(machine(7), &datagram), None);
             pair.sides[0].receive_from_elsewhere(&datagram);
         }
     }
@@ -368,7 +478,7 @@ fn a_host_that_still_plays_gives_no_hint_and_the_peers_return_takes_one_back() -
     pair.network.weather.cut = true;
     play(&mut pair, &mut ledgers, 5 * SECOND)?;
     assert!(pair.sides[0]
-        .answer_elsewhere(&hello.ok_or("a hello")?)
+        .answer_elsewhere(machine(7), &hello.ok_or("a hello")?)
         .is_some());
     assert_eq!(pair.sides[0].gone_hint(), Some(GoneHint::AsksAgain));
     pair.network.weather.cut = false;
@@ -417,9 +527,12 @@ fn whoever_waits_out_an_outage_learns_at_its_end_that_the_other_has_left() -> Te
     pair.address[1] = 7;
     play(&mut pair, &mut ledgers, 3 * SECOND)?;
     assert_eq!(end(&pair.sides[0]), Some(&EndReason::PeerGaveUp));
-    let sent = pair.network.sent;
+    let before = pair.network.sent;
     play(&mut pair, &mut ledgers, 10 * SECOND)?;
-    assert_eq!(pair.network.sent, sent, "both know, so both are silent");
+    // Both know. The host shows once a second that it can still be asked, in case the guest's window was
+    // closed, and nobody answers that.
+    let datagrams = pair.network.sent.1 - before.1;
+    assert!((9..=11).contains(&datagrams), "{datagrams}");
     assert!(pair.sides[1].take_farewell().is_none());
     Ok(())
 }
@@ -476,11 +589,11 @@ fn a_strangers_goodbye_ends_nothing_and_a_farewell_answers_no_stranger() -> Test
         assert_eq!(end(side), None);
     }
 
-    let read = std::iter::from_fn(|| {
+    let mut read = Vec::new();
+    while read.len() < 20 {
         honest.sides[0].advance(Duration::from_millis(40));
-        honest.sides[0].outgoing()
-    });
-    let read: Vec<_> = read.take(20).collect();
+        read.extend(honest.sides[0].outgoing());
+    }
     let guest = &mut honest.sides[1];
     guest.receive(machine(0), &read[19]);
     guest.leave();
@@ -505,6 +618,17 @@ fn an_agreed_match_that_never_loads_is_given_up() -> TestResult {
     Ok(())
 }
 
+/// Computers without a graphics card took up to 91 s to load a match, and weaker ones exist.
+#[test]
+fn a_load_of_four_minutes_still_starts_the_match() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    pair.run(240 * SECOND, |_, _| Ok(()))?;
+    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+    play(&mut pair, &mut ledgers, 10 * SECOND)?;
+    assert_goes_on(&mut pair, &mut ledgers)
+}
+
 #[test]
 fn a_side_that_vanishes_while_it_loads_is_missed() -> TestResult {
     for side in 0..2 {
@@ -516,6 +640,25 @@ fn a_side_that_vanishes_while_it_loads_is_missed() -> TestResult {
         assert_eq!(end(&pair.sides[1 - side]), None);
         pair.run(2 * SECOND, |_, _| Ok(()))?;
         assert_eq!(end(&pair.sides[1 - side]), Some(&EndReason::TimedOut));
+    }
+    Ok(())
+}
+
+/// A computer without a graphics card stood still for 52 s over the first picture.
+#[test]
+fn a_side_that_stands_still_while_it_loads_is_waited_for() -> TestResult {
+    for side in 0..2 {
+        let mut pair = pair(Weather::ROUGH)?;
+        let mut ledgers = <[Ledger; 2]>::default();
+        pair.run(3 * SECOND, |_, _| Ok(()))?;
+        assert!(pair.sides.iter().all(|side| offered(side).is_some()));
+        pair.asleep[side] = true;
+        play(&mut pair, &mut ledgers, 60 * SECOND)?;
+        let waiting = pair.sides[1 - side].next_tick();
+        assert_eq!(waiting, Step::Wait(Wait::Loading));
+        pair.asleep[side] = false;
+        play(&mut pair, &mut ledgers, 10 * SECOND)?;
+        assert_goes_on(&mut pair, &mut ledgers)?;
     }
     Ok(())
 }
@@ -545,6 +688,22 @@ fn a_pause_stops_both_and_its_time_is_limited() -> TestResult {
     assert!(ledgers[1].ticks > resumed + 1_000);
     assert_eq!(pair.sides[0].set_paused(true), Err(CallError::CannotPause));
     assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+    Ok(())
+}
+
+/// A match that has not begun is not interrupted, so the time that is told of a pause must run.
+#[test]
+fn a_pause_counts_while_the_other_side_loads_in_silence() -> TestResult {
+    let mut pair = pair(Weather::CLEAR)?;
+    pair.run(3 * SECOND, |_, _| Ok(()))?;
+    pair.asleep[1] = true;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, SECOND)?;
+    pair.sides[0].set_paused(true)?;
+    play(&mut pair, &mut ledgers, 20 * SECOND)?;
+    assert_eq!(pair.sides[0].outage_left(), None);
+    let left = pair.sides[0].pause_left().ok_or("a match")?;
+    assert!(left.abs_diff(PAUSE_ALLOWANCE) >= 19 * SECOND, "{left:?}");
     Ok(())
 }
 
@@ -597,6 +756,32 @@ fn either_side_may_leave_while_the_match_loads_and_the_other_hears_it() -> TestR
         pair.sides[side].leave();
         pair.run(SECOND, |_, _| Ok(()))?;
         assert_eq!(end(&pair.sides[1 - side]), Some(&EndReason::PeerLeft));
+    }
+    Ok(())
+}
+
+/// What belongs to another stage of the match does not pass for the truth: a match that runs was built by
+/// both, and one that has not begun has no winner.
+#[test]
+fn a_word_out_of_its_time_is_no_more_than_leaving() -> TestResult {
+    for side in 0..2 {
+        let mut running = pair(Weather::ROUGH)?;
+        let mut ledgers = <[Ledger; 2]>::default();
+        play(&mut running, &mut ledgers, 5 * SECOND)?;
+        running.sides[side].decline();
+        play(&mut running, &mut ledgers, 2 * SECOND)?;
+        assert_eq!(end(&running.sides[1 - side]), Some(&EndReason::PeerLeft));
+
+        let mut loading = pair(Weather::ROUGH)?;
+        loading.run(3 * SECOND, |_, _| Ok(()))?;
+        assert!(offered(&loading.sides[1 - side]).is_some());
+        loading.sides[side].set_outcome(Outcome::Won {
+            winner: Side::Own,
+            by: WonBy::Destruction,
+        });
+        loading.sides[side].leave();
+        loading.run(SECOND, |_, _| Ok(()))?;
+        assert_eq!(end(&loading.sides[1 - side]), Some(&EndReason::PeerLeft));
     }
     Ok(())
 }

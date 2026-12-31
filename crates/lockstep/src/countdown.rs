@@ -13,6 +13,8 @@
 //! both sides' turns.
 //!
 //! # Invariants
+//! - The other side's word starts at most [`MOST_HEARD`] of them, so it cannot hold the match up for
+//!   ever. Beyond that a tick still waits for its turn, as after any silence.
 //! - No tick passes and no turn is sealed, so orders given meanwhile count from the first tick on,
 //!   as those given in a pause do.
 
@@ -26,6 +28,10 @@ pub const RESUME_COUNTDOWN: Duration = Duration::from_secs(5);
 /// countdown itself takes nobody has turned away yet.
 pub(crate) const COUNTED_SILENCE: Duration = RESUME_COUNTDOWN;
 
+/// Most countdowns that the peer's word starts here on one connection: three minutes of them, as long
+/// as it may pause. A line that fails that often for [`COUNTED_SILENCE`] each time is no line to play on.
+const MOST_HEARD: u8 = 36;
+
 /// See the [module docs](self).
 #[derive(Debug, Default)]
 pub(crate) struct Countdown {
@@ -34,6 +40,8 @@ pub(crate) struct Countdown {
     started: u8,
     /// How many the peer has, as far as this side has heard.
     heard: u8,
+    /// How often its word has started one here.
+    granted: u8,
 }
 
 impl Countdown {
@@ -52,13 +60,11 @@ impl Countdown {
     pub(crate) const fn hear(&mut self, started: u8) {
         if started != self.heard {
             self.heard = started;
-            self.left = RESUME_COUNTDOWN;
+            if self.granted < MOST_HEARD {
+                self.granted += 1;
+                self.left = RESUME_COUNTDOWN;
+            }
         }
-    }
-
-    /// Ends it at once.
-    pub(crate) const fn stop(&mut self) {
-        self.left = Duration::ZERO;
     }
 
     pub(crate) const fn pass(&mut self, elapsed: Duration) {
@@ -72,5 +78,25 @@ impl Countdown {
         } else {
             Some(self.left)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_peer_that_counts_down_again_and_again_holds_the_match_up_for_minutes_only() {
+        let mut countdown = Countdown::default();
+        let mut stood = Duration::ZERO;
+        for number in (1..=u8::MAX).cycle().take(1_000) {
+            countdown.hear(number);
+            stood += countdown.left().unwrap_or_default();
+            countdown.pass(RESUME_COUNTDOWN);
+        }
+        assert_eq!(stood, RESUME_COUNTDOWN * u32::from(MOST_HEARD));
+        // What this side sees itself counts as before.
+        countdown.start();
+        assert_eq!(countdown.left(), Some(RESUME_COUNTDOWN));
     }
 }

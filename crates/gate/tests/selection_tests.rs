@@ -496,6 +496,46 @@ fn quick_keeps_only_the_changed_crates_fast_targets() -> Result<(), GateError> {
     Ok(())
 }
 
+#[test]
+fn quick_runs_the_slow_client_targets_whose_sources_a_change_touches() -> Result<(), GateError> {
+    let repo = Repo::load()?;
+    let slow = |paths: &[&str]| -> Result<BTreeSet<TargetId>, GateError> {
+        let selection = repo.select(Tier::Quick, paths)?;
+        assert_eq!(count(&selection, TestClass::Gpu), 0, "{paths:?}");
+        Ok(of_class(&selection, TestClass::Slow))
+    };
+    let ids = |names: &[&str]| names.iter().map(|name| id(name)).collect::<BTreeSet<_>>();
+    // 73348efca changed this file and turned `local_player_tests` red on main, unseen.
+    assert_eq!(
+        slow(&["crates/client/src/battle_hud/match_notices.rs"])?,
+        ids(&[
+            "client/lib",
+            "client/battle_hud_tests",
+            "client/battle_result_tests",
+            "client/local_player_tests",
+        ])
+    );
+    // The words of a network match: not the 7 minutes of `net_session_tests`.
+    assert_eq!(
+        slow(&["crates/client/src/skirmish/network/view.rs"])?,
+        ids(&[
+            "client/lib",
+            "client/skirmish_network_tests",
+            "client/skirmish_setup_tests",
+        ])
+    );
+    let wiring = slow(&["crates/client/src/skirmish/network/link.rs"])?;
+    assert!(
+        wiring.contains(&id("client/net_session_tests")),
+        "{wiring:?}"
+    );
+    // A test's own file.
+    let test = slow(&["crates/client/tests/net_session_tests.rs"])?;
+    assert_eq!(test, ids(&["client/net_session_tests"]));
+    assert_eq!(slow(&["crates/sim_core/src/lib.rs"])?, BTreeSet::new());
+    Ok(())
+}
+
 /// The real text of `path` in this checkout.
 fn real_text(path: &str) -> Result<String, GateError> {
     let full = root().join(path);

@@ -4,10 +4,11 @@
 //!
 //! The ticks and commands come from the client's own clock and queue, or in a network match from
 //! its session ([`NetMatch`]); how a tick runs is the same. That holds for the ticks of a match that
-//! a player whose game was closed runs again too: only what they would show and tell is dropped.
+//! a player whose game was closed runs again too, on a thread of their own ([`PastRun`]): only what
+//! they would show and tell is dropped.
 
 use std::fmt::Write;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bevy::prelude::*;
 use lockstep::Turn;
@@ -24,13 +25,10 @@ use super::commands::{
     retain_present_recipients, SessionGeneration, SubmissionError, SubmissionSequence,
 };
 use super::fog::BattleFog;
+use super::past::PastRun;
 use super::session::BattleSession;
 use super::timeline::TimelineError;
 use crate::net_match::NetMatch;
-
-/// Time one frame spends on running a match again: long enough that drawing takes the smaller part,
-/// and short enough that the progress moves and a button answers.
-const REPLAY_SLICE: Duration = Duration::from_millis(40);
 
 /// Original authoritative admission result with local request correlation.
 #[derive(Debug, Clone)]
@@ -115,6 +113,12 @@ pub enum PipelineError {
     /// The network session refused a report that belongs to its own turn.
     #[error("network session: {0}")]
     Network(#[from] lockstep::CallError),
+    /// The operating system refused the thread that runs the past of a match again.
+    #[error("no thread could be started to run the match again: {0}")]
+    PastThread(#[source] std::io::Error),
+    /// That thread ended without a result.
+    #[error("running the match again stopped before its end")]
+    PastStopped,
     /// Outcome identity did not refer to the actual executed command.
     #[error("battle outcome does not match its executed command at tick {tick}, index {index}")]
     Outcome {
@@ -192,9 +196,6 @@ impl BattleSession {
         ) -> Result<(), crate::media::ClientMediaError>,
     ) -> Result<(), PipelineError> {
         self.begin_frame(&mut validate_media)?;
-        if net.is_replaying() {
-            return self.replay_net(world, net, &mut validate_media);
-        }
         self.commands
             .send_pending(&mut self.rejected, |command| net.submit(command))?;
         for _ in 0..BattleClockPolicy::default().ticks_per_frame {
@@ -240,31 +241,48 @@ impl BattleSession {
         self.run_tick(world, validate_media)
     }
 
-    /// Runs recorded ticks of `net` again for [`REPLAY_SLICE`], and takes this side's place in the
-    /// match after the last. What happened in them is news to nobody, so nothing of it is kept.
-    fn replay_net(
+    /// Has the recorded ticks of `net` run again by a [`PastRun`], which has the world meanwhile, and
+    /// takes this side's place in the match after the last.
+    /// # Errors
+    /// As [`Self::advance`]. The caller must then leave the match.
+    pub(super) fn replay_net(
         &mut self,
-        world: &mut SimWorld,
         net: &mut NetMatch,
-        validate_media: &mut impl FnMut(
+        mut validate_media: impl FnMut(
             &sim_types::RenderSnapshot,
         ) -> Result<(), crate::media::ClientMediaError>,
     ) -> Result<(), PipelineError> {
-        let begun = Instant::now();
-        while begun.elapsed() < REPLAY_SLICE {
-            self.check_boundary(world)?;
-            self.frames.preflight_next_tick()?;
-            let Some(turn) = net.next_recorded() else {
-                net.rejoin(Tick(world.current_tick), world.last_checksum());
-                break;
-            };
-            self.run_turn(world, turn, validate_media)?;
-            net.note_ran(&self.input, world.last_checksum());
+        self.begin_frame(&mut validate_media)?;
+        if let Some(world) = self.take_world() {
+            self.past = Some(PastRun::start(self, world)?);
         }
-        self.clear_evidence();
-        self.frames.forget_events();
+        if let Some(past) = &mut self.past {
+            past.follow(net);
+        }
+        if let Some(past) = self.past.take_if(|past| past.is_finished()) {
+            let (past, result) = past.finish(net)?;
+            self.adopt(*past);
+            result?;
+            self.validate_output(&mut validate_media)?;
+            let current = self.frames.current();
+            net.rejoin(current.tick, current.checksum);
+        }
         self.frames.hold_exact();
         self.frames.present(1.0)?;
+        Ok(())
+    }
+
+    /// Runs the tick of `turn`, one of the past, and forgets what happened in it.
+    pub(super) fn run_past_turn(
+        &mut self,
+        world: &mut SimWorld,
+        turn: Turn,
+    ) -> Result<(), PipelineError> {
+        self.check_boundary(world)?;
+        self.frames.preflight_next_tick()?;
+        self.run_turn(world, turn, &mut |_| Ok(()))?;
+        self.clear_evidence();
+        self.frames.forget_events();
         Ok(())
     }
 
@@ -486,7 +504,7 @@ pub fn advance_battle_ticks(
     let awaited = net.as_deref().is_some_and(NetMatch::awaits_start);
     let mut net = net.as_deref_mut().filter(|net| net.is_started());
     if let Some(net) = &mut net {
-        if failed || session.world().is_none() || !net.drives(session.commands.generation()) {
+        if failed || !session.has_battle() || !net.drives(session.commands.generation()) {
             net.leave();
         }
     }
@@ -503,7 +521,7 @@ pub fn advance_battle_ticks(
     // so closing the menu ends only the menu's.
     let paused = lab.battle_paused || setup.is_some_and(|setup| setup.menu_open);
     let speed = lab.simulation_speed;
-    if session.world().is_none() {
+    if !session.has_battle() {
         return;
     }
     let before = session.frames.current().tick;
@@ -518,6 +536,7 @@ pub fn advance_battle_ticks(
     };
     // A network match goes on under a hidden tab and a loading screen: the other player waits.
     let result = match &mut net {
+        Some(net) if net.is_replaying() => session.replay_net(net, validate),
         Some(net) => session.advance_committed_net(net, validate),
         None => session.advance_committed(time.delta(), active, paused, speed, validate),
     };

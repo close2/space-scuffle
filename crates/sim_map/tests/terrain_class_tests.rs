@@ -45,14 +45,17 @@ mod bevel;
 mod diagonal;
 #[path = "support/mesh_laws.rs"]
 mod mesh_laws;
+#[path = "support/way.rs"]
+mod way;
+use way::way_exists;
 
 use diagonal::{abyss, ground, ramp_cell};
 use mesh_laws::{check_mesh_laws, check_runs};
 use sim_map::{
     CellFlags, GameMap, MapCell, MapError, NavMesh, PathRequestWithVision, Pathfinder, RampDir,
-    TerrainClass, TriangleKind,
+    StructureFootprint, TerrainClass, TriangleKind,
 };
-use sim_types::{SimScalar, SimVec2};
+use sim_types::{EntityId, SimScalar, SimVec2};
 
 /// The classes of the shipped catalog (plan D-1): ground, the cliff walker's step and the cliff
 /// jumper's.
@@ -475,7 +478,7 @@ fn the_pathfinder_holds_one_mesh_per_class() {
     );
     let req = request(unknown, point(3.5, 2.5), point(9.5, 2.5));
     assert_eq!(
-        pathfinder.find_path_with_vision(&map, &req).err(),
+        pathfinder.reaches(&map, &req).err(),
         Some(MapError::UnknownTerrainClass { class: unknown })
     );
     assert_eq!(
@@ -493,41 +496,89 @@ fn the_pathfinder_holds_one_mesh_per_class() {
     );
 }
 
-/// A class routes straight over a cliff it may step and around one it may not; ground takes the
-/// ramp. The segment predicate of each class's mesh agrees.
+/// A mesh is built when it is first read, but describes the map of the last
+/// `recompute_clearance`: two changes with no read between them, a change of the map after it
+/// that nobody announced, and a pathfinder made from a copy of the map between the change and
+/// the read all give the mesh an eager build of that state gives.
 #[test]
-fn each_class_routes_on_its_own_mesh() {
+fn a_mesh_read_late_describes_the_last_announced_map() {
+    let mut map = class_fixture();
+    let mut pathfinder = Pathfinder::with_classes(&map, &CLASSES);
+    let version = pathfinder.nav_version();
+    let site = StructureFootprint::square(2, 2);
+    let digests = |pathfinder: &Pathfinder| {
+        CLASSES.map(|class| {
+            let mesh = pathfinder.navmesh_for(class).expect("a held class");
+            mesh.map(NavMesh::digest)
+        })
+    };
+    let eager = |map: &GameMap| {
+        CLASSES.map(|class| {
+            NavMesh::build_for(map, class)
+                .ok()
+                .map(|mesh| mesh.digest())
+        })
+    };
+    let bare = eager(&map);
+    assert_eq!(digests(&pathfinder), bare, "the first state");
+
+    map.place_structure(EntityId(1), (12, 10), site)
+        .expect("open ground");
+    pathfinder.recompute_clearance(&map);
+    let one = eager(&map);
+    map.place_structure(EntityId(2), (15, 10), site)
+        .expect("open ground");
+    pathfinder.recompute_clearance(&map);
+    assert_eq!(pathfinder.nav_version(), version.wrapping_add(2));
+    let two = eager(&map);
+    assert!(one != two && one != bare, "each change shows in the mesh");
+
+    let copy = map.clone();
+    map.remove_structure(EntityId(1)).expect("placed above");
+    // Ground's mesh is read now, the others after the next unannounced change.
+    assert_eq!(pathfinder.navmesh().map(NavMesh::digest), two[0]);
+    map.remove_structure(EntityId(2)).expect("placed above");
+    assert_eq!(digests(&pathfinder), two);
+    assert_eq!(digests(&Pathfinder::with_classes(&copy, &CLASSES)), two);
+
+    pathfinder.recompute_clearance(&map);
+    assert_eq!(digests(&pathfinder), bare, "the read meshes are replaced");
+}
+
+/// A class walks straight over a cliff it may step and has no way over one it may not; ground
+/// takes the ramp. The segment predicate of each class's mesh agrees.
+#[test]
+fn each_class_finds_its_way_on_its_own_mesh() {
     let map = class_fixture();
     let [g, s1, s2] = CLASSES;
     let mut pathfinder = Pathfinder::with_classes(&map, &[s1, s2]);
     let (low, high) = (point(3.5, 2.5), point(9.5, 2.5));
-    let ground = pathfinder
-        .find_path_with_vision(&map, &request(g, low, high))
-        .expect("ground reaches level 2 by the ramp");
-    assert!(ground.waypoints.len() > 2, "ground turns towards the ramp");
-    assert!(ground
-        .waypoints
-        .iter()
-        .any(|w| w.y > SimScalar::from_num(3)));
+    assert!(
+        !pathfinder.segment_is_passable(&map, &request(g, low, high), low, high),
+        "ground does not step the cliff"
+    );
+    assert!(
+        way_exists(&mut pathfinder, &map, request(g, low, high)),
+        "ground reaches level 2 by the ramp"
+    );
     for class in [s1, s2] {
-        let route = pathfinder
-            .find_path_with_vision(&map, &request(class, low, high))
-            .expect("a cliff class steps the one-level cliff");
-        assert_eq!(route.waypoints, [low, high], "{class:?} walks straight");
-        assert!(pathfinder.segment_is_passable(&map, &request(class, low, high), low, high));
+        assert!(
+            pathfinder.segment_is_passable(&map, &request(class, low, high), low, high),
+            "{class:?} walks straight over the one-level cliff"
+        );
+        assert!(way_exists(&mut pathfinder, &map, request(class, low, high)));
     }
-    assert!(!pathfinder.segment_is_passable(&map, &request(g, low, high), low, high));
-    // The level-3 plateau: only step 2 reaches it; step 1 and ground find no route.
+    // The level-3 plateau: only step 2 reaches it; step 1 and ground have no way.
     let (outside, plateau) = (point(15.5, 2.5), point(20.5, 2.5));
-    let jumper = pathfinder
-        .find_path_with_vision(&map, &request(s2, outside, plateau))
-        .expect("step 2 crosses the two-level cliff");
-    assert_eq!(jumper.waypoints, [outside, plateau]);
+    let jump = request(s2, outside, plateau);
+    assert!(
+        pathfinder.segment_is_passable(&map, &jump, outside, plateau),
+        "step 2 crosses the two-level cliff"
+    );
+    assert!(way_exists(&mut pathfinder, &map, jump));
     for class in [g, s1] {
         assert!(
-            pathfinder
-                .find_path_with_vision(&map, &request(class, outside, plateau))
-                .is_err(),
+            !way_exists(&mut pathfinder, &map, request(class, outside, plateau)),
             "{class:?} has no way onto the level-3 plateau"
         );
     }

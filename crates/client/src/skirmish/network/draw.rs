@@ -44,6 +44,9 @@ const FIELD_SIZE: f32 = 18.0;
 /// Longest text the port field takes, in characters.
 const PORT_CHARACTERS: usize = 5;
 
+/// Width of the field of a sign, in points: enough for an IPv6 address with its port.
+const SIGN_FIELD_WIDTH: f32 = 420.0;
+
 /// Text size of a sign's title, in points.
 const TITLE_SIZE: f32 = 26.0;
 
@@ -138,18 +141,62 @@ fn draw_field(
     text: &mut String,
     (hint, characters): (&str, usize),
 ) -> Option<egui::Rect> {
+    let field = add_field(ui, forms, (key, title), text, (hint, characters), true);
+    visible(&field, ui.clip_rect())
+}
+
+/// One line for the address of a host, under `title` as [`draw_field`] has it. Returns where it is, and
+/// whether Enter was pressed in it, for which the caller does what its button does.
+///
+/// The field keeps the keyboard then: an address that was wrong can be corrected, and neither this
+/// press nor the next key reaches the match behind the field.
+fn draw_address(
+    ui: &mut egui::Ui,
+    forms: &Forms<'_>,
+    names: (&str, &str),
+    text: &mut String,
+    hint: &str,
+) -> (Option<egui::Rect>, bool) {
+    let field = add_field(ui, forms, names, text, (hint, ADDRESS_CHARACTERS), false);
+    // The key of the number pad is the same one to egui. A key that is held asks once.
+    let is_enter = |event: &egui::Event| {
+        matches!(
+            event,
+            egui::Event::Key {
+                key: egui::Key::Enter,
+                pressed: true,
+                repeat: false,
+                ..
+            }
+        )
+    };
+    let entered = field.has_focus() && ui.input(|input| input.events.iter().any(is_enter));
+    (visible(&field, ui.clip_rect()), entered)
+}
+
+/// Adds the line [`draw_field`] and [`draw_address`] draw. Enter ends the typing if `enter_leaves`.
+fn add_field(
+    ui: &mut egui::Ui,
+    forms: &Forms<'_>,
+    (key, title): (&str, &str),
+    text: &mut String,
+    (hint, characters): (&str, usize),
+    enter_leaves: bool,
+) -> egui::Response {
+    let enter = egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::Enter);
     ui.label(forms.words(title, forms::LINE_SIZE, look::MUTED));
     let field = egui::TextEdit::singleline(text)
         .id_salt(key)
         .hint_text(hint)
         .char_limit(characters)
+        .return_key(enter_leaves.then_some(enter))
         .font(forms.strong_format(FIELD_SIZE, look::BRIGHT).font_id)
         .text_color(look::BRIGHT)
         .margin(egui::vec2(forms.points(8.0), forms.points(6.0)))
         .desired_width(f32::INFINITY);
     let field = ui.add(field);
     ui.add_space(forms.points(8.0));
-    visible(&field, ui.clip_rect())
+    field
 }
 
 /// Draws what a host types.
@@ -165,21 +212,24 @@ pub(in crate::skirmish) fn draw_host_fields(
     ui.label(HOST_NOTE);
 }
 
-/// Draws what a guest types.
+/// Draws what a guest types. Returns whether they pressed Enter in the address, which is as good as
+/// `Join`.
 pub(in crate::skirmish) fn draw_guest_fields(
     ui: &mut egui::Ui,
     forms: &Forms<'_>,
     entry: &mut Entry,
     geometry: &mut NetGeometry,
-) {
+) -> bool {
     geometry.name = draw_name(ui, forms, entry);
-    geometry.address = draw_field(
+    let (place, entered) = draw_address(
         ui,
         forms,
         ("address", "Address of the host"),
         &mut entry.address,
-        ("192.168.1.20", ADDRESS_CHARACTERS),
+        "192.168.1.20",
     );
+    geometry.address = place;
+    entered
 }
 
 /// How much `kind` stands out among `buttons`: what most players press next is the main one.
@@ -193,6 +243,7 @@ fn weight(kind: NetButton, buttons: &[NetButton]) -> Weight {
         NetButton::Accept
         | NetButton::GoBack
         | NetButton::Resume
+        | NetButton::Seek
         | NetButton::WaitAgain
         | NetButton::Keep
         | NetButton::Setup => Weight::Main,
@@ -267,11 +318,13 @@ fn draw_sides(ui: &mut egui::Ui, forms: &Forms<'_>, sign: &Sign, faces: &Faction
 }
 
 /// Draws `sign` with its lines `size` points high, and returns the button that was pressed. The
-/// buttons take input if `ready`.
+/// buttons take input if `ready`. Its field, if it has one, changes `typed`, and Enter there presses
+/// the button that takes the address.
 pub(in crate::skirmish) fn draw_sign(
     ui: &mut egui::Ui,
     forms: &Forms<'_>,
     (sign, size): (&Sign, f32),
+    typed: &mut String,
     faces: &FactionFaces,
     ready: bool,
     geometry: &mut NetGeometry,
@@ -287,6 +340,20 @@ pub(in crate::skirmish) fn draw_sign(
                 Some(_) => {}
                 None => draw_line(ui, forms, (line, size), &sign.aloud),
             }
+        }
+        if let Some(title) = &sign.field {
+            let width = forms.points(SIGN_FIELD_WIDTH).min(ui.available_width());
+            ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+                ui.vertical(|ui| {
+                    let entered;
+                    (geometry.address, entered) =
+                        draw_address(ui, forms, ("host", title), typed, "");
+                    if entered && ready {
+                        let mut buttons = sign.buttons.iter().copied();
+                        pressed = buttons.find(|button| button.takes_address());
+                    }
+                });
+            });
         }
         ui.add_space(forms.points(8.0));
         let gap = ui.spacing().item_spacing.x;
@@ -379,13 +446,15 @@ pub(in crate::skirmish) fn match_sign_system(
                     .sum::<f32>();
                 ui.set_width(SIGN_WIDTH.max(row).min(world.width()));
                 let sign = (&sign, forms::LINE_SIZE);
-                draw_sign(ui, &forms, sign, &faces, ready, &mut geometry)
+                let typed = &mut net.host_address;
+                draw_sign(ui, &forms, sign, typed, &faces, ready, &mut geometry)
             });
             sheet.inner
         });
     geometry.sign = Some(area.response.rect);
     match area.inner {
         Some(NetButton::Resume) => net.set_paused(false),
+        Some(NetButton::Seek) => net.seek(),
         Some(NetButton::WaitAgain) => {
             net.wait_again();
             setup.request_open();

@@ -244,6 +244,18 @@ fn a_desync_is_written_once_each_time_with_its_tick_and_checksums() -> TestResul
         assert_eq!(record.desync, Some(desync));
         assert_eq!(record.header.build, build_label());
     }
+    // The first package given to players writes format 1, which has no count of the world's parts.
+    let mut older = log.encode(Some(desync));
+    older.truncate(older.len() - 8);
+    let mut setup = Vec::new();
+    played.header.setup.encode(&mut setup);
+    let build = played.header.build.as_str().len();
+    let count_at = 8 + 1 + 1 + build + 8 + 1 + setup.len() + 1 + 20;
+    assert_eq!(older.remove(count_at), 0);
+    older[8] = 1;
+    let record = MatchRecord::decode(&sealed(older))?;
+    assert_eq!((record.desync, record.parts.len()), (Some(desync), 0));
+    assert_eq!(record.ticks.len(), played.ticks.len());
     // A folder that cannot be made is an error for the screen to show.
     let file = folder.path().join("a_file");
     std::fs::write(&file, "")?;

@@ -1,4 +1,5 @@
-//! Runs the record of a match again and says where its checksum differs from the recorded one.
+//! Runs the record of a match again and says where its checksum differs from the recorded one, and
+//! in which parts of the world if the record was written because two games parted.
 //!
 //! # Responsibility
 //! The command line of [`client::command_replay`]:
@@ -11,6 +12,7 @@ use std::process::ExitCode;
 
 use client::command_log::MatchRecord;
 use client::command_replay::{replay, Outcome, Replay};
+use lockstep::Label;
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1).map(PathBuf::from);
@@ -50,15 +52,19 @@ fn run(file: &Path, assets: Option<PathBuf>) -> Result<bool, Box<dyn std::error:
     );
     if let Some(desync) = record.desync {
         println!(
-            "the two games parted at tick {}: {:016x} on the recording machine, {:016x} on the other",
+            "the two games were found to differ at tick {}: {:016x} on the recording machine, {:016x} on the other",
             desync.tick.0, desync.ours, desync.theirs
         );
     }
-    let Replay { outcome, notes } = replay(&record, &assets)?;
+    let Replay {
+        outcome,
+        parts,
+        notes,
+    } = replay(&record, &assets)?;
     for note in notes {
         println!("note: {note}");
     }
-    Ok(match outcome {
+    let equals = match outcome {
         Outcome::Matches { ticks } => {
             println!("this run matches the record at every tick up to {ticks}");
             true
@@ -80,5 +86,23 @@ fn run(file: &Path, assets: Option<PathBuf>) -> Result<bool, Box<dyn std::error:
             }
             false
         }
-    })
+    };
+    let last = record.ticks.len();
+    match parts.as_deref() {
+        None if record.desync.is_some() => {
+            println!("the record does not hold the parts of the recording machine's world");
+        }
+        None => {}
+        Some([]) => {
+            println!("no part of the world differs from the recording machine's at tick {last}");
+        }
+        Some(parts) => {
+            let names: Vec<_> = parts.iter().map(Label::as_str).collect();
+            println!(
+                "the world differs from the recording machine's at tick {last} in: {}",
+                names.join(", ")
+            );
+        }
+    }
+    Ok(equals)
 }

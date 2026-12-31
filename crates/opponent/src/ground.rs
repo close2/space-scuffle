@@ -6,7 +6,8 @@
 //!
 //! # How it fits
 //! Read once, at an opponent's first decision, from terrain and node places, which are public. The
-//! expansion chooses among the fields; the army asks whether a target can be walked to.
+//! expansion chooses among the fields; the army asks whether a target can be walked to. The client
+//! opens a match on the field [`field_beside`] a player's hall.
 //!
 //! # Invariants
 //! - Structures and standing nodes are not judged, so no answer tells anything about them.
@@ -14,6 +15,7 @@
 
 use crate::economy::BASE_RADIUS;
 use crate::sight::{cell_of, Sight};
+use sim_map::GameMap;
 use sim_types::{ResourceKind, ResourceNodeId, SimScalar, SimVec2};
 use std::collections::BTreeSet;
 
@@ -26,7 +28,7 @@ const REACH_CELLS: u32 = 5;
 
 /// A group of mineral nodes and the gas nodes beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Field {
+pub struct Field {
     /// The mean place of the mineral nodes, world units.
     pub centre: SimVec2,
     /// The mineral nodes with their places.
@@ -65,17 +67,7 @@ impl Ground {
     /// The field a hall at `place` mines: the one whose nearest mineral node is nearest, within a
     /// base's radius.
     pub fn field_at(&self, place: SimVec2) -> Option<usize> {
-        let distance = |field: &Field| {
-            let nodes = field.minerals.iter();
-            nodes.map(|(_, node)| node.distance(place)).min()
-        };
-        self.fields
-            .iter()
-            .enumerate()
-            .filter_map(|(index, field)| Some((distance(field)?, index)))
-            .filter(|(distance, _)| *distance <= BASE_RADIUS)
-            .min()
-            .map(|(_, index)| index)
+        nearest_field(&self.fields, place)
     }
 
     /// Whether a walker at `from` can come within [`REACH_CELLS`] of `place`, by terrain alone.
@@ -102,6 +94,40 @@ impl Ground {
             .copied()
             .filter(|region| *region > 0)
     }
+}
+
+/// The index of the field of `fields` whose nearest mineral node is nearest to `place`, within a
+/// base's radius.
+fn nearest_field(fields: &[Field], place: SimVec2) -> Option<usize> {
+    let distance = |field: &Field| {
+        let nodes = field.minerals.iter();
+        nodes.map(|(_, node)| node.distance(place)).min()
+    };
+    fields
+        .iter()
+        .enumerate()
+        .filter_map(|(index, field)| Some((distance(field)?, index)))
+        .filter(|(distance, _)| *distance <= BASE_RADIUS)
+        .min()
+        .map(|(_, index)| index)
+}
+
+/// The resource field of `map` that a hall at `place` (world units) mines, `None` where no
+/// mineral node is within a base's radius.
+#[must_use]
+pub fn field_beside(map: &GameMap, place: SimVec2) -> Option<Field> {
+    let mut fields = fields(nodes(map));
+    let index = nearest_field(&fields, place)?;
+    Some(fields.swap_remove(index))
+}
+
+/// Every resource node of `map` with its kind and centre, world units.
+pub(crate) fn nodes(
+    map: &GameMap,
+) -> impl Iterator<Item = (ResourceNodeId, ResourceKind, SimVec2)> + '_ {
+    (0_u32..)
+        .zip(map.resources())
+        .map(|(index, node)| (ResourceNodeId(index), node.kind, node.pos))
 }
 
 /// The row-major index of a cell, `None` beside the map. A cell above it has an index past the

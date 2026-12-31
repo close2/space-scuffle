@@ -53,6 +53,7 @@ mod wave;
 
 pub use brain::Opponent;
 pub use error::OpponentError;
+pub use ground::{field_beside, Field};
 pub use level::{Level, LevelSet, LEVELS_FILE, LEVELS_FORMAT_VERSION};
 pub use library::{
     load_opponents, LoadedOpponent, OpponentSlot, ScriptEntry, ScriptLibrary, SCRIPTS_DIRECTORY,

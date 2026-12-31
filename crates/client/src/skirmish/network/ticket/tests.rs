@@ -1,6 +1,8 @@
 //! What a ticket's file survives, who gets it, and when it goes. The wiring to a real match is
 //! tested in `tests/net_session_tests.rs`.
 
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+
 use lockstep::{Seat, Slug};
 use sim_types::PlayerSlot;
 use tempfile::TempDir;
@@ -29,6 +31,7 @@ fn ticket(role: Role) -> Result<ReturnTicket, AnyError> {
         role,
         own: "0.0.0.0:7250".parse()?,
         peer: "192.168.0.7:40000".parse()?,
+        host_name: None,
         setup: MatchSetup {
             map: Slug::new("canyon")?,
             map_digest: RulesDigest(8),
@@ -91,6 +94,14 @@ fn the_longest_names_fit_the_limit_on_a_file() -> TestResult {
     }
     long.own = "[::]:1".parse()?;
     long.peer = "[2001:db8::1]:1".parse()?;
+    let name = [
+        &*"c".repeat(63),
+        &"d".repeat(63),
+        &"e".repeat(63),
+        &"f".repeat(61),
+    ]
+    .join(".");
+    long.host_name = Some(JoinAddress::named(&name, 7250).ok_or("a name")?);
     drop(folder.write(long.clone())?);
     let taken = folder.take(&long.identity)?.ok_or("a ticket")?;
     assert_eq!(*taken.ticket(), long);
@@ -164,6 +175,38 @@ fn a_ticket_of_another_build_or_rules_waits_for_its_own_version() -> TestResult 
     Ok(())
 }
 
+/// What a version before the host's name was kept has written.
+#[test]
+fn a_ticket_without_the_name_of_the_host_still_leads_back() -> TestResult {
+    let (_home, folder) = folder()?;
+    let good = ticket(Role::Guest)?;
+    let mut content = good.encode();
+    content.truncate(content.len() - 8);
+    content[MAGIC.len()] = NAMELESS_FORMAT;
+    let key = KEY.to_le_bytes();
+    let at = content.windows(8).position(|it| it == key).ok_or("a key")?;
+    assert_eq!(content.remove(at + key.len()), 0, "no name");
+    content.extend_from_slice(&xxh64(&content, 0).to_le_bytes());
+    leave(&folder, "older.ticket", &content)?;
+    let held = folder.take(&good.identity)?.ok_or("a ticket")?;
+    assert_eq!(*held.ticket(), good);
+    Ok(())
+}
+
+#[test]
+fn the_name_of_a_host_is_kept_and_an_address_is_none() -> TestResult {
+    let (_home, folder) = folder()?;
+    let mut named = ticket(Role::Guest)?;
+    named.host_name = Some(JoinAddress::parse("ada.example.org:7300")?);
+    drop(folder.write(named.clone())?);
+    let held = folder.take(&named.identity)?.ok_or("a ticket")?;
+    assert_eq!(*held.ticket(), named);
+    for text in ["192.168.0.7", "2001:db8::1", ""] {
+        assert_eq!(JoinAddress::named(text, 7250), None, "{text}");
+    }
+    Ok(())
+}
+
 /// A later version may write another format, and this one must not take its ticket for damage.
 #[test]
 fn a_ticket_in_an_unknown_format_is_left_until_nobody_waits() -> TestResult {
@@ -233,9 +276,28 @@ fn no_text_of_a_ticket_tells_the_key() -> TestResult {
 const RUNS: Course = Course::Runs { interrupted: false };
 const INTERRUPTED: Course = Course::Runs { interrupted: true };
 
-/// The files left after a match went through `courses`, one a frame, and the program then closed if
-/// `closes`, or else crashed.
-fn left_after(courses: &[Course], closes: bool) -> Result<usize, AnyError> {
+/// How a program ends.
+#[derive(Debug, Clone, Copy)]
+enum End {
+    /// With an `AppExit`, as the window's button does it.
+    Exit,
+    /// Its world is dropped and nothing else, as after Cmd+Q on a Mac.
+    Drop,
+    Panic,
+}
+
+/// Has a panic drop `keeper`.
+fn crash(keeper: TicketKeeper) {
+    let crashed = catch_unwind(AssertUnwindSafe(move || {
+        let _gone = keeper;
+        resume_unwind(Box::new("a crash"));
+    }));
+    assert!(crashed.is_err());
+}
+
+/// The files left after a match went through `courses`, one a frame, and the program then ended by
+/// `end`.
+fn left_after(courses: &[Course], end: End) -> Result<usize, AnyError> {
     let (_home, folder) = folder()?;
     let mut keeper = TicketKeeper::default();
     for &course in courses {
@@ -247,18 +309,22 @@ fn left_after(courses: &[Course], closes: bool) -> Result<usize, AnyError> {
             usize::from(matches!(course, Course::Runs { .. } | Course::Lost))
         );
     }
-    if closes {
-        keeper.close();
+    match end {
+        End::Exit => {
+            keeper.close();
+            drop(keeper);
+        }
+        End::Drop => drop(keeper),
+        End::Panic => crash(keeper),
     }
-    drop(keeper);
     Ok(count(&folder))
 }
 
 #[test]
 fn a_ticket_stays_only_while_the_other_player_waits() -> TestResult {
-    let crash = false;
-    let closed = true;
-    for (courses, closes, left) in [
+    let crash = &[End::Panic][..];
+    let closed = &[End::Exit, End::Drop][..];
+    for (courses, ends, left) in [
         (&[Course::Ahead][..], crash, 0),
         (&[Course::Ahead, RUNS], crash, 1),
         (&[RUNS], closed, 0),
@@ -268,8 +334,10 @@ fn a_ticket_stays_only_while_the_other_player_waits() -> TestResult {
         (&[RUNS, INTERRUPTED, Course::Over], closed, 0),
         (&[RUNS, Course::Over, Course::Over], crash, 0),
     ] {
-        let found = left_after(courses, closes)?;
-        assert_eq!(found, left, "{courses:?}, closes: {closes}");
+        for &end in ends {
+            let found = left_after(courses, end)?;
+            assert_eq!(found, left, "{courses:?}, {end:?}");
+        }
     }
     Ok(())
 }
@@ -309,7 +377,7 @@ fn a_match_entered_again_has_the_ticket_of_its_new_addresses() -> TestResult {
     let mut keeper = TicketKeeper::carrying(folder.write(old.clone())?);
     keeper.follow(Some(&folder), RUNS, Duration::ZERO, || Some(new.clone()));
     assert_eq!(count(&folder), 1);
-    drop(keeper);
+    crash(keeper);
     let held = folder.take(&old.identity)?.ok_or("a ticket")?;
     assert_eq!(*held.ticket(), new);
     Ok(())
@@ -326,7 +394,7 @@ fn a_player_with_a_new_address_is_found_there() -> TestResult {
     keeper.follow(Some(&folder), RUNS, Duration::ZERO, || Some(first));
     keeper.follow(Some(&folder), RUNS, BEAT, || Some(moved.clone()));
     assert_eq!(count(&folder), 1);
-    drop(keeper);
+    crash(keeper);
     assert_eq!(*folder.take(&own)?.ok_or("a ticket")?.ticket(), moved);
     Ok(())
 }

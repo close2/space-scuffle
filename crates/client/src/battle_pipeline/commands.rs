@@ -2,14 +2,14 @@
 //! local sequence identities are captured at submission; execution revalidates
 //! those same actors rather than silently substituting a later UI selection.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt::Write;
 
 use bevy::prelude::Resource;
 use lockstep::{SubmitError, Turn};
 use sim_core::production::WarpInAdmissionError;
 use sim_core::upgrades::OVERCLOCK_ABILITY_SLUG;
-use sim_core::{movement::MovementLayer, Entity, SimWorld, UnitArchetype};
+use sim_core::{movement::MovementLayer, Entity, SimWorld, UnitArchetype, MAX_QUEUED_ORDERS};
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, Attribute, EntityId,
     FilterAlliance, FollowKind, HealedVital, PlayerCommand, PlayerId, SimScalar, SimVec2,
@@ -17,6 +17,7 @@ use sim_types::{
 };
 
 use crate::battle_input::context_order::SmartPlan;
+use crate::sound::cues::{Cue, Cues};
 
 /// Successful session-commit identity, independent of ticks and recycled entity IDs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -95,6 +96,10 @@ pub enum SubmissionError {
     /// The match has ended, so nothing further can be ordered. Looking around still works.
     #[error("the match is over")]
     MatchOver,
+    /// A unit holds [`MAX_QUEUED_ORDERS`] orders, so one queued behind them is left out. Told
+    /// once until it has room again; the simulation leaves the order out by itself.
+    #[error("a unit's order queue is full")]
+    OrderQueueFull,
     /// This player was defeated in a match that continues without them.
     #[error("{0:?} has been defeated")]
     PlayerDefeated(PlayerId),
@@ -298,6 +303,55 @@ pub struct RejectedSubmission {
     pub reason: SubmissionError,
 }
 
+/// What the interface sounds like when `order` is admitted; `None` for one that sends nobody anywhere.
+const fn order_cue(order: &UnitOrder) -> Option<Cue> {
+    match order {
+        UnitOrder::Move { .. }
+        | UnitOrder::Harvest { .. }
+        | UnitOrder::ReturnCargo
+        | UnitOrder::Construct { .. }
+        | UnitOrder::Load { .. }
+        | UnitOrder::LoadUnit { .. }
+        | UnitOrder::UnloadAt { .. }
+        | UnitOrder::SetRally { .. }
+        | UnitOrder::Follow {
+            kind: FollowKind::Move,
+            ..
+        } => Some(Cue::OrderMove),
+        UnitOrder::AttackMove { .. }
+        | UnitOrder::AttackTarget { .. }
+        | UnitOrder::Follow {
+            kind: FollowKind::AcquireMove,
+            ..
+        } => Some(Cue::OrderAttack),
+        UnitOrder::Build { .. } | UnitOrder::WarpIn { .. } => Some(Cue::Place),
+        _ => None,
+    }
+}
+
+/// Whether a unit carries `order` out itself. The others switch or cancel something, are for what a
+/// structure makes, or name no unit.
+const fn is_unit_order(order: &UnitOrder) -> bool {
+    !matches!(
+        order,
+        UnitOrder::Idle
+            | UnitOrder::Produce { .. }
+            | UnitOrder::Research { .. }
+            | UnitOrder::CancelConstruction
+            | UnitOrder::CancelProduction { .. }
+            | UnitOrder::CancelMorph
+            | UnitOrder::CancelChannel
+            | UnitOrder::SetRally { .. }
+            | UnitOrder::HangarBuild
+            | UnitOrder::HangarCancelLast
+            | UnitOrder::SetHangarAutoBuild { .. }
+            | UnitOrder::SetCreepGeneration { .. }
+            | UnitOrder::SetAutocast { .. }
+            | UnitOrder::WarpIn { .. }
+            | UnitOrder::Surrender
+    )
+}
+
 /// Persistent pending commands and cached human-readable submission status.
 #[derive(Resource, Default)]
 pub struct BattleCommandQueue {
@@ -311,6 +365,12 @@ pub struct BattleCommandQueue {
     /// How many submissions [`Self::reject`] has recorded this session.
     refusals: u64,
     latest_refusal: Option<SubmissionError>,
+    /// The orders admitted that have a sound of the interface.
+    cues: Cues,
+    /// How many orders to units were admitted.
+    unit_orders: u64,
+    /// The units whose full queue the player has been told of.
+    full_queues: BTreeSet<EntityId>,
 }
 
 impl BattleCommandQueue {
@@ -327,6 +387,7 @@ impl BattleCommandQueue {
         self.status.clear();
         self.refusals = 0;
         self.latest_refusal = None;
+        self.full_queues.clear();
         Ok(())
     }
 
@@ -344,6 +405,18 @@ impl BattleCommandQueue {
             .map(|pending| (pending.sequence, &pending.command))
     }
 
+    /// The orders admitted so far that have a sound of the interface.
+    #[must_use]
+    pub const fn cues(&self) -> &Cues {
+        &self.cues
+    }
+
+    /// How many orders were admitted that a unit carries out itself, and answers.
+    #[must_use]
+    pub const fn unit_orders(&self) -> u64 {
+        self.unit_orders
+    }
+
     /// Returns the pending count without consuming intent on paused/no-tick frames.
     #[must_use]
     pub fn pending_len(&self) -> usize {
@@ -354,6 +427,12 @@ impl BattleCommandQueue {
     #[must_use]
     pub fn status(&self) -> &str {
         &self.status
+    }
+
+    /// Notes that the key of a button was pressed and did what the button does, so that it sounds as
+    /// the mouse on that button.
+    pub fn note_press(&mut self) {
+        self.cues.give(Cue::Click);
     }
 
     /// Records an immediate UI/controller rejection without changing the simulation.
@@ -390,7 +469,7 @@ impl BattleCommandQueue {
     ) -> Result<SubmissionSequence, SubmissionError> {
         let generation = self.generation.ok_or(SubmissionError::NotReady)?;
         validate(world, &command)?;
-        self.capture(generation, command, None)
+        self.capture(world, generation, command, None)
     }
 
     /// Whether `player` can give the match up now: it goes on, they are still in it, and no
@@ -435,6 +514,7 @@ impl BattleCommandQueue {
     /// Appends one admitted command in FIFO order and reports the queue.
     fn capture(
         &mut self,
+        world: &SimWorld,
         generation: SessionGeneration,
         command: PlayerCommand,
         mode: Option<PendingMode>,
@@ -444,6 +524,12 @@ impl BattleCommandQueue {
             .checked_add(1)
             .ok_or(SubmissionError::SequenceExhausted)?;
         let sequence = SubmissionSequence(next);
+        let order = &command.order;
+        self.unit_orders += u64::from(is_unit_order(order));
+        if let Some(cue) = order_cue(order) {
+            self.cues.give(cue);
+        }
+        let newly_full = self.note_full_queues(world, &command);
         self.pending.push_back(PendingCommand {
             generation,
             sequence,
@@ -453,7 +539,25 @@ impl BattleCommandQueue {
         self.next_sequence = next;
         self.status.clear();
         super::status::write_order_count(&mut self.status, self.pending.len(), "queued");
+        if newly_full {
+            self.reject(&SubmissionError::OrderQueueFull);
+        }
         Ok(sequence)
+    }
+
+    /// Whether `command` gives a unit an order that it has no room for and whose player has not
+    /// been told of that yet. An order that is not queued empties the queue.
+    fn note_full_queues(&mut self, world: &SimWorld, command: &PlayerCommand) -> bool {
+        let mut news = false;
+        for &id in &command.entities {
+            let queued = world.entities.get(&id).map(|unit| unit.order_queue.len());
+            if command.queue && queued.is_some_and(|orders| orders >= MAX_QUEUED_ORDERS) {
+                news |= self.full_queues.insert(id);
+            } else {
+                self.full_queues.remove(&id);
+            }
+        }
+        news
     }
 
     /// Sends the switch of `mode_name` in `direction` to every member of `selection` that can
@@ -523,7 +627,7 @@ impl BattleCommandQueue {
                 },
                 queue: queued,
             };
-            last = Ok(self.capture(generation, command, Some(PendingMode { direction }))?);
+            last = Ok(self.capture(world, generation, command, Some(PendingMode { direction }))?);
         }
         last
     }
@@ -601,7 +705,7 @@ impl BattleCommandQueue {
                 queue: cast.queued,
             };
             validate(world, &command)?;
-            last = Ok(self.capture(generation, command, None)?);
+            last = Ok(self.capture(world, generation, command, None)?);
         }
         last
     }
@@ -774,7 +878,7 @@ impl BattleCommandQueue {
         let mut last = None;
         for command in commands {
             if !command.entities.is_empty() {
-                last = Some(self.capture(generation, command, None)?);
+                last = Some(self.capture(world, generation, command, None)?);
             }
         }
         last.ok_or(SubmissionError::EmptySelection)
@@ -818,7 +922,7 @@ impl BattleCommandQueue {
         }
         let mut last = None;
         for command in commands {
-            last = Some(self.capture(generation, command, None)?);
+            last = Some(self.capture(world, generation, command, None)?);
         }
         last.ok_or(SubmissionError::EmptySelection)
     }

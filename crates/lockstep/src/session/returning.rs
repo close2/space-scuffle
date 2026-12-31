@@ -11,7 +11,8 @@
 //!   offer, so by somebody who has the proof and receives at the address the record goes to.
 //! - Whoever comes back speaks to the address the partner had. A partner that has moved shows with its
 //!   hello that it waits ([`waiting_proof`]) and is answered where it is now. It is written to there
-//!   once its offer or a newer update came from there, both of which need this session's token.
+//!   once its offer, a newer update or the news of the end came from there, which all need this
+//!   session's token. So does one that is asked at a second address (`UdpLink::look_at`).
 //! - A returning side that hears nothing for [`PLACE_NOTICE`] says its [`Message::Return`] again beside
 //!   the rest, because it may have moved and nothing else shows the partner where it is before it
 //!   plays. The partner believes it only once the address it knows has been silent for
@@ -23,7 +24,7 @@
 //!   back is no worse than the first. A way back that ends before any of the record has come says no
 //!   goodbye, so that there can be another.
 
-use super::{EndReason, Lockstep, Phase, Role, Stage, JOIN_LIMIT, MAX_REPLIES, OUTAGE_LIMIT};
+use super::{EndReason, Lockstep, Phase, Role, Stage, MAX_REPLIES, OUTAGE_LIMIT, RECORD_PAUSE};
 use crate::again::{renewed, MatchKey};
 use crate::door::QUESTION_SILENCE;
 use crate::farewell::Farewell;
@@ -33,7 +34,7 @@ use crate::identity::MatchSetup;
 use crate::link::Link;
 use crate::message::{Coming, Goodbye, Message, Piece, OPEN_KEY};
 use crate::outcome::{NoWinner, Outcome, Side};
-use crate::play::{Play, Standing, Turn, Violation};
+use crate::play::{Desync, Play, Standing, Turn, Violation};
 use crate::rejoin::{comes_back, read_package, write_package, History, RejoinError, ReturnStage};
 use crate::transfer::{Arrivals, Shipment};
 use sim_types::Tick;
@@ -92,11 +93,13 @@ impl Returning {
     /// Why the way back ends once the partner has been silent for `silence`, if it does, and what the
     /// partner is told. Before any of the record has come it is told nothing: it may have let this
     /// session in all the same, and a goodbye would end the match that the player may ask for again.
+    /// Until then this side asks for as long as any partner waits. A caller that knows since when this
+    /// one does ends that sooner ([`Lockstep::stop_looking`]).
     pub(super) fn ending(&self, silence: Duration) -> Option<(EndReason, Option<Goodbye>)> {
         let (limit, reason, goodbye) = if self.is_heard() {
             (OUTAGE_LIMIT, EndReason::TimedOut, Some(Goodbye::TimedOut))
         } else {
-            (JOIN_LIMIT, EndReason::NoAnswer, None)
+            (OUTAGE_LIMIT, EndReason::NoAnswer, None)
         };
         (silence >= limit).then_some((reason, goodbye))
     }
@@ -129,11 +132,12 @@ impl Returning {
         (self.is_heard() && silence >= PLACE_NOTICE).then(|| self.ask(token))
     }
 
-    /// Whether `datagram` is the partner's first offer or an update newer than every one before, so
-    /// that it was sent from where the partner is now.
+    /// Whether `datagram` is the partner's first offer, an update newer than every one before, or the
+    /// word that the match is over in place of an offer, so that it was sent from where the partner is
+    /// now.
     pub(super) fn is_news(&self, datagram: &[u8], token: u64) -> bool {
         match (Message::decode(datagram, token), &self.link) {
-            (Ok(Message::Offer { .. }), None) => true,
+            (Ok(Message::Offer { .. } | Message::Over(_)), None) => true,
             (Ok(Message::Update(update)), Some(link)) => update.sequence > link.newest,
             _ => false,
         }
@@ -188,6 +192,15 @@ impl Lockstep {
         self
     }
 
+    /// Returning side: looks for the partner no longer, with [`EndReason::TimedOut`]. The partner is told
+    /// nothing and waits on, so this side may ask again with another session. Does nothing once this
+    /// side plays again.
+    pub fn stop_looking(&mut self) {
+        if matches!(self.stage, Stage::Returning(_)) {
+            self.end(EndReason::TimedOut, None);
+        }
+    }
+
     /// How far a player whose game was closed is on the way back: on their own side, and on the
     /// partner's while the match waits for them. `None` if nobody comes back.
     #[must_use]
@@ -202,7 +215,7 @@ impl Lockstep {
                 // One that asked and fell silent is gone again.
                 None => link
                     .asked_at
-                    .filter(|&at| self.silence.saturating_sub(at) < QUESTION_SILENCE)
+                    .filter(|&at| self.silence.length().saturating_sub(at) < QUESTION_SILENCE)
                     .map(|_| ReturnStage::Asks),
             },
             Stage::Open | Stage::Ended { .. } => None,
@@ -220,11 +233,12 @@ impl Lockstep {
     }
 
     /// Takes this side's place in the match again. `tick` and `checksum` are those of the world the
-    /// caller has built and run through the record.
+    /// caller has built and run through the record. If it is not the partner's world, the session ends
+    /// on both sides with [`EndReason::Desync`], as in a running match.
     ///
     /// # Errors
-    /// [`RejoinError::NotReplaying`] outside [`Phase::Replaying`], and the others if the rebuilt
-    /// world is not the partner's. The session is then as before, for the caller to
+    /// [`RejoinError::NotReplaying`] outside [`Phase::Replaying`], and [`RejoinError::WrongTick`] if
+    /// not every recorded tick was run. The session is then as before, for the caller to
     /// [`Self::leave`].
     pub fn rejoin(&mut self, tick: Tick, checksum: u64) -> Result<(), RejoinError> {
         let Stage::Returning(back) = &mut self.stage else {
@@ -240,10 +254,13 @@ impl Lockstep {
             });
         }
         if checksum != standing.checksum {
-            return Err(RejoinError::WrongWorld {
-                rebuilt: checksum,
-                partner: standing.checksum,
-            });
+            let desync = Desync {
+                tick,
+                ours: checksum,
+                theirs: standing.checksum,
+            };
+            self.end_on_desync(Err(desync));
+            return Ok(());
         }
         let parts = back.replay.take().zip(back.link.take());
         let ((standing, history), mut link) = parts.ok_or(RejoinError::NotReplaying)?;
@@ -288,7 +305,7 @@ impl Lockstep {
             (Message::Offer { .. }, Some(_)) => {}
             (Message::Piece(piece), Some(link)) => {
                 link.answered = true;
-                self.silence = Duration::ZERO;
+                self.silence.end();
                 self.take_piece(piece);
             }
             // The partner tells how it is. While the record is missing, that does not help this side:
@@ -296,7 +313,7 @@ impl Lockstep {
             (Message::Update(update), Some(link)) => {
                 link.newest = link.newest.max(update.sequence);
                 if back.replay.is_some() {
-                    self.silence = Duration::ZERO;
+                    self.silence.end();
                 }
                 if let Some(reason) = update.goodbye.and_then(super::reason_of) {
                     self.end(reason, Some(Goodbye::Heard));
@@ -326,7 +343,7 @@ impl Lockstep {
             link.key = back.key;
             link.answered = false;
             back.link = Some(Box::new(link));
-            self.silence = Duration::ZERO;
+            self.silence.end();
             self.due = true;
         }
     }
@@ -400,7 +417,7 @@ impl Lockstep {
         if !can_return(link) {
             return Some(Message::Over(link.outcome).encode(token));
         }
-        link.asked_at = Some(self.silence);
+        link.asked_at = Some(self.silence.length());
         let offer = Message::Offer {
             token: renewed(self.token, token),
             setup: link.setup.clone(),
@@ -422,6 +439,11 @@ impl Lockstep {
         if pass != token || peer_token == link.peer_token || !can_return(link) {
             return false;
         }
+        // It is asked for again five times a second.
+        if !self.record_pause.is_zero() {
+            return false;
+        }
+        self.record_pause = RECORD_PAUSE;
         let standing = link.play.readmit();
         let package = write_package(&standing, link.play.log().unwrap_or_default());
         let mut fresh = Link::new(token, peer_token, link.setup.clone(), hosting);
@@ -446,9 +468,9 @@ impl Lockstep {
     /// Partner: whether `datagram`, which came from an unknown address, shows that the player who gets
     /// the record is there now.
     pub(super) fn follow_return(&mut self, datagram: &[u8]) -> bool {
-        let is_there = self.silence >= PLACE_SILENCE && self.repeats_return(datagram);
+        let is_there = self.silence.length() >= PLACE_SILENCE && self.repeats_return(datagram);
         if is_there {
-            self.silence = Duration::ZERO;
+            self.silence.end();
             self.due = true;
         }
         is_there
@@ -459,7 +481,7 @@ impl Lockstep {
     pub(super) fn hear_return_again(&mut self, datagram: &[u8]) -> bool {
         let is_heard = self.repeats_return(datagram);
         if is_heard {
-            self.silence = Duration::ZERO;
+            self.silence.end();
         }
         is_heard
     }
@@ -471,7 +493,7 @@ impl Lockstep {
             if let Some(shipment) = &mut link.shipment {
                 shipment.confirm(coming);
                 link.suspicion = Suspicion::default();
-                self.silence = Duration::ZERO;
+                self.silence.end();
             }
         }
         true

@@ -13,6 +13,7 @@ use super::commands::{
     BattleCommandQueue, RejectedSubmission, SessionGeneration, SubmissionSequence,
 };
 use super::driver::{CommandNotice, PipelineError};
+use super::past::PastRun;
 use super::timeline::BattleFrameState;
 use crate::net_match::NetMatch;
 
@@ -127,9 +128,12 @@ impl PublishedBattleState {
 /// Persistent storage for a single successful battle generation.
 #[derive(Resource)]
 pub struct BattleSession {
-    /// Authoritative simulation of this generation; absent until a battle is committed.
+    /// Authoritative simulation of this generation; absent until a battle is committed, and while
+    /// `past` has it.
     world: Option<SimWorld>,
-    /// Presentation copy of `world`, present exactly when `world` is.
+    /// The thread that has the world of a match whose past is run again.
+    pub(super) past: Option<PastRun>,
+    /// Presentation copy of `world`, present when a battle is.
     published: Option<PublishedBattleState>,
     /// Captured intent; only the sole tick driver dequeues it.
     pub commands: BattleCommandQueue,
@@ -197,6 +201,7 @@ impl Default for BattleSession {
     fn default() -> Self {
         Self {
             world: None,
+            past: None,
             published: None,
             commands: BattleCommandQueue::default(),
             clock: BattleTickClock::default(),
@@ -343,6 +348,7 @@ impl BattleSession {
     /// Drops the committed world, which leaves the session with nothing to present.
     pub fn release_world(&mut self) {
         self.world = None;
+        self.past = None;
         self.published = None;
     }
 
@@ -361,7 +367,28 @@ impl BattleSession {
         Ok(())
     }
 
-    /// Authoritative world of this generation, if one is committed.
+    /// Whether a battle is committed, be its world here or on the way through its past.
+    #[must_use]
+    pub const fn has_battle(&self) -> bool {
+        self.world.is_some() || self.past.is_some()
+    }
+
+    /// Gives the world away to a [`PastRun`].
+    pub(super) const fn take_world(&mut self) -> Option<SimWorld> {
+        self.world.take()
+    }
+
+    /// Goes on as `past`, this battle with its world at a later tick. What belongs to the player and not
+    /// to the ticks stays.
+    pub(super) fn adopt(&mut self, mut past: Self) {
+        std::mem::swap(&mut past.commands, &mut self.commands);
+        past.opponents = std::mem::take(&mut self.opponents);
+        past.ready = self.ready;
+        *self = past;
+    }
+
+    /// Authoritative world of this generation, if one is committed. There is none for as long as the
+    /// past of a match is run again, although [`Self::has_battle`].
     #[must_use]
     pub fn world(&self) -> Option<&SimWorld> {
         self.world.as_ref()

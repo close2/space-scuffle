@@ -65,9 +65,27 @@ use super::pool::{EffectHandle, EffectInstance, EffectInstancePool, LineFrame, M
 use super::sector::{Opening, Sector};
 use bevy::math::{Vec2, Vec3};
 use bevy::prelude::Resource;
+use sim_types::{EffectSource, UnitTypeId};
 
 /// Soft-step width of the erosion threshold of an element without breakup.
 const DEFAULT_SOFTNESS: f32 = 0.08;
+
+/// The most newborn effects remembered for whoever asks for them once a frame.
+const NEWBORNS: usize = 512;
+
+/// An effect born since the sounds last asked ([`EffectRuntime::newborns`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Newborn {
+    /// The effect.
+    pub effect: EffectHandle,
+    /// For a shot, who fired it and with which weapon.
+    pub shooter: Option<EffectSource>,
+    /// For the death of a structure, its type.
+    pub fallen: Option<UnitTypeId>,
+    /// Whether it began before it was born here: a stance or status that was there before it came
+    /// into view.
+    pub late: bool,
+}
 
 /// The camera the frame is built for. Made by [`CameraView::new`], which caches the tangent of
 /// half its field of view (plan `2026-11-19-retained-effect-instances` D-3).
@@ -269,6 +287,8 @@ pub struct EffectRuntime {
     indices: SpawnIndices,
     /// The retained decal rows (D-5).
     table: DecalTable,
+    /// Effects born since [`Self::forget_newborns`], at most [`NEWBORNS`].
+    newborns: Vec<Newborn>,
 }
 
 /// The live effects the spawn path asks for, indexed (plan
@@ -350,6 +370,7 @@ impl EffectRuntime {
             spawned_per_effect: vec![0; catalog.effects.len()],
             indices: SpawnIndices::with_capacity(budget.effects),
             table: DecalTable::with_capacity(budget.decals, budget.effects),
+            newborns: Vec::with_capacity(NEWBORNS),
         }
     }
 
@@ -469,6 +490,40 @@ impl EffectRuntime {
         self.place(&instance, effect.event == EventKind::Line)
     }
 
+    /// The effects born since [`Self::forget_newborns`], for the sounds ([`crate::sound`]). A client
+    /// without sound never forgets them and keeps the first few.
+    #[must_use]
+    pub fn newborns(&self) -> &[Newborn] {
+        &self.newborns
+    }
+
+    /// Notes that `shooter` fired the shot `effect`, which was born last.
+    pub fn set_shooter(&mut self, effect: EffectHandle, shooter: Option<EffectSource>) {
+        if let Some(born) = self
+            .newborns
+            .last_mut()
+            .filter(|born| born.effect == effect)
+        {
+            born.shooter = shooter;
+        }
+    }
+
+    /// Notes that `effect`, which was born last, is the death of a structure of the type `fallen`.
+    pub fn set_fallen(&mut self, effect: EffectHandle, fallen: UnitTypeId) {
+        if let Some(born) = self
+            .newborns
+            .last_mut()
+            .filter(|born| born.effect == effect)
+        {
+            born.fallen = Some(fallen);
+        }
+    }
+
+    /// Starts the list of [`Self::newborns`] again.
+    pub fn forget_newborns(&mut self) {
+        self.newborns.clear();
+    }
+
     /// The held effect `handle`, if it is still live (held or eroding out after release).
     #[must_use]
     pub fn held(&self, handle: EffectHandle) -> Option<&EffectInstance> {
@@ -489,6 +544,14 @@ impl EffectRuntime {
                 indices.lines.push(handle, pool);
             }
             self.table.mark(handle.index);
+            if self.newborns.len() < NEWBORNS {
+                self.newborns.push(Newborn {
+                    effect: handle,
+                    shooter: None,
+                    fallen: None,
+                    late: instance.bursts_through != f32::NEG_INFINITY,
+                });
+            }
             self.stats.spawned += 1;
             if let Some(count) = self.spawned_per_effect.get_mut(effect) {
                 *count = count.saturating_add(1);
@@ -799,6 +862,7 @@ impl EffectRuntime {
     /// Removes every effect and particle.
     pub fn clear(&mut self) {
         self.pool.clear();
+        self.newborns.clear();
         self.particles.clear();
         self.frame.cards.clear();
         self.frame.sorted.clear();

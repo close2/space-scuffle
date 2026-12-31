@@ -65,7 +65,7 @@ use crate::battle_pipeline::fog::{presence_of, BattleFog};
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattlePresentation;
-use crate::battle_selection::BattleSelection;
+use crate::battle_selection::{BattleSelection, MapObjectId};
 use crate::bubble_look::{BubbleLook, BubbleStills};
 use crate::bubble_shader::BubbleInstance;
 use crate::camera::RtsCamera;
@@ -355,6 +355,46 @@ impl BattleView<'_, '_> {
             .terrain_distance(ray)
             .is_some_and(|ground| ground + TERRAIN_OCCLUSION_MARGIN < distance);
         (!hidden).then_some((ResourceNodeId(index), center))
+    }
+
+    // PERFORMANCE RATIONALE:
+    // Why: A left click on nothing else must find the watchtower under the pointer.
+    // What: One analytic ray-sphere test per tower.
+    // Trade-off: O(towers) per click rather than a spatial index; a map holds a few.
+    /// Returns the place, in the map's list, of the nearest watchtower whose picture is under
+    /// `ray`.
+    fn pick_tower(&self, world: &SimWorld, ray: Ray3d) -> Option<usize> {
+        let objects = &self.map_objects.as_ref()?.objects;
+        // Records hold the watchtowers after the resources, in map order.
+        let towers = objects.get(world.map.resources().len()..)?;
+        let (index, distance) = towers
+            .iter()
+            .enumerate()
+            .filter(|(_, object)| object.visible)
+            .filter_map(|(index, object)| {
+                let radius = (object.size * 0.5).max(NODE_PICK_RADIUS);
+                let distance =
+                    ray_sphere_intersect(ray.origin, *ray.direction, object.position, radius)?;
+                Some((index, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let hidden = self
+            .terrain_distance(ray)
+            .is_some_and(|ground| ground + TERRAIN_OCCLUSION_MARGIN < distance);
+        (!hidden).then_some(index)
+    }
+
+    /// Returns the resource node or watchtower a left click along `ray` looks at. A node under a
+    /// building the viewer is shown is not drawn, and so not looked at.
+    fn pick_map_object(&self, world: &SimWorld, ray: Ray3d) -> Option<MapObjectId> {
+        let objects = &self.map_objects.as_ref()?.objects;
+        let node = self.pick_node(world, ray).map(|(node, _)| node);
+        node.filter(|node| {
+            let record = objects.get(node.0 as usize);
+            record.is_some_and(|record| !record.covered)
+        })
+        .map(MapObjectId::Node)
+        .or_else(|| self.pick_tower(world, ray).map(MapObjectId::Tower))
     }
 
     /// Returns the terrain point under `ray`, in Bevy world space.
@@ -839,7 +879,8 @@ fn cast_target(
     })
 }
 
-/// Applies a click at `position`. A click on nothing clears the selection unless Shift is held.
+/// Applies a click at `position`. A click on nothing clears the selection unless Shift is held; a
+/// click on a watchtower or resource node, with no unit in front of it, looks at that.
 /// A double or Ctrl click on an own unit or structure selects all of its type in view, which Shift
 /// adds to the selection.
 fn apply_click(
@@ -878,7 +919,13 @@ fn apply_click(
         _ if additive => {}
         Some(unit) if unit.owner == owner => selection.select_conjoined(unit.id, larva),
         Some(unit) => selection.inspect(unit.id),
-        None => selection.clear(),
+        None => {
+            let ray = view.ray(position);
+            match ray.and_then(|ray| view.pick_map_object(world, ray)) {
+                Some(object) => selection.inspect_map_object(object),
+                None => selection.clear(),
+            }
+        }
     }
 }
 
@@ -1040,7 +1087,7 @@ pub fn collect_key_intent(
     }
 }
 
-/// Sends an order that needs no destination to the selection, if there is one.
+/// Sends an order that needs no destination to the selection, if there is one, as its key does.
 fn order_selection(
     view: &BattleView<'_, '_>,
     selection: &BattleSelection,
@@ -1057,8 +1104,9 @@ fn order_selection(
     let result = world
         .ok_or(SubmissionError::NotReady)
         .and_then(|world| queue.submit_selection(world, owner, selection.ids(), order, false));
-    if let Err(error) = result {
-        queue.reject(&error);
+    match result {
+        Ok(_) => queue.note_press(),
+        Err(error) => queue.reject(&error),
     }
 }
 

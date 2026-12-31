@@ -61,6 +61,8 @@ pub mod effects;
 pub mod flipbook_clock;
 pub mod fog_of_war;
 pub mod glass_shadow;
+pub mod graphics_start;
+pub mod held_action;
 pub mod hud_pictures;
 pub mod indicators;
 pub mod input_bindings;
@@ -70,12 +72,15 @@ pub mod lab_portrait;
 pub mod lab_stage;
 pub mod lab_ui;
 pub mod layered_upload;
+pub mod log_file;
+pub mod map_billboard;
 pub mod media;
 pub mod media_budget;
 pub mod media_working_set;
 pub mod minimap;
 pub mod net_match;
 pub mod offscreen;
+pub mod opening_view;
 mod parallel;
 pub mod player_presentation;
 pub mod presentation;
@@ -87,6 +92,7 @@ pub mod scene_controller;
 pub mod selection;
 pub mod skirmish;
 pub mod smog;
+pub mod sound;
 pub mod terrain;
 pub mod transparent_order;
 pub mod unit_haze;
@@ -316,7 +322,7 @@ fn render_readiness(
         return RenderReadiness::Failed;
     }
     let battle_loading = in_battle.is_some()
-        && (session.is_none_or(|session| session.world().is_none())
+        && (session.is_none_or(|session| !session.has_battle())
             || !map_presentation.is_some_and(|presentation| {
                 images.is_some_and(|images| {
                     presentation
@@ -493,29 +499,54 @@ impl Plugin for ClientAppPlugin {
         if self.screenshot_out.is_some() {
             offscreen::draw_interface_into_screenshots(app);
         }
-        run_fixed_schedules_inline(app);
+        run_schedules_inline(app);
     }
 }
 
-/// Runs Bevy's fixed-step schedules on the calling thread.
+/// Runs the schedules of a picture on the thread that calls them: the game's on the main thread,
+/// the renderer's on the render thread.
 // PERFORMANCE RATIONALE:
-// Why: The client puts no system in them, and Bevy's own few take microseconds, but the
-// multi-threaded executor hands each of the five to a worker and waits, 64 times a second and
-// several times in the frame after a slow one. On a busy machine that took up to 63 ms of a frame.
-// What: The single-threaded executor, as Bevy itself uses for the schedules around them.
-// Trade-off: Systems added to them later run one after another.
-fn run_fixed_schedules_inline(app: &mut App) {
+// Why: Bevy's multi-threaded executor hands every system to a worker as a task and works out before
+// each one what may run beside it. A picture has several hundred systems, most of a few
+// microseconds, so with 300 to 400 bodies this was a quarter of all instructions outside the
+// ticks, and on two cores the game's part of a picture took more than twice as long.
+// What: The single-threaded executor. The main thread and the render thread still run side by side.
+// Trade-off: A heavy system no longer has others run beside it. Systems without an order between
+// them now run in one fixed order, which hides a missing `after`.
+fn run_schedules_inline(app: &mut App) {
+    use bevy::app::SpawnScene;
     use bevy::ecs::schedule::{ExecutorKind, ScheduleLabel};
-    fn inline(app: &mut App, label: impl ScheduleLabel) {
+    fn inline(app: &mut SubApp, label: impl ScheduleLabel) {
         app.edit_schedule(label, |schedule| {
             schedule.set_executor_kind(ExecutorKind::SingleThreaded);
         });
     }
-    inline(app, FixedFirst);
-    inline(app, FixedPreUpdate);
-    inline(app, FixedUpdate);
-    inline(app, FixedPostUpdate);
-    inline(app, FixedLast);
+    let main = app.main_mut();
+    inline(main, First);
+    inline(main, PreUpdate);
+    inline(main, FixedFirst);
+    inline(main, FixedPreUpdate);
+    inline(main, FixedUpdate);
+    inline(main, FixedPostUpdate);
+    inline(main, FixedLast);
+    inline(main, Update);
+    inline(main, SpawnScene);
+    inline(main, PostUpdate);
+    inline(main, Last);
+    let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) else {
+        return;
+    };
+    render.edit_schedule(ExtractSchedule, |schedule| {
+        // A new executor forgets that the render thread applies these commands, not the main one.
+        schedule
+            .set_executor_kind(ExecutorKind::SingleThreaded)
+            .set_apply_final_deferred(false);
+    });
+    // On macOS a window's surface must be made on the main thread, and only the multi-threaded
+    // executor sends that system there.
+    if !cfg!(target_os = "macos") {
+        inline(render, bevy::render::Render);
+    }
 }
 
 impl ClientAppPlugin {
@@ -658,6 +689,7 @@ fn add_battle_pipeline_systems(app: &mut App) {
 /// per-frame presentation systems.
 fn add_presentation_systems(app: &mut App) {
     app.add_systems(PostUpdate, runtime_battle::update_map_presentation)
+        .add_systems(Update, runtime_battle::mip_map_object_pictures)
         .add_systems(
             Update,
             (
@@ -795,18 +827,32 @@ pub fn run_app_with_media_budget(
         screenshot_out,
         false,
         media_budget,
+        &start,
     ) {
         Ok(mut app) => {
             app.insert_resource(network);
+            if start.sound {
+                let assets_root = app.world().resource::<ResolvedAssetsRoot>().clone();
+                if let Err(error) = sound::start(&mut app, assets_root.as_path()) {
+                    return startup_failed(start.log.as_ref(), &error);
+                }
+            }
             start.apply(&mut app);
             let media_policy = app.world().resource::<media::MediaFailurePolicy>().clone();
             media_policy.final_exit(render_compatibility::run_render_app(&mut app))
         }
-        Err(error) => {
-            eprintln!("Client startup failed: {error}");
-            AppExit::error()
-        }
+        Err(error) => startup_failed(start.log.as_ref(), &error),
     }
+}
+
+/// Tells the window beside the game and the `log` why there is no game.
+fn startup_failed(log: Option<&log_file::LogFile>, error: &dyn std::error::Error) -> AppExit {
+    let text = format!("Client startup failed: {error}");
+    eprintln!("{text}");
+    if let Some(log) = log {
+        log.say(&text);
+    }
+    AppExit::error()
 }
 
 /// Typed failure while preparing the actual graphical client and external scenario.
@@ -859,6 +905,7 @@ pub fn build_graphical_app_with_options(
         screenshot_out,
         false,
         &media_budget::BudgetSelection::default(),
+        &skirmish::settings::PlayerStart::default(),
     )
 }
 
@@ -881,6 +928,7 @@ pub fn build_graphical_app_off_main_thread(
         None,
         true,
         &media_budget::BudgetSelection::default(),
+        &skirmish::settings::PlayerStart::default(),
     )
 }
 
@@ -891,6 +939,7 @@ fn assemble_graphical_app(
     screenshot_out: Option<PathBuf>,
     run_on_any_thread: bool,
     media_budget: &media_budget::BudgetSelection,
+    start: &skirmish::settings::PlayerStart,
 ) -> Result<App, ClientStartupError> {
     if mode == ClientMode::HeadlessCheck {
         return Err(ClientStartupError::HeadlessMode);
@@ -906,6 +955,11 @@ fn assemble_graphical_app(
     window_backend.run_on_any_thread = run_on_any_thread;
 
     let mut app = App::new();
+    if let Some(log) = &start.log {
+        // Before the plugins, one of which begins the log.
+        app.insert_resource(log.clone())
+            .add_plugins(log_file::journal::JournalPlugin);
+    }
     if mode == ClientMode::SkirmishSetup {
         skirmish::insert_rules(&mut app, &assets_root)?;
         // The environment of a match brings its own clear colour, and this one comes back after it.
@@ -934,9 +988,11 @@ fn assemble_graphical_app(
                     }),
                     ..default()
                 })
-                .set(small_memory_blocks())
+                .set(renderer(start.graphics.systems))
                 .set(window_backend),
         )
+        .insert_resource(start.graphics.clone())
+        .add_systems(Startup, graphics_start::log_graphics)
         .add_plugins(FrameTimeDiagnosticsPlugin)
         .add_plugins(EguiPlugin)
         .add_plugins(ClientAppPlugin {
@@ -947,20 +1003,10 @@ fn assemble_graphical_app(
     Ok(app)
 }
 
-// PERFORMANCE RATIONALE:
-// Why: by default the renderer rounds every texture below 32 MiB up to a power of two and takes
-//   memory for uploads in blocks of 128 and 256 MiB, which it keeps. A match of two factions so held
-//   0.4 GiB of graphics memory and 0.2 GiB of main memory in which nothing lay.
-// What: textures of 8 MiB and more get exactly their size, and blocks are 8 to 64 MiB.
-// Trade-off: a few dozen more allocations while a match loads; none while it is played.
-/// The renderer's settings for a game that holds many textures of 10 to 30 MiB.
-fn small_memory_blocks() -> bevy::render::RenderPlugin {
-    use bevy::render::settings::{MemoryHints, RenderCreation, WgpuSettings};
+/// The renderer on the graphics systems of this start.
+fn renderer(systems: graphics_start::Systems) -> bevy::render::RenderPlugin {
     bevy::render::RenderPlugin {
-        render_creation: RenderCreation::Automatic(WgpuSettings {
-            memory_hints: MemoryHints::MemoryUsage,
-            ..default()
-        }),
+        render_creation: graphics_start::renderer_settings(systems).into(),
         ..default()
     }
 }
@@ -1211,6 +1257,29 @@ fn add_headless_systems(app: &mut App) {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn what_extraction_orders_still_waits_for_the_render_thread() {
+        #[derive(Resource)]
+        struct Extracted;
+        let mut render = SubApp::new();
+        render.add_systems(ExtractSchedule, |mut commands: Commands<'_, '_>| {
+            commands.insert_resource(Extracted);
+        });
+        let mut app = App::new();
+        app.insert_sub_app(bevy::render::RenderApp, render);
+        run_schedules_inline(&mut app);
+        let world = app.sub_app_mut(bevy::render::RenderApp).world_mut();
+        world.schedule_scope(ExtractSchedule, |world, schedule| {
+            schedule.run(world);
+            assert!(
+                world.get_resource::<Extracted>().is_none(),
+                "the main thread paid for the renderer's commands"
+            );
+            schedule.apply_deferred(world);
+        });
+        assert!(world.get_resource::<Extracted>().is_some());
+    }
 
     #[test]
     fn a_ready_render_finishes_at_the_limit_however_long_it_took() {

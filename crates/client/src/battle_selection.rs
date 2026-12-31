@@ -32,10 +32,20 @@
 //!   other unit is its own group.
 
 use bevy::prelude::*;
-use sim_types::{BubbleRenderInstance, EntityId, PlayerId, PlayerView};
+use sim_types::{BubbleRenderInstance, EntityId, PlayerId, PlayerView, ResourceNodeId};
 
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::input_bindings::CONTROL_GROUP_COUNT;
+use crate::sound::cues::{Cue, Cues};
+
+/// A thing of the map that is no entity, and so can be looked at but never ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapObjectId {
+    /// A watchtower, by its place in the map's list.
+    Tower(usize),
+    /// A mineral field or a gas geyser.
+    Node(ResourceNodeId),
+}
 
 // PERFORMANCE RATIONALE:
 // Why: Sync asks "is this unit selected?" for every bubble on every frame of a 400-unit battle.
@@ -48,9 +58,13 @@ pub struct BattleSelection {
     owner: Option<PlayerId>,
     selected: Vec<EntityId>,
     inspected: Option<EntityId>,
+    /// See [`Self::map_object`].
+    map_object: Option<MapObjectId>,
     /// See [`Self::choices`].
     choices: u64,
     groups: [Vec<EntityId>; CONTROL_GROUP_COUNT],
+    /// The groups set, for their sound.
+    cues: Cues,
 }
 
 impl BattleSelection {
@@ -131,11 +145,18 @@ impl BattleSelection {
         self.choices
     }
 
+    /// How often a control group was set, for its sound.
+    #[must_use]
+    pub const fn cues(&self) -> &Cues {
+        &self.cues
+    }
+
     /// Removes the selection and keeps control groups.
     pub fn clear(&mut self) {
         self.choices += 1;
         self.selected.clear();
         self.inspected = None;
+        self.map_object = None;
     }
 
     /// Selected units of the local player, sorted by ID.
@@ -148,6 +169,23 @@ impl BattleSelection {
     #[must_use]
     pub fn inspected(&self) -> Option<EntityId> {
         self.inspected
+    }
+
+    /// The watchtower or resource node being looked at, if any. Looking at it selects nothing.
+    #[must_use]
+    pub const fn map_object(&self) -> Option<MapObjectId> {
+        self.map_object
+    }
+
+    /// Replaces the selection with `object` of the map, which is only looked at.
+    pub fn inspect_map_object(&mut self, object: MapObjectId) {
+        self.clear();
+        self.map_object = Some(object);
+    }
+
+    /// Stops looking at a thing of the map, if at any. The selection and groups stay.
+    pub fn leave_map_object(&mut self) {
+        self.map_object = None;
     }
 
     /// Whether `id` should draw as selected.
@@ -166,6 +204,7 @@ impl BattleSelection {
     pub fn toggle(&mut self, id: EntityId) {
         self.choices += 1;
         self.inspected = None;
+        self.map_object = None;
         match self.selected.binary_search(&id) {
             Ok(index) => {
                 self.selected.remove(index);
@@ -178,6 +217,7 @@ impl BattleSelection {
     pub fn keep(&mut self, mut keep: impl FnMut(EntityId) -> bool) {
         self.choices += 1;
         self.inspected = None;
+        self.map_object = None;
         self.selected.retain(|&id| keep(id));
     }
 
@@ -196,7 +236,7 @@ impl BattleSelection {
     /// (a Shift-box round nothing new) change nothing and are no choice.
     pub fn extend(&mut self, ids: impl IntoIterator<Item = EntityId>) {
         let before = self.selected.len();
-        let looking = self.inspected.take().is_some();
+        let looking = self.inspected.take().is_some() | self.map_object.take().is_some();
         self.selected.extend(ids);
         self.selected.sort_unstable();
         self.selected.dedup();
@@ -218,6 +258,7 @@ impl BattleSelection {
         if self.selected.binary_search(&id).is_ok() {
             self.choices += 1;
             self.inspected = None;
+            self.map_object = None;
             for member in conjoined(view, id) {
                 if let Ok(index) = self.selected.binary_search(&member) {
                     self.selected.remove(index);
@@ -260,6 +301,7 @@ impl BattleSelection {
         }
         if let Some(group) = self.groups.get_mut(index) {
             group.clone_from(&self.selected);
+            self.cues.give(Cue::Group);
         }
     }
 
@@ -267,7 +309,11 @@ impl BattleSelection {
     ///
     /// An `index` of [`CONTROL_GROUP_COUNT`] or more does nothing.
     pub fn join_group(&mut self, index: usize) {
+        if self.selected.is_empty() {
+            return;
+        }
         if let Some(group) = self.groups.get_mut(index) {
+            self.cues.give(Cue::Group);
             group.extend_from_slice(&self.selected);
             group.sort_unstable();
             group.dedup();
@@ -284,6 +330,7 @@ impl BattleSelection {
         self.choices += 1;
         self.selected.clone_from(group);
         self.inspected = None;
+        self.map_object = None;
     }
 
     /// Members of control group `index`, sorted by ID.

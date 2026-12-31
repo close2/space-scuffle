@@ -30,8 +30,9 @@ use sim_types::{EntityId, QueuedItem, UnitOrder};
 use super::actions::HudIntent;
 use super::card::CardAction;
 use super::card_panel::{is_whole, socket};
+use super::card_words::MapObjectWords;
 use super::look::{self, HudArt};
-use super::model::{FocusedUnit, HudModel};
+use super::model::{FocusedUnit, HudModel, MapObjectLook, MorphFocus, NodeAmount, TowerHolder};
 use super::panels::{panel_top, visible, CommandSurfaces};
 use super::queue::{item_label, QueuePanel};
 use super::square_clicks::Square;
@@ -96,15 +97,25 @@ const JOB_GAP: f32 = 4.0;
 /// Size of the button cancelling a foundation.
 const CANCEL_BUTTON: Vec2 = egui::vec2(120.0, 24.0);
 
-/// Draws the video of the unit the panel leads with into `rect`, before the sky.
+/// Room round the picture of a thing of the map, as a share of the portrait's width.
+const MAP_OBJECT_MARGIN: f32 = 0.08;
+
+/// Draws the video of the unit the panel leads with, or the picture of the thing of the map looked
+/// at, into `rect`, before the sky.
 pub(super) fn draw_portrait(ui: &egui::Ui, rect: Rect, surfaces: &CommandSurfaces<'_>) {
     let painter = ui.painter().with_clip_rect(rect);
     let art = &surfaces.art;
     look::well(ui.painter(), rect);
     let lead = surfaces.model.lead;
+    let map_object = art.pictures.and_then(HudPictures::map_object);
+    let map_object = map_object.filter(|_| surfaces.model.map_object.is_some());
     let glass = rect.shrink(1.0);
     if let Some(sky) = art.pictures.and_then(HudPictures::sky) {
-        let tint = if lead.is_some() { 200 } else { 90 };
+        let tint = if lead.is_some() || map_object.is_some() {
+            200
+        } else {
+            90
+        };
         look::picture(&painter, glass, sky, Color32::from_gray(tint));
     }
     if let Some(lead) = lead {
@@ -121,6 +132,9 @@ pub(super) fn draw_portrait(ui: &egui::Ui, rect: Rect, surfaces: &CommandSurface
             look::CUT,
             Stroke::new(1.0_f32, owner),
         );
+    } else if let Some(picture) = map_object {
+        let inside = glass.shrink(glass.width() * MAP_OBJECT_MARGIN);
+        look::picture(&painter, inside, picture, Color32::WHITE);
     }
     look::well_edge(ui.painter(), rect);
 }
@@ -231,6 +245,12 @@ pub(super) fn draw_selection(
         draw_focused_unit(&mut stack, surfaces, focus, geometry);
         return;
     }
+    if let Some(looked_at) = model.map_object {
+        let words = model.catalog.map_object_words();
+        geometry.map_object_card =
+            draw_map_object(&mut stack, words, looked_at, &model.map_object_line);
+        return;
+    }
     if model.places().is_empty() {
         return;
     }
@@ -245,6 +265,40 @@ pub(super) fn draw_selection(
     draw_kinds(&mut stack, model);
     let below = Rect::from_min_max(egui::pos2(room.left(), stack.top + 2.0), room.max);
     draw_grid(ui, below, surfaces, intent, geometry);
+}
+
+/// The watchtower or resource node looked at: its name, `line` on who holds it or how much it holds,
+/// and what it does, over as many lines as that takes. Returns the box of all of it.
+fn draw_map_object(
+    stack: &mut Stack<'_>,
+    words: &MapObjectWords,
+    look: MapObjectLook,
+    line: &str,
+) -> Option<Rect> {
+    let (words, color) = match look {
+        MapObjectLook::Tower(holder) => {
+            let color = match holder {
+                TowerHolder::Nobody => look::MUTED,
+                TowerHolder::You => look::ACCENT,
+                TowerHolder::Enemy => look::WARNING,
+            };
+            (&words.watchtower, color)
+        }
+        MapObjectLook::Node(kind, NodeAmount::InSight(_)) => (words.node(kind), look::BRIGHT),
+        MapObjectLook::Node(kind, _) => (words.node(kind), look::MUTED),
+    };
+    let name_font = stack.art.fonts.strong(NAME_SIZE);
+    let name = stack.line(&words.name, name_font, look::BRIGHT)?;
+    stack.top += 2.0;
+    let line = stack.small(line, color)?;
+    let font = stack.art.fonts.text(LINE_SIZE);
+    let width = stack.room.width().min(PROSE_WIDTH);
+    let galley = stack
+        .painter
+        .layout(words.says.clone(), font, look::MUTED, width);
+    let at = egui::pos2(stack.room.left(), stack.top + 4.0);
+    let says = look::lettered(&stack.painter, at, galley, look::MUTED);
+    Some(name.union(line).union(says))
 }
 
 /// The names and counts of the selected kinds on one line, the leading one bright.
@@ -605,7 +659,7 @@ fn draw_focus_work(
         } else {
             look::PROGRESS
         };
-        let state = if focus.unpowered { PAUSED_TEXT } else { "" };
+        let state = morph_standstill(focus.unpowered, morph).unwrap_or("");
         let bar = stack.bar(morph.progress, color, [&model.morph_line, state]);
         geometry.morph_line = Some(bar);
     }
@@ -620,6 +674,21 @@ fn draw_focus_work(
 
 /// What a bar says that stands still for want of power.
 const PAUSED_TEXT: &str = "Paused";
+
+/// What a queue or an egg says that is done and has no room to put its unit.
+const EXIT_BLOCKED_TEXT: &str = "Exit blocked";
+
+/// Why a unit's or structure's morph stands still, if it does: it has no power, or it is an egg
+/// that has run its time and is still there, which only want of room does.
+fn morph_standstill(unpowered: bool, morph: MorphFocus) -> Option<&'static str> {
+    if unpowered {
+        Some(PAUSED_TEXT)
+    } else if morph.hatches && morph.progress >= 1.0 {
+        Some(EXIT_BLOCKED_TEXT)
+    } else {
+        None
+    }
+}
 
 /// Draws what the selected structure is making, how far a foundation has come, or how much of a
 /// salvage is left, into `room` at the foot of the panel.
@@ -669,7 +738,7 @@ const fn standstill(panel: &QueuePanel) -> Option<&'static str> {
     if panel.unpowered {
         Some(PAUSED_TEXT)
     } else if panel.exit_blocked {
-        Some("Exit blocked")
+        Some(EXIT_BLOCKED_TEXT)
     } else if panel.supply_blocked {
         Some("Needs supply")
     } else {
@@ -858,6 +927,23 @@ mod tests {
                 assert!(others.iter().all(|other| !place.intersects(*other)));
             }
         }
+    }
+
+    /// An egg that has run its time and still lies there says why; one that grows, a cocoon at its
+    /// last tick and a structure's morph do not.
+    #[test]
+    fn a_ripe_egg_says_that_it_has_no_room() {
+        let morph = |hatches, progress| MorphFocus {
+            target: sim_types::UnitTypeId(0),
+            progress,
+            count: 1,
+            hatches,
+        };
+        let says = |unpowered, morph| morph_standstill(unpowered, morph);
+        assert_eq!(says(false, morph(true, 1.0)), Some(EXIT_BLOCKED_TEXT));
+        assert_eq!(says(false, morph(true, 0.99)), None);
+        assert_eq!(says(false, morph(false, 1.0)), None);
+        assert_eq!(says(true, morph(false, 0.5)), Some(PAUSED_TEXT));
     }
 
     /// Playtest 9, F7: a hall with a queue said "Raises your supply limit by 15....".

@@ -37,7 +37,7 @@ use super::network::draw::{
 use super::network::parting::Parting;
 use super::network::view::{find_map, Leaving, NetButton, NetView, Sign};
 use super::network::{NetScreens, Pane};
-use super::{MenuQuestion, SetupPhase, SkirmishSetup};
+use super::{MenuQuestion, Notice, SetupPhase, SkirmishSetup, Tone};
 use crate::battle_hud::forms::{self, Forms, ScreenDress};
 use crate::battle_hud::look::{self, Weight};
 use crate::battle_hud::model::HudModel;
@@ -49,6 +49,8 @@ use crate::battle_pipeline::commands::SubmissionError;
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_look::BubbleLook;
 use crate::input_bindings::{CANCEL_KEY, PLAYER_CONTROLS};
+use crate::log_file::LogFile;
+use crate::sound::volume::SoundVolume;
 use crate::unit_haze::UnitHaze;
 use crate::LabState;
 
@@ -141,8 +143,8 @@ pub struct SetupGeometry {
     pub map_picture: Option<egui::Rect>,
     /// The list of content problems, if there are any.
     pub problems: Option<egui::Rect>,
-    /// The reason the last start failed.
-    pub failure: Option<egui::Rect>,
+    /// The strip with why the last start failed, or how a match ended.
+    pub notice: Option<egui::Rect>,
     /// The button that starts the match, or hosts or joins one.
     pub start: Option<egui::Rect>,
     /// The button that leaves the game.
@@ -213,10 +215,11 @@ pub(super) fn skirmish_setup_screen(
     mut net: ResMut<'_, NetScreens>,
     mut net_geometry: ResMut<'_, NetGeometry>,
     mut exit: EventWriter<'_, AppExit>,
-    (dress, faces, mut pictures): (
+    (dress, faces, mut pictures, log): (
         ScreenDress<'_>,
         Res<'_, FactionFaces>,
         ResMut<'_, MapPictures>,
+        Option<Res<'_, LogFile>>,
     ),
     (mouse, time): (Res<'_, ButtonInput<MouseButton>>, Res<'_, Time<Real>>),
     mut controls: Local<'_, ControlsShown>,
@@ -254,6 +257,7 @@ pub(super) fn skirmish_setup_screen(
         controls: &mut controls,
         arming: &mut arming,
         frame: (time.delta(), mouse_down),
+        log: log.as_deref(),
     };
     let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
     let leave = panel.show(ctx, |ui| {
@@ -304,6 +308,8 @@ struct Screen<'a> {
     arming: &'a mut SignArming,
     /// Real time since the last frame, and whether a mouse button is or was down on this one.
     frame: (Duration, bool),
+    /// The file a player can send when something went wrong.
+    log: Option<&'a LogFile>,
 }
 
 impl Screen<'_> {
@@ -322,7 +328,7 @@ impl Screen<'_> {
             draw_panes(ui, &forms, &mut self.net.pane, self.net_geometry);
             if self.net.pane != pane {
                 // What was wrong with one kind of match says nothing about another.
-                self.setup.failure = None;
+                self.setup.notice = None;
                 self.controls.shown = false;
             }
         }
@@ -332,29 +338,35 @@ impl Screen<'_> {
             let key = (question, sign.buttons);
             self.arming.advance(key, delta, mouse_down)
         });
-        let mut exits = false;
+        let (mut exits, mut entered) = (false, false);
         let foot =
             forms.points(START_SIZE.y) + forms.points(FOOT_GAP) + ui.spacing().item_spacing.y;
         let height = bottom - foot - ui.cursor().top();
         let room = egui::vec2(ui.available_width(), height);
+        let log = self.log;
         if self.controls.shown {
             self.geometry.control_list = Some(forms.well(ui, room, "Controls", |ui| {
                 ui.add_space(forms.points(6.0));
                 draw_controls_in_columns(ui, &forms, SETUP_CONTROLS);
+                if let Some(log) = log {
+                    ui.add_space(forms.points(10.0));
+                    let line = format!("Log of this game: {}", log.path().display());
+                    ui.label(forms.words(&line, forms::LINE_SIZE, look::TEXT));
+                }
                 ui.min_rect()
             }));
         } else if let Some(sign) = &sign {
             exits = self.draw_sign(ui, room, sign, ready);
         } else {
             let choices = self.setup.choices.clone();
-            self.draw_choices(ui, room);
+            entered = self.draw_choices(ui, room);
             if self.setup.choices != choices {
                 // The player has read it and goes on.
-                self.setup.failure = None;
+                self.setup.notice = None;
             }
         }
         ui.add_space(forms.points(FOOT_GAP));
-        exits | self.draw_buttons(ui)
+        exits | self.draw_buttons(ui, entered)
     }
 
     /// Draws the map of the match a guest asks for at the left of `ui`, and returns the room beside
@@ -394,11 +406,21 @@ impl Screen<'_> {
             let mut measure = ui.new_child(unseen.invisible());
             let lines = (sign, forms::HEAD_SIZE);
             let mut nowhere = NetGeometry::default();
-            draw_sign(&mut measure, &forms, lines, faces, false, &mut nowhere);
+            let typed = &mut self.net.host_address;
+            draw_sign(
+                &mut measure,
+                &forms,
+                lines,
+                &mut typed.clone(),
+                faces,
+                false,
+                &mut nowhere,
+            );
             let top = (room.height() - measure.min_rect().height()) / 2.0;
             let place = room.with_min_y(room.top() + top.max(0.0));
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
-            draw_sign(&mut ui, &forms, lines, faces, ready, self.net_geometry)
+            let geometry = &mut *self.net_geometry;
+            draw_sign(&mut ui, &forms, lines, typed, faces, ready, geometry)
         });
         match pressed {
             Some(NetButton::Accept) => self.net.answer(true),
@@ -409,21 +431,22 @@ impl Screen<'_> {
                 }
             }
             Some(NetButton::GoBack) => {
-                self.setup.failure = None;
-                self.net.go_back(&self.setup.content);
+                let asked = self.net.go_back(&self.setup.content);
+                self.setup.notice = asked.err().map(|error| Notice::fault(error.to_string()));
             }
             Some(NetButton::GiveUp) => self.net.ask_about(Parting::GiveUp),
             Some(NetButton::Leave) => self.net.ask_about(Parting::Leave),
             Some(NetButton::Keep) => self.net.keep_match(),
             Some(NetButton::YesGiveUp) => {
-                self.setup.failure = None;
+                self.setup.notice = None;
                 self.net.give_up();
             }
             Some(NetButton::Setup) => {
-                self.setup.failure = None;
+                self.setup.notice = None;
                 self.net.put_offer_aside();
             }
             Some(NetButton::YesExit) => return true,
+            Some(NetButton::Cancel) if self.net.is_coming_back() => self.net.stop_looking(),
             Some(_) => self.net.leave(),
             None => {}
         }
@@ -433,8 +456,8 @@ impl Screen<'_> {
     /// Draws `Exit` and `Controls`, and `Start`, `Host` or `Join`, at the two ends of one row, so
     /// neither is pressed for the other. While a session is being arranged, or a match offered to go
     /// back into, only the first two are there. Returns whether the player leaves the game, which is
-    /// asked about first on the way back into a match.
-    fn draw_buttons(&mut self, ui: &mut egui::Ui) -> bool {
+    /// asked about first on the way back into a match. The last button counts as pressed if `entered`.
+    fn draw_buttons(&mut self, ui: &mut egui::Ui, entered: bool) -> bool {
         let forms = self.forms;
         let row = egui::vec2(ui.available_width(), forms.points(START_SIZE.y));
         ui.allocate_ui_with_layout(
@@ -451,7 +474,7 @@ impl Screen<'_> {
                 if !self.net.is_on() && !self.net.offers_way_back() {
                     let layout = egui::Layout::right_to_left(egui::Align::Center);
                     ui.with_layout(layout, |ui| {
-                        self.draw_start(ui);
+                        self.draw_start(ui, entered);
                         self.draw_again(ui);
                     });
                 }
@@ -465,8 +488,9 @@ impl Screen<'_> {
         .inner
     }
 
-    /// Draws the button that starts, hosts or joins a match, and does it.
-    fn draw_start(&mut self, ui: &mut egui::Ui) {
+    /// Draws the button that starts, hosts or joins a match, and does it when that is pressed, or if
+    /// `entered`.
+    fn draw_start(&mut self, ui: &mut egui::Ui, entered: bool) {
         let (setup, net) = (&mut *self.setup, &mut *self.net);
         // `Host` and `Join` say what is missing when they are pressed.
         let (word, ready) = match net.pane {
@@ -476,7 +500,7 @@ impl Screen<'_> {
         };
         let start = self.forms.button(ui, word, START_SIZE, Weight::Main, ready);
         self.geometry.start = visible(&start, ui.clip_rect());
-        if !start.clicked() {
+        if !start.clicked() && !entered {
             return;
         }
         let asked = match net.pane {
@@ -487,7 +511,7 @@ impl Screen<'_> {
             Pane::Host => net.host(&setup.choices, &setup.content),
             Pane::Join => net.join(&setup.choices),
         };
-        setup.failure = asked.err().map(|error| error.to_string());
+        setup.notice = asked.err().map(|error| Notice::fault(error.to_string()));
     }
 
     /// Draws, if the player has put an offered match aside, whose it is and the button that shows it
@@ -500,7 +524,7 @@ impl Screen<'_> {
             self.geometry.offer = visible(&show, ui.clip_rect());
             ui.label(forms.strong(note, forms::LINE_SIZE, look::BRIGHT));
             if show.clicked() {
-                self.setup.failure = None;
+                self.setup.notice = None;
                 self.net.show_offer();
             }
             return;
@@ -513,20 +537,21 @@ impl Screen<'_> {
         self.geometry.again = visible(&again, ui.clip_rect());
         ui.label(forms.strong(note, forms::LINE_SIZE, look::BRIGHT));
         if again.clicked() {
-            self.setup.failure = None;
+            self.setup.notice = None;
             self.net.play_again();
         }
     }
 
     /// Draws three wells side by side in `room`: the player, whom they play and the map, which the
-    /// host of a match picks for both.
-    fn draw_choices(&mut self, ui: &mut egui::Ui, room: egui::Vec2) {
+    /// host of a match picks for both. Returns whether the player pressed Enter in the address to join.
+    fn draw_choices(&mut self, ui: &mut egui::Ui, room: egui::Vec2) -> bool {
         let (forms, faces) = (self.forms, self.faces);
         let (geometry, pictures) = (&mut *self.geometry, &mut *self.pictures);
         let SkirmishSetup {
             content, choices, ..
         } = &mut *self.setup;
         let (entry, pane) = (&mut self.net.entry, self.net.pane);
+        let mut entered = false;
         ui.columns(3, |columns| {
             let [own, opponent, maps] = columns else {
                 return;
@@ -547,7 +572,7 @@ impl Screen<'_> {
                     draw_host_fields(ui, &forms, entry, self.net_geometry);
                 }),
                 Pane::Join => forms.well(opponent, size, "You join", |ui| {
-                    draw_guest_fields(ui, &forms, entry, self.net_geometry);
+                    entered = draw_guest_fields(ui, &forms, entry, self.net_geometry);
                 }),
             }
             forms.well(maps, size, "Map", |ui| {
@@ -560,6 +585,7 @@ impl Screen<'_> {
                 }
             });
         });
+        entered
     }
 
     /// The height [`Self::draw_messages`] is about to take in `ui`.
@@ -577,12 +603,15 @@ impl Screen<'_> {
     /// there is anything to say.
     fn draw_messages(&mut self, ui: &mut egui::Ui) {
         let forms = self.forms;
-        if self.setup.failure.is_some() || !self.setup.content.problems.is_empty() {
+        if self.setup.notice.is_some() || !self.setup.content.problems.is_empty() {
             ui.add_space(forms.points(MESSAGE_GAP));
         }
-        if let Some(failure) = &self.setup.failure {
-            let line = forms.strip(ui, failure, look::REFUSAL);
-            self.geometry.failure = visible(&line, ui.clip_rect());
+        if let Some(notice) = &self.setup.notice {
+            let line = match notice.tone() {
+                Tone::Fault => forms.strip(ui, notice, look::REFUSAL),
+                Tone::Result => forms.news(ui, notice),
+            };
+            self.geometry.notice = visible(&line, ui.clip_rect());
         }
         if self.setup.content.problems.is_empty() {
             return;
@@ -805,9 +834,10 @@ pub(super) fn match_menu_system(
     mut session: ResMut<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
     mut net: ResMut<'_, NetScreens>,
-    (mut bubbles, mut haze, dress): (
+    (mut bubbles, mut haze, mut volume, dress): (
         ResMut<'_, BubbleLook>,
         ResMut<'_, UnitHaze>,
+        Option<ResMut<'_, SoundVolume>>,
         ScreenDress<'_>,
     ),
     (mouse, time): (Res<'_, ButtonInput<MouseButton>>, Res<'_, Time<Real>>),
@@ -885,6 +915,9 @@ pub(super) fn match_menu_system(
                     // moves under the pointer.
                     ui.add_space(6.0);
                     draw_view_choices(ui, &forms, (&mut bubbles, &mut haze), &mut geometry);
+                    if let Some(volume) = &mut volume {
+                        draw_volumes(ui, &forms, volume, &mut geometry);
+                    }
                     ui.add_space(6.0);
                     ui.label(forms.strong("Controls", forms::HEAD_SIZE, look::BRIGHT));
                     draw_controls_in_columns(ui, &forms, MENU_CONTROLS);
@@ -1002,6 +1035,32 @@ fn draw_view_choices(
         let title = "Haze behind units";
         if let Some(index) = draw_choice(ui, forms, (title, &captions), size, worn, places) {
             haze.set_if_neq(hazes[index]);
+        }
+    });
+}
+
+/// Draws the volumes in one line behind their title, and takes the one clicked.
+fn draw_volumes(
+    ui: &mut egui::Ui,
+    forms: &Forms<'_>,
+    volume: &mut ResMut<'_, SoundVolume>,
+    geometry: &mut HudGeometry,
+) {
+    ui.add_space(6.0);
+    ui.columns(SoundVolume::ALL.len() + 1, |columns| {
+        columns[0].allocate_ui_with_layout(
+            egui::vec2(columns[0].available_width(), OPTION_HEIGHT),
+            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+            |ui| ui.label(forms.strong("Sound", forms::HEAD_SIZE, look::BRIGHT)),
+        );
+        for (index, choice) in SoundVolume::ALL.into_iter().enumerate() {
+            let ui = &mut columns[index + 1];
+            let size = egui::vec2(ui.available_width(), OPTION_HEIGHT);
+            let option = forms.option(ui, choice.caption(), size, **volume == choice);
+            geometry.menu_volumes[index] = visible(&option, ui.clip_rect());
+            if option.clicked() {
+                volume.set_if_neq(choice);
+            }
         }
     });
 }

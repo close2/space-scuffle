@@ -619,7 +619,7 @@ fn production_plugin_schedule_child() -> TestResult {
     assert!(!app.is_plugin_added::<bevy::audio::AudioPlugin>());
     assert_eq!(
         *app.world().resource::<client::presentation::AudioPolicy>(),
-        client::presentation::AudioPolicy::DisabledNoPlaybackSubsystem
+        client::presentation::AudioPolicy::Disabled
     );
     app.world_mut()
         .resource_mut::<client::LabState>()
@@ -946,7 +946,7 @@ fn real_watchtower_material_uses_neutral_and_committed_player_palette() -> TestR
     let mut app = runtime_scene_app()?;
     app.update();
     for owner in [None, Some(PlayerId(0)), Some(PlayerId(1))] {
-        let position = {
+        let index = {
             let mut session = app.world_mut().resource_mut::<BattleSession>();
             let simulation = session.world_mut().ok_or("world")?;
             let tower = simulation
@@ -959,9 +959,8 @@ fn real_watchtower_material_uses_neutral_and_committed_player_palette() -> TestR
                 .resource::<MapPresentation>()
                 .objects
                 .iter()
-                .find(|record| record.ownership_tint)
+                .position(|record| record.ownership_tint)
                 .ok_or("tower record")?
-                .position
         };
         app.world_mut().resource_mut::<BattleSession>().publish();
         app.world_mut().resource_mut::<MapPresentation>().tick = None;
@@ -973,10 +972,10 @@ fn real_watchtower_material_uses_neutral_and_committed_player_palette() -> TestR
             .color();
         let mut query = app
             .world_mut()
-            .query_filtered::<(&Transform, &MeshMaterial3d<StandardMaterial>), With<MapObject>>();
+            .query::<(&MapObject, &MeshMaterial3d<StandardMaterial>)>();
         let (_, handle) = query
             .iter(app.world())
-            .find(|(transform, _)| transform.translation == position)
+            .find(|(object, _)| object.index() == index)
             .ok_or("actual tower mesh")?;
         let material = app
             .world()
@@ -1017,7 +1016,7 @@ fn steady_map_objects_leave_their_materials_unmodified() -> TestResult {
     Ok(())
 }
 
-/// Map objects are flat additive billboards: in the shadow maps their quads would fall on the
+/// Map objects are flat billboards: in the shadow maps their quads would fall on the
 /// ground as solid black squares.
 #[test]
 fn no_map_object_casts_a_shadow() -> TestResult {
@@ -1038,5 +1037,33 @@ fn no_map_object_casts_a_shadow() -> TestResult {
         app.world().resource::<MapPresentation>().objects.len()
     );
     assert_eq!(casters.iter().filter(|caster| **caster).count(), 0);
+    Ok(())
+}
+
+/// Eight mineral fields stand side by side at a base; two of the same picture next to each other
+/// would show that they are copies.
+#[test]
+fn neighbouring_mineral_fields_of_the_offered_maps_have_different_pictures() -> TestResult {
+    let source = std::fs::read_to_string(assets().join("catalog/map_entity_visuals.ron"))?;
+    let visuals: client::runtime_battle::MapVisualCatalog = ron::from_str(&source)?;
+    for map in ["sunken_quarry.scmap.ron", "twin_terraces.scmap.ron"] {
+        let document = MapFile::load(&assets().join("maps").join(map))?.decode()?;
+        let fields: Vec<(u32, u32)> = document
+            .resources
+            .iter()
+            .filter(|node| node.kind == sim_map::ResourceKind::Mineral)
+            .map(|node| node.cell)
+            .collect();
+        assert_ne!(fields.len(), 0);
+        for (index, a) in fields.iter().enumerate() {
+            for b in &fields[index + 1..] {
+                let near = a.0.abs_diff(b.0) <= 2 && a.1.abs_diff(b.1) <= 2;
+                assert!(
+                    !near || visuals.mineral.variant(*a) != visuals.mineral.variant(*b),
+                    "{map}: {a:?} and {b:?}"
+                );
+            }
+        }
+    }
     Ok(())
 }

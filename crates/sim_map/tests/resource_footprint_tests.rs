@@ -26,12 +26,17 @@
     reason = "test maps are at most 64 cells a side; a broken law must fail the test loudly"
 )]
 
+#[path = "support/way.rs"]
+mod way;
+use way::way_exists;
+
+use sim_map::fields::WallMask;
 use sim_map::validation::validate_resource_footprints;
 use sim_map::{
     CellFlags, CliffLevel, FootprintOccupant, GameMap, MapCell, MapError, MapFile,
     MapValidationError, NavMesh, PathRequest, PathRequestWithVision, Pathfinder,
     PlacementFailureReason, PlayerVisionMap, ResourceFootprint, ResourceFootprintFailure,
-    ResourceFootprints, ResourceKind, ResourceNode, StructureFootprint, TriangleKind,
+    ResourceFootprints, ResourceKind, ResourceNode, StructureFootprint, TerrainClass, TriangleKind,
 };
 use sim_types::{EntityId, FootprintShape, QuarterOutline, ResourceNodeId, SimScalar, SimVec2};
 
@@ -282,7 +287,7 @@ fn a_node_is_closed_to_every_request() {
         .collect();
     let mut map =
         GameMap::from_cells(side, 3, cells, nodes, Vec::new()).expect("invariant: a valid size");
-    // Row 0 is cut from row 2 only by the fields: with them standing no route crosses.
+    // Row 0 is cut from row 2 only by the fields: with them standing there is no way across.
     let request = |vision, known| PathRequestWithVision {
         start: at16(8, 8),
         goal: at16(8, 40),
@@ -290,10 +295,10 @@ fn a_node_is_closed_to_every_request() {
         vision,
         block_unexplored_ramps: false,
         known_structures: known,
-        class: sim_map::TerrainClass::GROUND,
+        class: TerrainClass::GROUND,
     };
     let mut open = Pathfinder::new(&map);
-    assert!(open.find_route_mesh(&map, &request(None, None)).is_ok());
+    assert!(way_exists(&mut open, &map, request(None, None)));
     map.place_resource_footprints(&table())
         .expect("invariant: open ground");
     let mut pathfinder = Pathfinder::new(&map);
@@ -305,8 +310,8 @@ fn a_node_is_closed_to_every_request() {
         ("no structure known", request(None, Some(&nothing_known))),
     ] {
         assert!(
-            pathfinder.find_route_mesh(&map, &req).is_err(),
-            "{label}: a route crossed the fields"
+            !way_exists(&mut pathfinder, &map, req),
+            "{label}: a way crosses the fields"
         );
     }
     let mesh = mesh_of(&map);
@@ -318,7 +323,7 @@ fn a_node_is_closed_to_every_request() {
 }
 
 #[test]
-fn routes_round_a_mineral_line_and_through_its_notches() {
+fn ways_round_a_mineral_line_and_through_its_notches() {
     // The showcase's slot 0 line (D-10) on a flat map: front fields at y 14 (x 3, 6, 9, 12) and
     // back fields at y 15 (x 4, 7, 10). The back field at (4, 15) is reached from the south
     // through the one-cell notch at x 5 between the front fields at x 3 and 6.
@@ -341,44 +346,30 @@ fn routes_round_a_mineral_line_and_through_its_notches() {
     // The notch cell's centre (5.5, 14.5): 0.5 from both front fields and from the back field.
     let notch = at16(88, 232);
     let from_south = at16(88, 120);
-    let route = |pathfinder: &mut Pathfinder, radius: SimScalar| {
-        pathfinder.find_route_mesh(
-            &map,
-            &PathRequest {
-                start: from_south,
-                goal: notch,
-                radius,
-            }
-            .into(),
-        )
+    let to_notch = |radius: SimScalar| PathRequest {
+        start: from_south,
+        goal: notch,
+        radius,
     };
     let worker = SimScalar::from_raw(3 << 29); // 0.375
-    let reached = route(&mut pathfinder, worker).expect("a worker-sized disc reaches the notch");
-    assert_eq!(reached.waypoints.last(), Some(&notch));
+    assert!(
+        way_exists(&mut pathfinder, &map, to_notch(worker)),
+        "a worker-sized disc reaches the notch"
+    );
     // A disc wider than the notch (diameter 1.125 > 1) cannot stand in it.
-    assert!(route(&mut pathfinder, SimScalar::from_raw(9 << 28)).is_err());
-    // North of the line, a route from the west end to the east end rounds the line and never
-    // enters a field.
-    let start = at16(16, 280);
-    let goal = at16(16 * 20, 200);
-    let around = pathfinder
-        .find_route_mesh(
-            &map,
-            &PathRequest {
-                start,
-                goal,
-                radius: worker,
-            }
-            .into(),
-        )
-        .expect("the line can be rounded");
-    for leg in around.waypoints.windows(2) {
-        assert!(
-            map.footprint_occupants_touched(leg[0], leg[1], worker)
-                .all(|(_, footprint)| !footprint.capsule_meets(leg[0], leg[1], worker)),
-            "leg {leg:?} meets a field"
-        );
-    }
+    assert!(matches!(
+        pathfinder.reaches(&map, &to_notch(SimScalar::from_raw(9 << 28)).into()),
+        Err(MapError::InvalidGoal(_))
+    ));
+    // North of the line, the straight line from the west end to the east end meets the fields,
+    // and a way rounds the line.
+    let around = PathRequest {
+        start: at16(16, 280),
+        goal: at16(16 * 20, 200),
+        radius: worker,
+    };
+    assert!(!pathfinder.segment_is_passable(&map, &around.into(), around.start, around.goal));
+    assert!(way_exists(&mut pathfinder, &map, around));
 }
 
 #[test]
@@ -719,4 +710,152 @@ fn digest_of_the_showcase_mesh_with_its_nodes_is_pinned() {
         "digest {:#x}",
         mesh.digest()
     );
+}
+
+/// A map with every kind of terrain wall: a level-2 plateau `side` cells wide at `(2, 2)`, whose
+/// convex corners are bevelled, and a cell nobody may enter; two minerals and a geyser.
+fn plateau(side: u32) -> GameMap {
+    let mut map = flat(
+        28,
+        vec![
+            node(ResourceKind::Mineral, (14, 4)),
+            node(ResourceKind::Mineral, (14, 6)),
+            node(ResourceKind::Gas, (20, 20)),
+        ],
+    );
+    for (x, y) in (2..2 + side).flat_map(|x| (2..2 + side).map(move |y| (x, y))) {
+        map.cell_mut(x, y).expect("on the map").cliff_level = CliffLevel(2);
+    }
+    map.cell_mut(24, 4)
+        .expect("on the map")
+        .flags
+        .remove(CellFlags::GROUND_PATHABLE);
+    map
+}
+
+/// The terrain classes the tests of the kept terrain read.
+const CLASSES: [TerrainClass; 2] = [TerrainClass::GROUND, TerrainClass::with_step(2)];
+
+/// The meshes of `kept` equal those built from `map` with nothing kept.
+fn assert_kept_meshes_are_whole(kept: &Pathfinder, map: &GameMap, what: &str) {
+    for class in CLASSES {
+        let whole = NavMesh::build_for(map, class).expect("invariant: small maps build");
+        let mesh = kept.navmesh_for(class).expect("a class of the pathfinder");
+        assert!(mesh == Some(&whole), "{what}, {class:?}");
+    }
+}
+
+/// Through a match's changes on two shipped maps the pathfinder's meshes stay those of a whole
+/// build, and the same changes in another order end in the same meshes.
+#[test]
+fn meshes_through_a_match_equal_whole_builds_in_any_order() {
+    for name in ["default_arena", "showcase_canyon"] {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../assets/maps/{name}.scmap.ron"));
+        let mut start = MapFile::load(&path)
+            .and_then(|file| file.decode())
+            .and_then(|document| document.to_game_map())
+            .expect("invariant: the shipped map loads");
+        start.place_resource_footprints(&table()).expect("open");
+        // The first sites that take a structure, spread over the map; every third one goes again.
+        let site = StructureFootprint::square(3, 3);
+        let mut probe = start.clone();
+        let sites: Vec<(EntityId, (u32, u32))> = (0..start.width() * start.height())
+            .step_by(7)
+            .map(|at| (EntityId(at), (at % start.width(), at / start.width())))
+            .filter(|&(id, cell)| probe.place_structure(id, cell, site).is_ok())
+            .step_by(9)
+            .take(12)
+            .collect();
+        assert_eq!(sites.len(), 12, "{name}");
+        let play = |reversed: bool| {
+            let mut map = start.clone();
+            let mut kept = Pathfinder::with_classes(&map, &CLASSES);
+            let mut order = sites.clone();
+            let mut nodes = [ResourceNodeId(0), ResourceNodeId(3)];
+            if reversed {
+                order.reverse();
+                nodes.reverse();
+            }
+            let mut check = |map: &GameMap, what: &str| {
+                kept.recompute_clearance(map);
+                assert_kept_meshes_are_whole(&kept, map, &format!("{name}: {what}"));
+            };
+            for &(id, cell) in &order {
+                map.place_structure(id, cell, site).expect("a free site");
+                check(&map, "a foundation");
+            }
+            for node in nodes {
+                map.remove_resource_footprint(node).expect("stands");
+                check(&map, "a node mined out");
+            }
+            for &(id, _) in order.iter().filter(|(id, _)| id.0 % 3 == 0) {
+                map.remove_structure(id).expect("placed");
+                check(&map, "a structure gone");
+            }
+            CLASSES.map(|class| NavMesh::build_for(&map, class).expect("a small map"))
+        };
+        assert!(play(false) == play(true), "{name}: another order");
+    }
+}
+
+/// The pathfinder keeps what the terrain alone decides, and the wall mask of the terrain takes
+/// what stands on it as a stamp: after every kind of footprint change both equal a whole build.
+/// So they do when the pathfinder is handed another map or an edited one, even one whose cell
+/// revision is that of the map before.
+#[test]
+fn what_is_kept_of_the_terrain_equals_a_whole_build() {
+    fn check(kept: &mut Pathfinder, map: &GameMap, terrain: &WallMask, what: &str) {
+        let version = kept.nav_version();
+        kept.recompute_clearance(map);
+        assert_eq!(kept.nav_version(), version.wrapping_add(1), "{what}");
+        let whole = Pathfinder::new(map);
+        assert!(kept.clearance_grids() == whole.clearance_grids(), "{what}");
+        assert_kept_meshes_are_whole(kept, map, what);
+        let mut stamped = terrain.clone();
+        stamped.stamp_standing(map);
+        assert!(
+            WallMask::from_map(map).expect("a small map") == stamped,
+            "{what}"
+        );
+    }
+    let mut map = plateau(6);
+    let mut kept = Pathfinder::with_classes(&map, &CLASSES);
+    let terrain = WallMask::terrain(&map).expect("a small map");
+    assert_ne!(kept.convex_bevels(), []);
+    let site = StructureFootprint::square(3, 3);
+
+    map.place_resource_footprints(&table()).expect("open");
+    check(&mut kept, &map, &terrain, "nodes placed");
+    // Beside the cliff, on the plateau and in the open.
+    for (id, cell) in [(1, (8, 3)), (2, (4, 4)), (3, (12, 14))] {
+        map.place_structure(EntityId(id), cell, site).expect("open");
+        check(&mut kept, &map, &terrain, "a foundation");
+    }
+    let extractor = StructureFootprint {
+        shape: geyser_outline(),
+        ..site
+    };
+    map.place_structure_over_resource(EntityId(4), ResourceNodeId(2), extractor)
+        .expect("over the geyser");
+    check(&mut kept, &map, &terrain, "an extractor");
+    assert!(map.open_structure_footprint(EntityId(1)).expect("placed"));
+    check(&mut kept, &map, &terrain, "a footprint opened");
+    map.remove_resource_footprint(ResourceNodeId(0))
+        .expect("stands");
+    check(&mut kept, &map, &terrain, "a node mined out");
+    for id in 1..=4 {
+        map.remove_structure(EntityId(id)).expect("placed");
+        check(&mut kept, &map, &terrain, "a structure gone");
+    }
+
+    // Two copies edited apart have one cell revision and two terrains.
+    let (mut left, mut right) = (map.clone(), map);
+    left.cell_mut(22, 10).expect("on the map").cliff_level = CliffLevel(0);
+    right.cell_mut(10, 22).expect("on the map").flags = CellFlags::UNPASSABLE_CLIFF;
+    assert_eq!(left.cell_revision(), right.cell_revision());
+    for map in [&left, &right, &left, &plateau(4)] {
+        let terrain = WallMask::terrain(map).expect("a small map");
+        check(&mut kept, map, &terrain, "another terrain");
+    }
 }

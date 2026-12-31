@@ -13,10 +13,11 @@
 //!
 //! # How it fits
 //! ```text
-//! start          PlayerStart::apply fills NetScreens::entry, SkirmishSetup::choices, BubbleLook
-//!                and UnitHaze
+//! start          PlayerStart::apply fills NetScreens::entry, SkirmishSetup::choices, BubbleLook,
+//!                UnitHaze and, in a client with sounds, SoundVolume
 //! screen opens   open_setup replaces what is not offered; report_unoffered logs it
-//! a value used   remember_used writes it: a match started, hosted or joined, a look or haze chosen
+//! a value used   remember_used writes it: a match started, hosted or joined, a look, haze or volume
+//!                chosen
 //! ```
 //!
 //! # Invariants
@@ -44,6 +45,9 @@ use super::screen::{match_menu_system, skirmish_setup_screen};
 use super::{open_setup, Choices, SetupPhase, SkirmishSetup};
 use crate::battle_pipeline::BattleSet;
 use crate::bubble_look::BubbleLook;
+use crate::graphics_start::GraphicsStart;
+use crate::log_file::LogFile;
+use crate::sound::volume::SoundVolume;
 use crate::unit_haze::UnitHaze;
 use crate::user_folders;
 
@@ -108,11 +112,13 @@ pub struct Remembered {
     pub page: Option<String>,
     /// Name of the haze behind moving units ([`UnitHaze::name`]).
     pub unit_haze: Option<String>,
+    /// Name of the volume ([`SoundVolume::name`]).
+    pub volume: Option<String>,
 }
 
 impl Remembered {
     /// Every field with its name in the file.
-    fn fields(&mut self) -> [(&'static str, &mut Option<String>); 10] {
+    fn fields(&mut self) -> [(&'static str, &mut Option<String>); 11] {
         [
             ("name", &mut self.name),
             ("port", &mut self.port),
@@ -124,6 +130,7 @@ impl Remembered {
             ("bubble_look", &mut self.bubble_look),
             ("page", &mut self.page),
             ("unit_haze", &mut self.unit_haze),
+            ("volume", &mut self.volume),
         ]
     }
 
@@ -131,19 +138,33 @@ impl Remembered {
     /// found out when the screen opens ([`report_unoffered`]).
     fn drop_unusable(&mut self) {
         type Check<'a> = (&'a mut Option<String>, fn(&str) -> bool);
-        let checks: [Check<'_>; 6] = [
-            (&mut self.name, |text| parse_name(text).is_ok()),
-            (&mut self.port, |text| parse_port(text).is_ok()),
-            (&mut self.address, |text| JoinAddress::parse(text).is_ok()),
-            (&mut self.bubble_look, |text| {
-                text.parse::<BubbleLook>().is_ok()
-            }),
-            (&mut self.page, |text| Pane::named(text).is_some()),
-            (&mut self.unit_haze, |text| text.parse::<UnitHaze>().is_ok()),
+        // Only named, because a name or an address does not belong in a log.
+        let checks: [(&str, Check<'_>); 7] = [
+            ("name", (&mut self.name, |text| parse_name(text).is_ok())),
+            ("port", (&mut self.port, |text| parse_port(text).is_ok())),
+            (
+                "address",
+                (&mut self.address, |text| JoinAddress::parse(text).is_ok()),
+            ),
+            (
+                "bubble_look",
+                (&mut self.bubble_look, |text| {
+                    text.parse::<BubbleLook>().is_ok()
+                }),
+            ),
+            ("page", (&mut self.page, |text| Pane::named(text).is_some())),
+            (
+                "unit_haze",
+                (&mut self.unit_haze, |text| text.parse::<UnitHaze>().is_ok()),
+            ),
+            (
+                "volume",
+                (&mut self.volume, |text| text.parse::<SoundVolume>().is_ok()),
+            ),
         ];
-        for (field, usable) in checks {
-            if let Some(text) = field.take_if(|text| !usable(text)) {
-                warn!("The remembered setting {text:?} cannot be used and takes its default");
+        for (name, (field, usable)) in checks {
+            if field.take_if(|text| !usable(text)).is_some() {
+                warn!("The remembered {name} cannot be used and takes its default");
             }
         }
     }
@@ -317,10 +338,16 @@ pub struct PlayerStart {
     pub file: Option<SettingsFile>,
     /// Where the tickets back into interrupted matches are kept. Without it none is written.
     pub tickets: Option<TicketFolder>,
+    /// Whether the game may play sounds, and so open the audio device ([`crate::sound::start`]).
+    pub sound: bool,
+    /// The graphics systems the renderer may use.
+    pub graphics: GraphicsStart,
+    /// The file the log goes into, beside the window.
+    pub log: Option<LogFile>,
 }
 
 impl PlayerStart {
-    /// Gives `app`, which has the client's plugins and has not run yet, its defaults, and has it
+    /// Gives `app`, which has the client's plugins and its sounds and has not run yet, its defaults, and has it
     /// remember what the player uses if there is a file for that.
     pub fn apply(self, app: &mut App) {
         if let Some(tickets) = self.tickets {
@@ -340,7 +367,12 @@ impl PlayerStart {
         app.insert_resource(look.unwrap_or_default())
             .insert_resource(haze.unwrap_or_default());
         let choices = remembered.choices();
+        let volume = remembered.volume.as_deref();
+        let volume = volume.and_then(|name| name.parse::<SoundVolume>().ok());
         let world = app.world_mut();
+        if let (Some(volume), Some(mut used)) = (volume, world.get_resource_mut::<SoundVolume>()) {
+            *used = volume;
+        }
         world
             .resource_mut::<SkirmishSetup>()
             .choices
@@ -423,10 +455,11 @@ struct Uses {
     starting: bool,
     look: BubbleLook,
     haze: UnitHaze,
+    volume: Option<SoundVolume>,
 }
 
 /// Writes down what the player has just used: the picks of a match against the computer that
-/// starts, what a match is hosted or joined with, and the look and haze chosen in the match menu.
+/// starts, what a match is hosted or joined with, and the look, haze and volume chosen in the match menu.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -438,12 +471,14 @@ fn remember_used(
     net: Res<'_, NetScreens>,
     look: Res<'_, BubbleLook>,
     haze: Res<'_, UnitHaze>,
+    volume: Option<Res<'_, SoundVolume>>,
 ) {
     let now = Uses {
         role: net.role(),
         starting: setup.phase() == SetupPhase::Starting,
         look: *look,
         haze: *haze,
+        volume: volume.map(|volume| *volume),
     };
     // The first frame shows what this run started with, which nobody chose.
     let before = last.replace(now).unwrap_or(now);
@@ -456,6 +491,9 @@ fn remember_used(
     }
     if now.haze != before.haze {
         used.unit_haze = Some(now.haze.name().to_owned());
+    }
+    if now.volume != before.volume {
+        used.volume = now.volume.map(|volume| volume.name().to_owned());
     }
     if let Err(error) = keeper.file.remember(used) {
         warn!("The settings are not remembered: {error}");
@@ -509,6 +547,7 @@ mod tests {
             bubble_look: Some("tinted".into()),
             page: Some("join".into()),
             unit_haze: Some("dust".into()),
+            volume: Some("30".into()),
             ..Remembered::default()
         };
         for (name, field) in all.fields() {
@@ -630,6 +669,7 @@ mod tests {
             ("page", r#""lobby""#),
             ("unit_haze", r#""Dust""#),
             ("unit_haze", "2"),
+            ("volume", r#""70 %""#),
             ("map", "None"),
         ] {
             let mut texts = Vec::new();

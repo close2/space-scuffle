@@ -14,11 +14,15 @@
 //! ```
 //! It can be asked for as long as the farewell of the match is kept: on the result window, back on the
 //! setup screen and in another match, for as long as a closed game may come back
-//! ([`OUTAGE_LIMIT`](crate::OUTAGE_LIMIT)). When that program is closed too, nobody knows.
+//! ([`OUTAGE_LIMIT`](crate::OUTAGE_LIMIT)). A side that was told that the other one gave up answers as long,
+//! but only until its player turns to another match (`UdpLink::forget_returning`). When that program is closed too, nobody knows.
 //!
 //! # Invariants
 //! - It is told only to who proves to have played the match (`MatchKey::proof`).
 //! - It is the other side's word. It changes what the player reads and nothing else.
+//! - A side that has the match believes its own world. A win, a defeat or a draw that a leaving peer tells
+//!   of and that world does not come to ends in [`EndReason::Disputed`]. Only a player whose game was
+//!   closed has nothing to hold the word against, and reads whose it is.
 
 use crate::message::Goodbye;
 use crate::session::EndReason;
@@ -136,9 +140,13 @@ pub(crate) const fn of_ending(reason: &EndReason, goodbye: Option<Goodbye>) -> O
         (EndReason::Left, Some(Goodbye::GaveUp)) => Outcome::Nobody(NoWinner::GaveUp(Side::Own)),
         (EndReason::PeerGaveUp, _) => Outcome::Nobody(NoWinner::GaveUp(Side::Peer)),
         (EndReason::TimedOut, _) => Outcome::Nobody(NoWinner::Outage),
-        (EndReason::Desync(_) | EndReason::Violation(_) | EndReason::Rejected, _) => {
-            Outcome::Nobody(NoWinner::Apart)
-        }
+        (
+            EndReason::Desync(_)
+            | EndReason::Violation(_)
+            | EndReason::Rejected
+            | EndReason::Disputed(_),
+            _,
+        ) => Outcome::Nobody(NoWinner::Apart),
         (EndReason::NoMatch(outcome), _) => return *outcome,
         _ => return None,
     })

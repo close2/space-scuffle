@@ -411,7 +411,7 @@ impl Plugin for GlassShadowPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use sim_types::enums::{AnimState, SilhouetteClass, WeaponVisualKind};
     use sim_types::{CliffJumpPhaseView, CliffJumpView};
@@ -421,7 +421,7 @@ mod tests {
     const TOLERANCE: f32 = 1e-4;
 
     /// A record of shape `shape`, radius `radius`, `height` above ground `ground_z` at `(x, y)`.
-    fn record(
+    pub(crate) fn record(
         shape: ShapeKind,
         radius: f32,
         height: f32,

@@ -19,9 +19,9 @@
 //!   [`IndicatorPose::of`] is the only source of their values, for a fresh spawn
 //!   ([`attach_bubble_indicators`]) and for a reused render entity ([`IndicatorWriter`]), so a
 //!   reused bubble's children are a fresh bubble's (plan `2026-11-29-render-entity-pool` D-5, D-6).
-//! - The shadow and tether follow the record's ground every frame: [`update_indicators_system`]
-//!   writes [`AirPose::of`] (which [`IndicatorPose::of`] uses too) into them, compared first, so a
-//!   steady frame writes nothing. The shadow lies [`SHADOW_LIFT`] above the record's `ground_z`
+//! - The shadow and tether follow the record's ground: [`update_indicators_system`] writes
+//!   [`AirPose::of`] (which [`IndicatorPose::of`] uses too) into them when what a bubble's
+//!   indicators show moved ([`IndicatorsWritten`]), so a steady frame looks no indicator up. The shadow lies [`SHADOW_LIFT`] above the record's `ground_z`
 //!   for every radius, and the tether runs from the bubble's centre to it (plan
 //!   `2026-11-30-terrain-and-air-indicators` D-5, D-6).
 //! - No indicator casts a shadow-map shadow ([`NotShadowCaster`]): they are symbols, and the shadow
@@ -427,6 +427,30 @@ impl IndicatorPose {
     }
 }
 
+/// What [`update_indicators_system`] last wrote a bubble's indicators from, on the bubble itself;
+/// `None` before the first time and after anything else wrote them ([`IndicatorWriter::restyle`]).
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq)]
+pub struct IndicatorsWritten(Option<IndicatorInputs>);
+
+/// All that [`update_indicators_system`] derives a bubble's indicators from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct IndicatorInputs {
+    /// The owner's colour.
+    style: crate::player_presentation::PlayerStyle,
+    /// The drawn radius, world units.
+    radius: f32,
+    /// The record's altitude above its ground, world units.
+    height: f32,
+    /// Whether the bubble is a building's dome.
+    is_dome: bool,
+    /// Whether the unit is drawn raised on a mist pillar.
+    raised: bool,
+    /// Health and shield ratios of the bar; `None` while the unit is not marked as selected.
+    bar: Option<(f32, f32)>,
+    /// [`SelectionRingUniformGpu::on_tile`].
+    on_tile: u32,
+}
+
 /// The team material of a bubble's tether: unlit, glowing in the owner's colour.
 fn team_material(color: Color) -> StandardMaterial {
     StandardMaterial {
@@ -487,7 +511,9 @@ pub fn attach_bubble_indicators_with_looks(
         uniform: pose.ring_uniform,
     });
 
-    commands.entity(parent).with_children(|builder| {
+    let mut bubble = commands.entity(parent);
+    bubble.insert(IndicatorsWritten::default());
+    bubble.with_children(|builder| {
         // 1. Procedural SDF Holographic Ground Selection Reticle Quad Plane
         builder.spawn((
             Mesh3d(assets.selection_plane_mesh.clone()),
@@ -568,6 +594,8 @@ pub struct IndicatorWriter<'w, 's> {
     assets: Res<'w, IndicatorAssets>,
     /// Indicator children and grandchildren.
     parts: Query<'w, 's, IndicatorPart, (Without<LiveBattleBubble>, Without<ParkedBattleBubble>)>,
+    /// What the bubbles' indicators were last written from.
+    written: Query<'w, 's, &'static mut IndicatorsWritten>,
 }
 
 /// Sets `value` to `target` only if it differs, so an equal write flags no change.
@@ -578,16 +606,20 @@ fn set_if_neq<T: PartialEq + Copy>(value: &mut Mut<'_, T>, target: T) {
 }
 
 impl IndicatorWriter<'_, '_> {
-    /// Writes every child of `children` (a bubble's) and the bar's grandchildren to `pose`:
+    /// Writes every child of `children`, those of the bubble `bubble`, and the bar's grandchildren to `pose`:
     /// transforms, visibilities, the reticle's uniform, the HP bar's full green material and the
     /// tether's team material. Each is written only if it differs.
     pub fn restyle(
         &mut self,
+        bubble: Entity,
         children: &Children,
         pose: &IndicatorPose,
         materials: &mut Assets<StandardMaterial>,
         ring_materials: &mut Assets<SelectionRingMaterial>,
     ) {
+        if let Ok(mut written) = self.written.get_mut(bubble) {
+            *written = IndicatorsWritten::default();
+        }
         for &child in children {
             let mut bar_children = [None; 3];
             if let Ok((mut transform, visibility, ring, team, grandchildren, roles)) =
@@ -765,15 +797,7 @@ type AirParts<'w, 's> = Query<
 >;
 
 /// Writes [`AirPose::of`] `instance` into the air shadow and tether among `children`, each value
-/// only if it differs, so a steady frame flags no change (plan
-/// `2026-11-30-terrain-and-air-indicators` D-6).
-// PERFORMANCE RATIONALE:
-// Why: It runs every frame for every bubble, and the steady-state tests require that a frame
-// with nothing new neither allocates nor flags changes.
-// What: Query lookups by entity, `Copy` values and compare-first writes; no collection, handle or
-// asset is touched.
-// Trade-off: The bubble's children are walked once more per frame, in exchange for indicators
-// that follow the record with no change-detection noise.
+/// only if it differs (plan `2026-11-30-terrain-and-air-indicators` D-6).
 fn follow_air_pose(
     instance: &BubbleRenderInstance,
     looks: Option<&RaisedLooks>,
@@ -847,9 +871,55 @@ fn update_overhead_bar(
     }
 }
 
-/// Updates, every frame and for every bubble that is not parked: the selection reticle's
-/// visibility and uniform, the overhead bar ([`update_overhead_bar`]), the tether's team colour,
-/// and the air shadow's and tether's pose ([`follow_air_pose`]).
+/// The selection reticles [`update_indicators_system`] writes.
+type RingParts<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static MeshMaterial3d<SelectionRingMaterial>,
+        &'static mut Visibility,
+        &'static mut Transform,
+    ),
+    With<GroundRingMarker>,
+>;
+
+/// Shows or hides the selection reticle `child` with the selection and writes its height and
+/// uniform, each only if it differs.
+fn update_ring(
+    rings: &mut RingParts<'_, '_>,
+    ring_materials: &mut Assets<SelectionRingMaterial>,
+    child: Entity,
+    inputs: &IndicatorInputs,
+    (selection_vis, target_y): (Visibility, f32),
+) {
+    let Ok((material, mut visibility, mut transform)) = rings.get_mut(child) else {
+        return;
+    };
+    set_if_neq(&mut visibility, selection_vis);
+    if (transform.translation.y - target_y).abs() > 1e-6 {
+        transform.translation.y = target_y;
+    }
+    if let Some(worn) = ring_materials.get(&material.0) {
+        let uniform = SelectionRingUniformGpu {
+            is_selected: u32::from(inputs.bar.is_some()),
+            team_color: inputs.style.linear,
+            on_tile: inputs.on_tile,
+            ..worn.uniform
+        };
+        write_ring(ring_materials, &material.0, uniform);
+    }
+}
+
+/// Updates, for every bubble that is not parked, the selection reticle ([`update_ring`]), the
+/// overhead bar ([`update_overhead_bar`]), the tether's team colour, and the air shadow's and
+/// tether's pose ([`follow_air_pose`]), when what they are derived from moved.
+// PERFORMANCE RATIONALE:
+// Why: It runs in every picture for every bubble, whose indicators are eight entities, and most
+// pictures change none of them. Looking them up to compare them took 0.5 million instructions a
+// picture with 300 to 400 bodies.
+// What: The bubble keeps what its indicators were last written from ([`IndicatorsWritten`]), and
+// they are looked up only when that moved. No collection, handle or asset is touched before.
+// Trade-off: Whoever else writes the indicators must clear it; [`IndicatorWriter`] does.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -872,18 +942,14 @@ pub fn update_indicators_system(
     look: Option<Res<'_, BubbleLook>>,
     raised_looks: Option<Res<'_, RaisedLooks>>,
     assets: Res<'_, IndicatorAssets>,
-    instance_query: Query<'_, '_, (&BubbleInstance, &Children), Without<ParkedBattleBubble>>,
-    mut ring_materials: ResMut<'_, Assets<SelectionRingMaterial>>,
-    mut ring_query: Query<
+    mut bubbles: Query<
         '_,
         '_,
-        (
-            &MeshMaterial3d<SelectionRingMaterial>,
-            &mut Visibility,
-            &mut Transform,
-        ),
-        With<GroundRingMarker>,
+        (&BubbleInstance, &Children, &mut IndicatorsWritten),
+        Without<ParkedBattleBubble>,
     >,
+    mut ring_materials: ResMut<'_, Assets<SelectionRingMaterial>>,
+    mut rings: RingParts<'_, '_>,
     mut bars: OverheadBarParts<'_, '_>,
     mut air: AirParts<'_, '_>,
 ) {
@@ -891,8 +957,7 @@ pub fn update_indicators_system(
     let looks = raised_looks.as_deref();
     let still = look.is_some_and(|look| *look != BubbleLook::Video);
 
-    for (instance_wrapper, children) in instance_query.iter() {
-        let instance = &instance_wrapper.0;
+    for (BubbleInstance(instance), children, mut written) in &mut bubbles {
         let style = match owners.palette.resolve(instance.owner) {
             Ok(style) => style,
             Err(error) => {
@@ -901,47 +966,33 @@ pub fn update_indicators_system(
             }
         };
         let is_selected = instance.selected && opt_brackets;
+        let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
+        let inputs = IndicatorInputs {
+            style,
+            radius: instance.radius,
+            height: instance.world_pos[2] - instance.ground_z,
+            is_dome,
+            raised: looks.is_some_and(|looks| looks.is_raised(instance.unit_type)),
+            bar: is_selected.then_some((instance.hp_ratio, instance.shield_ratio)),
+            on_tile: u32::from(is_selected && still && is_dome),
+        };
+        if written.0 == Some(inputs) {
+            continue;
+        }
+        written.0 = Some(inputs);
         let selection_vis = if is_selected {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
-        let target_ring_y = ring_y_offset(instance, looks);
-        let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
-        let on_tile = u32::from(is_selected && still && is_dome);
-
+        let ring = (selection_vis, ring_y_offset(instance, looks));
         for &child in children {
             if let Ok(mut worn) = tether_query.get_mut(child) {
                 wear_team_colour(&mut materials, &mut worn, style.color());
             }
-            // 1. Update Holographic Ground Reticle Transform, Uniform & Visibility
-            if let Ok((ring_mat_handle, mut ring_vis, mut ring_tf)) = ring_query.get_mut(child) {
-                if *ring_vis != selection_vis {
-                    *ring_vis = selection_vis;
-                }
-                if (ring_tf.translation.y - target_ring_y).abs() > 1e-6 {
-                    ring_tf.translation.y = target_ring_y;
-                }
-                if let Some(mat) = ring_materials.get(&ring_mat_handle.0) {
-                    let target_is_selected = u32::from(is_selected);
-                    if mat.uniform.is_selected != target_is_selected
-                        || mat.uniform.team_color != style.linear
-                        || mat.uniform.on_tile != on_tile
-                    {
-                        if let Some(mat_mut) = ring_materials.get_mut(&ring_mat_handle.0) {
-                            mat_mut.uniform.is_selected = target_is_selected;
-                            mat_mut.uniform.team_color = style.linear;
-                            mat_mut.uniform.on_tile = on_tile;
-                        }
-                    }
-                }
-            }
-
-            // 2. Update Floating Overhead Health & Shield Bar Root and its Children
+            update_ring(&mut rings, &mut ring_materials, child, &inputs, ring);
             update_overhead_bar(&mut bars, &assets, instance, child, selection_vis);
         }
-
-        // 3. The air shadow and tether follow the record's ground and altitude.
         follow_air_pose(instance, looks, children, &mut air);
     }
 }

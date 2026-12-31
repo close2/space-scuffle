@@ -1166,7 +1166,7 @@ mod tests {
             path,
             root,
             output.path().to_owned(),
-            client::presentation::AudioPolicy::DisabledNoPlaybackSubsystem,
+            client::presentation::AudioPolicy::Disabled,
         );
         session.index = index;
         session.ui_settled = true;
@@ -1201,7 +1201,7 @@ mod tests {
             path,
             root,
             output.path().to_owned(),
-            client::presentation::AudioPolicy::DisabledNoPlaybackSubsystem,
+            client::presentation::AudioPolicy::Disabled,
         );
         session.index = index;
         session.ui_settled = true;
@@ -1308,7 +1308,7 @@ mod tests {
                 script_path,
                 root,
                 output.path().to_owned(),
-                client::presentation::AudioPolicy::DisabledNoPlaybackSubsystem,
+                client::presentation::AudioPolicy::Disabled,
             );
             session.transport = Some(transport);
             session.index = if goal == Goal::CargoLoaded { 1 } else { 2 };
@@ -1407,7 +1407,7 @@ mod tests {
                 script_path,
                 PathBuf::from("assets"),
                 output.path().to_owned(),
-                client::presentation::AudioPolicy::DisabledNoPlaybackSubsystem,
+                client::presentation::AudioPolicy::Disabled,
             );
             if wall_deadline {
                 session.deadline = Instant::now()

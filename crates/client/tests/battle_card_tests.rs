@@ -36,20 +36,23 @@ use client::battle_hud::card::{
     TRANSFORMING_TEXT, UNPOWERED_TEXT,
 };
 use client::battle_hud::feed::{BattleFeed, FeedTone};
-use client::battle_hud::model::HudModel;
+use client::battle_hud::model::{HudModel, MapObjectLook, NodeAmount, TowerHolder};
+use client::battle_hud::module_hosts::{ModuleHostMarker, ModuleHostMarkers};
 use client::battle_hud::placement::{PlacementGhost, PlacementGhostAssets, PlacementPreview};
 use client::battle_hud::planned_sites::PlannedSiteMarker;
 use client::battle_hud::queue::{QueuePanel, QUEUE_ROWS, SINGLE_LINE_ROWS};
+use client::battle_hud::zone_rings::ZoneRingPool;
 use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
+use client::battle_selection::MapObjectId;
 use client::input_bindings::{
     ALERT_JUMP_KEY, BUILD_KEY, CANCEL_BUILD_KEY, CANCEL_KEY, CANCEL_MORPH_KEY, COMMAND_CARD_KEYS,
     COMMAND_CARD_SLOTS, CONTROL_MODIFIERS, HOLD_POSITION_KEY, RALLY_KEYS, SHIFT_MODIFIERS,
     STOP_KEY,
 };
 use client::minimap::alerts::{AlertKind, AlertLog};
-use client::runtime_battle::SKIRMISH_SCENARIO;
+use client::runtime_battle::{MapPresentation, SKIRMISH_SCENARIO};
 use client::{ClientMode, LabState, RtsCamera};
 use sim_core::production::construction::CONSTRUCTION_CANCEL_REFUND_PERCENT;
 use sim_types::{
@@ -2358,6 +2361,341 @@ fn assert_ghost_is(harness: &mut Harness, legal: bool) {
         &assets.refused
     };
     assert_eq!(material, *wanted);
+}
+
+/// While a module is placed, the buildings that could take one are marked, and a red site says why
+/// at the pointer: one that already has a module, finished or not, takes no second.
+#[test]
+fn placing_a_module_marks_who_could_take_it_and_says_why_beside_the_pointer() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    harness
+        .world_mut()
+        .player_resources
+        .get_mut(LOCAL_PLAYER)
+        .expect("invariant: LOCAL_PLAYER has a player slot")
+        .gas = RICH;
+    let worker = worker(&harness);
+    let [bay_type, pod_type] =
+        ["assembly_bay_dome", "duplicator_module_pod"].map(|name| slug(&harness, name));
+    let free = structure_near(&mut harness, worker, bay_type, LOCAL_PLAYER);
+    let taken = structure_near(&mut harness, worker, bay_type, LOCAL_PLAYER);
+    let corner = harness.world().map.structures()[&taken].top_left;
+    let pod = [(3, 0), (0, 3), (-2, 0), (0, -2)]
+        .into_iter()
+        .find_map(|(dx, dy)| {
+            let x = corner.0.checked_add_signed(dx)?;
+            let y = corner.1.checked_add_signed(dy)?;
+            let world = harness.world_mut();
+            world.spawn_structure(pod_type, LOCAL_PLAYER, x, y).ok()
+        })
+        .expect("free cells beside the bay");
+    run_ticks(&mut harness, 2);
+    harness.select(worker);
+    assert_eq!(hosts(&harness), [], "nothing is being placed");
+    arm_placement(&mut harness, pod_type);
+    harness.step(1);
+    assert_eq!(hosts(&harness), [free]);
+    assert_eq!(shown_host_marks(&mut harness), 1);
+
+    // Still being built, a module holds its building as a finished one does.
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&pod)
+        .expect("the pod")
+        .is_completed = false;
+    run_ticks(&mut harness, 1);
+    assert_eq!(hosts(&harness), [free]);
+
+    // A site with a gap to every building is red, and says so under the pointer.
+    let spot = {
+        let world = harness.world();
+        let archetype = world.catalog.get(pod_type).unwrap();
+        let origin = harness.simulated_position(free);
+        (-8..=8)
+            .flat_map(|x| (-8..=8).map(move |y| origin + Vec2::new(x as f32, y as f32)))
+            .filter(|point| {
+                placement_cell(world, archetype, point.x, point.y).is_some_and(|cell| {
+                    world.preview_site(LOCAL_PLAYER, pod_type, cell.0, cell.1)
+                        == Err(SiteRefusal::NothingToServe)
+                })
+            })
+            .min_by(|a, b| a.distance(origin).total_cmp(&b.distance(origin)))
+            .expect("there is open ground about the bay")
+    };
+    harness.look_at(spot);
+    let on_screen = harness.ground_on_screen(spot);
+    harness.move_cursor(on_screen);
+    harness.step(3);
+    assert_eq!(
+        preview(&harness).verdict,
+        Some(Err(SiteRefusal::NothingToServe))
+    );
+    let note = geometry(&harness).site_note.expect("the reason is drawn");
+    assert!((note.center().x - on_screen.x).abs() < 2.0, "{note:?}");
+    assert!(
+        note.top() > on_screen.y && note.top() - on_screen.y < 60.0,
+        "{note:?}"
+    );
+
+    let kept = |harness: &Harness| {
+        let markers = harness.app.world().resource::<ModuleHostMarkers>();
+        (markers.retained_buffers(), markers.pool)
+    };
+    let before = kept(&harness);
+    run_ticks(&mut harness, 3);
+    harness.step(3);
+    assert_eq!(kept(&harness), before);
+
+    harness.tap_key(CANCEL_KEY);
+    harness.step(1);
+    assert_eq!(hosts(&harness), []);
+    assert_eq!(shown_host_marks(&mut harness), 0);
+    assert_eq!(geometry(&harness).site_note, None);
+}
+
+/// The buildings marked as able to take the module being placed.
+fn hosts(harness: &Harness) -> &[EntityId] {
+    &harness.app.world().resource::<ModuleHostMarkers>().hosts
+}
+
+/// How many of the marks under them are on screen.
+fn shown_host_marks(harness: &mut Harness) -> usize {
+    let world = harness.app.world_mut();
+    let mut marks = world.query_filtered::<&Visibility, With<ModuleHostMarker>>();
+    marks
+        .iter(world)
+        .filter(|&&visibility| visibility != Visibility::Hidden)
+        .count()
+}
+
+/// A left click on a watchtower names it, says who holds it and shows how far it sees, and selects
+/// nothing to order.
+#[test]
+fn a_left_click_on_a_watchtower_names_it_and_shows_its_sight() {
+    let mut harness = skirmish();
+    let worker = worker(&harness);
+    let (at, reveal) = {
+        let tower = &harness.world().map.watchtowers()[0];
+        (
+            Vec2::new(tower.pos.x.to_f32(), tower.pos.y.to_f32()),
+            tower.reveal_radius.to_f32(),
+        )
+    };
+    harness.select(worker);
+    harness.look_at(at);
+    let picture = harness.app.world().resource::<MapPresentation>().objects
+        [harness.world().map.resources().len()]
+    .position;
+    let on_screen = harness.screen_position(picture);
+    harness.click(MouseButton::Left, on_screen);
+    harness.step(2);
+
+    assert_eq!(
+        harness.selection().map_object(),
+        Some(MapObjectId::Tower(0))
+    );
+    assert_eq!(harness.selection().ids(), []);
+    assert_eq!(
+        model(&harness).map_object,
+        Some(MapObjectLook::Tower(TowerHolder::Nobody))
+    );
+    assert_eq!(model(&harness).map_object_line, TowerHolder::Nobody.words());
+    let words = &model(&harness).catalog.map_object_words().watchtower;
+    assert!(!words.name.is_empty() && !words.says.is_empty());
+    let card = geometry(&harness)
+        .map_object_card
+        .expect("the tower is named");
+    let room = geometry(&harness).selection_column.expect("the column");
+    assert!(room.expand(1.0).contains_rect(card), "{card:?} in {room:?}");
+    let ring = |harness: &Harness| {
+        let rings = harness.app.world().resource::<ZoneRingPool>().shown();
+        rings.iter().map(|ring| ring.radius).collect::<Vec<_>>()
+    };
+    assert_eq!(ring(&harness), [reveal]);
+
+    // A unit beside it holds it, and the panel says so.
+    let kind = harness.world().entities[&worker].unit_type_id;
+    let beside = battle_harness::sim_position(at + Vec2::new(2.5, 0.0));
+    let world = harness.world_mut();
+    world
+        .spawn_unit(kind, LOCAL_PLAYER, beside)
+        .expect("free ground beside the tower");
+    run_ticks(&mut harness, 2);
+    assert_eq!(
+        model(&harness).map_object,
+        Some(MapObjectLook::Tower(TowerHolder::You))
+    );
+    assert_eq!(
+        harness.selection().map_object(),
+        Some(MapObjectId::Tower(0))
+    );
+
+    // Picking anything else ends the look.
+    harness.look_at_unit(worker);
+    harness.select(worker);
+    harness.step(2);
+    assert_eq!(harness.selection().map_object(), None);
+    assert_eq!(model(&harness).map_object, None);
+    assert_eq!(geometry(&harness).map_object_card, None);
+    let none: [f32; 0] = [];
+    assert_eq!(ring(&harness), none);
+}
+
+/// Left clicks on the picture of the resource node `index`, and returns the node now looked at: the
+/// pictures of one mineral line overlap, so it may be a neighbour.
+fn click_node(harness: &mut Harness, index: usize) -> Option<usize> {
+    let pos = harness.world().map.resources()[index].pos;
+    harness.look_at(Vec2::new(pos.x.to_f32(), pos.y.to_f32()));
+    let picture = harness.app.world().resource::<MapPresentation>().objects[index].position;
+    let on_screen = harness.screen_position(picture);
+    harness.click(MouseButton::Left, on_screen);
+    harness.step(2);
+    match harness.selection().map_object() {
+        Some(MapObjectId::Node(id)) => Some(id.0 as usize),
+        _ => None,
+    }
+}
+
+/// The node of `kind` nearest to the first worker, of those the viewer sees or of those they do not.
+fn nearest_node(harness: &Harness, kind: ResourceKind, in_sight: bool) -> usize {
+    let home = harness.simulated_position(worker(harness));
+    let seen = &model(harness).view.visible_nodes;
+    let nodes = harness.world().map.resources().iter().enumerate();
+    let (index, _) = nodes
+        .filter(|(index, node)| {
+            node.kind == kind && seen.iter().any(|seen| seen.id.0 as usize == *index) == in_sight
+        })
+        .map(|(index, node)| {
+            let at = Vec2::new(node.pos.x.to_f32(), node.pos.y.to_f32());
+            (index, at.distance(home))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .expect("the map has such a node");
+    index
+}
+
+fn set_remaining(harness: &mut Harness, node: usize, remaining: u32) {
+    harness.world_mut().map.resources_mut()[node].remaining = remaining;
+    run_ticks(harness, 2);
+}
+
+/// A left click on a mineral field in sight names it and follows what is left of it, until it is
+/// spent.
+#[test]
+fn a_left_click_on_a_mineral_field_says_how_much_is_left() {
+    let mut harness = skirmish();
+    run_ticks(&mut harness, 2);
+    let unit = worker(&harness);
+    harness.select(unit);
+    let near = nearest_node(&harness, ResourceKind::Mineral, true);
+    let node = click_node(&mut harness, near).expect("a mineral field is looked at");
+
+    assert_eq!(harness.selection().ids(), []);
+    let words = model(&harness).catalog.map_object_words();
+    let words = words.node(ResourceKind::Mineral);
+    assert!(!words.name.is_empty() && !words.says.is_empty());
+    let card = geometry(&harness)
+        .map_object_card
+        .expect("the field is named");
+    let room = geometry(&harness).selection_column.expect("the column");
+    assert!(room.expand(1.0).contains_rect(card), "{card:?} in {room:?}");
+
+    let held = harness.world().map.resources()[node].remaining;
+    assert_eq!(model(&harness).map_object_line, format!("{held} left"));
+    let storage = model(&harness).map_object_line.as_ptr();
+    set_remaining(&mut harness, node, 640);
+    let held = harness.world().map.resources()[node].remaining;
+    assert!(held <= 640);
+    assert_eq!(model(&harness).map_object_line, format!("{held} left"));
+    assert_eq!(model(&harness).map_object_line.as_ptr(), storage);
+
+    set_remaining(&mut harness, node, 0);
+    assert_eq!(harness.selection().map_object(), None);
+    assert_eq!(model(&harness).map_object, None);
+    assert_eq!(geometry(&harness).map_object_card, None);
+}
+
+/// Out of sight the panel says what the player last saw, and nothing of what they never saw.
+#[test]
+fn a_node_out_of_sight_tells_only_what_was_seen_of_it() {
+    let mut harness = skirmish();
+    run_ticks(&mut harness, 2);
+    let mineral = ResourceKind::Mineral;
+    let far = nearest_node(&harness, mineral, false);
+    let node = click_node(&mut harness, far).expect("a mineral field is looked at");
+    let look = |harness: &Harness| model(harness).map_object;
+    let known = |amount| Some(MapObjectLook::Node(mineral, amount));
+    assert_eq!(look(&harness), known(NodeAmount::Unseen));
+    let line = &model(&harness).map_object_line;
+    assert!(
+        !line.is_empty() && !line.contains(|letter: char| letter.is_ascii_digit()),
+        "{line}"
+    );
+
+    // A scout sees it, and goes.
+    set_remaining(&mut harness, node, 730);
+    assert_eq!(look(&harness), known(NodeAmount::Unseen));
+    let pos = harness.world().map.resources()[node].pos;
+    let kind = harness.world().entities[&worker(&harness)].unit_type_id;
+    let place = harness.open_ground(Vec2::new(pos.x.to_f32(), pos.y.to_f32()), 3.0);
+    let scout = |harness: &mut Harness| {
+        let world = harness.world_mut();
+        let scout = world
+            .spawn_unit(kind, LOCAL_PLAYER, battle_harness::sim_position(place))
+            .expect("free ground beside the field");
+        run_ticks(harness, 2);
+        scout
+    };
+    let first = scout(&mut harness);
+    assert_eq!(look(&harness), known(NodeAmount::InSight(730)));
+    let gone = harness.world_mut().entities.get_mut(&first);
+    gone.expect("the scout").hp = SimScalar::ZERO;
+    run_ticks(&mut harness, 60);
+    assert_eq!(look(&harness), known(NodeAmount::LastSeen(730)));
+
+    // What happens to it now stays unknown, its end included, until somebody looks again.
+    set_remaining(&mut harness, node, 215);
+    assert_eq!(look(&harness), known(NodeAmount::LastSeen(730)));
+    assert!(model(&harness).map_object_line.contains("730"));
+    set_remaining(&mut harness, node, 0);
+    assert_eq!(look(&harness), known(NodeAmount::LastSeen(730)));
+    scout(&mut harness);
+    assert_eq!(look(&harness), None);
+    assert_eq!(harness.selection().map_object(), None);
+}
+
+/// A gas geyser is named while it is free; with a building on it, a click never looks at it.
+#[test]
+fn a_geyser_is_looked_at_only_without_a_building_on_it() {
+    let mut harness = skirmish();
+    run_ticks(&mut harness, 2);
+    let gas = nearest_node(&harness, ResourceKind::Gas, true);
+    assert_eq!(click_node(&mut harness, gas), Some(gas));
+    let held = harness.world().map.resources()[gas].remaining;
+    let look = MapObjectLook::Node(ResourceKind::Gas, NodeAmount::InSight(held));
+    assert_eq!(model(&harness).map_object, Some(look));
+
+    let (kind, corner) = {
+        let world = harness.world();
+        let faction = world.entities[&worker(&harness)].unit_type_id;
+        let faction = world.catalog.get(faction).expect("the worker").faction;
+        let building = world
+            .catalog
+            .archetypes()
+            .find(|arch| arch.capabilities.is_gas_extractor && arch.faction == faction)
+            .expect("the faction has a gas building");
+        let placed = world.map.resources()[gas].placed.expect("it stands");
+        (building.unit_type_id, placed.footprint.top_left)
+    };
+    let world = harness.world_mut();
+    let building = world
+        .spawn_structure(kind, LOCAL_PLAYER, corner.0, corner.1)
+        .expect("the geyser is free");
+    run_ticks(&mut harness, 2);
+    assert_eq!(click_node(&mut harness, gas), None);
+    assert_eq!(harness.selection().ids(), [building]);
 }
 
 /// Arms placement of `structure` through the card.

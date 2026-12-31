@@ -12,6 +12,9 @@
 //!   systems; the test writes the record and the bubble's transform as the live synchroniser does
 //!   through a cliff crossing, a climb, a landing below the airborne height and a take-off, then a
 //!   steady frame that must flag no change on the shadow or the tether.
+//! - [`changed_indicators_are_those_of_a_fresh_bubble`] and
+//!   [`a_restyled_bubble_shows_its_health_though_its_record_is_the_same`]: what the system keeps of a
+//!   bubble misses no change.
 //! - I-1 [`an_air_unit_crossing_a_cliff_keeps_its_shadow_on_the_ground`]: the production client
 //!   headless on the shipped skirmish (`support/battle_harness.rs`); an air unit, chosen by
 //!   catalog property, is ordered by right click across a cliff, and every frame its shadow and
@@ -53,7 +56,8 @@ use client::bubble_look::BubbleLook;
 use client::bubble_shader::BubbleInstance;
 use client::indicators::{
     attach_bubble_indicators, setup_indicator_assets_system, update_indicators_system,
-    AirShadowMarker, AirTetherMarker, IndicatorAssets, SelectionRingMaterial, SHADOW_LIFT,
+    AirShadowMarker, AirTetherMarker, IndicatorAssets, IndicatorPose, IndicatorWriter,
+    SelectionRingMaterial, SHADOW_LIFT,
 };
 use client::player_presentation::{PlayerStyle, PresentationStatus};
 use client::runtime_battle::{BattleDefinition, DEFAULT_BATTLE_SCENARIO};
@@ -344,13 +348,157 @@ fn the_shadow_follows_a_change_of_altitude() -> TestResult {
     Ok(())
 }
 
+/// An app that draws the one bubble of `instance` with the production indicator systems, after its
+/// first frame, and the bubble.
+fn indicator_app(
+    definition: &BattleDefinition,
+    instance: &BubbleRenderInstance,
+    look: BubbleLook,
+) -> TestResult<(App, Entity)> {
+    let style = definition.palette.resolve(instance.owner)?;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin, HierarchyPlugin))
+        .insert_resource(definition.palette.clone())
+        .insert_resource(Fixture(instance.clone(), style))
+        .insert_resource(look)
+        .init_resource::<PresentationStatus>()
+        .add_event::<AppExit>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<SelectionRingMaterial>>()
+        .add_systems(
+            Startup,
+            (setup_indicator_assets_system, spawn_fixture).chain(),
+        )
+        .add_systems(Update, update_indicators_system);
+    app.update();
+    let parent = app
+        .world_mut()
+        .query_filtered::<Entity, With<BubbleInstance>>()
+        .single(app.world());
+    Ok((app, parent))
+}
+
+/// What every shown indicator of `parent` draws, in the order of its children.
+fn shown_indicators(world: &World, parent: Entity) -> Vec<String> {
+    let mut left: Vec<Entity> = world.get::<Children>(parent).expect("children").to_vec();
+    left.reverse();
+    let mut shown = Vec::new();
+    while let Some(entity) = left.pop() {
+        if world.get::<Visibility>(entity) == Some(&Visibility::Hidden) {
+            shown.push("hidden".to_owned());
+            continue;
+        }
+        let transform = world.get::<Transform>(entity);
+        let ring = world
+            .get::<MeshMaterial3d<SelectionRingMaterial>>(entity)
+            .and_then(|it| world.resource::<Assets<SelectionRingMaterial>>().get(&it.0))
+            .map(|it| it.uniform);
+        let colour = world
+            .get::<MeshMaterial3d<StandardMaterial>>(entity)
+            .and_then(|it| world.resource::<Assets<StandardMaterial>>().get(&it.0))
+            .map(|it| it.base_color);
+        shown.push(format!("{transform:?} {ring:?} {colour:?}"));
+        left.extend(world.get::<Children>(entity).into_iter().flatten().rev());
+    }
+    shown
+}
+
+/// A change of a record, and what to call it.
+type Change = (&'static str, fn(&mut BubbleRenderInstance));
+
+/// Whatever changes on a bubble, its indicators then show what those of a bubble spawned that way
+/// do: the kept [`IndicatorsWritten`](client::indicators::IndicatorsWritten) misses no change.
+#[test]
+fn changed_indicators_are_those_of_a_fresh_bubble() -> TestResult {
+    let definition =
+        BattleDefinition::load(&battle_harness::assets(), DEFAULT_BATTLE_SCENARIO.as_ref())?;
+    let first = air_record(&definition)?;
+    let other = definition
+        .instantiate()?
+        .build_render_snapshot()
+        .bubbles
+        .into_iter()
+        .map(|bubble| bubble.owner)
+        .find(|owner| *owner != first.owner && definition.palette.resolve(*owner).is_ok())
+        .ok_or("the shipped skirmish has two players")?;
+    let dome = ShapeKind::BuildingDome {
+        footprint_w: 3,
+        footprint_h: 3,
+        shape: sim_types::FootprintShape::full(3, 3),
+    };
+    let changes: [Change; 9] = [
+        ("selected", |it| it.selected = true),
+        ("hurt", |it| it.hp_ratio = 0.4),
+        ("nearly dead", |it| it.hp_ratio = 0.1),
+        ("shield down", |it| it.shield_ratio = 0.25),
+        ("landed", |it| it.world_pos[2] = it.ground_z),
+        ("deselected", |it| it.selected = false),
+        ("healed out of sight", |it| it.hp_ratio = 0.75),
+        ("selected again", |it| it.selected = true),
+        ("took off", |it| it.world_pos[2] = it.ground_z + 1.5),
+    ];
+    let (mut app, parent) = indicator_app(&definition, &first, BubbleLook::Video)?;
+    let mut instance = first;
+    let mut check = |name: &str, instance: &BubbleRenderInstance, look: BubbleLook| -> TestResult {
+        app.insert_resource(look);
+        advance(&mut app, parent, instance);
+        let (fresh, twin) = indicator_app(&definition, instance, look)?;
+        assert_eq!(
+            shown_indicators(app.world(), parent),
+            shown_indicators(fresh.world(), twin),
+            "{name}"
+        );
+        Ok(())
+    };
+    for (name, change) in changes {
+        change(&mut instance);
+        check(name, &instance, BubbleLook::Video)?;
+    }
+    instance.owner = other;
+    check("changed sides", &instance, BubbleLook::Video)?;
+    instance.shape = dome;
+    check("a building", &instance, BubbleLook::Video)?;
+    check("in a still look", &instance, BubbleLook::Solid)
+}
+
+/// A render entity that comes back for the very record it last drew (the same unit of another
+/// match) was restyled to a fresh bubble's indicators, with a full bar: they are written anew.
+#[test]
+fn a_restyled_bubble_shows_its_health_though_its_record_is_the_same() -> TestResult {
+    use bevy::ecs::system::RunSystemOnce;
+    let definition =
+        BattleDefinition::load(&battle_harness::assets(), DEFAULT_BATTLE_SCENARIO.as_ref())?;
+    let mut instance = air_record(&definition)?;
+    instance.selected = true;
+    instance.hp_ratio = 0.3;
+    let style = definition.palette.resolve(instance.owner)?;
+    let (mut app, parent) = indicator_app(&definition, &instance, BubbleLook::Video)?;
+    let hurt = shown_indicators(app.world(), parent);
+    let pose = IndicatorPose::of(&instance, style, None);
+    app.world_mut()
+        .run_system_once(
+            move |mut writer: IndicatorWriter<'_, '_>,
+                  children: Query<'_, '_, &Children>,
+                  mut materials: ResMut<'_, Assets<StandardMaterial>>,
+                  mut rings: ResMut<'_, Assets<SelectionRingMaterial>>| {
+                let children = children.get(parent).expect("children");
+                writer.restyle(parent, children, &pose, &mut materials, &mut rings);
+            },
+        )
+        .map_err(|error| error.to_string())?;
+    assert_ne!(shown_indicators(app.world(), parent), hurt, "a full bar");
+    advance(&mut app, parent, &instance);
+    assert_eq!(shown_indicators(app.world(), parent), hurt);
+    Ok(())
+}
+
 /// The reticle of a selected building keeps clear of its tile in a still look, and only there.
 #[test]
 fn a_selected_buildings_reticle_knows_its_tile() -> TestResult {
     let definition =
         BattleDefinition::load(&battle_harness::assets(), DEFAULT_BATTLE_SCENARIO.as_ref())?;
     let ball = air_record(&definition)?;
-    let style = definition.palette.resolve(ball.owner)?;
     let shape = ShapeKind::BuildingDome {
         footprint_w: 3,
         footprint_h: 3,
@@ -366,29 +514,12 @@ fn a_selected_buildings_reticle_knows_its_tile() -> TestResult {
         (shape, BubbleLook::Solid, 1),
         (ball.shape, BubbleLook::Solid, 0),
     ] {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, TransformPlugin, HierarchyPlugin))
-            .insert_resource(definition.palette.clone())
-            .insert_resource(Fixture(
-                BubbleRenderInstance {
-                    shape,
-                    selected: true,
-                    ..ball.clone()
-                },
-                style,
-            ))
-            .insert_resource(look)
-            .init_resource::<PresentationStatus>()
-            .add_event::<AppExit>()
-            .init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<StandardMaterial>>()
-            .init_resource::<Assets<SelectionRingMaterial>>()
-            .add_systems(
-                Startup,
-                (setup_indicator_assets_system, spawn_fixture).chain(),
-            )
-            .add_systems(Update, update_indicators_system);
-        app.update();
+        let record = BubbleRenderInstance {
+            shape,
+            selected: true,
+            ..ball.clone()
+        };
+        let (app, _) = indicator_app(&definition, &record, look)?;
         let materials = app.world().resource::<Assets<SelectionRingMaterial>>();
         let worn: Vec<u32> = materials.iter().map(|(_, m)| m.uniform.on_tile).collect();
         assert_eq!(worn, [on_tile], "{shape:?} in {look:?}");

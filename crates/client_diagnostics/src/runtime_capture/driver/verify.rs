@@ -677,7 +677,7 @@ mod tests {
             script_path,
             root,
             output.path().to_owned(),
-            client::presentation::AudioPolicy::DisabledNoPlaybackSubsystem,
+            client::presentation::AudioPolicy::Disabled,
         );
         assert_eq!(session.goal(), Goal::Overview);
         let mut world = World::new();

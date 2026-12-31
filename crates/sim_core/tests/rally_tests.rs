@@ -19,7 +19,7 @@ use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
 use sim_types::{
     AutoRallySpec, EntityId, FollowKind, PlayerCommand, PlayerId, PlayerSlot, RallyRoute,
     RallyTarget, RallyUsers, ResourceNodeId, ShapeKind, SimScalar, SimVec2, Tick, TickBundle,
-    UnitOrder, UnitTypeId,
+    UnitOrder, UnitTypeId, VisibilityState,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -221,10 +221,21 @@ const GEYSER: (u32, u32) = (24, 24);
 
 impl Base {
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let (mut world, hall_type) = constructed(vec![
+        Self::with_more_fields(&[])
+    }
+
+    /// The base with a further mineral field anchored at each of `fields`, nodes 2 and up.
+    fn with_more_fields(fields: &[(u32, u32)]) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut nodes = vec![
             node(FIELD.0, FIELD.1, ResourceKind::Mineral),
             node(GEYSER.0, GEYSER.1, ResourceKind::Gas),
-        ])?;
+        ];
+        nodes.extend(
+            fields
+                .iter()
+                .map(|&(x, y)| node(x, y, ResourceKind::Mineral)),
+        );
+        let (mut world, hall_type) = constructed(nodes)?;
         let hall_arch = world.catalog.get(hall_type)?;
         let worker =
             first_product(&world, hall_arch, true).ok_or("the hall trains no harvester")?;
@@ -841,7 +852,11 @@ struct TwoSlotBase {
 
 impl TwoSlotBase {
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let mut base = Base::new()?;
+        Self::with_more_fields(&[])
+    }
+
+    fn with_more_fields(fields: &[(u32, u32)]) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut base = Base::with_more_fields(fields)?;
         let arch = base
             .world
             .catalog
@@ -1959,5 +1974,292 @@ fn a_foundation_that_can_never_rally_is_refused() -> TestResult {
         ),
         Err(GameCommandError::NoCapableProducer)
     );
+    Ok(())
+}
+
+/// Leaves `node` as mining its last load does: empty and off the map.
+fn mine_out(b: &mut Base, node: ResourceNodeId) -> TestResult {
+    b.world.map.resources_mut()[node.0 as usize].remaining = 0;
+    b.world.map.remove_resource_footprint(node)?;
+    Ok(())
+}
+
+/// Whether player 0 sees `node` now.
+fn sees(b: &Base, node: ResourceNodeId) -> bool {
+    let (x, y) = b.world.map.resources()[node.0 as usize].cell;
+    b.world.vision_maps[PlayerSlot::ALL[0]].visibility_at(x, y) == VisibilityState::Visible
+}
+
+/// The field nearest `FIELD`, one farther from it, and one out of a worker's reach of it.
+const NEIGHBOURS: [(u32, u32); 3] = [(12, 9), (12, 12), (28, 6)];
+const NEAREST: ResourceNodeId = ResourceNodeId(2);
+
+/// A worker whose rally node is mined out harvests the nearest other one, the rally moves there,
+/// and the search goes on from the new node when that is empty too.
+#[test]
+fn a_worker_rallied_to_an_empty_field_harvests_the_next() -> TestResult {
+    let mut b = Base::with_more_fields(&NEIGHBOURS)?;
+    b.set_rally(b.hall, RallyTarget::Node(ResourceNodeId(0)))?;
+    for (emptied, next) in [(ResourceNodeId(0), NEAREST), (NEAREST, ResourceNodeId(3))] {
+        mine_out(&mut b, emptied)?;
+        let (child, _) = b.train(b.hall, b.worker)?;
+        assert!(sees(&b, emptied) && sees(&b, next));
+        assert_eq!(
+            b.orders(child),
+            [UnitOrder::Harvest { target: next }],
+            "after {emptied:?}"
+        );
+        assert_eq!(b.waypoints(b.hall), [RallyTarget::Node(next)]);
+    }
+    Ok(())
+}
+
+/// A rally on the dry end of a field wider than a worker's reach goes on to its other end, since
+/// both lie round the hall.
+#[test]
+fn a_worker_rallied_to_an_empty_field_harvests_the_far_end() -> TestResult {
+    let mut b = Base::with_more_fields(&[(3, 13)])?;
+    let field = ResourceNodeId(0);
+    let (from, to) = (
+        b.world.map.resources()[0].pos,
+        b.world.map.resources()[2].pos,
+    );
+    let reach = b
+        .world
+        .catalog
+        .get(b.worker)?
+        .capabilities
+        .harvester
+        .ok_or("a harvester")?
+        .acquire_radius;
+    let reach = i128::from(reach.raw());
+    assert!(squared(from, to) > reach * reach);
+    b.set_rally(b.hall, RallyTarget::Node(field))?;
+    mine_out(&mut b, field)?;
+    let (child, _) = b.train(b.hall, b.worker)?;
+    assert_eq!(b.orders(child), [UnitOrder::Harvest { target: NEAREST }]);
+    assert_eq!(b.waypoints(b.hall), [RallyTarget::Node(NEAREST)]);
+    Ok(())
+}
+
+/// With no other field in reach the worker walks to the empty place and the rally stays.
+#[test]
+fn a_worker_rallied_to_the_last_field_walks_to_its_place() -> TestResult {
+    let mut b = Base::with_more_fields(&[NEIGHBOURS[2]])?;
+    let field = ResourceNodeId(0);
+    b.set_rally(b.hall, RallyTarget::Node(field))?;
+    mine_out(&mut b, field)?;
+    let (child, _) = b.train(b.hall, b.worker)?;
+    let target = b.world.map.resources()[0].pos;
+    assert_eq!(b.orders(child), [UnitOrder::Move { target }]);
+    assert_eq!(b.waypoints(b.hall), [RallyTarget::Node(field)]);
+    Ok(())
+}
+
+/// A unit that cannot harvest walks to the empty place, and does not move the rally.
+#[test]
+fn a_soldier_rallied_to_an_empty_field_leaves_the_rally() -> TestResult {
+    let mut b = Base::with_more_fields(&NEIGHBOURS)?;
+    let field = ResourceNodeId(0);
+    b.set_rally(b.barracks, RallyTarget::Node(field))?;
+    mine_out(&mut b, field)?;
+    let (child, _) = b.train(b.barracks, b.soldier)?;
+    let target = b.world.map.resources()[0].pos;
+    assert_eq!(b.orders(child), [UnitOrder::Move { target }]);
+    assert_eq!(b.waypoints(b.barracks), [RallyTarget::Node(field)]);
+    Ok(())
+}
+
+/// Only the waypoint on the empty field moves; the rest of the route stays.
+#[test]
+fn a_route_through_an_empty_field_keeps_its_other_waypoints() -> TestResult {
+    let mut b = Base::with_more_fields(&NEIGHBOURS)?;
+    let (first, last) = (at(16.5, 16.5), at(20.5, 16.5));
+    b.shift_rally(b.hall, RallyTarget::Point(first), false)?;
+    b.shift_rally(b.hall, RallyTarget::Node(ResourceNodeId(0)), true)?;
+    b.shift_rally(b.hall, RallyTarget::Point(last), true)?;
+    mine_out(&mut b, ResourceNodeId(0))?;
+    let (child, _) = b.train(b.hall, b.worker)?;
+    assert_eq!(
+        b.orders(child),
+        [
+            UnitOrder::Move { target: first },
+            UnitOrder::Harvest { target: NEAREST },
+            UnitOrder::Move { target: last },
+        ]
+    );
+    assert_eq!(
+        b.waypoints(b.hall),
+        [
+            RallyTarget::Point(first),
+            RallyTarget::Node(NEAREST),
+            RallyTarget::Point(last),
+        ]
+    );
+    Ok(())
+}
+
+/// A hall with a workers' slot and an army slot moves the workers' route alone, and two workers
+/// that hatch in one tick both harvest the new field.
+#[test]
+fn two_workers_of_one_tick_share_the_moved_worker_slot() -> TestResult {
+    let mut h = TwoSlotBase::with_more_fields(&[(20, 6)])?;
+    let ground = RallyTarget::Point(at(16.5, 26.5));
+    h.set(ground, None)?;
+    mine_out(&mut h.base, ResourceNodeId(0))?;
+    let old: Vec<EntityId> = h.base.world.entities.keys().copied().collect();
+    for _ in 0..2 {
+        h.base
+            .world
+            .try_queue_production(PlayerId(0), &[h.hatch], h.worker)?;
+    }
+    let limit = h.base.world.catalog.get(h.worker)?.build_time_ticks + 2;
+    let mut hatched: Vec<EntityId> = Vec::new();
+    for _ in 0..limit {
+        h.base.tick();
+        hatched = h
+            .base
+            .world
+            .entities
+            .values()
+            .filter(|unit| unit.unit_type_id == h.worker && !old.contains(&unit.id))
+            .map(|unit| unit.id)
+            .collect();
+        if !hatched.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(hatched.len(), 2, "both in one tick");
+    for worker in hatched {
+        assert_eq!(
+            h.base.orders(worker),
+            [UnitOrder::Harvest { target: NEAREST }]
+        );
+    }
+    let mut expected = vec![
+        RallyRoute::single(h.army_slot, ground),
+        RallyRoute::single(h.worker_slot, RallyTarget::Node(NEAREST)),
+    ];
+    expected.sort_by_key(|route| route.slot);
+    assert_eq!(h.routes(), expected);
+    Ok(())
+}
+
+/// The rally line does not give away a field its player does not see: the worker goes there by its
+/// own search, the waypoint stays.
+#[test]
+fn a_rally_does_not_move_to_an_unseen_field() -> TestResult {
+    let mut b = Base::with_more_fields(&[(21, 6)])?;
+    let field = ResourceNodeId(0);
+    b.set_rally(b.hall, RallyTarget::Node(field))?;
+    mine_out(&mut b, field)?;
+    let (child, _) = b.train(b.hall, b.worker)?;
+    assert!(sees(&b, field) && !sees(&b, NEAREST));
+    assert_eq!(b.orders(child), [UnitOrder::Harvest { target: NEAREST }]);
+    assert_eq!(b.waypoints(b.hall), [RallyTarget::Node(field)]);
+    Ok(())
+}
+
+/// A field mined out where its player does not see it is still the worker's target: it walks
+/// that way until it sees the place, and only then goes on to the next.
+#[test]
+fn a_field_emptied_out_of_sight_is_found_empty_on_the_way() -> TestResult {
+    let mut b = Base::with_more_fields(&[(28, 20), (25, 20)])?;
+    let (far, beside) = (ResourceNodeId(2), ResourceNodeId(3));
+    b.set_rally(b.hall, RallyTarget::Node(far))?;
+    mine_out(&mut b, far)?;
+    let (child, _) = b.train(b.hall, b.worker)?;
+    assert!(!sees(&b, far));
+    assert_eq!(b.orders(child), [UnitOrder::Harvest { target: far }]);
+    assert_eq!(b.waypoints(b.hall), [RallyTarget::Node(far)]);
+    for _ in 0..600 {
+        b.tick();
+        if b.front_order(child) != Some(UnitOrder::Harvest { target: far }) {
+            assert!(sees(&b, far), "it went on before it saw the place");
+            assert_eq!(
+                b.front_order(child),
+                Some(UnitOrder::Harvest { target: beside })
+            );
+            return Ok(());
+        }
+    }
+    Err("the worker never went on".into())
+}
+
+/// The whole way: a worker mines the rally field dry, and the worker the hall trains after that
+/// brings minerals home from the next one.
+#[test]
+fn a_worker_trained_after_the_field_ran_dry_delivers_minerals() -> TestResult {
+    let mut b = Base::with_more_fields(&NEIGHBOURS)?;
+    let field = ResourceNodeId(0);
+    b.set_rally(b.hall, RallyTarget::Node(field))?;
+    b.world.map.resources_mut()[0].remaining = 1;
+    let (miner, _) = b.train(b.hall, b.worker)?;
+    for _ in 0..1_000 {
+        if b.world.map.resources()[0].placed.is_none() {
+            break;
+        }
+        b.tick();
+    }
+    assert!(b.world.map.resources()[0].placed.is_none(), "mined out");
+    b.tick_with(vec![PlayerCommand {
+        player_id: PlayerId(0),
+        entities: vec![miner],
+        order: UnitOrder::Stop,
+        queue: false,
+    }]);
+    let (child, _) = b.train(b.hall, b.worker)?;
+    let bank = b.world.player_resources[PlayerSlot::ALL[0]].minerals;
+    for _ in 0..1_500 {
+        b.tick();
+        if b.world.player_resources[PlayerSlot::ALL[0]].minerals > bank {
+            assert_eq!(
+                b.front_order(child),
+                Some(UnitOrder::Harvest { target: NEAREST })
+            );
+            return Ok(());
+        }
+    }
+    Err("the new worker brought nothing home".into())
+}
+
+/// A worker a structure sets down goes on past an empty field as a trained one does.
+#[test]
+fn a_worker_set_down_by_a_structure_goes_on_past_an_empty_field() -> TestResult {
+    let mut b = Base::with_more_fields(&NEIGHBOURS)?;
+    let carrier_type = b
+        .world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.rally.is_some()
+                && arch.capabilities.transport.is_some()
+                && matches!(arch.shape, ShapeKind::BuildingDome { .. })
+        })
+        .ok_or("no structure carrier with a rally")?
+        .unit_type_id;
+    let carrier = b.world.spawn_structure(carrier_type, PlayerId(0), 18, 12)?;
+    let worker = b.world.spawn_unit(b.worker, PlayerId(0), at(17.0, 17.0))?;
+    b.set_rally(carrier, RallyTarget::Node(ResourceNodeId(0)))?;
+    mine_out(&mut b, ResourceNodeId(0))?;
+    let order = |b: &mut Base, entity, order, aboard| -> TestResult {
+        b.tick_with(vec![PlayerCommand {
+            player_id: PlayerId(0),
+            entities: vec![entity],
+            order,
+            queue: false,
+        }]);
+        for _ in 0..600 {
+            if b.world.entities[&worker].is_loaded_in_transport() == aboard {
+                return Ok(());
+            }
+            b.tick();
+        }
+        Err(format!("aboard never became {aboard}").into())
+    };
+    order(&mut b, worker, UnitOrder::Load { carrier }, true)?;
+    order(&mut b, carrier, UnitOrder::UnloadAll, false)?;
+    assert_eq!(b.orders(worker), [UnitOrder::Harvest { target: NEAREST }]);
+    assert_eq!(b.waypoints(carrier), [RallyTarget::Node(NEAREST)]);
     Ok(())
 }

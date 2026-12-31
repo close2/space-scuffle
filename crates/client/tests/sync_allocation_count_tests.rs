@@ -776,6 +776,7 @@ fn add_minimap(app: &mut App) -> TestResult {
         .map(|node| client::runtime_battle::MapObjectSnapshot {
             position: Vec3::new(node.pos.x.to_f32(), 0.0, node.pos.y.to_f32()),
             visible: node.remaining > 0,
+            covered: false,
             owner: None,
             ownership_tint: false,
             size: 1.0,
@@ -795,6 +796,7 @@ fn add_minimap(app: &mut App) -> TestResult {
             objects,
             tick: None,
             sprite_images: Vec::new(),
+            structures: Vec::new(),
         })
         .add_systems(
             Update,
@@ -1249,7 +1251,7 @@ fn add_hangar_card(app: &mut App, host: sim_types::EntityId) {
 /// Adds what [`stage_variant`] staged to `app`: the gas crew's and the cycling kind's watchers,
 /// the Carriers' and the razing drivers (before the tick), and the battle driver of a baseline
 /// child that ticks (the `smart_mixed` baseline among them).
-fn add_staged(app: &mut App, variant: Variant, staged: &Staged) {
+fn add_staged(app: &mut App, variant: Variant, staged: &Staged) -> TestResult {
     let &(crew, brood, hangars, razing) = staged;
     if let Some(crew) = crew {
         app.insert_resource(crew).add_systems(Last, watch_gas_crew);
@@ -1262,6 +1264,7 @@ fn add_staged(app: &mut App, variant: Variant, staged: &Staged) {
             .add_systems(Update, drive_hangars.before(advance_battle_ticks));
         if variant == Variant::HangarCycleLive {
             add_hangar_card(app, driver.0.hosts[0]);
+            add_world_sounds(app)?;
         }
     }
     if let Some(driver) = razing {
@@ -1278,6 +1281,7 @@ fn add_staged(app: &mut App, variant: Variant, staged: &Staged) {
     ) {
         app.add_systems(Update, advance_battle_ticks);
     }
+    Ok(())
 }
 
 /// Counts one fight in a look with a still picture (`client::bubble_look`), beside the videos.
@@ -1399,7 +1403,7 @@ fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>>
             client::setup_indicator_assets_system,
         ),
     );
-    add_staged(&mut app, variant, &(crew, brood, hangars, razing));
+    add_staged(&mut app, variant, &(crew, brood, hangars, razing))?;
     if let Some(group) = mixed {
         click_smart_mixed(&mut app, group)?;
         app.insert_resource(group);
@@ -1720,6 +1724,107 @@ fn add_effect_stream(app: &mut App, with_effects: bool) -> TestResult {
             ),
         )
         .add_systems(PostUpdate, build_effect_frame);
+    add_sounds(app)
+}
+
+/// Takes the mixer's place and counts the sounds of the effect stream.
+#[derive(Resource)]
+struct Listener {
+    commands: std::sync::Mutex<std::sync::mpsc::Receiver<client::sound::mixer::Command>>,
+    started: u64,
+}
+
+/// Sets a control group on every frame, which sounds, and shows the listener a new tick of the viewer.
+fn keep_the_interface_busy(
+    mut selection: ResMut<'_, client::battle_selection::BattleSelection>,
+    mut model: ResMut<'_, client::battle_hud::model::HudModel>,
+) {
+    selection.assign_group(0);
+    model.view.tick.0 += 1;
+}
+
+/// Has the stream's effects sound, a loop among them, in a view that holds the whole battle.
+fn add_sounds(app: &mut App) -> TestResult {
+    let entries = [
+        ("burst", false),
+        ("bolt", false),
+        ("hit", false),
+        ("beam", true),
+        ("ui_group", false),
+        ("alert_unit_ready", false),
+    ];
+    install_sounds(app, &entries, "")?;
+    let mut selection = client::battle_selection::BattleSelection::default();
+    selection.select_only(sim_types::EntityId(1));
+    let mut model = client::battle_hud::model::HudModel::default();
+    model.viewer = Some(sim_types::PlayerId(0));
+    let units = app.world().resource::<client::CatalogResource>().0.clone();
+    let upgrades = sim_core::upgrades::UpgradeCatalog::default();
+    model.catalog = client::battle_hud::catalog::CommandCatalog::build(&units, &upgrades, |_| None);
+    app.insert_resource(selection)
+        .insert_resource(model)
+        .add_systems(Update, keep_the_interface_busy);
+    Ok(())
+}
+
+/// Has the carriers of the hangar cycle and the work around them sound (`client::sound`'s look at the map).
+fn add_world_sounds(app: &mut App) -> TestResult {
+    let entries = [
+        ("launch", false),
+        ("gather_minerals", false),
+        ("deliver_cargo", false),
+        ("building_burns", true),
+        ("engineer_repair", true),
+    ];
+    let launches = r#"launches: [(unit: "saucer_interceptor", sound: "launch")], "#;
+    install_sounds(app, &entries, launches)
+}
+
+/// Gives `app` the sounds `entries`, each with whether it is a loop, and `own`, the lists of single units'
+/// sounds; takes the mixer's place and shows the whole battle.
+fn install_sounds(app: &mut App, entries: &[(&str, bool)], own: &str) -> TestResult {
+    let directory = tempfile::tempdir()?.keep();
+    std::fs::create_dir(directory.join("catalog"))?;
+    std::fs::create_dir(directory.join("audio"))?;
+    // One sample of a mono WAV file.
+    let clip = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xBB\0\0\0\x77\x01\0\x02\0\x10\0\
+        data\x02\0\0\0\0\x20";
+    std::fs::write(directory.join("audio/a.wav"), clip)?;
+    let entry = |name: &str, looped: bool| {
+        format!(
+            r#"(name: "{name}", files: ["a.wav", "a.wav"], gain: 1.0, repeat: 0.0, at_once: 4, loop: {looped})"#
+        )
+    };
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|&(name, looped)| entry(name, looped))
+        .collect();
+    let entries = entries.join(", ");
+    let text = format!("(format_version: 1, voices: 8, {own}sounds: [{entries}])");
+    std::fs::write(directory.join("catalog/sounds.ron"), text)?;
+    let (send, commands) = std::sync::mpsc::sync_channel(256);
+    let sounds = client::sound::catalog::Sounds::load(&directory)?;
+    client::sound::install(app, sounds, send);
+    // Without a projection the view is a cube of the world's units, here of 200 each way.
+    let view = Transform::from_scale(Vec3::splat(200.0));
+    app.world_mut().spawn((
+        client::RtsCamera::default(),
+        Camera::default(),
+        GlobalTransform::from(view),
+    ));
+    app.insert_resource(Listener {
+        commands: std::sync::Mutex::new(commands),
+        started: 0,
+    })
+    .add_systems(Last, |mut listener: ResMut<'_, Listener>| {
+        let Listener { commands, started } = &mut *listener;
+        if let Ok(commands) = commands.get_mut() {
+            let starts = |command: &client::sound::mixer::Command| {
+                matches!(command, client::sound::mixer::Command::Start { .. })
+            };
+            *started += commands.try_iter().filter(starts).count() as u64;
+        }
+    });
     Ok(())
 }
 
@@ -2032,6 +2137,14 @@ fn requested_frames(variant: Variant) -> Result<Option<u32>, Box<dyn std::error:
     ))
 }
 
+/// Whether the launches of a hangar cycle sounded, so that its count holds what they cost.
+fn check_launches_heard(app: &App, variant: Variant) -> TestResult {
+    if variant == Variant::HangarCycleLive && app.world().resource::<Listener>().started == 0 {
+        return Err("no launch of the hangar cycle was heard".into());
+    }
+    Ok(())
+}
+
 /// Runs one child: returns at once without `FRAMES_ENV`, otherwise warms the app of `variant`
 /// and runs the requested number of frames, paused or, for a running variant, ticking.
 fn run_child(variant: Variant) -> TestResult {
@@ -2079,6 +2192,7 @@ fn run_child(variant: Variant) -> TestResult {
         }
     }
     check_models_worn(&app, variant)?;
+    check_launches_heard(&app, variant)?;
     if let Some(before) = brood_before {
         return check_brood_window(&app, frames, &before, tick(&app) - ticked_from);
     }
@@ -2215,6 +2329,11 @@ fn check_effect_stream(app: &App, frames: u32, spawned_before: u64) -> TestResul
     }
     // The instant hits and blows reached the struck-bubble path (review 3, E3-3).
     let world = app.world();
+    let sounds = world.resource::<Listener>().started;
+    // The stream fills its small effect pool, and an effect that is refused does not sound.
+    if sounds < u64::from(frames) / 8 {
+        return Err(format!("the effect stream sounded {sounds} times in {frames} frames").into());
+    }
     let catalog = world.resource::<client::effects::catalog::EffectCatalog>();
     let hits = catalog.effect_id("hit").map_or(0, |hit| {
         world

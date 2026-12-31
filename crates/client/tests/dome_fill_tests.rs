@@ -35,11 +35,13 @@ mod gpu_run;
 #[path = "support/shader_ir.rs"]
 mod shader_ir;
 
+use bevy::pbr::Lightmap;
 use bevy::prelude::*;
 use bevy::render::mesh::VertexAttributeValues;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use client::bubble_shader::{
-    still_frame_lanes, sync_bubble_material, BubbleSharedMeshes, BubbleUniformGpu, FlipbookRegistry,
+    still_frame_lanes, sync_bubble_material, BubbleSharedMeshes, BubbleUniformGpu,
+    FlipbookRegistry, InstanceLanes,
 };
 use client::player_presentation::PlayerPalette;
 use client::runtime_battle::{BattleDefinition, BattleRenderStatus, DEFAULT_BATTLE_SCENARIO};
@@ -86,6 +88,15 @@ const SHOTS: [(&str, AnimState, f32); 4] = [
     (EARLY, AnimState::Constructing, EARLY_PROGRESS),
     (LATE, AnimState::Constructing, LATE_PROGRESS),
     (PRODUCING, AnimState::Idle, EARLY_PROGRESS),
+];
+
+/// The shots that compare the two ways a bubble's heading and progress reach the shader, taken after
+/// [`SHOTS`] with the time stopped: name, heading in radians, and whether the mesh instance carries
+/// them ([`InstanceLanes`]) instead of the uniform. All are foundations at [`LATE_PROGRESS`].
+const LANE_SHOTS: [(&str, f32, bool); 3] = [
+    ("west_by_uniform", 2.8, false),
+    ("west_by_instance", 2.8, true),
+    ("east_by_instance", 0.3, true),
 ];
 
 /// Shares of a dome's height to sample. The top of the fill band stays clear of the apex, where
@@ -186,9 +197,9 @@ struct Band {
 struct Stage {
     /// Output directory.
     directory: PathBuf,
-    /// Material handle and template instance of each entry of [`SUBJECTS`].
-    staged: Vec<(Handle<BubbleDomeMaterial>, BubbleRenderInstance)>,
-    /// Index into [`SHOTS`].
+    /// Entity, material handle and template instance of each entry of [`SUBJECTS`].
+    staged: Vec<(Entity, Handle<BubbleDomeMaterial>, BubbleRenderInstance)>,
+    /// Index into [`SHOTS`], then [`LANE_SHOTS`].
     shot: usize,
     /// Ready frames rendered since the shot's uniforms were written.
     settled_frames: u32,
@@ -280,14 +291,16 @@ fn spawn_subjects(
         } else {
             shared.sphere_mesh.clone()
         };
-        commands.spawn((
-            Mesh3d(mesh),
-            MeshMaterial3d(material.clone()),
-            Transform::from_translation(subject.centre).with_scale(Vec3::splat(subject.radius)),
-        ));
+        let entity = commands
+            .spawn((
+                Mesh3d(mesh),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(subject.centre).with_scale(Vec3::splat(subject.radius)),
+            ))
+            .id();
         stage
             .staged
-            .push((material, template_instance(archetype, subject)));
+            .push((entity, material, template_instance(archetype, subject)));
     }
 }
 
@@ -335,6 +348,7 @@ fn run_shots(
     palette: Res<'_, PlayerPalette>,
     status: Res<'_, BattleRenderStatus>,
     cameras: Query<'_, '_, (&Camera, &GlobalTransform), With<RtsCamera>>,
+    mut time: ResMut<'_, Time<Virtual>>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
     let Some(registry) = registry else {
@@ -343,7 +357,16 @@ fn run_shots(
     if stage.staged.is_empty() || stage.capture_pending {
         return;
     }
-    let Some(&(name, state, progress)) = SHOTS.get(stage.shot) else {
+    let lane_shot = stage.shot.checked_sub(SHOTS.len());
+    let shot = SHOTS.get(stage.shot).map_or_else(
+        || {
+            let (name, heading, by_instance) = LANE_SHOTS.get(lane_shot?)?;
+            let foundation = AnimState::Constructing;
+            Some((*name, foundation, LATE_PROGRESS, *heading, *by_instance))
+        },
+        |(name, state, progress)| Some((*name, *state, *progress, 0.0, false)),
+    );
+    let Some((name, state, progress, heading, by_instance)) = shot else {
         let (camera, transform) = cameras.single();
         let bands = screen_bands(camera, transform);
         let text = ron::to_string(&bands).expect("invariant: bands are plain data");
@@ -356,8 +379,19 @@ fn run_shots(
         return;
     }
     if stage.settled_frames == 0 {
-        for (handle, instance) in &stage.staged {
-            let uniform = shot_uniform(instance, state, progress, &registry, &palette);
+        if lane_shot.is_some() {
+            time.pause();
+        }
+        for (entity, handle, instance) in &stage.staged {
+            let mut uniform = shot_uniform(instance, state, progress, &registry, &palette);
+            uniform.heading_angle_rad = heading;
+            if by_instance {
+                let lanes: InstanceLanes;
+                (uniform, lanes) = uniform.split_instance_lanes();
+                commands.entity(*entity).insert(lanes.component());
+            } else {
+                commands.entity(*entity).remove::<Lightmap>();
+            }
             let texture = registry.get_texture(instance.unit_type);
             sync_bubble_material(&mut materials, handle, &uniform, texture);
         }
@@ -636,6 +670,15 @@ fn a_foundation_fills_from_rim_to_apex_on_the_real_renderer() -> TestResult {
     }
     eprintln!("built rings differ by at most {largest_built:.2}, unbuilt by at least {smallest_unbuilt:.2}");
     assert!(failures.is_empty(), "wrong fill: {failures:#?}");
+    let [by_uniform, by_instance, east] = LANE_SHOTS.map(|shot| capture(directory.path(), shot.0));
+    let (by_uniform, by_instance, east) = (by_uniform?, by_instance?, east?);
+    let mut turned = 0.0_f32;
+    for band in &bands {
+        let same = mean_difference(&by_uniform, &by_instance, &band.pixels);
+        assert!(same == 0.0, "{} {}: {same}", band.subject, band.share);
+        turned = turned.max(mean_difference(&by_instance, &east, &band.pixels));
+    }
+    assert!(turned > 2.0, "the heading must show: {turned}");
     Ok(())
 }
 

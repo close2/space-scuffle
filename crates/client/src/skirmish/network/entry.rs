@@ -10,13 +10,14 @@
 //! - Only names of files and loadouts that are legal [`Slug`]s are ever sent.
 
 use std::fmt;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 
 use lockstep::{Label, LabelError, MatchKey, Slug};
 use sim_types::PlayerSlot;
 
 use crate::content_identity::map_slug;
+use crate::net_match::look_up::{LookUp, NameServer};
 use crate::skirmish::content::{MapChoice, SkirmishContent};
 use crate::skirmish::Choices;
 
@@ -52,10 +53,16 @@ pub enum EntryError {
     NoAddress,
     /// The address is neither a number nor a name of a computer.
     #[error(
-        "This is not an address. It looks like 192.168.1.20, 192.168.1.20:{DEFAULT_PORT} or \
-         [2001:db8::1]:{DEFAULT_PORT}."
+        "This is not an address. It looks like 192.168.1.20, 192.168.1.20:{DEFAULT_PORT}, \
+         [2001:db8::1]:{DEFAULT_PORT} or a name like ada-pc.local."
     )]
     Address,
+    /// The address has a letter that is not looked up here, such as an umlaut.
+    #[error(
+        "The address may have only the letters a to z, without accents. Type the host's number, like \
+         192.168.1.20."
+    )]
+    Letters,
     /// The address is written like one of a web page.
     #[error(
         "Type the address without \"http://\", like 192.168.1.20 or 192.168.1.20:{DEFAULT_PORT}."
@@ -121,6 +128,14 @@ impl JoinAddress {
     /// # Errors
     /// Refuses what cannot be an address, without looking it up.
     pub fn parse(text: &str) -> Result<Self, EntryError> {
+        Self::parse_at(text, DEFAULT_PORT)
+    }
+
+    /// As [`Self::parse`], where `usual` is the port of a `text` that holds none.
+    ///
+    /// # Errors
+    /// As [`Self::parse`].
+    pub fn parse_at(text: &str, usual: u16) -> Result<Self, EntryError> {
         let text = text.trim();
         if text.is_empty() {
             return Err(EntryError::NoAddress);
@@ -143,13 +158,40 @@ impl JoinAddress {
                 Some((host, port)) => (host, Some(port)),
                 None => (text, None),
             };
+            // A name may end in a dot, which says that it is whole. A number may not.
+            let whole = host.strip_suffix('.').filter(|name| is_host_name(name));
+            let host = whole.unwrap_or(host);
             if host.parse::<Ipv4Addr>().is_err() && !is_host_name(host) {
-                return Err(EntryError::Address);
+                let is_foreign = |letter: char| letter.is_alphabetic() && !letter.is_ascii();
+                return Err(if host.contains(is_foreign) {
+                    EntryError::Letters
+                } else {
+                    EntryError::Address
+                });
             }
             (host.to_owned(), port)
         };
-        let port = port.map_or(Ok(DEFAULT_PORT), parse_port)?;
+        let port = port.map_or(Ok(usual), parse_port)?;
         Ok(Self { host, port })
+    }
+
+    /// The computer called `host`, if that can be a name and is no IP address.
+    pub(super) fn named(host: &str, port: u16) -> Option<Self> {
+        let host = host.to_owned();
+        (is_host_name(&host) && port != 0)
+            .then_some(Self { host, port })
+            .filter(Self::is_name)
+    }
+
+    /// Begins to ask `names` where this is.
+    pub(super) fn look_up(&self, names: &NameServer) -> LookUp {
+        names.look_up(&self.host, self.port, self.is_name())
+    }
+
+    /// Whether this is a name, which may stand for another address each time it is looked up.
+    #[must_use]
+    pub fn is_name(&self) -> bool {
+        !self.host.contains(':') && self.host.parse::<IpAddr>().is_err()
     }
 }
 
@@ -337,6 +379,9 @@ mod tests {
             (" 192.168.1.20:99 ", "192.168.1.20:99"),
             ("bens-pc.local", "bens-pc.local:7250"),
             ("bens-pc:8000", "bens-pc:8000"),
+            ("ada.example.", "ada.example:7250"),
+            ("ada.example.:99", "ada.example:99"),
+            ("ada-pc.", "ada-pc:7250"),
             ("[2001:db8::1]:99", "[2001:db8::1]:99"),
             ("[2001:db8::1]", "[2001:db8::1]:7250"),
             (" 2001:0DB8:0::1 ", "[2001:db8::1]:7250"),
@@ -389,6 +434,12 @@ mod tests {
             ("[2001:db8::1]:0", EntryError::Port),
             ("192.168.1.300:80", EntryError::Address),
             ("a..b", EntryError::Address),
+            ("a..", EntryError::Address),
+            (".", EntryError::Address),
+            ("1.2.3.4.", EntryError::Address),
+            ("jörgs-pc", EntryError::Letters),
+            ("jörgs-pc.local.:80", EntryError::Letters),
+            ("пк", EntryError::Letters),
             (":80", EntryError::Address),
             ("ben:", EntryError::Port),
             ("ben:0", EntryError::Port),

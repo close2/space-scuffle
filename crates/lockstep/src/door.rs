@@ -21,7 +21,7 @@
 //!   it receives at its address, by sending the pass back, gets the shortest answers only and
 //!   costs no memory.
 //! - An address has at most [`MAX_PER_ADDRESS`] places here, so no stranger fills the list alone. In
-//!   IPv6 that is a whole home's network ([`home_of`]). After each no it waits longer before it can put another question. It is not told so: its
+//!   IPv6 that is all a customer of a provider can have ([`home_of`]). After each no it waits longer before it can put another question. It is not told so: its
 //!   hellos are answered as if its question stood.
 //! - Whoever was refused keeps a place only while nobody else needs it: a program that asks on after the
 //!   no keeps nobody out.
@@ -136,12 +136,12 @@ pub(crate) fn pass_of(token: u64, address: IpAddr) -> u64 {
     ChaCha8Rng::from_seed(seed).next_u64()
 }
 
-/// What `address` counts as here. A home, and so a stranger, has at least the 2^64 IPv6 addresses of
-/// one network, and a computer changes its own now and then, so the network counts. An IPv4 address
-/// is itself.
+/// What `address` counts as here. A computer changes its IPv6 address within its network of 2^64 now
+/// and then, and a customer of a provider has up to the 65,536 networks that share the first 48 bits,
+/// so those bits count. An IPv4 address is itself.
 fn home_of(address: IpAddr) -> IpAddr {
     match address.to_canonical() {
-        IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() >> 64 << 64).into(),
+        IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() >> 80 << 80).into(),
         address @ IpAddr::V4(_) => address,
     }
 }
@@ -320,10 +320,11 @@ mod tests {
     /// A stranger with a new IPv6 address for every question is one stranger, and an IPv4 guest
     /// written as an IPv6 one is itself.
     #[test]
-    fn a_no_counts_for_a_whole_ipv6_network_and_for_one_ipv4_address() -> Result<(), Failure> {
+    fn a_no_counts_for_all_of_a_customers_ipv6_and_for_one_ipv4_address() -> Result<(), Failure> {
         let (name, loadout) = (Label::new("Eve")?, Slug::new("blues")?);
         for (refused, same, other) in [
-            ("2001:db8::1", "2001:db8::ffff:2", "2001:db8:0:1::1"),
+            ("2001:db8::1", "2001:db8::ffff:2", "2001:db8:1::1"),
+            ("2001:db8::1", "2001:db8:0:ffff::1", "2001:db8:1::1"),
             ("192.0.2.1", "::ffff:192.0.2.1", "192.0.2.2"),
         ] {
             let mut door = Door::default();

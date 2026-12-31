@@ -6,7 +6,7 @@ matting). It says, for each missing item, which identity and state it is, how th
 must have, where they go, and which command takes them in. From now on that agent makes media on request of this
 project; this page is the request.
 
-**Open now: §0.7, the Levitation Drone's two loads** (2026-12-24). §0.1 to §0.6 are delivered and taken in (`ad53bb80` in the media repository), and the other three workers' loads of §0.7 too (`d112a22b`). The rest of the page was checked on 2026-12-18 and lists almost only delivered work.
+**Nothing of §0 is open** (2026-12-31). §0.1 to §0.6 are delivered and taken in (`ad53bb80` in the media repository), and the workers' loads of §0.7 too (`d112a22b`, the Levitation Drone's `7cb44d33`). The rest of the page was checked on 2026-12-18 and lists almost only delivered work.
 Checked on 2026-12-18 against `main` at `facc46ab` (catalog, atlases, `assets/media/interim_placeholders.ron`) and
 the media repository at `239df1a4` (its `main`); every media commit named below was checked to exist there with the
 subject this page gives it. The first version of this page was checked on 2026-12-16 against `main` at `5ff2d790` and
@@ -21,7 +21,7 @@ analogue), `nocturne_coven` (a fourth faction derived from the Swarm rows).
 ## Contents
 
 0. [The demo's two units](#0-the-demos-two-units-owner-2026-12-21) (taken in) and
-   [§0.7: workers that carry minerals or gas](#07-workers-that-carry-minerals-or-gas-owner-2026-12-23) — **do the `grav_harvester` again**
+   [§0.7: workers that carry minerals or gas](#07-workers-that-carry-minerals-or-gas-owner-2026-12-23) (taken in)
 1. [The rules every clip follows](#1-the-rules-every-clip-follows)
 2. [Mode atlases (sieged, burrowed, cloaked, ...)](#2-mode-atlases)
 3. [Damaged clips](#3-damaged-clips)
@@ -37,7 +37,7 @@ analogue), `nocturne_coven` (a fourth faction derived from the Swarm rows).
 run (variant I of the second round), played at double speed (`assets/catalog/playback_rates.ron`); for the attacks of
 `pulse_bot` and `rhino_beetle` version V2, the raised weapon with its own keyframe `<slug>_attack.png`; for
 `spore_matriarch` (§0.6) the clips with the two broods hanging in front. All four units are baked at 48 pictures per state.
-Nothing of §0.1 to §0.6 is open; the text below stays as the record of the request. §0.7 is the work to do now.
+Nothing of §0.1 to §0.6 is open; the text below stays as the record of the request. §0.7 is delivered and taken in too.
 
 The demo (the showcase video) fields two fighting units: `pulse_bot` (Aegis Pulse Bot,
 automaton_directorate) and `rhino_beetle` (Bombardier Rhino-Beetle, sylvan_swarm, the Zerg analogue). The owner saw
@@ -251,14 +251,11 @@ usual names, keyframes included. The damaged clip stays as it is.
 
 ### 0.7 Workers that carry minerals or gas (owner, 2026-12-23)
 
-**Delivered and taken in** for `welder_drone`, `nectar_worker` and `ghoul_thrall` (media repository `d112a22b`, takes in Q0286):
-their atlases `<slug>-minerals` and `<slug>-gas`, shown while a worker carries and walks.
-
-**Open: `grav_harvester`, both loads.** The delivered clips are not taken in: the load sits below and right of the drone,
-outside the circle a bubble shows, so in the game only a sliver of it is seen. Wanted: two new keyframes and two clips
-(2 takes each), the drone at the same size and place as before, the load **in front of the eye and overlapping the hull**, the
-whole load within 1,000 px of the centre of the 2720 × 1530 keyframe (37 % of its width, also throughout the clip). This
-replaces the `grav_harvester` cell of the table below ("just in front of and below the eye"): the eye may be partly hidden.
+**Delivered and taken in** for all four workers: their atlases `<slug>-minerals` and `<slug>-gas`, shown while a worker carries
+and walks. `welder_drone`, `nectar_worker` and `ghoul_thrall` from media repository `d112a22b` (takes in Q0286);
+`grav_harvester` from `7cb44d33`, asked a second time because the load of the first clips lay below and right of the drone,
+outside the circle a bubble shows. Its new clips carry it in front of the eye, against this table's "just in front of and
+below the eye".
 
 When this was asked, a worker looked the same with and without a load. Wanted: each of the four workers moving with a
 load of minerals and with a load of gas. Google Flow with free credits only: 8 keyframes and 8 clips with 2 takes each, about
@@ -564,7 +561,7 @@ their delivered clips (§2, rows 1 and 2).
 | Item | Source | Who makes it | What is wanted | State |
 |---|---|---|---|---|
 | **Repair Shuttle Attack** `raw/videos_g3/repair_shuttle_attack.mp4` (automaton_directorate; Medivac analogue) | Q0238 (branch `heal-build`, `fa1f3968`), default (a): next media batch | media pipeline | One attack clip of its heal: "a concentrated emerald nanite healing beam", starting and ending on the grey-flattened `repair_shuttle_idle` keyframe. The beam must stay in the frame with **no second unit** in it; the catalog's old text "bathing allied combat android" breaks the one-subject rule and should not be sent as it is. Projectile vs. close range: a beam at range (**unverified** wording). Plus its plate set. | **Delivered and shipped** (media commit `81b17f12`, the second Flow `/animate` attempt; the first was rejected because a beam ran to the bottom edge). Owner answered Q0238 (b) on 2026-12-21: recorded by `import-handin` and baked into `repair_shuttle`'s atlas from media commit `239df1a4` (branch `media-q0238`, heal plan Amendment 3); every mobile healer now publishes Attack. |
-| **Neutral map objects** `mineral_field`, `gas_geyser`, `observation_tower` (stills with real alpha) | plan `2026-12-16-neutral-images-with-alpha`, branch `neutral-build` (`f5bab48f`), Amendment 1 | **this project's agents**, through the Gemini API (Nano Banana 3, transparent background) | Done: 13 candidates in `~/scratch/neutral-build/raw/neutral_g3/` on the project VM (ledger lines 1940 to 1969). | Waiting for the **owner's pick** per object (review sheets in `~/scratch/neutral-build/sheets/`). The picked downloads must then go into the media repository under `raw/neutral_g3/` (with `log.md`, `prompts.json`, `picks.md`), pushed by the owner's side, before `bake-sprite --media-source` runs. Flow is the fallback only if the API result is refused. |
+| **Neutral map objects** `mineral_field`, `gas_geyser`, `observation_tower` (stills with real alpha) | plan `2026-12-16-neutral-images-with-alpha`, branch `neutral-build` (`f5bab48f`), Amendment 1 | **this project's agents**, through the Gemini API (Nano Banana 3, transparent background) | Done: 13 candidates in `~/scratch/neutral-build/raw/neutral_g3/` on the project VM (ledger lines 1940 to 1969). | **Done and shipped** (2026-12-28): mineral c1 to c4 as four variants, gas c3, tower c1, baked by `bake-sprite` into `assets/textures/map_entities/`. Open for the **media repository's owner**: file the 13 downloads of `~/scratch/neutral-build/raw/neutral_g3/` unchanged under `raw/neutral_g3/`, with `prompts/neutral_g3.json` as `prompts.json` (patch: `~/scratch/neutral-build/media-repo.patch`). Until then the six records say `commit: None` and `verify-media` reports them as not re-baked; after it, an agent runs `bake-sprite --media-source` again, which gives the same bytes. |
 | **Map-look images**: 33 images (8 opaque tileable ground and cliff textures, 7 alpha decals, 18 alpha doodad sprites), names in plan `2026-12-16-map-look` D-11 | plan `2026-12-16-map-look`, branch `map-look-build` | **this project's agents**, through the Gemini API (route V of D-13) | Nothing from the pipeline unless the API's alpha fails its comparison (D-13): then the 25 alpha images come to the pipeline as a Flow hand-in (route F), and this page will list them. | Agents generate them; the raw images go to the media repository under `raw/map_look_v1/<name>/<attempt>.png`, and the media repository's owner pushes them. |
 
 Nothing else is missing: on `main`, every state that each of the 150 identities publishes has a g3 clip and an
@@ -585,7 +582,7 @@ What remains:
 | Cloaked mode clips, rows 28 and 29 (§2) | media pipeline | **only on the owner's request**; not made |
 | Mode clips of rows 1 to 27 (§2) | this project | delivered (`01de620a` … `64dbb86d`, keyframes `ab0125b0`); rows 1 and 2 shipped by the **mode hand-in v2**'s WP4 (the two retained mode atlases retired); rows 3 to 27 are taken in by its WP5 batches |
 | 150 damaged clips and plate sets (§3) | this project | delivered (last plate sets `aa67ea03`); waiting for the damaged plan's WP1 and WP2 |
-| Neutral map objects (§5) | the owner | waiting for the **owner's pick** per object |
+| Neutral map objects (§5): shipped | the media repository's owner | file the 13 downloads under `raw/neutral_g3/` |
 | Map-look images (§5) | this project's agents | generated through the Gemini API; nothing from the pipeline unless the API's alpha fails (route F) |
 
 When a new item is delivered, send the media repository commit. This project's agents import, bake and audit it, and

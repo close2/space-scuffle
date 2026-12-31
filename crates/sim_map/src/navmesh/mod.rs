@@ -4,14 +4,14 @@
 //! # Responsibility
 //! Owns the triangle mesh of a map: its exact construction from terrain and structure footprints
 //! (D-2, `cdt.rs`), its triangle labels and per-request passability (knowledge rules of
-//! `find_path_with_vision`), point location through a per-cell triangle index (D-5), and the
-//! radius-independent triangle widths of Demyen and Buro (D-4). The search (`search.rs`), the
-//! radius funnel (`funnel.rs`) and the segment predicate (`segment.rs`) read it.
+//! [`crate::PathRequestWithVision`]), point location through a per-cell triangle index (D-5), and
+//! the radius-independent triangle widths of Demyen and Buro (D-4). The mesh queries
+//! (`search.rs`) and the segment predicate (`segment.rs`) read it.
 //!
 //! # How it fits
-//! [`crate::Pathfinder`] builds a [`NavMesh`] with its clearance fields and rebuilds it on every
-//! structure change (D-8). Until the switch (WP9) nothing in the simulation reads it: it is
-//! derived, unhashed state, so results stay bit-identical.
+//! [`crate::Pathfinder`] builds a [`NavMesh`] when it is first read after a structure change
+//! (D-8), from the map state it kept at that change and from what it keeps of the terrain
+//! (`terrain.rs`). The mesh is derived, unhashed state.
 //!
 //! # Invariants
 //! - Every vertex is a point of the quarter-cell lattice (`predicates.rs`, plan
@@ -66,24 +66,26 @@
 )]
 
 pub mod cdt;
-pub mod funnel;
 pub mod predicates;
 pub mod search;
 pub mod segment;
+pub mod terrain;
 
 use sim_types::{EntityId, ResourceNodeId, SimScalar, SimVec2, VisibilityState};
 use thiserror::Error;
 
 use crate::diagonal::{BevelCorners, ConvexBevel};
+use crate::fields::lattice::ground_blocking_footprints;
 use crate::footprint::PlacedFootprint;
-use crate::grid::{CellFlags, GameMap, RampDir};
+use crate::grid::{CellFlags, GameMap, MapCell, RampDir};
 use crate::pathfinding::PathRequestWithVision;
 use crate::traversal::TerrainClass;
 use cdt::{Triangulation, NONE};
 use predicates::{
     lattice_distance_sq, lattice_dot, lattice_point_segment_width, orient_q, LatticePoint, QPoint,
-    SquaredWidth, LATTICE_BITS, LATTICE_PER_CELL, NAV_MESH_MAX_DIMENSION,
+    SquaredWidth, LATTICE_BITS, LATTICE_PER_CELL,
 };
+use terrain::MeshTerrain;
 
 /// Why a navigation mesh could not be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -251,13 +253,12 @@ fn signed(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
 
-/// Per-cell facts the constraint rules need.
+/// What the constraint rules and the labels need of a cell's terrain, whatever stands on it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct CellClass {
     usable: bool,
     level: u8,
     ramp: Option<RampDir>,
-    structure: bool,
 }
 
 /// Constraint kinds of every unit cell edge of a map, and the diagonal cut and convex bevels of
@@ -265,6 +266,8 @@ struct CellClass {
 struct EdgeGrid {
     width: usize,
     height: usize,
+    /// Per cell, row-major: its terrain.
+    cells: Vec<CellClass>,
     /// Edge from lattice `(x, y)` to `(x + 1, y)`, at `y * width + x`.
     horizontal: Vec<Option<EdgeKind>>,
     /// Edge from lattice `(x, y)` to `(x, y + 1)`, at `y * (width + 1) + x`.
@@ -400,6 +403,7 @@ impl EdgeGrid {
         Self {
             width,
             height,
+            cells: classes,
             horizontal,
             vertical,
             clips,
@@ -450,6 +454,18 @@ impl EdgeGrid {
     /// Whether cell `(x, y)` has a diagonal cut or a convex bevel.
     fn clipped(&self, x: usize, y: usize) -> bool {
         self.clips[y * self.width + x] != 0
+    }
+
+    /// Whether a cell whose closed square holds lattice point `(x, y)` has a cut or a bevel.
+    fn clip_near(&self, (x, y): (i32, i32)) -> bool {
+        let cells = |v: i32, side: usize| {
+            let (low, high) = ((v - 1) >> LATTICE_BITS, v >> LATTICE_BITS);
+            [low, high]
+                .into_iter()
+                .filter_map(|cell| usize::try_from(cell).ok())
+                .filter(move |&cell| cell < side)
+        };
+        cells(y, self.height).any(|y| cells(x, self.width).any(|x| self.clipped(x, y)))
     }
 
     /// The two edge midpoints `B` and `L` of every convex bevel, the ends of its toe, in lattice
@@ -534,40 +550,22 @@ impl EdgeGrid {
             .flatten()
     }
 
-    /// Per cell, row-major: whether the cell is usable, holds no structure, and none of its four
-    /// sides blocks a request that knows every structure. A side blocks such a request when it
-    /// is a wall (the map border included) or borders a structure cell; every other seam joins
-    /// two open triangles. The mesh's blocking edges lie on such sides or inside structure cells
-    /// only (a structure's shape lies in its cells): an edge between two open cells' triangles
-    /// is free or a passable seam.
-    fn contact_free_cells(&self, map: &GameMap) -> Vec<bool> {
-        let class = |x: usize, y: usize| classify_cell(map, x, y);
-        let blocks = |kind: Option<EdgeKind>, neighbour: Option<(usize, usize)>| {
-            kind == Some(EdgeKind::Wall) || neighbour.is_some_and(|(x, y)| class(x, y).structure)
-        };
-        let (w, h) = (self.width, self.height);
-        (0..h)
+    /// Per cell, row-major: whether the cell is usable with none of its four sides a wall, as
+    /// [`terrain::MeshTerrain::contact_free_with`] needs it of the terrain alone.
+    fn contact_free_cells(&self) -> Vec<bool> {
+        let wall = |kind: Option<EdgeKind>| kind == Some(EdgeKind::Wall);
+        let w = self.width;
+        (0..self.height)
             .flat_map(|y| (0..w).map(move |x| (x, y)))
             .map(|(x, y)| {
-                let own = class(x, y);
                 // A cut cell's foot and a bevelled cell's toes are walls inside it (plan
                 // `2026-12-02-diagonal-cliff-walkability` D-3 item 1, Amendment 3 D-3′ item 1).
-                own.usable
-                    && !own.structure
+                self.cells[y * w + x].usable
                     && !self.clipped(x, y)
-                    && !blocks(self.horizontal[y * w + x], y.checked_sub(1).map(|y| (x, y)))
-                    && !blocks(
-                        self.horizontal[(y + 1) * w + x],
-                        (y + 1 < h).then_some((x, y + 1)),
-                    )
-                    && !blocks(
-                        self.vertical[y * (w + 1) + x],
-                        x.checked_sub(1).map(|x| (x, y)),
-                    )
-                    && !blocks(
-                        self.vertical[y * (w + 1) + x + 1],
-                        (x + 1 < w).then_some((x + 1, y)),
-                    )
+                    && !wall(self.horizontal[y * w + x])
+                    && !wall(self.horizontal[(y + 1) * w + x])
+                    && !wall(self.vertical[y * (w + 1) + x])
+                    && !wall(self.vertical[y * (w + 1) + x + 1])
             })
             .collect()
     }
@@ -596,37 +594,64 @@ struct StructureEdges {
     rows: usize,
     /// Per cell, row-major, the mask of the structure edges that start at its lattice points.
     masks: Vec<u64>,
+    /// Per cell corner, laid out as `masks`: whether it lies in a closed footprint rectangle.
+    touched: Vec<bool>,
 }
 
 // One cell's lattice points, four canonical directions each, fill at most one `u64`.
 const _: () = assert!(LATTICE_PER_CELL * LATTICE_PER_CELL * 4 <= 64);
 
 impl StructureEdges {
-    fn new(map: &GameMap) -> Self {
+    /// The edges of `footprints`, which lie on `map` (placement refuses a cell beyond it).
+    fn of(map: &GameMap, footprints: &[PlacedFootprint]) -> Self {
         let columns = map.width() as usize + 1;
         let rows = map.height() as usize + 1;
         let mut edges = Self {
             columns,
             rows,
             masks: vec![0; columns * rows],
+            touched: vec![false; columns * rows],
         };
-        let mut insert = |start: (i32, i32), direction: Direction| {
-            // A footprint lies on the map (placement refuses a cell beyond it), so every start
-            // point lies in the closed map rectangle and has a slot.
-            if let Some((index, bit)) = edges.slot(start, direction) {
-                edges.masks[index] |= bit;
-            }
-        };
-        // An open footprint (plan `2026-12-15-swarm-playable` D-8) is no obstacle.
-        for placed in map.ground_blocking_structures() {
-            footprint_edges(&placed.footprint(), &mut insert);
-        }
-        for resource in map.resources() {
-            if let Some(placed) = resource.placed {
-                footprint_edges(&placed.footprint, &mut insert);
+        for footprint in footprints {
+            // Every start point lies in the closed map rectangle and has a slot.
+            footprint_edges(footprint, &mut |start, direction| {
+                if let Some((index, bit)) = edges.slot(start, direction) {
+                    edges.masks[index] |= bit;
+                }
+            });
+            let (left, top) = (footprint.top_left.0 as usize, footprint.top_left.1 as usize);
+            for row in top..=top + usize::from(footprint.height) {
+                let start = row * columns + left;
+                edges.touched[start..=start + usize::from(footprint.width)].fill(true);
             }
         }
         edges
+    }
+
+    /// The structure edges at lattice point `(x, y)`: bit `d` for the one that starts there in
+    /// direction `d`, bit `d + 4` for the one that ends there.
+    fn around(&self, (x, y): (i32, i32)) -> u8 {
+        Direction::ALL.into_iter().fold(0, |bits, direction| {
+            let (dx, dy) = direction.step();
+            let starts = u8::from(self.contains((x, y), direction));
+            let ends = u8::from(self.contains((x - dx, y - dy), direction));
+            bits | (starts | ends << 4) << direction.index()
+        })
+    }
+
+    /// Whether a closed footprint rectangle may meet the closed box between lattice points `a` and
+    /// `b` of the map: `false` is exact. A rectangle's sides lie on cell lines, so one that meets
+    /// the box holds a cell corner of the box widened to whole cells.
+    fn touch_box(&self, a: LatticePoint, b: LatticePoint) -> bool {
+        let span = |a: i32, b: i32| {
+            let low = a.min(b) >> LATTICE_BITS;
+            let high = (a.max(b) + LATTICE_PER_CELL - 1) >> LATTICE_BITS;
+            low.unsigned_abs() as usize..=high.unsigned_abs() as usize
+        };
+        span(a.y, b.y).any(|y| {
+            let row = y * self.columns;
+            span(a.x, b.x).any(|x| self.touched[row + x])
+        })
     }
 
     /// The index in `masks` and the bit of the unit edge from lattice point `start` in
@@ -717,6 +742,10 @@ fn canonical(a: (i32, i32), step: (i32, i32)) -> ((i32, i32), Direction) {
     }
 }
 
+/// The unit edges of a straight line through a point in direction `0`, as
+/// [`StructureEdges::around`] counts them.
+const STRAIGHT_PAIR: u8 = 0b1_0001;
+
 /// The constraint graph of a map on the quarter lattice (D-4): terrain from the whole-cell
 /// [`EdgeGrid`], structures from [`StructureEdges`], each unit edge of the stronger kind.
 struct ConstraintGraph<'a> {
@@ -754,9 +783,33 @@ impl ConstraintGraph<'_> {
         }
     }
 
-    /// Whether lattice point `p` must be a mesh vertex: its incident unit edges are not exactly
-    /// one straight pair of one kind (today's rule, in eight directions).
+    /// Whether lattice point `p` of the map must be a mesh vertex: its incident unit edges are not
+    /// exactly one straight pair of one kind.
+    // PERFORMANCE RATIONALE:
+    // Why: A rebuild asks this of every quarter point of every footprint's rectangle and along
+    //      every run round it, and eight separate kinds each took a fifth of the rebuild.
+    // What: A point that is no cell corner and in no clipped cell has at most one terrain line,
+    //      straight through it and of one kind, and otherwise structure edges, all `Seam`: its
+    //      edges as a set of eight bits decide.
+    // Trade-off: A second form of the rule for such points; a test compares the two everywhere.
     fn is_vertex(&self, p: (i32, i32)) -> bool {
+        let (x, y) = p;
+        let (whole_x, whole_y) = (x % LATTICE_PER_CELL == 0, y % LATTICE_PER_CELL == 0);
+        if (whole_x && whole_y) || self.terrain.clip_near(p) {
+            return self.is_vertex_by_kinds(p);
+        }
+        let mut edges = self.structures.around(p);
+        if whole_x && self.terrain_kind(p, Direction::North.step()).is_some() {
+            edges |= STRAIGHT_PAIR << Direction::North.index();
+        }
+        if whole_y && self.terrain_kind(p, Direction::East.step()).is_some() {
+            edges |= STRAIGHT_PAIR << Direction::East.index();
+        }
+        edges != 0 && !(0..4).any(|d| edges == STRAIGHT_PAIR << d)
+    }
+
+    /// [`Self::is_vertex`] from the kinds of the eight unit edges at `p`, for any point.
+    fn is_vertex_by_kinds(&self, p: (i32, i32)) -> bool {
         let steps = [
             (1, 0),
             (0, 1),
@@ -776,98 +829,31 @@ impl ConstraintGraph<'_> {
         !straight
     }
 
-    /// Every vertex: first, in row-major `(y, x)` order, the cell corners that are vertices and
-    /// the quarter points of every closed footprint rectangle that are; then, in row-major order,
-    /// the ends of every convex bevel's toe not among them (edge midpoints, plan
-    /// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-3′ item 3).
-    //
-    // The order is for determinism and locality (Lemma L-6 of plan
-    // `2026-12-02-diagonal-cliff-walkability` Amendment 4, module Invariants): the lattice has
-    // many cocircular point sets, so the triangulation breaks ties by insertion order. With the
-    // toe ends last, the mesh up to them is the mesh without bevels, and each toe end and each
-    // toe changes only its own cavity and the triangles it crosses.
-    fn vertices(&self, map: &GameMap) -> Vec<LatticePoint> {
-        let mut vertices = self.corner_and_footprint_vertices(map);
-        let mut toe_ends: Vec<(i32, i32)> = self
-            .terrain
-            .toe_ends()
-            .map(|(x, y)| (y, x))
-            .filter(|&(y, x)| {
-                vertices
-                    .binary_search_by_key(&(y, x), |p| (p.y, p.x))
-                    .is_err()
-            })
-            .collect();
-        toe_ends.sort_unstable();
-        toe_ends.dedup();
-        vertices.extend(
-            toe_ends
-                .into_iter()
-                .filter(|&(y, x)| self.is_vertex((x, y)))
-                .map(|(y, x)| LatticePoint::new(x, y)),
-        );
-        vertices
-    }
-
-    /// The cell corners that are vertices and the quarter points of every closed footprint
-    /// rectangle that are, in row-major `(y, x)` order.
-    fn corner_and_footprint_vertices(&self, map: &GameMap) -> Vec<LatticePoint> {
-        let (w, h) = (signed(map.width()), signed(map.height()));
-        let mut candidates: Vec<(i32, i32)> = (0..=h)
-            .flat_map(|y| (0..=w).map(move |x| (y * LATTICE_PER_CELL, x * LATTICE_PER_CELL)))
-            .collect();
-        let structures = map
-            .ground_blocking_structures()
-            .map(|placed| (placed.top_left, placed.width, placed.height));
-        let nodes = map.resources().iter().filter_map(|resource| {
-            resource
-                .placed
-                .map(|p| (p.footprint.top_left, p.footprint.width, p.footprint.height))
-        });
-        for (top_left, width, height) in structures.chain(nodes) {
-            let corner = LatticePoint::cell_corner(signed(top_left.0), signed(top_left.1));
-            let (pw, ph) = (
-                i32::from(width) * LATTICE_PER_CELL,
-                i32::from(height) * LATTICE_PER_CELL,
-            );
-            for y in corner.y..=corner.y + ph {
-                for x in corner.x..=corner.x + pw {
-                    candidates.push((y, x));
-                }
-            }
-        }
-        candidates.sort_unstable();
-        candidates.dedup();
-        candidates
-            .into_iter()
-            .filter(|&(y, x)| self.is_vertex((x, y)))
-            .map(|(y, x)| LatticePoint::new(x, y))
-            .collect()
-    }
-
-    /// The maximal runs from each vertex in order, directions east, north, north-east and
+    /// Appends the maximal runs from the vertex `from`, directions east, north, north-east and
     /// north-west (D-4).
-    fn runs(&self, vertices: &[LatticePoint]) -> Vec<ConstraintRun> {
-        let mut runs = Vec::new();
-        for &from in vertices {
-            for direction in Direction::ALL {
-                let step = direction.step();
-                let Some(kind) = self.kind((from.x, from.y), step) else {
-                    continue;
-                };
-                let mut to = (from.x + step.0, from.y + step.1);
-                while !self.is_vertex(to) {
-                    to = (to.0 + step.0, to.1 + step.1);
-                }
-                runs.push(ConstraintRun {
-                    from,
-                    to: LatticePoint::new(to.0, to.1),
-                    kind,
-                });
+    fn push_runs(&self, from: LatticePoint, runs: &mut Vec<ConstraintRun>) {
+        for direction in Direction::ALL {
+            let step = direction.step();
+            let Some(kind) = self.kind((from.x, from.y), step) else {
+                continue;
+            };
+            let mut to = (from.x + step.0, from.y + step.1);
+            while !self.is_vertex(to) {
+                to = (to.0 + step.0, to.1 + step.1);
             }
+            runs.push(ConstraintRun {
+                from,
+                to: LatticePoint::new(to.0, to.1),
+                kind,
+            });
         }
-        runs
     }
+}
+
+/// Whether ground movement finds a structure or a resource node on `cell` of `map`. An open
+/// footprint is no structure to it (plan `2026-12-15-swarm-playable` D-8).
+fn holds_structure(map: &GameMap, cell: &MapCell) -> bool {
+    map.structure_blocks_cell(cell) || cell.flags.contains(CellFlags::OCCUPIED_BY_RESOURCE)
 }
 
 fn classify_cell(map: &GameMap, x: usize, y: usize) -> CellClass {
@@ -880,16 +866,11 @@ fn classify_cell(map: &GameMap, x: usize, y: usize) -> CellClass {
             usable: map.terrain_step_is_connected((cx, cy), (cx, cy)),
             level: cell.cliff_level.0,
             ramp: cell.ramp,
-            // An open footprint is no structure cell to ground movement (plan
-            // `2026-12-15-swarm-playable` D-8).
-            structure: map.structure_blocks_cell(cell)
-                || cell.flags.contains(CellFlags::OCCUPIED_BY_RESOURCE),
         },
         Err(_) => CellClass {
             usable: false,
             level: 0,
             ramp: None,
-            structure: false,
         },
     }
 }
@@ -953,18 +934,24 @@ impl NavMesh {
     /// [`NavMeshError::ConstraintRecovery`] if a constraint could not be inserted, which the
     /// constraint rules exclude.
     pub fn build_for(map: &GameMap, class: TerrainClass) -> Result<Self, NavMeshError> {
-        let (width, height) = (map.width(), map.height());
-        if width > NAV_MESH_MAX_DIMENSION || height > NAV_MESH_MAX_DIMENSION {
-            return Err(NavMeshError::TooLarge { width, height });
-        }
-        let edges = EdgeGrid::new(map, class);
+        Self::build_on(&MeshTerrain::new(map, class)?, map)
+    }
+
+    /// Builds the mesh of `map` as it stands, structures included, for the movers of `terrain`,
+    /// which is that of `map`: what [`Self::build_for`] builds, without asking the terrain again.
+    ///
+    /// # Errors
+    /// [`NavMeshError::ConstraintRecovery`] as [`Self::build_for`].
+    pub(crate) fn build_on(terrain: &MeshTerrain, map: &GameMap) -> Result<Self, NavMeshError> {
+        // An open footprint (plan `2026-12-15-swarm-playable` D-8) is no obstacle.
+        let footprints: Vec<PlacedFootprint> = ground_blocking_footprints(map).collect();
         let graph = ConstraintGraph {
-            terrain: &edges,
-            structures: StructureEdges::new(map),
+            terrain: &terrain.edges,
+            structures: StructureEdges::of(map, &footprints),
         };
         let mut tri = Triangulation::rectangle(
-            signed(width) * LATTICE_PER_CELL,
-            signed(height) * LATTICE_PER_CELL,
+            signed(map.width()) * LATTICE_PER_CELL,
+            signed(map.height()) * LATTICE_PER_CELL,
         );
         // Each inserted vertex's index, keyed by `(y, x)`; the rectangle's corners come first.
         let mut index: Vec<((i32, i32), u32)> = tri
@@ -973,7 +960,7 @@ impl NavMesh {
             .enumerate()
             .map(|(i, p)| ((p.y, p.x), u32::try_from(i).unwrap_or(NONE)))
             .collect();
-        let vertices = graph.vertices(map);
+        let vertices = terrain.vertices_with(&graph, &footprints);
         let mut hint = 0;
         for &p in &vertices {
             let before = tri.points.len();
@@ -983,7 +970,7 @@ impl NavMesh {
             }
         }
         index.sort_unstable();
-        let runs = graph.runs(&vertices);
+        let runs = terrain.runs_with(&graph, &vertices);
         for run in &runs {
             let index_of = |p: LatticePoint| {
                 index
@@ -998,20 +985,17 @@ impl NavMesh {
             }
         }
         tri.make_delaunay();
-        let contact_free = edges.contact_free_cells(map);
-        Ok(Self::finish(map, class, tri, runs, contact_free, &edges))
+        Ok(Self::finish(map, terrain, tri, runs))
     }
 
     fn finish(
         map: &GameMap,
-        class: TerrainClass,
+        terrain: &MeshTerrain,
         tri: Triangulation,
         runs: Vec<ConstraintRun>,
-        contact_free: Vec<bool>,
-        edges: &EdgeGrid,
     ) -> Self {
         let mut mesh = Self {
-            class,
+            class: terrain.class,
             width: map.width(),
             height: map.height(),
             vertices: tri.points,
@@ -1023,22 +1007,23 @@ impl NavMesh {
             cell_triangle: Vec::new(),
             widths: Vec::new(),
             vertex_obstacle: Vec::new(),
-            contact_free,
+            contact_free: terrain.contact_free_with(map),
             runs,
         };
         mesh.labels = (0..mesh.triangles.len())
-            .map(|t| mesh.label_triangle(map, edges, t))
+            .map(|t| mesh.label_triangle(map, &terrain.edges, t))
             .collect();
         mesh.index_cells();
         let all_known = |t: u32| mesh.labels[t as usize].kind == TriangleKind::Open;
         mesh.vertex_obstacle = (0..mesh.vertices.len())
             .map(|v| mesh.vertex_blocks(u32::try_from(v).unwrap_or(NONE), all_known))
             .collect();
+        let obstacle = |v: u32| mesh.vertex_obstacle[v as usize];
         mesh.widths = (0..mesh.triangles.len())
             .map(|t| {
                 let t = u32::try_from(t).unwrap_or(NONE);
                 if all_known(t) {
-                    [0, 1, 2].map(|k| mesh.width_at(t, k, all_known))
+                    [0, 1, 2].map(|k| mesh.width_at(t, k, all_known, obstacle))
                 } else {
                     [SquaredWidth::whole(0); 3]
                 }
@@ -1062,7 +1047,7 @@ impl NavMesh {
         let cy = u32::try_from(sy.div_euclid(per_cell))
             .unwrap_or(0)
             .min(self.height - 1);
-        let class = classify_cell(map, cx as usize, cy as usize);
+        let class = edges.cells[cy as usize * edges.width + cx as usize];
         // A triangle in a structure's cell is the structure's when its centroid lies inside the
         // shape (exact on three times the centroid, D-4); a centroid is never on a constraint.
         let cell = map.cell(cx, cy).ok();
@@ -1191,12 +1176,6 @@ impl NavMesh {
     #[must_use]
     pub fn constraint_runs(&self) -> &[ConstraintRun] {
         &self.runs
-    }
-
-    /// Cached width at corner `k` of `t` with every structure known (D-4).
-    #[must_use]
-    pub fn cached_width(&self, t: u32, k: usize) -> SquaredWidth {
-        self.widths[t as usize][k]
     }
 
     /// Lattice position of vertex `v`.
@@ -1392,79 +1371,24 @@ impl NavMesh {
         true
     }
 
-    /// Whether the lattice point `p` lies under the arc of obstacle vertex `o` for a request whose
-    /// open triangles are `open` (plan `2026-11-19-partial-knowledge-funnel` Amendment 2, D-3 as
-    /// amended): whether `p - o` makes a strictly obtuse angle with every mesh edge at `o` that
-    /// blocks the request, the map's border included.
-    ///
-    /// Only then is `o` the nearest point of its blocking edges to `p`, so that the boundary of
-    /// `o`'s clearance region towards `p` is the arc of a circle round `o` rather than an edge's
-    /// straight offset line. Such directions exist only at a corner of the blocked region (an open
-    /// sector wider than a half turn): never at a point of a straight wall, a reflex corner, a
-    /// point of the map's border or two blocked cells meeting diagonally. A point exactly on an
-    /// edge's normal through `o` (a zero dot product) is beside that edge, not under the arc.
-    ///
-    /// The test is exact: dot products of lattice vectors in `i64`, with no tolerance. The fan
-    /// round `o` is walked both ways from `vertex_triangle`, as a fan on the map's border is open,
-    /// and every blocking edge's far end is tested. `false` when no edge at `o` blocks (a free
-    /// vertex has no arc); `true`, as before the amendment, only if the mesh is malformed and `o`
-    /// is missing from a triangle of its own fan.
-    pub(crate) fn arc_covers(
-        &self,
-        o: u32,
-        p: LatticePoint,
-        open: impl Fn(u32) -> bool + Copy,
-    ) -> bool {
-        let origin = self.vertex(o);
-        let start = self.vertex_triangle[o as usize];
-        let mut blocking = false;
-        // Forwards across the edge opposite `next(i)`, then, if the fan is open at the border,
-        // backwards across the edge opposite `prev(i)` from the same first triangle.
-        for forwards in [true, false] {
-            let mut t = start;
-            for _ in 0..self.triangles.len() {
-                let tv = self.triangles[t as usize];
-                let Some(i) = tv.iter().position(|&w| w == o) else {
-                    return true;
-                };
-                // The edge opposite `next(i)` joins `o` to `prev(i)`, the one opposite `prev(i)`
-                // joins it to `next(i)`.
-                for (k, far) in [(next(i), tv[prev(i)]), (prev(i), tv[next(i)])] {
-                    if self.edge_blocks(t, k, open) {
-                        if lattice_dot(origin, p, self.vertex(far)) >= 0 {
-                            return false;
-                        }
-                        blocking = true;
-                    }
-                }
-                let n = self.adjacent[t as usize][if forwards { next(i) } else { prev(i) }];
-                if n == NONE {
-                    break;
-                }
-                if n == start {
-                    return blocking;
-                }
-                t = n;
-            }
-        }
-        blocking
-    }
-
     /// Demyen and Buro's width between the two edges at corner `k` of `t` (D-4), in cells
-    /// squared, for a request whose open triangles are `open`.
+    /// squared, for a request whose open triangles are `open` and whose obstacle points
+    /// ([`Self::vertex_blocks`]) are `obstacle`.
     ///
     /// A corner that is not an obstacle point bounds nothing and reports
     /// [`SquaredWidth::UNBOUNDED`]. The obstacles on its two sides are then compared at no
-    /// corner, so the width test is only a necessary condition on a channel through such a
-    /// corner, and the search takes that channel as a route only on a legal pull.
+    /// corner, so the width test is only a necessary condition on a passage through such a
+    /// corner: the flood of the nearest reachable point may enter it, and the point it returns
+    /// is held to the segment predicate.
     pub(crate) fn width_at(
         &self,
         t: u32,
         k: usize,
         open: impl Fn(u32) -> bool + Copy,
+        obstacle: impl Fn(u32) -> bool,
     ) -> SquaredWidth {
         let tv = self.triangles[t as usize];
-        if !self.vertex_blocks(tv[k], open) {
+        if !obstacle(tv[k]) {
             return SquaredWidth::UNBOUNDED;
         }
         let (c, a, b) = (
@@ -1473,10 +1397,10 @@ impl NavMesh {
             self.corner(t, prev(k)),
         );
         let mut d = SquaredWidth::UNBOUNDED;
-        if self.vertex_blocks(tv[next(k)], open) {
+        if obstacle(tv[next(k)]) {
             d = d.min(lattice_distance_sq(c, a));
         }
-        if self.vertex_blocks(tv[prev(k)], open) {
+        if obstacle(tv[prev(k)]) {
             d = d.min(lattice_distance_sq(c, b));
         }
         if lattice_dot(a, c, b) <= 0 || lattice_dot(b, c, a) <= 0 {
@@ -1532,8 +1456,8 @@ fn edge_kind_code(kind: EdgeKind) -> u64 {
     }
 }
 
-/// Which triangles a path request may enter, by the knowledge rules of
-/// `Pathfinder::find_path_with_vision` (invariants 1 and 2).
+/// Which triangles a request may enter, by the knowledge rules of
+/// [`PathRequestWithVision`] (invariants 1 and 2).
 pub(crate) struct Access<'a> {
     mesh: &'a NavMesh,
     map: &'a GameMap,
@@ -1647,7 +1571,9 @@ impl<'a> Access<'a> {
         if self.is_all_known() {
             self.mesh.widths[t as usize][k]
         } else {
-            self.mesh.width_at(t, k, |u| self.open(u))
+            let open = |u| self.open(u);
+            let obstacle = |v| self.mesh.vertex_blocks(v, open);
+            self.mesh.width_at(t, k, open, obstacle)
         }
     }
 }
@@ -1718,13 +1644,87 @@ mod edge_lookup_tests {
         }
     }
 
+    fn standing(map: &GameMap) -> Vec<PlacedFootprint> {
+        ground_blocking_footprints(map).collect()
+    }
+
+    /// Asserts that the vertices, runs and contact-free cells taken from the kept terrain are
+    /// those the definitions give when every candidate point and every cell of `map` is asked.
+    fn assert_the_kept_terrain_hides_nothing(map: &GameMap, class: TerrainClass) {
+        let terrain = MeshTerrain::new(map, class).expect("invariant: a small map");
+        let footprints = standing(map);
+        let graph = ConstraintGraph {
+            terrain: &terrain.edges,
+            structures: StructureEdges::of(map, &footprints),
+        };
+        for y in 0..=signed(map.height()) * LATTICE_PER_CELL {
+            for x in 0..=signed(map.width()) * LATTICE_PER_CELL {
+                let vertex = graph.is_vertex_by_kinds((x, y));
+                assert_eq!(graph.is_vertex((x, y)), vertex, "({x}, {y}), {class:?}");
+            }
+        }
+        let mut points: Vec<(i32, i32)> = (0..=signed(map.height()))
+            .flat_map(|y| (0..=signed(map.width())).map(move |x| (y, x)))
+            .map(|(y, x)| (y * LATTICE_PER_CELL, x * LATTICE_PER_CELL))
+            .collect();
+        for footprint in &footprints {
+            let (left, top) = footprint.top_left;
+            let corner = LatticePoint::cell_corner(signed(left), signed(top));
+            for y in 0..=i32::from(footprint.height) * LATTICE_PER_CELL {
+                for x in 0..=i32::from(footprint.width) * LATTICE_PER_CELL {
+                    points.push((corner.y + y, corner.x + x));
+                }
+            }
+        }
+        points.sort_unstable();
+        points.dedup();
+        let mut toe_ends: Vec<(i32, i32)> = terrain.edges.toe_ends().map(|(x, y)| (y, x)).collect();
+        toe_ends.sort_unstable();
+        toe_ends.dedup();
+        toe_ends.retain(|key| points.binary_search(key).is_err());
+        let expected: Vec<LatticePoint> = points
+            .into_iter()
+            .chain(toe_ends)
+            .filter(|&(y, x)| graph.is_vertex((x, y)))
+            .map(|(y, x)| LatticePoint::new(x, y))
+            .collect();
+        let vertices = terrain.vertices_with(&graph, &footprints);
+        assert_eq!(vertices, expected, "the vertices of {class:?}");
+
+        let mut runs = Vec::new();
+        for &from in &vertices {
+            graph.push_runs(from, &mut runs);
+        }
+        assert_eq!(terrain.runs_with(&graph, &vertices), runs, "{class:?}");
+
+        let (w, h) = (map.width() as usize, map.height() as usize);
+        let holds = |x: usize, y: usize| holds_structure(map, &map.cells()[y * w + x]);
+        let blocks = |kind: Option<EdgeKind>, beyond: Option<(usize, usize)>| {
+            kind == Some(EdgeKind::Wall) || beyond.is_some_and(|(x, y)| holds(x, y))
+        };
+        let free: Vec<bool> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let edges = &terrain.edges;
+                classify_cell(map, x, y).usable
+                    && !holds(x, y)
+                    && !edges.clipped(x, y)
+                    && !blocks(edges.east(x, y), y.checked_sub(1).map(|y| (x, y)))
+                    && !blocks(edges.east(x, y + 1), (y + 1 < h).then_some((x, y + 1)))
+                    && !blocks(edges.north(x, y), x.checked_sub(1).map(|x| (x, y)))
+                    && !blocks(edges.north(x + 1, y), (x + 1 < w).then_some((x + 1, y)))
+            })
+            .collect();
+        assert_eq!(terrain.contact_free_with(map), free, "{class:?}");
+    }
+
     /// Asserts that the table and the oracle agree on every unit edge from every lattice point
     /// of `map` and of a two-point margin around it; returns the number of structure edges.
     fn assert_lookups_agree(map: &GameMap) -> usize {
         let terrain = EdgeGrid::new(map, TerrainClass::GROUND);
         let graph = ConstraintGraph {
             terrain: &terrain,
-            structures: StructureEdges::new(map),
+            structures: StructureEdges::of(map, &standing(map)),
         };
         let oracle = Oracle::new(map, &graph);
         let (w, h) = (
@@ -1924,6 +1924,15 @@ mod edge_lookup_tests {
             let edges = assert_lookups_agree(&map);
             prop_assert!(edges > 0);
         }
+
+        /// What a rebuild takes from the kept terrain is what asking every point gives.
+        #[test]
+        fn the_kept_terrain_hides_nothing_on_random_layouts(seed in any::<u64>()) {
+            let (map, _, _) = layout(seed);
+            for step in 0..=2 {
+                assert_the_kept_terrain_hides_nothing(&map, TerrainClass::with_step(step));
+            }
+        }
     }
 
     /// The shipped arena with its nodes standing: the case B-155 measured.
@@ -1940,12 +1949,12 @@ mod edge_lookup_tests {
     #[test]
     fn edges_on_the_map_border_are_found_and_points_beyond_have_none() {
         let side = 8;
-        let cells = vec![crate::grid::MapCell::default_ground(crate::grid::CliffLevel(1)); 64];
+        let cells = vec![MapCell::default_ground(crate::grid::CliffLevel(1)); 64];
         let mut map = GameMap::from_cells(side, side, cells, Vec::new(), Vec::new())
             .expect("invariant: a valid size");
         map.place_structure(EntityId(1), (6, 6), StructureFootprint::square(2, 2))
             .expect("invariant: open ground");
-        let edges = StructureEdges::new(&map);
+        let edges = StructureEdges::of(&map, &standing(&map));
         let east_line = signed(side) * LATTICE_PER_CELL;
         assert!(edges.contains((east_line, east_line - 1), Direction::North));
         assert!(edges.contains((east_line - 1, east_line), Direction::East));
@@ -1956,269 +1965,6 @@ mod edge_lookup_tests {
         assert!(!edges.contains((i32::MIN, 0), Direction::NorthWest));
         // The outline: four sides of eight quarter steps; the interior: one line each way.
         assert_eq!(assert_lookups_agree(&map), 4 * 8 + 2 * 8);
-    }
-}
-
-#[cfg(test)]
-#[allow(
-    clippy::expect_used,
-    reason = "tests: a fixture that does not build is a failed test"
-)]
-mod arc_tests {
-    //! [`NavMesh::arc_covers`] on hand-built maps (plan `2026-11-19-partial-knowledge-funnel`
-    //! Amendment 2, A2.5 item 3). Each expected answer is derived in A2.2: a point is under an
-    //! obstacle vertex's arc only when it is strictly obtuse to every blocking edge there, which
-    //! happens only beyond a corner of the blocked region.
-
-    use super::*;
-    use crate::grid::{CliffLevel, MapCell};
-    use crate::map_format::MapFile;
-    use crate::StructureFootprint;
-    use sim_types::{EntityId, FootprintShape};
-
-    /// A lattice point in quarter cells.
-    fn at(x: i32, y: i32) -> LatticePoint {
-        LatticePoint::new(x, y)
-    }
-
-    /// A rectangle of cells, `((x0, x1), (y0, y1))`: columns `x0..x1`, rows `y0..y1`.
-    type CellRect = ((u32, u32), (u32, u32));
-
-    /// A flat 16 × 16 map with the cells of each rectangle blocked.
-    fn flat(blocked: &[CellRect]) -> GameMap {
-        let mut map = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(1)))
-            .expect("invariant: 16 × 16 is a valid map size");
-        for &((x0, x1), (y0, y1)) in blocked {
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    map.cell_mut(x, y)
-                        .expect("invariant: the rectangle lies on the map")
-                        .flags = CellFlags::empty();
-                }
-            }
-        }
-        map
-    }
-
-    /// Places a structure of `size` × `size` cells at `cell`, its contour `shape`.
-    fn place(
-        map: &mut GameMap,
-        id: u32,
-        cell: (u32, u32),
-        size: u8,
-        shape: Option<FootprintShape>,
-    ) {
-        let footprint = match shape {
-            None => StructureFootprint::square(size, size),
-            Some(shape) => StructureFootprint {
-                width: size,
-                height: size,
-                shape,
-            },
-        };
-        map.place_structure(EntityId(id), cell, footprint)
-            .expect("invariant: the structure fits open ground");
-    }
-
-    /// The answer of `arc_covers` for the mesh vertex at `o` and the point `p`, for a request
-    /// knowing the structure cells marked in `known` (`None`: every structure). Fails the test
-    /// when `o` is no mesh vertex, so a fixture's slip shows.
-    fn covers(map: &GameMap, known: Option<&[bool]>, o: LatticePoint, p: LatticePoint) -> bool {
-        let mesh = NavMesh::build(map).expect("invariant: a valid map builds a mesh");
-        let request = PathRequestWithVision {
-            start: p.to_sim(),
-            goal: p.to_sim(),
-            radius: SimScalar::HALF,
-            vision: None,
-            block_unexplored_ramps: false,
-            known_structures: known,
-            class: TerrainClass::GROUND,
-        };
-        let access = Access::new(&mesh, map, &request);
-        let v = mesh
-            .vertices
-            .iter()
-            .position(|&w| w == o)
-            .and_then(|i| u32::try_from(i).ok())
-            .expect("invariant: every fixture point is a mesh vertex");
-        mesh.arc_covers(v, p, |t| access.open(t))
-    }
-
-    /// A convex corner of a blocked block: under its arc only strictly inside the outward
-    /// wedge; beside either edge, or exactly on an edge's normal through the corner, not.
-    #[test]
-    fn a_convex_corner_covers_only_its_outward_wedge() {
-        let map = flat(&[((4, 8), (4, 8))]);
-        let corner = at(32, 32);
-        assert!(covers(&map, None, corner, at(35, 35)), "diagonally beyond");
-        assert!(covers(&map, None, corner, at(33, 37)), "inside the wedge");
-        assert!(
-            !covers(&map, None, corner, at(35, 30)),
-            "beside the east face"
-        );
-        assert!(
-            !covers(&map, None, corner, at(30, 35)),
-            "beside the north face"
-        );
-        assert!(
-            !covers(&map, None, corner, at(32, 36)),
-            "on the west edge's normal"
-        );
-        assert!(
-            !covers(&map, None, corner, at(36, 32)),
-            "on the south edge's normal"
-        );
-    }
-
-    /// A reflex corner of an L-shaped block and two blocked cells meeting diagonally have no
-    /// direction strictly obtuse to all their blocking edges.
-    #[test]
-    fn reflex_and_diagonal_contacts_cover_nothing() {
-        let l_shape = flat(&[((4, 8), (4, 6)), ((4, 6), (6, 8))]);
-        assert!(
-            !covers(&l_shape, None, at(24, 24), at(27, 27)),
-            "reflex corner"
-        );
-        assert!(
-            !covers(&l_shape, None, at(24, 24), at(26, 25)),
-            "reflex corner"
-        );
-        let touching = flat(&[((4, 5), (4, 5)), ((5, 6), (5, 6))]);
-        for p in [at(22, 18), at(18, 22), at(23, 23), at(17, 17)] {
-            assert!(
-                !covers(&touching, None, at(20, 20), p),
-                "diagonal contact, {p:?}"
-            );
-        }
-    }
-
-    /// An unknown structure flush against a straight wall and against the map's west border
-    /// (the shape of B-255): the points where its outline and interior cell lines meet the wall
-    /// or the border are straight wall points, covering nothing on their normal or beyond; the
-    /// map's corner covers nothing either. The structure's interior vertex, free for the
-    /// request, has no blocking edge.
-    #[test]
-    fn straight_walls_and_the_border_cover_nothing() {
-        let mut map = flat(&[((10, 16), (0, 16))]);
-        place(&mut map, 1, (7, 5), 3, None);
-        place(&mut map, 2, (0, 10), 3, None);
-        let unknown = vec![false; 16 * 16];
-        let known = Some(unknown.as_slice());
-        assert!(
-            !covers(&map, known, at(40, 24), at(36, 24)),
-            "interior line on the wall"
-        );
-        assert!(
-            !covers(&map, known, at(40, 24), at(37, 26)),
-            "beside the wall"
-        );
-        assert!(
-            !covers(&map, known, at(40, 20), at(36, 16)),
-            "outline corner on the wall"
-        );
-        assert!(
-            !covers(&map, known, at(0, 44), at(4, 44)),
-            "interior line on the border"
-        );
-        assert!(!covers(&map, known, at(0, 0), at(2, 2)), "the map's corner");
-        assert!(
-            !covers(&map, known, at(32, 24), at(30, 26)),
-            "a free vertex"
-        );
-        // Known, the same structure's corner off the wall is a real convex corner.
-        assert!(
-            covers(&map, None, at(28, 32), at(26, 34)),
-            "known structure's corner"
-        );
-    }
-
-    /// One structure known on its west column only: the line between its known and unknown
-    /// cells is a straight wall for the request.
-    #[test]
-    fn the_line_between_known_and_unknown_cells_covers_nothing() {
-        let mut map = flat(&[]);
-        place(&mut map, 1, (3, 3), 3, None);
-        let mut known = vec![false; 16 * 16];
-        for y in 3..6 {
-            known[y * 16 + 3] = true;
-        }
-        let known = Some(known.as_slice());
-        assert!(
-            !covers(&map, known, at(16, 16), at(20, 16)),
-            "on the line's normal"
-        );
-        assert!(
-            !covers(&map, known, at(16, 16), at(19, 17)),
-            "beside the line"
-        );
-        assert!(
-            !covers(&map, known, at(20, 16), at(22, 18)),
-            "a free interior vertex"
-        );
-        assert!(
-            covers(&map, known, at(16, 24), at(18, 26)),
-            "the known part's outer corner"
-        );
-    }
-
-    /// A known 5 × 5 contour with a chamfer of 1.5 cells: its chamfer corner covers its outward
-    /// wedge, not the side of either edge or the chamfer's normal; a point of the straight
-    /// diagonal chamfer, where a cell line meets it, covers nothing on its normal.
-    #[test]
-    fn a_chamfer_corner_covers_its_wedge_and_the_chamfer_nothing() {
-        let mut map = flat(&[]);
-        let shape = FootprintShape::Box {
-            half_width_q: 10,
-            half_height_q: 10,
-            chamfer_q: 6,
-        };
-        place(&mut map, 1, (4, 4), 5, Some(shape));
-        let corner = at(22, 16);
-        assert!(
-            covers(&map, None, corner, at(21, 14)),
-            "inside the outward wedge"
-        );
-        assert!(
-            !covers(&map, None, corner, at(24, 14)),
-            "beside the bottom face"
-        );
-        assert!(
-            !covers(&map, None, corner, at(21, 15)),
-            "on the chamfer's normal"
-        );
-        assert!(
-            !covers(&map, None, corner, at(22, 13)),
-            "on the bottom face's normal"
-        );
-        assert!(
-            !covers(&map, None, at(20, 18), at(19, 17)),
-            "a chamfer point's normal"
-        );
-        assert!(
-            !covers(&map, None, at(20, 18), at(18, 18)),
-            "beside the chamfer"
-        );
-    }
-
-    /// Ramp E's side wall on the showcase canyon is a thin wall: its west end (35, 52) covers
-    /// the points beyond it, a point in its middle covers nothing.
-    #[test]
-    fn a_thin_wall_s_end_covers_what_lies_beyond_it() {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/maps/showcase_canyon.scmap.ron");
-        let map = MapFile::load(&path)
-            .expect("invariant: the shipped map loads")
-            .decode()
-            .expect("invariant: the shipped map decodes")
-            .to_game_map()
-            .expect("invariant: the shipped map converts");
-        let end = LatticePoint::cell_corner(35, 52);
-        assert!(covers(&map, None, end, at(138, 208)), "beyond the end");
-        assert!(
-            covers(&map, None, end, at(137, 209)),
-            "beyond the end, off the line"
-        );
-        assert!(!covers(&map, None, end, at(140, 210)), "beside the wall");
     }
 }
 

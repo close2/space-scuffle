@@ -17,6 +17,7 @@ use bevy_egui::egui;
 use client::battle_hud::HudGeometry;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
+use client::input_policy::InputOwnership;
 use client::runtime_battle::loading::MatchLoad;
 use client::runtime_battle::BattleDefinition;
 use client::skirmish::loading_screen::LoadingGeometry;
@@ -25,7 +26,9 @@ use client::skirmish::network::view::{Leaving, NetButton, NetView, SessionReport
 use client::skirmish::network::{NetRequest, NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
-use lockstep::{EndReason, Label, MatchSetup, Phase, Question, RulesDigest, Seat, Slug, Wait};
+use lockstep::{
+    EndReason, Label, MatchSetup, Phase, Question, RulesDigest, Seat, Slug, Wait, OUTAGE_LIMIT,
+};
 use sim_types::{MatchResult, Tick};
 
 #[allow(
@@ -114,6 +117,11 @@ fn focus(harness: &mut Harness, field: Option<egui::Rect>) {
 /// Types `text` at the end of `field`.
 fn type_into(harness: &mut Harness, field: Option<egui::Rect>, text: &str) {
     focus(harness, field);
+    type_on(harness, text);
+}
+
+/// Types `text` where the text cursor is.
+fn type_on(harness: &mut Harness, text: &str) {
     for letter in text.chars() {
         for state in [ButtonState::Pressed, ButtonState::Released] {
             harness.queue_typed(
@@ -146,14 +154,20 @@ fn observe_outage(
     net_mut(harness).observe(&SessionReport {
         phase,
         wait,
+        has_ticked: true,
         outage_left,
         gone_hint: None,
         coming_back: None,
+        since: Duration::ZERO,
         pause_left: Duration::from_secs(180),
         peer_pause_left: Duration::from_secs(180),
+        countdown_left: Duration::ZERO,
         waited: Duration::ZERO,
         question: None,
         last_guest: None,
+        search: None,
+        waits_left: None,
+        peer_is_near: false,
         map_differs: false,
         detail: None,
     });
@@ -202,7 +216,7 @@ fn joined(harness: &mut Harness) -> MatchSetup {
     let Some(NetRequest::Join(request)) = take(harness) else {
         panic!(
             "the press must ask for a match: {:?}",
-            setup(harness).failure
+            setup(harness).notice
         );
     };
     assert_eq!(request.address.to_string(), "10.0.0.7:7250");
@@ -240,9 +254,9 @@ fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
         "no computer to pick"
     );
     ask(&mut harness);
-    assert!(setup(&harness).failure.is_some(), "a name is missing");
+    assert!(setup(&harness).notice.is_some(), "a name is missing");
     assert!(
-        controls(&harness).failure.is_some(),
+        controls(&harness).notice.is_some(),
         "and the screen says so"
     );
     assert_eq!(take(&mut harness), None);
@@ -254,7 +268,7 @@ fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
     type_into(&mut harness, field, "0");
     assert_eq!(net(&harness).entry.port, "72500", "typed after the default");
     ask(&mut harness);
-    assert!(setup(&harness).failure.is_some(), "no such port");
+    assert!(setup(&harness).notice.is_some(), "no such port");
     assert_eq!(take(&mut harness), None);
     focus(&mut harness, field);
     harness.queue_typed(KeyCode::Backspace, Key::Backspace, ButtonState::Pressed);
@@ -264,14 +278,14 @@ fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
     press(&mut harness, Some(row));
     ask(&mut harness);
     let Some(NetRequest::Host(request)) = take(&mut harness) else {
-        panic!("the press must host: {:?}", setup(&harness).failure);
+        panic!("the press must host: {:?}", setup(&harness).notice);
     };
     assert_eq!((request.name.as_str(), request.port), ("Ada", 7250));
     let content = &setup(&harness).content;
     assert_eq!(request.loadout.as_str(), content.factions[1].loadout_slug);
     assert_eq!(request.guest_loadouts.len(), content.factions.len());
     assert_eq!(Some(&request.map_path), content.default_map.as_ref());
-    assert_eq!(setup(&harness).failure, None);
+    assert_eq!(setup(&harness).notice, None);
     assert!(controls(&harness).own.is_empty(), "nothing to change now");
     assert!(controls(&harness).start.is_none());
 
@@ -297,7 +311,7 @@ fn a_wrong_address_is_refused_and_a_silent_one_leads_back() {
     let field = drawn(&harness).address;
     type_into(&mut harness, field, "10.0.0");
     ask(&mut harness);
-    assert!(controls(&harness).failure.is_some());
+    assert!(controls(&harness).notice.is_some());
     assert_eq!(take(&mut harness), None);
     type_into(&mut harness, field, ".7");
     ask(&mut harness);
@@ -311,10 +325,82 @@ fn a_wrong_address_is_refused_and_a_silent_one_leads_back() {
     observe(&mut harness, Phase::Ended(&EndReason::NoAnswer), None);
     assert!(controls(&harness).control_list.is_none());
     assert!(!net(&harness).is_on());
-    let failure = setup(&harness).failure.as_deref().unwrap();
+    let failure = setup(&harness).notice.as_deref().unwrap();
     assert!(failure.starts_with("Nobody answers"), "{failure}");
-    assert!(controls(&harness).failure.is_some());
+    assert!(controls(&harness).notice.is_some());
     assert_eq!(net(&harness).entry.address, "10.0.0.7", "to be corrected");
+}
+
+/// Presses the Enter key of `key`, and lets it go.
+fn enter(harness: &mut Harness, key: KeyCode) {
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        harness.queue_typed(key, Key::Enter, state);
+        harness.step(1);
+        let ownership = harness.app.world().resource::<InputOwnership>();
+        assert!(!ownership.keyboard, "the field keeps the keyboard");
+    }
+}
+
+#[test]
+fn enter_in_the_address_to_join_is_as_good_as_the_button() {
+    let mut harness = boot();
+    pick(&mut harness, Pane::Join);
+    let field = drawn(&harness).name;
+    type_into(&mut harness, field, "Ben");
+    let field = drawn(&harness).address;
+    focus(&mut harness, field);
+    for (rest, key) in [("", KeyCode::Enter), ("10.0.0", KeyCode::NumpadEnter)] {
+        type_on(&mut harness, rest);
+        let world = harness.app.world_mut();
+        world.resource_mut::<SkirmishSetup>().notice = None;
+        enter(&mut harness, key);
+        assert!(setup(&harness).notice.is_some(), "what is wrong with it");
+        assert_eq!(take(&mut harness), None);
+    }
+    // The text cursor is still there.
+    type_on(&mut harness, ".7");
+    enter(&mut harness, KeyCode::NumpadEnter);
+    let Some(NetRequest::Join(request)) = take(&mut harness) else {
+        panic!("it must ask for a match: {:?}", setup(&harness).notice);
+    };
+    assert_eq!(request.address.to_string(), "10.0.0.7:7250");
+}
+
+#[test]
+fn enter_in_the_address_over_a_match_asks_once_for_what_the_button_asks_for() {
+    let mut harness = boot();
+    let agreed = joined(&mut harness);
+    observe(&mut harness, Phase::Loading(&agreed), None);
+    harness.finish_loading();
+    let silence = Duration::from_secs(40);
+    let (phase, wait) = (Phase::Playing(&agreed), Some(Wait::Peer(silence)));
+    let left = OUTAGE_LIMIT.checked_sub(silence);
+    observe_outage(&mut harness, phase, wait, left);
+    let field = drawn(&harness).address;
+    assert!(field.is_some(), "a host may have moved after that time");
+    focus(&mut harness, field);
+    // Not before the buttons take a press, as they do not at first.
+    arm(&mut harness);
+    net_mut(&mut harness).host_address = "10.0.0".into();
+    enter(&mut harness, KeyCode::Enter);
+    assert_eq!(take(&mut harness), None);
+    let sign = net(&harness).match_sign().unwrap();
+    let fault = |line: &String| line.contains("not an address");
+    assert!(sign.lines.iter().any(fault), "{:?}", sign.lines);
+
+    net_mut(&mut harness).host_address = "10.0.0.8".into();
+    button(&mut harness, NetButton::Seek);
+    let asked = take(&mut harness);
+    assert!(matches!(asked, Some(NetRequest::Seek(_))), "{asked:?}");
+    let field = drawn(&harness).address;
+    focus(&mut harness, field);
+    // A key that is held comes again and again.
+    for _ in 0..3 {
+        harness.queue_typed(KeyCode::Enter, Key::Enter, ButtonState::Pressed);
+        harness.step(1);
+    }
+    assert_eq!(take(&mut harness), asked);
+    assert_eq!(take(&mut harness), None);
 }
 
 #[test]
@@ -532,7 +618,7 @@ fn a_loading_match_is_left_by_a_button_and_by_the_other_side() {
         assert!(!harness.is_loading(), "it is not loaded to its end");
         assert_eq!(setup(&harness).phase(), SetupPhase::Open);
         assert_eq!(*net(&harness).view(), NetView::Off);
-        let failure = setup(&harness).failure.as_deref();
+        let failure = setup(&harness).notice.as_deref();
         assert_eq!(failure, (!by_us).then_some("Ada left the match."));
         let session = harness.app.world().resource::<BattleSession>();
         assert!(session.world().is_none());
@@ -546,7 +632,7 @@ fn a_match_that_cannot_be_played_here_is_not_asked_for_any_longer() {
     offer.map = Slug::new("moon").unwrap();
     observe(&mut harness, Phase::Asking(&offer), None);
     assert_eq!(*net(&harness).view(), NetView::Off);
-    let failure = setup(&harness).failure.as_deref().unwrap();
+    let failure = setup(&harness).notice.as_deref().unwrap();
     for part in ["with Ada", "\"moon\" is missing here"] {
         assert!(failure.contains(part), "{failure}");
     }
@@ -567,11 +653,14 @@ fn a_hosts_answer_takes_a_press_only_after_a_moment() {
     net_mut(&mut harness).observe(&SessionReport {
         phase: Phase::Waiting,
         wait: None,
+        has_ticked: true,
         outage_left: None,
         gone_hint: None,
         coming_back: None,
+        since: Duration::ZERO,
         pause_left: Duration::ZERO,
         peer_pause_left: Duration::ZERO,
+        countdown_left: Duration::ZERO,
         waited: Duration::ZERO,
         question: Some(Question {
             id: 3,
@@ -581,6 +670,9 @@ fn a_hosts_answer_takes_a_press_only_after_a_moment() {
             others: 0,
         }),
         last_guest: None,
+        search: None,
+        waits_left: None,
+        peer_is_near: false,
         map_differs: false,
         detail: None,
     });

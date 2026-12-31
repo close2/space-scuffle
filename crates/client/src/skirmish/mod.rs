@@ -13,8 +13,8 @@
 //! CollectIntent  skirmish_setup_screen and match_menu_system draw and record requests
 //!                hold_world_back, after lab_ui_system: no camera and no world input behind
 //!                the screen
-//! CommitSession  open_setup, follow_session, serve_requests, look_for_ticket, start_match,
-//!                begin_rematch, reseed_rematch, before finish_match_load and
+//! CommitSession  open_setup, follow_session, follow_addresses, serve_requests, look_for_ticket,
+//!                start_match, begin_rematch, reseed_rematch, before finish_match_load and
 //!                manage_battle_scene; settle_load after them
 //! ```
 //! Every phase change happens in `CommitSession`, so a frame is wholly one or the other for the
@@ -37,6 +37,7 @@ pub mod loading_screen;
 pub mod map_pictures;
 pub mod match_up;
 pub mod network;
+mod notice;
 pub mod screen;
 pub mod settings;
 
@@ -54,6 +55,7 @@ use crate::minimap::picture::MinimapPicture;
 use crate::net_match::farewells::Farewells;
 use crate::net_match::hang_up_at_exit;
 use crate::net_match::hidden_window::rest_hidden_window;
+use crate::net_match::look_up::NameServer;
 use crate::net_match::trial::NetTrial;
 use crate::runtime_battle::loading::{finish_match_load, LoadConditions, MatchLoad, MatchSource};
 use crate::runtime_battle::preload::{preload_textures, TexturePreload};
@@ -66,6 +68,7 @@ use content::{MapChoice, SkirmishContent};
 use match_up::{fresh_seed, replay_text, MatchUp};
 use network::view::{AgreedMatch, Leaving};
 use network::NetScreens;
+pub use notice::{Notice, Tone};
 
 /// The unit and upgrade rules every match of this client run is played under.
 ///
@@ -162,8 +165,9 @@ pub struct SkirmishSetup {
     pub content: SkirmishContent,
     /// What is picked.
     pub choices: Choices,
-    /// Why the last start failed; shown until the next one.
-    pub failure: Option<String>,
+    /// Why the last start failed, or how a match ended while the player was away; shown until the
+    /// next start.
+    pub notice: Option<Notice>,
     /// Whether the menu of a running match is open. A match against the computer then stands.
     pub menu_open: bool,
     /// The question that menu is asking, if it is asking one.
@@ -225,6 +229,12 @@ impl SkirmishSetup {
         }
     }
 
+    /// How far the menu of the running match is open: 0 closed, 1 open, 2 with a question.
+    #[must_use]
+    pub(crate) fn menu_depth(&self) -> u8 {
+        u8::from(self.menu_open) + u8::from(self.asked.is_some())
+    }
+
     /// Closes the menu of the running match, and forgets the question it was asking.
     fn close_menu(&mut self) {
         self.menu_open = false;
@@ -272,18 +282,24 @@ impl SkirmishSetup {
     }
 }
 
+/// Adds what the matches over a network keep.
+fn init_network(app: &mut App) {
+    app.init_resource::<NetScreens>()
+        .init_resource::<network::draw::NetGeometry>()
+        .init_resource::<network::link::SessionLink>()
+        .init_resource::<network::back::WayBack>()
+        .init_resource::<NetTrial>()
+        .init_resource::<NameServer>()
+        .init_resource::<Farewells>();
+}
+
 /// Registers the flow. Added by [`ClientAppPlugin`](crate::ClientAppPlugin).
 pub struct SkirmishPlugin;
 
 impl Plugin for SkirmishPlugin {
     fn build(&self, app: &mut App) {
+        init_network(app);
         app.init_resource::<SkirmishSetup>()
-            .init_resource::<NetScreens>()
-            .init_resource::<network::draw::NetGeometry>()
-            .init_resource::<network::link::SessionLink>()
-            .init_resource::<network::back::WayBack>()
-            .init_resource::<NetTrial>()
-            .init_resource::<Farewells>()
             .init_resource::<screen::SetupGeometry>()
             .init_resource::<faces::FactionFaces>()
             .init_resource::<map_pictures::MapPictures>()
@@ -314,7 +330,8 @@ impl Plugin for SkirmishPlugin {
                         .in_set(BattleSet::CollectIntent),
                     network::draw::match_sign_system
                         .after(crate::battle_hud::result::battle_result_system)
-                        .after(crate::battle_hud::match_notices::draw_match_notices)
+                        // They keep clear of the sign.
+                        .before(crate::battle_hud::match_notices::draw_match_notices)
                         .after(screen::skirmish_setup_screen)
                         .before(screen::match_menu_system)
                         .before(crate::lab_ui_system)
@@ -337,6 +354,7 @@ impl Plugin for SkirmishPlugin {
                         // knowing it: what the session asks for waits for the next.
                         open_setup,
                         network::follow_session,
+                        network::shown_addresses::follow_addresses,
                         network::link::serve_requests,
                         network::back::look_for_ticket,
                         start_match,
@@ -444,7 +462,7 @@ fn open_setup(
         battle.retire(&mut commands);
         if let Err(error) = session.end() {
             error!("The finished match could not be ended: {error}");
-            setup.failure = Some(error.to_string());
+            setup.notice = Some(Notice::fault(error.to_string()));
         }
     }
     if let Some(media) = media.as_deref_mut() {
@@ -490,7 +508,9 @@ fn start_match(
     });
     let (Some(rules), Some(AgreedMatch { scenario, theme })) = (rules, agreed) else {
         setup.phase = SetupPhase::Open;
-        setup.failure = Some("Pick a faction for each side, a strength and a map first.".into());
+        setup.notice = Some(Notice::fault(
+            "Pick a faction for each side, a strength and a map first.",
+        ));
         return;
     };
     let source = MatchSource::Scenario {
@@ -544,7 +564,7 @@ fn settle_load(
     match outcome {
         Ok(()) => {
             if started {
-                setup.failure = None;
+                setup.notice = None;
                 setup.from_screen = true;
                 setup.phase = SetupPhase::Closed;
             }
@@ -560,7 +580,7 @@ fn settle_load(
         }
         Err(error) if started => {
             net.decline();
-            setup.failure = Some(format!("The match could not start: {error}"));
+            setup.notice = Some(Notice::fault(format!("The match could not start: {error}")));
             setup.phase = SetupPhase::Open;
         }
         Err(error) => lab.battle_failure = Some(error.to_string()),

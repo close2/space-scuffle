@@ -10,7 +10,8 @@
 //!   `n` transparent candidates of one still ([`asset_baker::neutral_still::run_still_job`]).
 //!   Paid.
 //! - `bake-sprite --media-source ROOT=COMMIT --still <png> --catalog-entry <entry> --name
-//!   <stem>`: bakes a recorded still into `<out>/<stem>.png` with its record
+//!   <stem>`: bakes a recorded still into `<out>/<stem>.png` with its record; with
+//!   `--unfiled-media ROOT` for a recorded download the media repository does not hold yet
 //!   ([`asset_baker::sprite_bake::bake_sprite_files`]). Free.
 //! - `preview-sprite`: the bake of `bake-sprite` without a record, for review sheets. Free.
 //! - `resample-still`: scales a still with the bake's resampler (the real test fixture). Free.
@@ -102,9 +103,18 @@ pub struct GenerateStillArgs {
 #[derive(Args, Debug)]
 pub struct BakeSpriteArgs {
     /// The media checkout and the commit it holds.
-    #[arg(long = "media-source", value_name = "ROOT=COMMIT")]
-    media_source: String,
-    /// The still, inside the checkout.
+    #[arg(
+        long = "media-source",
+        value_name = "ROOT=COMMIT",
+        required_unless_present = "unfiled_media",
+        conflicts_with = "unfiled_media"
+    )]
+    media_source: Option<String>,
+    /// In place of `--media-source`: a folder laid out as the media repository, with recorded
+    /// downloads that are not filed there yet. The record then names no commit.
+    #[arg(long, value_name = "ROOT")]
+    unfiled_media: Option<PathBuf>,
+    /// The still, inside the checkout or folder.
     #[arg(long)]
     still: PathBuf,
     /// The `map_entity_visuals.ron` entry the sprite is for.
@@ -247,32 +257,50 @@ pub fn run(assets: Option<&Path>, command: StillCommand) -> RunResult {
             );
             Ok(())
         }
-        StillCommand::BakeSprite(args) => {
-            let media = MediaSource::parse(&args.media_source)?;
-            let out_dir = args
-                .out_dir
-                .unwrap_or_else(|| root.join("textures").join("map_entities"));
-            let request = SpriteBakeRequest {
-                media: &media,
-                still: &args.still,
-                catalog_entry: &args.catalog_entry,
-                name: &args.name,
-                ledger: &args.ledger,
-                out_dir: &out_dir,
-                limits: &style.stills.limits,
-                spec: &style.stills.bake,
-            };
-            let record = bake_sprite_files(&request)?;
-            println!(
-                "Baked {} (SHA-256 {}) from ledger line {} into {}.",
-                record.sprite,
-                record.sprite_sha256,
-                record.source.ledger_line,
-                out_dir.display()
-            );
-            Ok(())
-        }
+        StillCommand::BakeSprite(args) => run_bake_sprite(&root, &style, args),
     }
+}
+
+/// `bake-sprite`: bakes a recorded still from a media checkout or from unfiled downloads.
+fn run_bake_sprite(root: &Path, style: &MediaStyle, args: BakeSpriteArgs) -> RunResult {
+    let source = args
+        .media_source
+        .as_deref()
+        .map(MediaSource::parse)
+        .transpose()?;
+    let unfiled = args
+        .unfiled_media
+        .as_deref()
+        .map(Path::canonicalize)
+        .transpose()?;
+    let media_root = source
+        .as_ref()
+        .map(MediaSource::root)
+        .or(unfiled.as_deref())
+        .ok_or("--media-source or --unfiled-media is required")?;
+    let out_dir = args
+        .out_dir
+        .unwrap_or_else(|| root.join("textures").join("map_entities"));
+    let request = SpriteBakeRequest {
+        media_root,
+        media_commit: source.as_ref().map(MediaSource::commit),
+        still: &args.still,
+        catalog_entry: &args.catalog_entry,
+        name: &args.name,
+        ledger: &args.ledger,
+        out_dir: &out_dir,
+        limits: &style.stills.limits,
+        spec: &style.stills.bake,
+    };
+    let record = bake_sprite_files(&request)?;
+    println!(
+        "Baked {} (SHA-256 {}) from ledger line {} into {}.",
+        record.sprite,
+        record.sprite_sha256,
+        record.source.ledger_line,
+        out_dir.display()
+    );
+    Ok(())
 }
 
 /// Prints the measures of P-S1 to P-S5.

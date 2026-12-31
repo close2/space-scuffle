@@ -2,7 +2,8 @@
 //!
 //! # Responsibility
 //! [`replay`] builds the starting world a [`MatchRecord`] describes from the files beneath an
-//! assets root, steps it with the recorded commands and compares every tick's checksum. The
+//! assets root, steps it with the recorded commands and compares every tick's checksum. If the
+//! record holds the parts of the recording machine's world, it names those that differ. The
 //! `replay_log` example is its command line. Nothing is shown: this is no replay player.
 //!
 //! # Invariants
@@ -12,6 +13,7 @@
 
 use std::path::Path;
 
+use lockstep::Label;
 use sim_core::catalog::{CatalogLoadError, RuntimeCatalogs};
 use sim_core::scenario::{
     apply_initial_orders, build_world_with_catalogs, PlayerSetup, ScenarioError,
@@ -21,7 +23,7 @@ use sim_core::SimWorld;
 use sim_map::{MapDocument, MapFile, MapFormatError};
 use sim_types::{RenderSnapshot, Tick, TickBundle};
 
-use crate::command_log::MatchRecord;
+use crate::command_log::{world_parts, MatchRecord};
 use crate::content_identity::{build_label, map_digest, map_file, rules_digest, ContentError};
 use crate::skirmish::content::LOADOUTS_FILE;
 
@@ -50,7 +52,7 @@ pub enum Outcome {
         /// Ticks run.
         ticks: u32,
     },
-    /// The first checksum that differs; the run stops there.
+    /// The first checksum that differs.
     Differs {
         /// The differing world's tick; 0 is the starting world.
         tick: Tick,
@@ -66,6 +68,9 @@ pub enum Outcome {
 pub struct Replay {
     /// Whether the run equals the record.
     pub outcome: Outcome,
+    /// The parts of the world that differ from the recording machine's after the record's last
+    /// tick, or `None` if the record does not hold them.
+    pub parts: Option<Vec<Label>>,
     /// What differs between this machine and the recording one, and the first failure the
     /// simulation reported, one line each.
     pub notes: Vec<String>,
@@ -79,7 +84,11 @@ pub fn replay(record: &MatchRecord, assets_root: &Path) -> Result<Replay, Replay
     let mut notes = differences(record, assets_root)?;
     let mut world = starting_world(record, assets_root)?;
     let outcome = run(record, &mut world, &mut notes);
-    Ok(Replay { outcome, notes })
+    Ok(Replay {
+        outcome,
+        parts: differing_parts(record, &world),
+        notes,
+    })
 }
 
 /// How this machine's build and files differ from the recording one's.
@@ -129,16 +138,25 @@ fn starting_world(record: &MatchRecord, assets_root: &Path) -> Result<SimWorld, 
     Ok(world)
 }
 
-/// Steps `world` through the record's ticks until a checksum differs.
+/// The parts in which `world`, run to the record's end, differs from the recording machine's.
+fn differing_parts(record: &MatchRecord, world: &SimWorld) -> Option<Vec<Label>> {
+    if record.parts.is_empty() {
+        return None;
+    }
+    let here = world_parts(world);
+    let differing = record.parts.iter().filter(|part| !here.contains(part));
+    Some(differing.map(|part| part.name.clone()).collect())
+}
+
+/// Steps `world` through the record's ticks until a checksum differs, and on to the last one if the
+/// record holds the parts of the world there.
 fn run(record: &MatchRecord, world: &mut SimWorld, notes: &mut Vec<String>) -> Outcome {
     let start = record.header.start_checksum;
-    if world.last_checksum() != start {
-        return Outcome::Differs {
-            tick: Tick::ZERO,
-            recorded: start,
-            replayed: world.last_checksum(),
-        };
-    }
+    let mut difference = (world.last_checksum() != start).then(|| Outcome::Differs {
+        tick: Tick::ZERO,
+        recorded: start,
+        replayed: world.last_checksum(),
+    });
     let mut snapshot = RenderSnapshot::default();
     let mut bundle = TickBundle {
         tick: Tick::ZERO,
@@ -148,21 +166,28 @@ fn run(record: &MatchRecord, world: &mut SimWorld, notes: &mut Vec<String>) -> O
     let mut ticks = 0;
     let mut reported = false;
     for recorded in &record.ticks {
+        if difference.is_some() && record.parts.is_empty() {
+            break;
+        }
         bundle.tick = Tick(world.current_tick);
         bundle.commands.clone_from(&recorded.commands);
         world.step_into(&bundle, &mut snapshot);
         ticks += 1;
+        // Beyond a difference the commands may not suit this world.
+        if difference.is_some() {
+            continue;
+        }
         if let Some(diagnostic) = world.diagnostics().first().filter(|_| !reported) {
             notes.push(format!("tick {ticks}: {diagnostic}"));
             reported = true;
         }
         if world.last_checksum() != recorded.checksum {
-            return Outcome::Differs {
+            difference = Some(Outcome::Differs {
                 tick: Tick(ticks),
                 recorded: recorded.checksum,
                 replayed: world.last_checksum(),
-            };
+            });
         }
     }
-    Outcome::Matches { ticks }
+    difference.unwrap_or(Outcome::Matches { ticks })
 }

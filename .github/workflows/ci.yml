@@ -143,6 +143,10 @@ jobs:
         if: matrix.shard == '4/4'
         run: python3 -m unittest discover -s tools/package
 
+      - name: Test the tool that takes sounds in
+        if: matrix.shard == '4/4'
+        run: python3 -m unittest discover -s tools/sounds
+
       - name: Disk budget before the test build
         run: |
           df -h "$GITHUB_WORKSPACE"

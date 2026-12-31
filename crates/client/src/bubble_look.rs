@@ -755,11 +755,6 @@ pub mod still_sign {
     pub const UNPOWERED: u32 = 1 << 12;
 }
 
-/// Least ticks a bubble shows that it moves, or stands, before it shows the other: a unit that is
-/// nudged in a crowd does not flicker between the two.
-const MOTION_HOLD_TICKS: u32 = 6;
-/// Way in world units per tick, as records publish velocity, above which a unit shows that it moves.
-const MOVING_SPEED: f32 = 0.012;
 /// Ticks after its end during which a finished cast still shows its ring opening.
 const PROGRESS_PULSE_TICKS: u32 = 8;
 /// Height above its ground, in world units, from which a unit counts as flying.
@@ -929,25 +924,20 @@ impl StillTrack {
     }
 
     /// The track after `record` is presented at `presented`: its hits ([`Self::struck`]), whether
-    /// it moves, held for [`MOTION_HOLD_TICKS`], and the change of mode it is in, the ability
-    /// `cast` prepares or the morph it tells of.
+    /// it `moves`, the held action of the bubble ([`crate::held_action`]), and the change of mode it is
+    /// in, the ability `cast` prepares or the morph it tells of.
     #[must_use]
     pub fn observed(
         self,
         record: &BubbleRenderInstance,
-        cast: OwnCast,
+        (moves, cast): (bool, OwnCast),
         presented: Tick,
         gap: u32,
     ) -> Self {
         let building = buildings::is_building(record);
         let hits = (record.hull_hit_flash, record.shield_hit_flash);
-        let moves = record.velocity[0].hypot(record.velocity[1]) > MOVING_SPEED;
         let motion = match self.motion {
-            Some((since, moving))
-                if moving != moves && presented.0.saturating_sub(since.0) >= MOTION_HOLD_TICKS =>
-            {
-                Some((presented, moves))
-            }
+            Some((_, moving)) if moving != moves => Some((presented, moves)),
             None if moves => Some((presented, true)),
             held => held,
         };
@@ -1194,7 +1184,7 @@ fn load_bubble_stills(
     clippy::expect_used,
     reason = "a failed test is a panic; each message states what it relies on"
 )]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn assets() -> PathBuf {
@@ -1274,7 +1264,7 @@ mod tests {
         assert_eq!(again.blink, Some((Tick(59), true)));
     }
 
-    pub(super) fn record() -> BubbleRenderInstance {
+    pub(crate) fn record() -> BubbleRenderInstance {
         BubbleRenderInstance {
             entity_id: EntityId(1),
             shape: ShapeKind::UnitSphere,
@@ -1314,24 +1304,20 @@ mod tests {
     }
 
     #[test]
-    fn a_nudge_does_not_make_the_motion_flicker() {
+    fn the_motion_keeps_the_tick_it_began_or_ended_on() {
         let (gap, cast) = (9, OwnCast::default());
         let still = record();
-        let walking = BubbleRenderInstance {
-            velocity: [0.1, 0.0],
-            ..record()
-        };
-        let rested = StillTrack::NEW.observed(&still, cast, Tick(5), gap);
+        let rested = StillTrack::NEW.observed(&still, (false, cast), Tick(5), gap);
         assert_eq!(
             rested,
             StillTrack::NEW,
             "a unit that never moved holds nothing"
         );
-        let mut track = rested.observed(&walking, cast, Tick(10), gap);
+        let mut track = rested.observed(&still, (true, cast), Tick(10), gap);
         assert_eq!(track.motion, Some((Tick(10), true)));
-        track = track.observed(&still, cast, Tick(12), gap);
-        assert_eq!(track.motion, Some((Tick(10), true)), "held");
-        track = track.observed(&still, cast, Tick(16), gap);
+        track = track.observed(&still, (true, cast), Tick(12), gap);
+        assert_eq!(track.motion, Some((Tick(10), true)));
+        track = track.observed(&still, (false, cast), Tick(16), gap);
         assert_eq!(track.motion, Some((Tick(16), false)));
     }
 
@@ -1353,11 +1339,11 @@ mod tests {
     #[test]
     fn a_change_of_mode_keeps_its_end_and_only_a_finished_one_shows_it() {
         let (gap, cast) = (9, OwnCast::default());
-        let mut track = StillTrack::NEW.observed(&changing(50), cast, Tick(100), gap);
+        let mut track = StillTrack::NEW.observed(&changing(50), (false, cast), Tick(100), gap);
         for elapsed in 1..50 {
             track = track.observed(
                 &changing(50 - elapsed),
-                cast,
+                (false, cast),
                 Tick(100 + u32::from(elapsed)),
                 gap,
             );
@@ -1367,12 +1353,17 @@ mod tests {
                 "it writes no material"
             );
         }
-        let done = track.observed(&record(), cast, Tick(150), gap);
+        let done = track.observed(&record(), (false, cast), Tick(150), gap);
         assert_eq!(done.progress, Some((Tick(150), 50)));
-        let gone = done.observed(&record(), cast, Tick(150 + PROGRESS_PULSE_TICKS), gap);
+        let gone = done.observed(
+            &record(),
+            (false, cast),
+            Tick(150 + PROGRESS_PULSE_TICKS),
+            gap,
+        );
         assert_eq!(gone.progress, None);
-        let begun = StillTrack::NEW.observed(&changing(30), cast, Tick(100), gap);
-        let broken_off = begun.observed(&record(), cast, Tick(101), gap);
+        let begun = StillTrack::NEW.observed(&changing(30), (false, cast), Tick(100), gap);
+        let broken_off = begun.observed(&record(), (false, cast), Tick(101), gap);
         assert_eq!(broken_off.progress, None);
     }
 

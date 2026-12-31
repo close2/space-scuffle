@@ -1211,7 +1211,8 @@ fn offered_maps() -> Vec<(String, MapDocument)> {
         !offer
             .not_offered
             .iter()
-            .any(|left_out| name.ends_with(left_out))
+            // By path components: Windows lists the directory with backslashes.
+            .any(|left_out| Path::new(name).ends_with(left_out))
     });
     assert!(maps.len() >= 2, "a choice of maps");
     maps
@@ -1396,14 +1397,6 @@ fn every_shipped_resource_footprint_fits() {
     assert!(checked >= 100, "every node of every map was checked");
 }
 
-/// The shipped map made for a fair match of two (`tools/maps/sunken_quarry.py`).
-fn skirmish_map() -> MapDocument {
-    MapFile::load(&resolve_path("../../assets/maps/sunken_quarry.scmap.ron"))
-        .expect("the map loads")
-        .decode()
-        .expect("the map decodes")
-}
-
 /// Half a turn about its middle gives every offered map again, with the two players swapped.
 #[test]
 fn every_offered_map_is_the_same_from_both_starts() {
@@ -1454,30 +1447,36 @@ fn assert_is_its_own_turned_image(name: &str, doc: &MapDocument) {
     assert_eq!(turned(one.cell, (1, 1)), other.cell, "{name}");
 }
 
-/// The way between the two starts, and between the two natural expansions, is its own image under
-/// half a turn. An obstacle on the middle of the map has two equally long ways round it, each the
-/// other's image; route finding takes the same one for both players, their armies then meet
-/// lopsided, and one start wins nearly every even fight.
+/// There is a way between the two starts, and between the two natural expansions, there and
+/// back, for the smallest and the largest ground body.
+///
+/// Until the mesh route search was removed this compared the mesh's route with its own image
+/// under half a turn (an obstacle on the middle of the map has two equally long ways round it;
+/// route finding takes the same one for both players, their armies then meet lopsided). No unit
+/// walked that route any more; `route_fairness_tests.rs` asks the same of the route layer's
+/// ways, by their lengths.
 #[test]
-fn the_ways_across_every_offered_map_favour_neither_start() {
-    /// The middle of slot 0's natural expansion on the map with free fields, in world units
-    /// (`NATURAL` in the map's script).
-    const NATURAL: (f64, f64) = (11.5, 46.5);
+fn the_starts_of_every_offered_map_reach_each_other() {
+    /// The middle of slot 0's natural expansion on each map, in world units (`NATURAL` and the
+    /// turned `SECOND` in the maps' scripts).
+    const NATURALS: [(&str, (f64, f64)); 2] = [
+        ("Sunken Quarry", (11.5, 46.5)),
+        ("Twin Terraces", (10.5, 16.5)),
+    ];
     for (name, doc) in offered_maps() {
         let (x, y) = doc.start_locations[0].cell;
-        let mut places = vec![(f64::from(x) + 2.5, f64::from(y) + 2.5)];
-        if doc.metadata.title == skirmish_map().metadata.title {
-            places.push(NATURAL);
-        }
-        assert_ways_are_their_own_images(&name, &doc, &places);
+        let start = (f64::from(x) + 2.5, f64::from(y) + 2.5);
+        let (_, natural) = NATURALS
+            .into_iter()
+            .find(|(title, _)| *title == doc.metadata.title)
+            .expect("a natural expansion in the list for every offered map");
+        assert_ways_exist_both_ways(&name, &doc, &[start, natural]);
     }
 }
 
-/// The way from each of `places`, in world units, to its turned place, for the smallest and the
-/// largest ground body.
-fn assert_ways_are_their_own_images(name: &str, doc: &MapDocument, places: &[(f64, f64)]) {
-    /// How far a waypoint may lie from the turned one, in world units.
-    const TOLERANCE: f64 = 0.05;
+/// A way from each of `places`, in world units, to its turned place and back, for the smallest
+/// and the largest ground body.
+fn assert_ways_exist_both_ways(name: &str, doc: &MapDocument, places: &[(f64, f64)]) {
     let map = doc.to_game_map().expect("the map converts");
     let mut world = sim_fixtures::world(map, 1);
     let radii: Vec<SimScalar> = world
@@ -1500,29 +1499,36 @@ fn assert_ways_are_their_own_images(name: &str, doc: &MapDocument, places: &[(f6
                 goal: size - from,
                 radius,
             };
-            let way = world
-                .pathfinder
-                .find_path(&world.map, &request)
-                .expect("a way across the map")
-                .waypoints;
-            for (at, back) in way.iter().zip(way.iter().rev()) {
-                assert!(
-                    at.distance(size - *back) < SimScalar::from_num(TOLERANCE),
-                    "{name}: from {from:?} at {radius:?}, {at:?} against {back:?}: {way:?}"
+            let back = PathRequest {
+                start: request.goal,
+                goal: request.start,
+                radius,
+            };
+            for request in [request, back] {
+                assert_eq!(
+                    world.pathfinder.reaches(&world.map, &request.into()),
+                    Ok(true),
+                    "{name}: from {:?} at {radius:?}",
+                    request.start
                 );
             }
         }
     }
 }
 
-/// Every resource field of the skirmish map has a place for every town hall within reach of its
+/// Every resource field of every offered map has a place for every town hall within reach of its
 /// nodes, and the smallest and the largest ground body can walk from each such place to every
 /// other.
 #[test]
-fn every_field_of_the_skirmish_map_takes_a_base_that_every_body_can_reach() {
+fn every_field_of_every_offered_map_takes_a_base_that_every_body_can_reach() {
+    for (name, doc) in offered_maps() {
+        assert_fields_take_bases(&name, &doc);
+    }
+}
+
+fn assert_fields_take_bases(name: &str, doc: &MapDocument) {
     /// Eight mineral nodes and two gas nodes, one after the other in the file.
     const FIELD_NODES: usize = 10;
-    let doc = skirmish_map();
     let map = doc.to_game_map().expect("the map converts");
     let mut world = sim_fixtures::world(map, 1);
     let halls: Vec<_> = world
@@ -1552,7 +1558,7 @@ fn every_field_of_the_skirmish_map_takes_a_base_that_every_body_can_reach() {
                         .all(|node| node.distance(centre) < SimScalar::from_i32(9))
                         && world.preview_site(PlayerId(0), hall, x, y).is_ok()
                 });
-            let (_, centre) = place.expect("a town hall fits beside the field");
+            let (_, centre) = place.expect("a town hall fits beside every field");
             if !places.contains(&centre) {
                 places.push(centre);
             }
@@ -1578,11 +1584,8 @@ fn every_field_of_the_skirmish_map_takes_a_base_that_every_body_can_reach() {
                     goal,
                     radius,
                 };
-                let path = world.pathfinder.find_path(&world.map, &request);
-                assert!(
-                    path.is_ok(),
-                    "{start:?} to {goal:?} at {radius:?}: {path:?}"
-                );
+                let way = world.pathfinder.reaches(&world.map, &request.into());
+                assert_eq!(way, Ok(true), "{name}: {start:?} to {goal:?} at {radius:?}");
             }
         }
     }

@@ -78,6 +78,46 @@ fn the_fullest_groups_and_the_camera_come_back_as_they_were() -> TestResult {
 }
 
 #[test]
+fn the_saved_places_come_back_under_their_keys() -> TestResult {
+    let [first, second, third, last] = CAMERA_BOOKMARK_KEYS;
+    let mut saved = camera(3.0);
+    let near = (Vec2::new(40.0, 8.5), 9.0);
+    let far = (Vec2::new(-1.0, 60.0), 14.0);
+    saved.bookmarks.extend([(first, near), (last, far)]);
+    let mut bytes = Vec::new();
+    encode(&BattleSelection::default(), &saved, KEY, &mut bytes);
+    for length in 0..bytes.len() {
+        assert_eq!(KeptView::decode(&bytes[..length], KEY), None, "{length}");
+    }
+    let view = KeptView::decode(&bytes, KEY).ok_or("a view")?;
+    let mut camera = RtsCamera {
+        max_distance: 10.0,
+        ..RtsCamera::default()
+    };
+    view.point(&mut camera);
+    assert_eq!(camera.bookmarks.get(&first), Some(&near));
+    assert_eq!(camera.bookmarks.get(&last), Some(&(far.0, 10.0)));
+    assert!([second, third]
+        .iter()
+        .all(|key| !camera.recall_bookmark(key)));
+    Ok(())
+}
+
+/// The first version had no saved places.
+#[test]
+fn a_file_of_the_version_before_is_left_aside() -> TestResult {
+    let (_home, path) = ticket()?;
+    let mut old = encoded(&selection(4, [1, 5]));
+    old.truncate(old.len() - 8 - CAMERA_BOOKMARK_KEYS.len());
+    old[HEAD.len() - 1] = 1;
+    let digest = digest(&old, KEY);
+    old.extend_from_slice(&digest.to_le_bytes());
+    std::fs::write(beside(&path), old)?;
+    assert_eq!(KeptView::read(&path, KEY), None);
+    Ok(())
+}
+
+#[test]
 fn a_missing_damaged_foreign_or_too_large_file_gives_nothing() -> TestResult {
     let (_home, path) = ticket()?;
     assert_eq!(KeptView::read(&path, KEY), None, "missing");

@@ -58,6 +58,50 @@ fn no_tick_frames_interpolate_spatial_pose_but_keep_previous_discrete_state() ->
     Ok(())
 }
 
+/// Everything drawn on a body (shadow, ring, bars, minimap) is drawn from its presented record, so
+/// the whole record must stay behind.
+#[test]
+fn a_teleported_body_is_never_shown_between_its_two_places() -> TestResult {
+    let (mut state, mut world) = fixture()?;
+    let [blinks, walks] = [0, 1].map(|index| state.current().bubbles[index].clone());
+    for id in [blinks.entity_id, walks.entity_id] {
+        let actor = world.entities.get_mut(&id).ok_or("actor absent")?;
+        actor.position.x += SimScalar::from_i32(2);
+    }
+    world.pending_events.push(CombatEventVisual::Teleport {
+        from: blinks.world_pos,
+        to: blinks.world_pos,
+        radius: blinks.radius,
+        entity: blinks.entity_id,
+        owner: blinks.owner,
+        concealment: sim_types::Concealment::None,
+        source: sim_types::AbilitySource::default(),
+    });
+    world.current_tick += 1;
+    world.write_render_snapshot(state.begin_tick()?);
+    state.finish_tick()?;
+    for alpha in [0.25, 0.5, 0.999] {
+        state.present(alpha)?;
+        assert_eq!(state.presented().bubbles[0], blinks, "at {alpha}");
+        assert_ne!(state.presented().bubbles[1].world_pos, walks.world_pos);
+        assert_eq!(state.pop_presented_event(), None, "its looks wait too");
+    }
+    state.present(1.0)?;
+    let landed = state.presented().bubbles[0].world_pos[0];
+    assert_eq!(landed, blinks.world_pos[0] + 2.0);
+    assert!(state.pop_presented_event().is_some());
+
+    // Walking on after it, the body moves smoothly again.
+    let actor = world.entities.get_mut(&blinks.entity_id);
+    actor.ok_or("actor absent")?.position.x += SimScalar::ONE;
+    world.current_tick += 1;
+    world.write_render_snapshot(state.begin_tick()?);
+    state.finish_tick()?;
+    state.present(0.5)?;
+    assert_eq!(state.presented().bubbles[0].world_pos[0], landed + 0.5);
+    Ok(())
+}
+
 #[test]
 fn pause_is_exact_at_zero_delta_and_resume_holds_until_a_new_tick() -> TestResult {
     let (mut state, mut world) = fixture()?;

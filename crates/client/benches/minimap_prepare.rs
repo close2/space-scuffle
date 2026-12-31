@@ -198,6 +198,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(|node| MapObjectSnapshot {
             position: Vec3::new(node.pos.x.to_f32(), 0.0, node.pos.y.to_f32()),
             visible: node.remaining > 0,
+            covered: false,
             owner: None,
             ownership_tint: false,
             size: 1.0,

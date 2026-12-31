@@ -45,7 +45,7 @@ fn boot(folder: &Path, look: Option<BubbleLook>, haze: Option<UnitHaze>) -> Harn
         look,
         haze,
         file: Some(SettingsFile::within(folder)),
-        tickets: None,
+        ..PlayerStart::default()
     };
     Harness::boot_setup_with(&assets(), |app| start.apply(app))
 }
@@ -90,7 +90,7 @@ fn start_with_the_last_of_everything(harness: &mut Harness) {
     harness.finish_loading();
     harness.step(2);
     let setup = harness.app.world().resource::<SkirmishSetup>();
-    assert_eq!(setup.phase(), SetupPhase::Closed, "{:?}", setup.failure);
+    assert_eq!(setup.phase(), SetupPhase::Closed, "{:?}", setup.notice);
 }
 
 /// Chooses a bubble look in the match menu.
@@ -212,7 +212,7 @@ fn settings_of_another_build_leave_the_screen_as_on_a_fresh_installation() {
     assert_eq!(haze(&harness), UnitHaze::Off);
     let setup = harness.app.world().resource::<SkirmishSetup>();
     assert_eq!(setup.phase(), SetupPhase::Open);
-    assert_eq!(setup.failure, None);
+    assert_eq!(setup.notice, None);
     assert_eq!(choices(&harness), choices(&fresh));
     let kept = Remembered {
         unit_haze: None,

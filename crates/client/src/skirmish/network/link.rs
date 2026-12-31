@@ -15,6 +15,10 @@
 //!
 //! NetRequest::Return   the ticket's session, on the port the closed game had. Its battle is started
 //!                      behind the loading screen, which the replay of the past keeps up
+//! NetRequest::Seek     the lost host is asked for at one more address ([`UdpLink::look_at`]). Once it has
+//!                      answered from there, that is its address, and the ticket and the screens have it
+//!                      ([`super::seeking`]). A guest who knows the host's computer by a name has that
+//!                      looked up without a request, whenever the host is lost
 //! ```
 //!
 //! # Invariants
@@ -34,22 +38,25 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use lockstep::{
     Desync, EndReason, GuestConfig, HostConfig, Identity, Lockstep, MatchKey, Phase, ReopenError,
-    ReturnStage, RulesDigest, Seat, Slug, UdpLink,
+    ReturnStage, RulesDigest, Seat, Slug, UdpLink, MAX_PLACES,
 };
 
 use super::back::WayBack;
+use super::entry::JoinAddress;
+use super::seeking::Seeking;
 use super::ticket::{Course, HeldTicket, OtherVersion, ReturnTicket, TicketFolder, TicketKeeper};
-use super::view::{Role, SessionReport};
+use super::view::{unknown_name, Role, Search, SessionReport};
 use super::{NetRequest, NetScreens};
 use crate::battle_pipeline::session::BattleSession;
 use crate::command_log::{log_directory, CommandLog, MatchHeader};
 use crate::content_identity::{identity, map_digest, ContentError};
 use crate::net_match::farewells::{part_from_match, Farewells};
+use crate::net_match::look_up::NameServer;
 use crate::net_match::trial::{NetTrial, RoughLink};
 use crate::net_match::NetMatch;
 use crate::runtime_battle::loading::MatchLoad;
 use crate::skirmish::match_up::fresh_seed;
-use crate::skirmish::{SetupPhase, SkirmishSetup};
+use crate::skirmish::{Notice, SetupPhase, SkirmishSetup};
 use crate::ResolvedAssetsRoot;
 use sim_types::MatchResult;
 
@@ -92,6 +99,8 @@ enum OpenError {
     Port(u16, #[source] io::Error),
     #[error("{0} cannot be reached: {1}.")]
     Address(String, #[source] io::Error),
+    #[error("{0}")]
+    UnknownName(String),
     #[error(transparent)]
     Session(#[from] lockstep::CallError),
     #[error("The map \"{0}\" is missing here, or is not the one the match is played on.")]
@@ -133,6 +142,10 @@ pub struct SessionLink {
     held_up: Option<Opened>,
     /// Whether this is a way back into a match.
     is_return: bool,
+    /// Where else a guest looks for its host.
+    seeking: Option<Seeking>,
+    /// The name this guest knows its host's computer by.
+    host_name: Option<JoinAddress>,
     /// What a returning host should know if nobody answers: its guest knows it by another port.
     port_note: Option<String>,
     /// What else the screen should say about the end.
@@ -148,7 +161,12 @@ fn after(session: Lockstep, key: Option<MatchKey>) -> Lockstep {
 }
 
 /// Opens what `request` asks for. Runs on its own thread.
-fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Opened, OpenError>> {
+fn open(
+    root: &Path,
+    trial: &NetTrial,
+    names: &NameServer,
+    request: NetRequest,
+) -> Option<Result<Opened, OpenError>> {
     Some(match request {
         NetRequest::Host(request) => (|| {
             let identity = identity(root)?;
@@ -183,8 +201,17 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
                 loadout: request.loadout,
             };
             let address = &request.address;
-            let socket = UdpLink::join((address.host.as_str(), address.port))
-                .map_err(|error| OpenError::Address(address.to_string(), error))?;
+            let unreachable = |error| OpenError::Address(address.to_string(), error);
+            let places = names.places(&address.host, address.port);
+            let places = places.map_err(|error| {
+                if !address.is_name() {
+                    return unreachable(error);
+                }
+                // Without the name, which may be that of the other player's home.
+                warn!("The name of the other computer was not found: {error}");
+                OpenError::UnknownName(unknown_name(&address.host))
+            })?;
+            let socket = UdpLink::join(&places[..]).map_err(unreachable)?;
             Ok(Opened {
                 session: after(Lockstep::join(config, fresh_seed()), request.last_match),
                 place: Place::Joined(socket),
@@ -192,11 +219,13 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
             })
         })(),
         NetRequest::Answer { .. }
-        | NetRequest::Return
-        | NetRequest::GiveUp
+        | NetRequest::Return(_)
+        | NetRequest::Seek(_)
+        | NetRequest::GiveUp(_)
         | NetRequest::GiveUpOther(_)
         | NetRequest::SetPaused(_)
         | NetRequest::Decline
+        | NetRequest::StopLooking
         | NetRequest::Leave => return None,
     })
 }
@@ -220,22 +249,98 @@ fn open_return(root: &Path, ticket: &ReturnTicket) -> Result<Opened, OpenError> 
 
 impl SessionLink {
     /// Begins to open what `request` asks for, in place of whatever was there.
-    fn begin(&mut self, root: PathBuf, trial: NetTrial, request: NetRequest) {
+    fn begin(
+        &mut self,
+        root: PathBuf,
+        (trial, names): (NetTrial, NameServer),
+        request: NetRequest,
+    ) {
         self.ticket.discard();
         *self = Self::default();
-        self.open_with(move || open(&root, &trial, request));
+        if let NetRequest::Join(request) = &request {
+            self.host_name = Some(request.address.clone()).filter(JoinAddress::is_name);
+        }
+        self.open_with(move || open(&root, &trial, &names, request));
     }
 
-    /// Begins the way back into the match of `held`, in place of whatever was there.
-    fn begin_return(&mut self, root: PathBuf, held: HeldTicket) {
+    /// Begins the way back into the match of `held`, in place of whatever was there. The host is looked
+    /// for at `sought` too.
+    fn begin_return(
+        &mut self,
+        root: PathBuf,
+        held: HeldTicket,
+        (sought, names): (Option<JoinAddress>, &NameServer),
+    ) {
         self.ticket.discard();
         let ticket = held.ticket().clone();
         *self = Self {
             ticket: TicketKeeper::carrying(held),
             is_return: true,
+            host_name: ticket.host_name.clone(),
             ..Self::default()
         };
         self.open_with(move || Some(open_return(&root, &ticket)));
+        if let Some(address) = sought {
+            self.seek(address, names);
+        }
+    }
+
+    /// Begins to look for the lost host at `address` too, in place of any other. Looks it up at once if
+    /// that is where it is looked for already.
+    fn seek(&mut self, address: JoinAddress, names: &NameServer) {
+        match &mut self.seeking {
+            Some(seeking) if *seeking.address() == address => seeking.look_again(names),
+            _ => self.seeking = Some(Seeking::new(address, names)),
+        }
+    }
+
+    /// Has `net` ask for its lost host at the sought address whenever that has been looked up, after a
+    /// frame that took `elapsed`. That is the name of the host's computer, if it has one, until the player
+    /// types another address. Says how the search stands and where, and that the host is there once it is
+    /// heard from there.
+    fn follow_search(
+        &mut self,
+        net: &mut NetMatch,
+        elapsed: Duration,
+        names: &NameServer,
+    ) -> Option<(Search, JoinAddress)> {
+        let peer = net.peer_address();
+        if net.is_peer_lost() {
+            if self.seeking.is_none() {
+                let name = self.host_name.clone();
+                self.seeking = name.map(|name| Seeking::new(name, names));
+            }
+            let seeking = self.seeking.as_mut()?;
+            if let Some(places) = seeking.follow(elapsed, peer, names) {
+                net.look_at(places);
+            }
+            return Some((seeking.stage(), seeking.address().clone()));
+        }
+        // How it stood at the end is a part of why there was no way back.
+        if net.end_reason().is_some() {
+            return None;
+        }
+        let found = self.seeking.take().filter(|it| it.leads_to(peer))?;
+        let address = found.address().clone();
+        self.host_name = Some(address.clone()).filter(JoinAddress::is_name);
+        // The host may have been found in another family, from another port.
+        self.address = net.address_towards_peer().or(self.address);
+        Some((Search::Found, address))
+    }
+
+    /// What a returning host should know while it looks for its guest with `net`.
+    fn port_note(&self, net: &NetMatch) -> Option<&str> {
+        self.port_note.as_deref().filter(|_| net.is_looking())
+    }
+
+    /// What a player should know whose way back has met no answer.
+    fn unanswered_note(&self) -> Option<String> {
+        let unknown = self
+            .seeking
+            .as_ref()
+            .filter(|it| it.stage() == Search::Unknown);
+        let unknown = unknown.map(|it| unknown_name(&it.address().host));
+        self.port_note.clone().or(unknown)
     }
 
     /// Runs `open` on a thread of its own.
@@ -263,6 +368,42 @@ impl SessionLink {
     /// The file of the ticket back into the match, as long as there is one.
     pub(super) fn ticket_path(&self) -> Option<&Path> {
         self.ticket.held().map(HeldTicket::path)
+    }
+
+    /// Has the partner told, of whom `net` hears nothing, that this player leaves their match, as far as
+    /// the goodbye of `net` does not do it.
+    fn tell_left(&self, net: Option<&NetMatch>, farewells: &mut Farewells, names: &NameServer) {
+        // No session tells the partner of a player who leaves before there was one.
+        if let (None, Some(ticket)) = (net, self.ticket.unheard()) {
+            tell_given_up(ticket, farewells);
+        }
+        // The goodbye is repeated only where the host was last heard.
+        let is_lost = net.is_none_or(|net| {
+            net.outage_left().is_some() || net.coming_back_stage() == Some(ReturnStage::Asks)
+        });
+        let sought = self.ticket.held().zip(self.seeking.as_ref());
+        if let Some((held, seeking)) = sought.filter(|_| is_lost) {
+            tell_given_up_at(held.ticket(), (seeking.address(), names), farewells);
+        }
+    }
+
+    /// Has the setup screen offer the match again that this side has looked for.
+    fn hand_back(&mut self, back: &mut WayBack) {
+        match self.ticket.give_back() {
+            Some(held) => back.put_back(held),
+            None => back.look_again(),
+        }
+    }
+
+    /// How long the other player's game may still wait for this side, which looks for it. Ends the search
+    /// of `net` once that time is over.
+    fn follow_wait(&self, net: &mut NetMatch) -> Option<Duration> {
+        let held = self.ticket.held().filter(|_| net.is_looking())?;
+        let left = held.time_left()?;
+        if left.is_zero() {
+            net.stop_looking();
+        }
+        Some(left)
     }
 
     /// Ends whatever is there, and writes the match down if every match is recorded.
@@ -299,6 +440,7 @@ impl SessionLink {
             Course::Ahead
         };
         let (identity, address) = (self.identity.as_ref(), self.address);
+        let host_name = self.host_name.as_ref();
         self.ticket.follow(folder, course, elapsed, || {
             let setup = net.setup()?.clone();
             let is_host = net.local_slot()? == setup.host.slot;
@@ -307,6 +449,7 @@ impl SessionLink {
                 role: if is_host { Role::Host } else { Role::Guest },
                 own: address?,
                 peer: net.peer_address()?,
+                host_name: host_name.cloned(),
                 setup,
                 key: net.match_key()?,
             })
@@ -385,6 +528,7 @@ impl SessionLink {
         trial: &NetTrial,
         farewells: &mut Farewells,
     ) -> Option<NetMatch> {
+        farewells.forget_returning();
         let socket = match opened.place {
             Place::Joined(socket) => socket,
             Place::Host(address) => match farewells.host(address) {
@@ -454,7 +598,7 @@ impl SessionLink {
     }
 
     /// Adds the frame's ticks to the record, and writes it down once the match is over.
-    fn record(&mut self, net: &NetMatch, trial: &NetTrial) {
+    fn record(&mut self, net: &NetMatch, battle: &BattleSession, trial: &NetTrial) {
         // The ticks of the past that are run again are recorded too.
         self.has_run |= !net.ran().is_empty() && !net.is_returning();
         if let Some(log) = &mut self.log {
@@ -463,7 +607,12 @@ impl SessionLink {
             }
         }
         match net.end_reason() {
-            Some(EndReason::Desync(desync)) => self.write_down(Some(*desync), trial),
+            Some(EndReason::Desync(desync)) => {
+                if let (Some(log), Some(world)) = (&mut self.log, battle.world()) {
+                    log.note_world(world);
+                }
+                self.write_down(Some(*desync), trial);
+            }
             Some(_) => self.write_down(None, trial),
             None => {}
         }
@@ -475,6 +624,16 @@ fn tell_given_up(ticket: &ReturnTicket, farewells: &mut Farewells) {
     if let Some(farewell) = ticket.giving_up() {
         farewells.give_up([ticket.own, ticket.peer], farewell);
     }
+}
+
+/// Has a host who may have moved to `address` told the same there.
+fn tell_given_up_at(
+    ticket: &ReturnTicket,
+    (address, names): (&JoinAddress, &NameServer),
+    farewells: &mut Farewells,
+) {
+    let each = (0..MAX_PLACES).filter_map(|_| ticket.giving_up()).collect();
+    farewells.give_up_at([ticket.own, ticket.peer], address.look_up(names), each);
 }
 
 /// Gives up the match of a ticket that only another version of the game can use, and returns why
@@ -512,26 +671,34 @@ pub(in crate::skirmish) fn serve_requests(
     battle: Res<'_, BattleSession>,
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
     (mut farewells, mut back): (ResMut<'_, Farewells>, ResMut<'_, WayBack>),
+    names: Res<'_, NameServer>,
 ) {
     let mut is_parting = false;
     while let Some(request) = screens.take_request() {
         match request {
             NetRequest::Host(_) | NetRequest::Join(_) => {
-                link.begin(root.as_path().to_path_buf(), trial.clone(), request);
+                let from = (trial.clone(), names.clone());
+                link.begin(root.as_path().to_path_buf(), from, request);
             }
-            NetRequest::Return => match back.take() {
-                Some(held) => link.begin_return(root.as_path().to_path_buf(), held),
+            NetRequest::Seek(address) => link.seek(address, &names),
+            NetRequest::Return(sought) => match back.take() {
+                Some(held) => {
+                    link.begin_return(root.as_path().to_path_buf(), held, (sought, &names));
+                }
                 // The screens offer a match only while its ticket is there.
                 None => link.detail = Some("The ticket back into it is gone.".into()),
             },
-            NetRequest::GiveUp => {
+            NetRequest::GiveUp(sought) => {
                 if let Some(held) = back.take() {
                     tell_given_up(held.ticket(), &mut farewells);
+                    if let Some(address) = sought {
+                        tell_given_up_at(held.ticket(), (&address, &names), &mut farewells);
+                    }
                     held.discard();
                 }
             }
             NetRequest::GiveUpOther(other) => {
-                setup.failure = give_up_other(&other, &mut farewells);
+                setup.notice = give_up_other(&other, &mut farewells).map(Notice::fault);
             }
             NetRequest::Answer { question, yes } => {
                 if let Some(net) = &mut net {
@@ -543,6 +710,16 @@ pub(in crate::skirmish) fn serve_requests(
                     warn!("The match goes on: {error}");
                 }
             }
+            NetRequest::StopLooking => {
+                if let Some(net) = &mut net {
+                    net.stop_looking();
+                }
+                link.hand_back(&mut back);
+                link.close(&trial);
+                commands.queue(part_from_match);
+                net = None;
+                is_parting = true;
+            }
             NetRequest::Decline | NetRequest::Leave => {
                 if let (NetRequest::Decline, Some(net)) = (&request, &mut net) {
                     net.decline();
@@ -550,10 +727,7 @@ pub(in crate::skirmish) fn serve_requests(
                 if link.is_return {
                     back.look_again();
                 }
-                // No session tells the partner of a player who leaves before there was one.
-                if let (None, Some(ticket)) = (&net, link.ticket.unheard()) {
-                    tell_given_up(ticket, &mut farewells);
-                }
+                link.tell_left(net.as_deref(), &mut farewells, &names);
                 link.close(&trial);
                 // It tells the other side until that has heard it.
                 commands.queue(part_from_match);
@@ -617,21 +791,27 @@ pub(in crate::skirmish) fn report_session(
     mut load: ResMut<'_, MatchLoad>,
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
     folder: Option<Res<'_, TicketFolder>>,
-    time: Res<'_, Time<Real>>,
+    (time, names): (Res<'_, Time<Real>>, Res<'_, NameServer>),
 ) {
     let Some(mut net) = net else {
         if link.opening.is_none() && link.detail.is_some() {
             screens.observe(&SessionReport {
                 phase: Phase::Ended(&EndReason::Left),
                 wait: None,
+                has_ticked: false,
                 outage_left: None,
                 gone_hint: None,
                 coming_back: None,
+                since: Duration::ZERO,
                 pause_left: Duration::ZERO,
                 peer_pause_left: Duration::ZERO,
+                countdown_left: Duration::ZERO,
                 waited: Duration::ZERO,
                 question: None,
                 last_guest: None,
+                search: None,
+                waits_left: None,
+                peer_is_near: false,
                 map_differs: false,
                 detail: link.detail.as_deref(),
             });
@@ -639,7 +819,9 @@ pub(in crate::skirmish) fn report_session(
         return;
     };
     cover_the_past(&net, &mut load);
-    link.record(&net, &trial);
+    link.record(&net, &battle, &trial);
+    let search = link.follow_search(&mut net, time.delta(), &names);
+    let waits_left = link.follow_wait(&mut net);
     link.follow_ticket(&mut net, &battle, folder.as_deref(), time.delta());
     if matches!(net.phase(), Phase::Waiting) {
         link.waited += time.delta();
@@ -658,7 +840,7 @@ pub(in crate::skirmish) fn report_session(
         link.detail = Some(why.into());
     }
     if let Some(EndReason::NoAnswer) = net.end_reason() {
-        if let Some(note) = link.port_note.take() {
+        if let Some(note) = link.unanswered_note() {
             link.detail = Some(note);
         }
     }
@@ -666,27 +848,35 @@ pub(in crate::skirmish) fn report_session(
         .local_slot()
         .and_then(|slot| battle.commands.pending_surrender(slot.id()));
     screens.note_surrender(surrender.is_some());
+    let peer_is_near = net.is_peer_near();
     screens.observe(&SessionReport {
         phase: net.phase(),
         wait: net.wait(),
+        has_ticked: net.has_ticked(),
         outage_left: net.outage_left(),
         gone_hint: net.gone_hint(),
         coming_back: net.coming_back_stage(),
+        since: time.delta(),
         pause_left: net.pause_left().unwrap_or_default(),
         peer_pause_left: net.peer_pause_left().unwrap_or_default(),
+        countdown_left: net.countdown_left().unwrap_or_default(),
         waited: link.waited,
         question: net.question(),
         last_guest: net.last_guest(),
+        search: search.as_ref().map(|(search, at)| (*search, at)),
+        waits_left,
+        peer_is_near,
         map_differs: link
             .compared
             .as_ref()
             .is_some_and(|(_, _, differs)| *differs),
-        detail: link.detail.as_deref(),
+        detail: link.detail.as_deref().or_else(|| link.port_note(&net)),
     });
 }
 
 /// Writes down a match that the program's end cuts short, if every match is recorded, and leaves
-/// its ticket if the other player could not hear the goodbye.
+/// its ticket if the other player could not hear the goodbye. An end without [`AppExit`] is left to
+/// the [`TicketKeeper`].
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
