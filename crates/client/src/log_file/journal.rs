@@ -148,6 +148,14 @@ struct Minute {
     left_out_before: Duration,
 }
 
+/// Whether an interruption has its line, and its end is still to come or to be told.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Cut {
+    #[default]
+    Untold,
+    Told,
+}
+
 /// What has been written, so that everything is written once.
 #[derive(Debug, Default)]
 struct Journal {
@@ -156,6 +164,7 @@ struct Journal {
     /// The interruption that ended on the last picture.
     news: Option<Interruption>,
     was_interrupted: bool,
+    cut: Cut,
     was_returning: bool,
     was_paused: [bool; 2],
     has_ended: bool,
@@ -238,6 +247,7 @@ impl Journal {
     ) {
         let Some(line) = line else {
             (self.was_interrupted, self.was_returning, self.has_ended) = (false, false, false);
+            self.cut = Cut::Untold;
             self.was_paused = [false; 2];
             return;
         };
@@ -259,16 +269,23 @@ impl Journal {
             lines
                 .push("This game was closed in a match and looks for the way back into it.".into());
         }
+        // It is news on the picture it ended with. Its age stays zero through the countdown, in which
+        // a further stall makes it longer: the length is told again, as the notice shows it.
+        let news = line.interruption.filter(|it| it.ago.is_zero());
+        // An interruption is over for good once its end is no longer news.
+        if self.news.is_some() && news.is_none() && !line.is_interrupted {
+            self.cut = Cut::Untold;
+        }
         if line.is_interrupted && !self.was_interrupted && !is_decided {
             lines.push(format!(
                 "The match is interrupted at tick {tick}: the other player is not heard."
             ));
+            self.cut = Cut::Told;
         }
-        // It is news on the picture it ended with. Its age stays zero through the countdown, in which
-        // a further stall makes it longer: the length is told again, as the notice shows it.
-        let news = line.interruption.filter(|it| it.ago.is_zero());
         let told = self.news.map(|told| told.length);
-        if let Some(over) = news.filter(|over| !is_decided && told != Some(over.length)) {
+        // A stall over the loading is measured too, but it never had a line: no end is told of it.
+        let news_to_tell = news.filter(|_| self.cut == Cut::Told && !is_decided);
+        if let Some(over) = news_to_tell.filter(|over| told != Some(over.length)) {
             let why = if over.returned {
                 "the other player's game was closed and is back"
             } else {
@@ -450,7 +467,10 @@ fn write_journal(
         // Told again with every match: it may have changed since the start.
         kept.told_size = None;
     }
-    if let (None, Ok(window)) = (kept.told_size, window.get_single()) {
+    // A minimised window has no size to tell; the next picture that has one tells it.
+    let window = window.get_single().ok();
+    let window = window.filter(|window| window.physical_size().min_element() > 0);
+    if let (None, Some(window)) = (kept.told_size, window) {
         info!("{}", size(window));
         kept.told_size = Some(window.physical_size());
     }
@@ -836,6 +856,42 @@ mod tests {
         assert_eq!(
             told(&mut journal, &pictures),
             ["The match is over at tick 9: a draw, nobody has won."]
+        );
+    }
+
+    #[test]
+    fn only_an_interruption_that_was_told_has_its_end_told() {
+        let mut journal = Journal::default();
+        let cut = LineView {
+            is_interrupted: true,
+            ..LINE
+        };
+        let back = |seconds| LineView {
+            interruption: Some(Interruption {
+                length: Duration::from_secs(seconds),
+                ago: Duration::ZERO,
+                returned: false,
+            }),
+            ..LINE
+        };
+        let pictures = |lines: &[LineView<'static>]| -> Vec<_> {
+            lines
+                .iter()
+                .map(|&line| (Some(at(5)), Some(line)))
+                .collect()
+        };
+        // A stall over the loading: measured, but never an interruption.
+        assert_eq!(
+            told(&mut journal, &pictures(&[LINE, back(4), LINE])),
+            [""; 0]
+        );
+        // One that was told, and then another such stall.
+        assert_eq!(
+            told(&mut journal, &pictures(&[cut, back(5), LINE, back(6)])),
+            [
+                "The match is interrupted at tick 5: the other player is not heard.",
+                "The match goes on at tick 5 after 5.0 s: the other player is heard again."
+            ]
         );
     }
 

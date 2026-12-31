@@ -23,9 +23,9 @@ pub fn config() -> Option<PathBuf> {
     of_this_program(config_folder)
 }
 
-/// `path` as a screen may show it: the folder that carries the user's name stands as the package's
-/// start file writes it, `~` on Linux and macOS and `%APPDATA%` on Windows. A path that lies
-/// elsewhere is shown whole.
+/// `path` as a screen may show it: a folder that carries the user's name stands as the package's
+/// start file writes it, `~` on Linux and macOS, `%APPDATA%` or `%LOCALAPPDATA%` on Windows. A path
+/// that lies elsewhere is shown whole.
 #[must_use]
 pub fn shown(path: &Path) -> String {
     shown_on(std::env::consts::OS, &|name| std::env::var_os(name), path)
@@ -48,19 +48,27 @@ fn named(environment: Environment<'_>, variable: &str) -> Option<PathBuf> {
 
 /// [`shown`] on the system `os`. It reads the path as text, so it can be told of any system.
 fn shown_on(os: &str, environment: Environment<'_>, path: &Path) -> String {
-    let (variable, sign, separators): (_, _, &[char]) = match os {
-        "windows" => ("APPDATA", "%APPDATA%", &['\\', '/']),
-        _ => ("HOME", "~", &['/']),
+    let (folders, separators): (&[(&str, &str)], &[char]) = match os {
+        "windows" => (
+            &[("APPDATA", "%APPDATA%"), ("LOCALAPPDATA", "%LOCALAPPDATA%")],
+            &['\\', '/'],
+        ),
+        _ => (&[("HOME", "~")], &['/']),
     };
-    let folder = environment(variable).unwrap_or_default();
-    let folder = folder.to_string_lossy();
-    let folder = folder.trim_end_matches(separators);
     let whole = path.display().to_string();
-    match whole.strip_prefix(folder) {
+    for (variable, sign) in folders {
+        let folder = environment(variable).unwrap_or_default();
+        let folder = folder.to_string_lossy();
+        let folder = folder.trim_end_matches(separators);
         // The separator says that the folder itself is meant, not one whose name begins the same.
-        Some(rest) if !folder.is_empty() && rest.starts_with(separators) => format!("{sign}{rest}"),
-        _ => whole,
+        let rest = whole
+            .strip_prefix(folder)
+            .filter(|rest| !folder.is_empty() && rest.starts_with(separators));
+        if let Some(rest) = rest {
+            return format!("{sign}{rest}");
+        }
     }
+    whole
 }
 
 /// The user's folder for data on the system `os`.
@@ -153,6 +161,16 @@ mod tests {
         assert_eq!(
             shown("windows", "APPDATA", roaming, log),
             r"%APPDATA%\space-scuffle\log.txt"
+        );
+        let local = r"C:\Users\Ada\AppData\Local";
+        assert_eq!(
+            shown(
+                "windows",
+                "LOCALAPPDATA",
+                local,
+                r"C:\Users\Ada\AppData\Local\space-scuffle"
+            ),
+            r"%LOCALAPPDATA%\space-scuffle"
         );
         // Elsewhere the path is shown whole: also beside a folder whose name only begins the same,
         // and where no folder is named.

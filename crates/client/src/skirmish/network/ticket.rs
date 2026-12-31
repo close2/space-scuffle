@@ -91,7 +91,7 @@ const USEFUL: Duration = OUTAGE_LIMIT.saturating_add(BEAT);
 
 /// Why a ticket cannot be written.
 #[derive(Debug, thiserror::Error)]
-#[error("{}: {source}", path.display())]
+#[error("{}: {source}", user_folders::shown(path))]
 pub struct TicketError {
     path: PathBuf,
     #[source]
@@ -404,7 +404,7 @@ impl TicketFolder {
             Ok(entries) => entries,
             Err(error) => {
                 if error.kind() != ErrorKind::NotFound {
-                    warn!("{} cannot be read: {error}", self.0.display());
+                    warn!("{} cannot be read: {error}", user_folders::shown(&self.0));
                 }
                 return Ok(None);
             }
@@ -462,7 +462,7 @@ fn remove(path: &Path) {
 fn remove_file(path: &Path) {
     if let Err(error) = std::fs::remove_file(path) {
         if error.kind() != ErrorKind::NotFound {
-            warn!("{} is left behind: {error}", path.display());
+            warn!("{} is left behind: {error}", user_folders::shown(path));
         }
     }
 }
@@ -495,7 +495,7 @@ fn claim(path: PathBuf, now: SystemTime) -> Option<Claimed> {
         Ok(file) => file,
         Err(error) => {
             if error.kind() != ErrorKind::NotFound {
-                warn!("{} cannot be opened: {error}", path.display());
+                warn!("{} cannot be opened: {error}", user_folders::shown(&path));
             }
             return None;
         }
@@ -504,7 +504,7 @@ fn claim(path: PathBuf, now: SystemTime) -> Option<Claimed> {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => return None,
         Err(TryLockError::Error(error)) => {
-            warn!("{} cannot be locked: {error}", path.display());
+            warn!("{} cannot be locked: {error}", user_folders::shown(&path));
             return None;
         }
     }
