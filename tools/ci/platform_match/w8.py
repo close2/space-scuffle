@@ -590,7 +590,7 @@ def e_cut():
 def e_crash(s='j', tag='crash'):
     "one game crashes in the match, comes back, they play on, the host surrenders"
     o = 'h' if s == 'j' else 'j'; match(tag); run(15); crash(procs[s].pid); gone(s); tailof(s, 4); procs.pop(s); draw(o); W(8); shot(tag + '-waits', o); way_back(s, tag)
-    r = until('plays again', lambda: 'back in its match' in log(s), 200); say('BACK' if r else 'NOT BACK'); W(3); shot(tag + '-back'); run(20); pass; give_up('h', tag); ends(tag, 'hj')
+    r = until('plays again', lambda: 'back in its match' in log(s), 200); say('BACK' if r else 'NOT BACK'); W(3); shot(tag + '-back'); run(20); pass; give_up('h', tag); ends(tag, 'hj'); [leave_program(x) for x in 'hj']; keep(tag)      # a normal end writes the record
 def e_hostcrash(): e_crash('h', 'hostcrash')
 def e_gone():
     "Ben's game is killed; Ada leaves the interrupted match; Ben comes back"
