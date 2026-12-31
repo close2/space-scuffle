@@ -46,6 +46,7 @@ elif OS == 'mac':
     KC = dict(zip('asdfhgzxcv', range(10)), b=11, q=12, w=13, e=14, r=15, y=16, t=17, o=31, u=32, i=34, p=35, l=37, j=38, k=40, n=45, m=46, ctrl=59, shift=56, alt=58,
               Escape=53, cmd=55, Tab=48, Left=123, Right=124, Down=125, Up=126, comma=43, period=47, BackSpace=51, Return=36, space=49, F1=122, F2=120, F3=99, F4=118, F5=96, F6=97, F7=98, F8=100, F9=101, F10=109,
               **{'1': 18, '2': 19, '3': 20, '4': 21, '5': 23, '6': 22, '7': 26, '8': 28, '9': 25, '0': 29})
+    PLAIN = 'PLAIN_F' in os.environ      # as no keyboard sends them: the system then leaves Ctrl+F1 to F4 to the game
     FN = {99, 118, 96, 97, 98, 100, 101, 109, 122, 120, 123, 124, 125, 126}
     MODS = dict(cmd=Q.kCGEventFlagMaskCommand, ctrl=Q.kCGEventFlagMaskControl, shift=Q.kCGEventFlagMaskShift, alt=Q.kCGEventFlagMaskAlternate)
     def screen(): b = Q.CGDisplayBounds(Q.CGMainDisplayID()); return int(b.size.width), int(b.size.height)
@@ -99,7 +100,7 @@ elif OS == 'mac':
             s.mouse({(1, 1): Q.kCGEventLeftMouseDown, (1, 0): Q.kCGEventLeftMouseUp, (3, 1): Q.kCGEventRightMouseDown, (3, 0): Q.kCGEventRightMouseUp}[b, int(down)], 0 if b == 1 else 1)
         def key(s, k, down):
             if k in MODS: s.held = s.held | MODS[k] if down else s.held & ~MODS[k]
-            s.post(Q.CGEventCreateKeyboardEvent(None, KC[k], bool(down)), Q.kCGEventFlagMaskSecondaryFn if KC[k] in FN else 0)
+            s.post(Q.CGEventCreateKeyboardEvent(None, KC[k], bool(down)), Q.kCGEventFlagMaskSecondaryFn if KC[k] in FN and not PLAIN else 0)
 else:
     import numpy as np
     def xd(*a): return sp.run(['xdotool', *map(str, a)], capture_output=True, text=True).stdout.split()

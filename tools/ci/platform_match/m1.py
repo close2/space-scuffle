@@ -232,7 +232,7 @@ def whole():
     "the package as it is; both build for some minutes, the armies meet, Ada's army destroys everything of Ben's"
     if not begin('whole', 'sunken_quarry'): return
     for s in 'hj':
-        e = dict(os.environ, PID=str(procs[s].pid), WID=str(wins[s].h), SIDE=s, SLOW='1.8', OUT=str(OUT), PYTHONIOENCODING='utf-8')
+        e = dict(os.environ, PID=str(procs[s].pid), WID=str(wins[s].h), SIDE=s, SLOW='1.4', PLAIN_F='1', OUT=str(OUT), PYTHONIOENCODING='utf-8')
         bots[s] = sp.Popen([sys.executable, '-u', str(Path(__file__).parent / 'bot.py')], env=e, cwd=Path(__file__).parent, stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(OUT / f'bot-{s}.log', 'w'), text=True, encoding='utf-8')
     b = time.time(); last = 0; n = 1; goal = a.minutes * 60; k = 0; met = 0; SPOTS = [(81.5, 82.5), (81, 88), (73, 87), (70, 92), (63, 92), (87, 71), (92, 74), (78, 74), (67, 80), (72, 72), (90, 90), (65, 90)]
     while time.time() < b + a.wall and not over():
