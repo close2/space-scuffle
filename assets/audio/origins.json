@@ -92,21 +92,23 @@
     }
    ]
   },
-  "battle/plasma_bolt_02.ogg": {
-   "ogg_sha256": "2f16e0dbfb51947bf60eb88c4953521a684989c277cafb58451ebe3424725540",
+  "battle/plasma_bolt_01.ogg": {
+   "ogg_sha256": "15ec7cb4a357b3664986fdd5b21163b803c88aced618d8c439c3c4fda959d0fc",
    "commit": "817315e1e8096b24557dcc5511e908dbabda04d1",
-   "wav_sha256": "a6c04ace1690eb40e7fd1617b5dfef9c119d0d081c22762840517fad83f697df",
-   "file": "audio/trial/plasma_bolt_02.wav",
-   "tool": "audio/tools/studio.py + synth.py (own synthesis and layering; Python 3.12, NumPy 2.6.0, SciPy 1.18.1)",
-   "prompt": "",
+   "wav_sha256": "584e8978ecbfd7a6eec868d67cd5a170b37f2adb36888ef5f9179a2b91137259",
+   "file": "audio/trial/plasma_bolt_01.wav",
+   "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+   "prompt": "Plain black background, a crystal emitter spits out a blob of liquid electricity. Sound: a short, round, bubbling electric bloop with a wet pop at the start and a soft fizzing end. Not a laser. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
    "made": "2026-12-29",
-   "source": "https://opengameart.org/content/40-cc0-water-splash-slime-sfx : slime_07.ogg",
-   "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)",
-   "edits": "Two gliding droplets with ring modulation, a wet pop in front and a short fizz behind. Cut to 0.42 s, 0.1 s fade-out, loudest 100 ms at -20.0 LUFS, peak -10.9 dBFS",
+   "source": "Flow clip plasma_b",
+   "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark",
+   "edits": "The pop and rising wet bloop of an electric drop. Cut to 0.42 s, 0.1 s fade-out, loudest 100 ms at -20.0 LUFS, peak -9.0 dBFS",
    "layers": [
     {
-     "source": "https://opengameart.org/content/40-cc0-water-splash-slime-sfx : slime_07.ogg",
-     "licence": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)"
+     "source": "Flow clip plasma_b",
+     "tool": "Google Flow, Omni 1.2 Flash, text to video 360p 3 s x1 (3 credits); only the audio track is used",
+     "prompt": "Plain black background, a crystal emitter spits out a blob of liquid electricity. Sound: a short, round, bubbling electric bloop with a wet pop at the start and a soft fizzing end. Not a laser. Then complete silence. Close, dry studio foley recording. No music, no voice, no ambience, no reverb, no echo.",
+     "licence": "Google Terms of Service, effective 2026-07-30 (https://policies.google.com/terms): Google claims no ownership of generated content; Flow's help page answers the question of commercial use with these terms (https://support.google.com/flow/answer/16353333). No attribution asked. Carries a SynthID watermark"
     }
    ]
   },

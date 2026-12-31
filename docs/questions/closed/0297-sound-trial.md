@@ -24,3 +24,12 @@ rifle, plasma bolt, rocket hit, alert and click. A big fight as the game plays i
 
 ## Answer
 
+The plasma bolt doesn't sound good, just pick something else. Otherwise good enough for now; we will go over the sounds
+later. (owner, 2026-12-31)
+
+## Resolution
+
+The plasma bolt is now take 1 (`battle/plasma_bolt_01.ogg`, cut from a Google Flow clip) in place of take 2, taken in
+with `tools/sounds/take_in.py` in the commit that closes this question. It has the same length and loudness, so its
+gain is unchanged. It was not listened to. The other eleven sounds stay until the owner goes over them again.
+
