@@ -57,11 +57,12 @@ jobs:
         env:
           PLAY: ${{ inputs.play }}
         run: |
-          set -- $PLAY; script=$1; shift
-          if [ "$script" = way ]; then what=$PACKAGE; else
-            into="$RUNNER_TEMP/Jürgen Müller/Downloads"; mkdir -p "$into"; unzip -q "$PACKAGE" -d "$into"; what=$(cd "$into"/* && pwd)
-          fi
-          "$PY" -u "tools/ci/platform_match/$script.py" "$what" out/match "$@" 2>&1 | tee out/drive.log
+          into="$RUNNER_TEMP/Jürgen Müller/Downloads"; mkdir -p "$into"; unzip -q "$PACKAGE" -d "$into"; folder=$(cd "$into"/* && pwd)
+          IFS=';' read -ra parts <<< "$PLAY"; n=0
+          for part in "${parts[@]}"; do
+            set -- $part; script=$1; shift; n=$((n + 1)); if [ "$script" = way ]; then what=$PACKAGE; else what=$folder; fi
+            "$PY" -u "tools/ci/platform_match/$script.py" "$what" "out/match$n" "$@" 2>&1 | tee "out/drive$n.log"
+          done
 
       - name: Keep pictures, logs and records
         if: ${{ !cancelled() }}
@@ -70,5 +71,5 @@ jobs:
           name: match-macos
           path: |
             out
-            !out/match/home-*/**/desyncs
+            !out/retina
           retention-days: 7
