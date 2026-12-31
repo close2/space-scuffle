@@ -30,9 +30,9 @@ use crate::bubble_look::{
 };
 use crate::bubble_shader::{
     sync_bubble_material, BubbleDomeMaterial, BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu,
-    FlipbookRegistry, FLAG_ATTACK_APERTURE, FLAG_CLOAKED, FLAG_CRACKS, FLAG_CRT_GLITCH,
-    FLAG_FACING_STRIPE, FLAG_FRAME_BLEND, FLAG_FRESNEL, FLAG_GLARE, FLAG_INNER_WARP, FLAG_MODEL,
-    FLAG_SELECTED, FLAG_SPEED_BOOSTED,
+    FlipbookRegistry, InstanceLanes, FLAG_ATTACK_APERTURE, FLAG_CLOAKED, FLAG_CRACKS,
+    FLAG_CRT_GLITCH, FLAG_FACING_STRIPE, FLAG_FRAME_BLEND, FLAG_FRESNEL, FLAG_GLARE,
+    FLAG_INNER_WARP, FLAG_MODEL, FLAG_SELECTED, FLAG_SPEED_BOOSTED,
 };
 use crate::damaged_look::DamagedLook;
 use crate::flipbook_clock::{
@@ -51,6 +51,7 @@ use crate::unit_models::drawable::ModelsDrawable;
 use crate::unit_models::UnitModels;
 use crate::CatalogResource;
 use bevy::app::AppExit;
+use bevy::pbr::Lightmap;
 use bevy::prelude::*;
 use sim_core::catalog::{UnitArchetype, UnitCatalog};
 use sim_types::enums::{AnimState, ShapeKind, WeaponVisualKind};
@@ -803,6 +804,7 @@ type BattleBubbleData = (
     &'static MeshMaterial3d<BubbleDomeMaterial>,
     &'static mut FlipbookPhase,
     &'static mut crate::raised::FootRippleState,
+    &'static mut Lightmap,
 );
 
 type LiveBattleQuery<'w, 's> = Query<'w, 's, BattleBubbleData, With<LiveBattleBubble>>;
@@ -836,6 +838,7 @@ type LiveBattleItem<'a> = (
     &'a MeshMaterial3d<BubbleDomeMaterial>,
     Mut<'a, FlipbookPhase>,
     Mut<'a, crate::raised::FootRippleState>,
+    Mut<'a, Lightmap>,
 );
 
 /// Shared meshes and material stores a synchronizer needs to spawn or restyle a bubble.
@@ -972,6 +975,8 @@ struct LiveBubbleFrame<'a> {
     instance: &'a BubbleRenderInstance,
     /// Shader uniform for the record, with its battle flipbook lanes and selection applied.
     uniform: BubbleUniformGpu,
+    /// Its heading and build progress, which the uniform leaves to the mesh instance.
+    lanes: InstanceLanes,
     /// What the bubble shows and since which presented tick.
     phase: FlipbookPhase,
     /// Flipbook atlas of the record's unit type, if one is loaded.
@@ -1077,6 +1082,7 @@ impl<'a> LiveBubbleFrame<'a> {
         {
             uniform.feature_flags |= FLAG_MODEL;
         }
+        let (uniform, lanes) = uniform.split_instance_lanes();
         let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
         let altitude_offset = if is_dome { 0.0 } else { instance.radius };
         let translation = Vec3::new(
@@ -1087,6 +1093,7 @@ impl<'a> LiveBubbleFrame<'a> {
         Ok(Self {
             instance,
             uniform,
+            lanes,
             phase,
             texture,
             selected,
@@ -1105,8 +1112,9 @@ fn update_live_instance(
     frame: LiveBubbleFrame<'_>,
     assets: &mut BubbleSceneAssets<'_>,
 ) {
-    let (_, mut transform, mut bubble, mut mesh, material, mut phase, _) = item;
+    let (_, mut transform, mut bubble, mut mesh, material, mut phase, _, mut lanes) = item;
     phase.set_if_neq(frame.phase);
+    frame.lanes.write(&mut lanes);
     sync_bubble_material(
         &mut assets.bubble_materials,
         &material.0,
@@ -1182,6 +1190,7 @@ fn spawn_live_instance(
             marker,
             frame.phase,
             crate::raised::FootRippleState::default(),
+            frame.lanes.component(),
         ),
         style,
     )
@@ -1204,12 +1213,14 @@ fn reuse_live_instance(
     frame: &LiveBubbleFrame<'_>,
     style: crate::player_presentation::PlayerStyle,
 ) {
-    let (entity, mut transform, mut bubble, mut mesh, material, mut phase, mut ripple) = item;
+    let (entity, mut transform, mut bubble, mut mesh, material, mut phase, mut ripple, mut lanes) =
+        item;
     let instance = BubbleRenderInstance {
         selected: frame.selected,
         ..frame.instance.clone()
     };
     ripple.reset();
+    frame.lanes.write(&mut lanes);
     phase.set_if_neq(frame.phase);
     transform.set_if_neq(
         Transform::from_translation(frame.translation).with_scale(Vec3::splat(instance.radius)),
