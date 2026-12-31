@@ -165,7 +165,7 @@ def anyway():
         time.sleep(1); sh('osascript', '-e', 'tell application "System Settings" to quit', quiet=True); time.sleep(2); sh('open', 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security'); time.sleep(9); desk(f'anyway-settings-{n}')
         w = windows_of('System Settings'); say('settings', w)
         if not w: return
-        screen_click(w[0][3] + 634, w[0][4] + 396); time.sleep(4); desk(f'anyway-pressed-{n}'); w = windows(); say('windows', w); k = dialogs('Open Anyway'); time.sleep(6); desk(f'anyway-box-{n}'); w = windows(); say('windows', w); dialogs()
+        screen_click(w[0][3] + 634, w[0][4] + (469 if w[0][6] < 640 else 396)); time.sleep(4); desk(f'anyway-pressed-{n}'); w = windows(); say('windows', w); k = dialogs('Open Anyway'); time.sleep(6); desk(f'anyway-box-{n}'); w = windows(); say('windows', w); dialogs()
         if any('ecurityAgent' in str(x[0]) or 'uthenticat' in str(x[0]) for x in w): say('IT ASKS FOR THE PASSWORD: not answered'); key('Escape'); return
 def state(what): say('STATE', what, 'clock', clock() if W.find() else '-', 'window', W.b and dict(W.b), 'front', W.active(), 'minimised', W.iconic()); [say('   ', l[:200]) for l in logs()[-1].read_text(errors='replace').splitlines() if 'Window:' in l][-1:]
 def window():
