@@ -3,7 +3,8 @@
 //! # Architectural Responsibilities
 //! This module owns RTS camera locomotion, 58° perspective pitch projection, smooth WASD/arrow
 //! keyboard panning, middle-mouse grab-scroll, scroll-wheel exponential zoom, and hotkey
-//! camera bookmarks (Shift or Ctrl+F1..F4 save, F1..F4 recall). Its keys live in [`crate::input_bindings`].
+//! camera bookmarks (Ctrl+F1..F4 save, on a Mac Shift too; F1..F4 recall). Its keys live in
+//! [`crate::input_bindings`].
 //!
 //! # Invariants
 //! - Pitch angle is fixed at 58.0 degrees (`~1.012` radians) matching classical RTS overview framing.
@@ -19,8 +20,8 @@
 
 use crate::battle_presentation::BattleProfile;
 use crate::input_bindings::{
-    any_pressed, CAMERA_BOOKMARK_KEYS, CONTROL_MODIFIERS, PAN_BACK_KEYS, PAN_FORWARD_KEYS,
-    PAN_LEFT_KEYS, PAN_RIGHT_KEYS, SHIFT_MODIFIERS,
+    any_pressed, KeyboardSystem, CAMERA_BOOKMARK_KEYS, CONTROL_MODIFIERS, PAN_BACK_KEYS,
+    PAN_FORWARD_KEYS, PAN_LEFT_KEYS, PAN_RIGHT_KEYS,
 };
 use crate::opening_view::OpeningSights;
 use crate::world_pointer::{PointerStep, WorldPointer};
@@ -376,6 +377,7 @@ pub fn camera_control_system(
     lab: Option<Res<'_, crate::LabState>>,
     terrain: Option<Res<'_, crate::terrain::TerrainState>>,
     profile: Option<Res<'_, BattleProfile>>,
+    system: Option<Res<'_, KeyboardSystem>>,
 ) {
     let Ok((camera_entity, mut cam, mut transform, lens)) = query.get_single_mut() else {
         drag.cancel_missing();
@@ -433,10 +435,11 @@ pub fn camera_control_system(
         }
     }
 
-    // 4. Camera Bookmarks (Shift or Ctrl+F1..F4 save, F1..F4 recall)
+    // 4. Camera Bookmarks (F1..F4 recall, or save with the system's modifiers)
+    let system = system.map_or(KeyboardSystem::BUILT_FOR, |system| *system);
     for key in CAMERA_BOOKMARK_KEYS {
         if ownership.keyboard && keyboard.just_pressed(key) {
-            if ctrl || any_pressed(&keyboard, &SHIFT_MODIFIERS) {
+            if system.stores_camera_place(&keyboard) {
                 cam.save_bookmark(key);
             } else {
                 cam.recall_bookmark(&key);

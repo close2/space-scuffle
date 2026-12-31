@@ -6,7 +6,9 @@ use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent};
 use bevy_egui::{egui, EguiContext, EguiUserTextures};
-use client::input_bindings::{CAMERA_BOOKMARK_KEYS, CONTROL_MODIFIERS, SHIFT_MODIFIERS};
+use client::input_bindings::{
+    KeyboardSystem, CAMERA_BOOKMARK_KEYS, CONTROL_MODIFIERS, SHIFT_MODIFIERS,
+};
 use client::input_policy::{InputOwnership, UiGeometry, ViewportCoordinates};
 use std::time::Duration;
 
@@ -95,10 +97,12 @@ fn keyboard_pan_follows_projected_forward_and_focus_blocks_it() -> TestResult {
     Ok(())
 }
 
-/// macOS never gives the game Ctrl with F1 to F4.
+/// Who queues orders holds Shift and looks at the next place with F1 to F4, which must not
+/// overwrite it. macOS never gives the game Ctrl with these keys, so Shift stores there.
 #[test]
-fn shift_or_ctrl_with_a_function_key_stores_the_place_that_the_key_alone_shows() -> TestResult {
-    fn tap(app: &mut App, keys: &[KeyCode]) {
+fn shift_with_a_function_key_stores_a_camera_place_on_a_mac_only() -> TestResult {
+    fn tap(app: &mut App, camera: Entity, view: Vec2, keys: &[KeyCode]) -> Option<Vec2> {
+        app.world_mut().get_mut::<client::RtsCamera>(camera)?.target = view;
         let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         for &key in keys {
             keyboard.press(key);
@@ -106,22 +110,26 @@ fn shift_or_ctrl_with_a_function_key_stores_the_place_that_the_key_alone_shows()
         app.update();
         let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keyboard.reset_all();
+        Some(app.world().get::<client::RtsCamera>(camera)?.target)
     }
-    let (mut app, _, camera) = camera_app();
-    let modifiers = SHIFT_MODIFIERS.into_iter().chain(CONTROL_MODIFIERS);
-    for (modifier, key) in modifiers.zip(CAMERA_BOOKMARK_KEYS) {
-        let place = Vec2::new(3.0, 2.0);
-        for (target, keys, shown) in [
-            (place, &[modifier, key][..], place),
-            (Vec2::ZERO, &[], Vec2::ZERO),
-            (Vec2::ZERO, &[key], place),
-        ] {
-            let mut view = app.world_mut().get_mut::<client::RtsCamera>(camera);
-            view.as_mut().ok_or("camera missing")?.target = target;
-            tap(&mut app, keys);
-            let view = app.world().get::<client::RtsCamera>(camera);
-            let target = view.ok_or("camera missing")?.target;
-            assert_eq!(target, shown, "{modifier:?} {keys:?}");
+    let (kept, queued, away) = (Vec2::new(3.0, 2.0), Vec2::new(-4.0, 1.0), Vec2::ZERO);
+    for system in [KeyboardSystem::Mac, KeyboardSystem::WindowsOrLinux] {
+        let (mut app, _, camera) = camera_app();
+        app.insert_resource(system);
+        let mac = system == KeyboardSystem::Mac;
+        let named = if mac { "Shift + " } else { "Ctrl + " };
+        assert!(system.camera_place_control().starts_with(named));
+        let shift = SHIFT_MODIFIERS.map(|modifier| (modifier, mac));
+        let control = CONTROL_MODIFIERS.map(|modifier| (modifier, true));
+        for (modifier, stores) in shift.into_iter().chain(control) {
+            for key in CAMERA_BOOKMARK_KEYS {
+                let case = format!("{system:?} {modifier:?} {key:?}");
+                tap(&mut app, camera, kept, &[CONTROL_MODIFIERS[0], key]).ok_or("no camera")?;
+                let shown = tap(&mut app, camera, queued, &[modifier, key]);
+                assert_eq!(shown, Some(if stores { queued } else { kept }), "{case}");
+                let shown = tap(&mut app, camera, away, &[key]);
+                assert_eq!(shown, Some(if stores { queued } else { kept }), "{case}");
+            }
         }
     }
     Ok(())
