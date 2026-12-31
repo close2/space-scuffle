@@ -56,7 +56,9 @@ pub use validation::{
     MapValidationWarning, MIN_RECOMMENDED_RAMP_WIDTH, MIN_START_LOCATIONS,
     MIN_START_SEPARATION_CELLS, RESOURCE_ASSOCIATION_RADIUS_CELLS, VALIDATION_PATH_RADIUS,
 };
-pub use vision::{watchtower_source, PlayerVisionMap, VisionSource, MAX_SIGHT_RADIUS_CELLS};
+pub use vision::{
+    watchtower_source, PlayerVisionMap, SightCache, VisionSource, MAX_SIGHT_RADIUS_CELLS,
+};
 
 /// Canonical type alias for [`GameMap`] matching simulation core naming conventions.
 pub type SimMap = GameMap;

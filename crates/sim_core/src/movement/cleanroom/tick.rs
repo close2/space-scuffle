@@ -238,8 +238,8 @@ pub(crate) struct CleanroomWorkspace {
     grid: NeighbourGrid,
     neighbours: Vec<SnapshotBody>,
     scratch: Vec<u32>,
-    /// The contact layer's per-body spread requests of idle flyers (Q0267), retained.
-    pushes: Vec<SimVec2>,
+    /// The contact layer's working memory, retained.
+    contact: contact::ContactScratch,
     /// The idle friends stepping aside this tick.
     give_way: GiveWayPass,
     arcs: Vec<BlockedArc>,
@@ -3705,8 +3705,7 @@ fn contact_with(
             &mut ws.grid,
             (&terrains, ws.barred.barriers()),
             params,
-            &mut ws.scratch,
-            &mut ws.pushes,
+            &mut ws.contact,
         )?;
     }
     for ghost in &mut ws.ghost_bodies {

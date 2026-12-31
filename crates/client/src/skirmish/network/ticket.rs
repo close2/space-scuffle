@@ -10,14 +10,19 @@
 //! ```text
 //! first tick of a match       written; the running game holds its lock and touches it now and then
 //! result, end, Leave          removed: nobody waits for this player any more
-//! window closed               removed, because the goodbye tells the other player; kept if the match
+//! game closed on purpose      removed, because the goodbye tells the other player; kept if the match
 //!                             was interrupted, since the goodbye was not heard then
-//! crash, or a dead socket     kept: the other player waits, and the system lets go of the lock
+//! crash, kill, a dead socket  kept: the other player waits, and the system lets go of the lock
 //! next start of the game      TicketFolder::take gives it, or removes it if it is of no use
 //! start of another version    left as it is for the version that wrote it; its player may give it up
 //! way back into the match     held and, once the other player is heard, touched. It stays the match's ticket
 //!                             when the match runs again, and is left for another try if nobody answered
 //! ```
+//!
+//! The window's button ends the game with an `AppExit`. macOS ends it without one on Cmd+Q, "Quit" in the
+//! menu and the end of the user's session, and only has the world dropped first. So the ticket goes when
+//! its [`TicketKeeper`] is dropped, unless a panic does that: just as the goodbye goes out when the match
+//! is dropped. Windows ends the game with the user's session as a kill does: no goodbye, and the ticket stays.
 //!
 //! # The file
 //! A magic number and a format version, then: the build label, the digest of the rule files, the
@@ -772,6 +777,16 @@ impl TicketKeeper {
             self.discard();
         }
         self.keeping = Keeping::Done;
+    }
+}
+
+impl Drop for TicketKeeper {
+    fn drop(&mut self) {
+        // The match says goodbye when it is dropped, except in a panic, after which the player may
+        // come back.
+        if !std::thread::panicking() {
+            self.close();
+        }
     }
 }
 

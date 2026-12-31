@@ -129,6 +129,8 @@
         "ghoul_thrall-gas": (state: Walk, frame: 0, view: (centre: (0.516, 0.391), radius: 0.234)),
         "ghoul_thrall-minerals": (state: Walk, frame: 0, view: (centre: (0.5, 0.391), radius: 0.234)),
         "grav_harvester": (state: Idle, frame: 0, view: (centre: (0.5, 0.492), radius: 0.359)),
+        "grav_harvester-gas": (state: Walk, frame: 0, view: (centre: (0.5, 0.492), radius: 0.359)),
+        "grav_harvester-minerals": (state: Walk, frame: 0, view: (centre: (0.5, 0.492), radius: 0.359)),
         "grave_burrower": (state: Idle, frame: 0, view: (centre: (0.516, 0.516), radius: 0.281)),
         "grave_burrower-burrowed": (state: Idle, frame: 0, view: (centre: (0.516, 0.578), radius: 0.375)),
         "grave_burrower_shroud": (state: Idle, frame: 0, view: (centre: (0.5, 0.555), radius: 0.484)),

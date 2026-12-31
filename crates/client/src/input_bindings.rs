@@ -29,8 +29,47 @@ pub const PAN_LEFT_KEYS: [KeyCode; 2] = [KeyCode::KeyA, KeyCode::ArrowLeft];
 /// Pans the camera toward the right of the screen.
 pub const PAN_RIGHT_KEYS: [KeyCode; 2] = [KeyCode::KeyD, KeyCode::ArrowRight];
 
-/// Recalls a camera bookmark; with [`CONTROL_MODIFIERS`] held, saves it.
+/// Recalls a camera bookmark; with the modifiers of [`KeyboardSystem::stores_camera_place`] held,
+/// saves it.
 pub const CAMERA_BOOKMARK_KEYS: [KeyCode; 4] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4];
+
+/// The kind of system whose keyboard the client reads. As a resource it stands in for the system
+/// the client was built for.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyboardSystem {
+    /// macOS, which keeps Ctrl with F1 to F4 for itself.
+    Mac,
+    /// Windows and Linux.
+    WindowsOrLinux,
+}
+
+impl KeyboardSystem {
+    /// The system this client was built for.
+    pub const BUILT_FOR: Self = if cfg!(target_os = "macos") {
+        Self::Mac
+    } else {
+        Self::WindowsOrLinux
+    };
+
+    /// Whether the held modifiers make one of the [`CAMERA_BOOKMARK_KEYS`] save the place in view.
+    /// Ctrl does everywhere. Shift does on a Mac only: elsewhere players hold it to queue orders
+    /// and press these keys meanwhile to look at where the next order goes. Alt is not free, as
+    /// Alt+F4 closes the window.
+    #[must_use]
+    pub fn stores_camera_place(self, keyboard: &ButtonInput<KeyCode>) -> bool {
+        any_pressed(keyboard, &CONTROL_MODIFIERS)
+            || self == Self::Mac && any_pressed(keyboard, &SHIFT_MODIFIERS)
+    }
+
+    /// How [`PLAYER_CONTROLS`] names storing a camera place and looking at it.
+    #[must_use]
+    pub const fn camera_place_control(self) -> &'static str {
+        match self {
+            Self::Mac => "Shift + F1–F4, then F1–F4",
+            Self::WindowsOrLinux => "Ctrl + F1–F4, then F1–F4",
+        }
+    }
+}
 
 /// Selects the player's whole army. `StarCraft` II's `F2` holds a camera bookmark here, so this is
 /// the next function key free.
@@ -204,7 +243,7 @@ pub const BATTLE_CONTROLS_HELP: &str = "Left click selects, drag boxes, Shift ad
 Ctrl+click selects all of that type in view, F5 the whole army (twice jumps to it). Right click: \
 each unit does what it can with the target (moves, attacks, follows, gathers, builds or boards), \
 Shift queues; with a structure it sets the rally, and Shift adds a rally waypoint. H holds, X \
-stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell; comma and period set a structure's rally points. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it (twice jumps to it). On the minimap, \
+stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell; comma and period set a structure's rally points. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it (twice jumps to it). Ctrl+F1-F4 (on a Mac, Shift) stores a camera place, F1-F4 looks at it. On the minimap, \
 left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker (Ctrl+I selects all), Backspace to the next own base; Alt+click \
 pings; Alt+F and Alt+T toggle colours and terrain.";
 
@@ -231,10 +270,13 @@ pub const PLAYER_CONTROLS: [(&str, &str); 18] = [
     ),
     ("U", "Build: the structures a selected worker can raise"),
     (
-        "W A S D, arrows",
-        "Move the view; also the window's edges and middle drag",
+        "W A S D, arrows, wheel",
+        "Move the view, also by edges and middle drag; zoom",
     ),
-    ("Mouse wheel", "Zoom in, and back out"),
+    (
+        KeyboardSystem::BUILT_FOR.camera_place_control(),
+        "Store a place on the map and look at it again",
+    ),
     (
         "Ctrl + 0–9, then 0–9",
         "Set and recall a control group; press twice to look at it",

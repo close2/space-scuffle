@@ -23,14 +23,16 @@
 //! - The image shows nothing the player may not see: it is a child of the bubble, so a bubble
 //!   that fog hides hides it too, and an undetected unit has no bubble at all.
 //! - Only [`LiveBattleBubble`]s have an image. The fog's snapshot images do not.
-//! - A steady frame writes nothing: the one write, a visibility, compares first.
+//! - A steady frame writes nothing: both writes, a visibility and the bubble's heading and build
+//!   progress ([`InstanceLanes`]), compare first. A shown image takes the latter every frame, also
+//!   off screen, so it never enters the view turned as it was.
 
-use crate::bubble_shader::{BubbleDomeMaterial, BubbleInstance, BubbleSharedMeshes};
+use crate::bubble_shader::{BubbleDomeMaterial, BubbleInstance, BubbleSharedMeshes, InstanceLanes};
 use crate::doodads::ground_height;
 use crate::scene_controller::LiveBattleBubble;
 use crate::terrain::TerrainState;
 use crate::RtsCamera;
-use bevy::pbr::NotShadowCaster;
+use bevy::pbr::{Lightmap, NotShadowCaster};
 use bevy::prelude::*;
 use sim_map::grid::GameMap;
 use sim_types::enums::ShapeKind;
@@ -105,6 +107,15 @@ fn highest_ground(map: &GameMap) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// What [`update_behind_terrain_images`] reads of a live bubble; the last holds its [`InstanceLanes`].
+type BubbleData = (
+    &'static Transform,
+    &'static BubbleInstance,
+    &'static BehindTerrainChild,
+    &'static ViewVisibility,
+    &'static Lightmap,
+);
+
 /// The live bubbles that have no image yet.
 type Unattached = (Added<LiveBattleBubble>, Without<BehindTerrainChild>);
 
@@ -117,16 +128,17 @@ type Unattached = (Added<LiveBattleBubble>, Without<BehindTerrainChild>);
 pub fn attach_behind_terrain_images(
     mut commands: Commands<'_, '_>,
     meshes: Option<Res<'_, BubbleSharedMeshes>>,
-    added: Query<'_, '_, (Entity, &MeshMaterial3d<BubbleDomeMaterial>), Unattached>,
+    added: Query<'_, '_, (Entity, &MeshMaterial3d<BubbleDomeMaterial>, &Lightmap), Unattached>,
 ) {
     let Some(meshes) = meshes else {
         return;
     };
-    for (bubble, material) in &added {
+    for (bubble, material, lanes) in &added {
         let image = commands
             .spawn((
                 Mesh3d(meshes.behind_terrain_mesh.clone()),
                 material.clone(),
+                lanes.clone(),
                 Transform::IDENTITY,
                 Visibility::Hidden,
                 BehindTerrainImage,
@@ -149,18 +161,8 @@ pub fn update_behind_terrain_images(
     terrain: Option<Res<'_, TerrainState>>,
     mut top: Local<'_, f32>,
     cameras: Query<'_, '_, &Transform, With<RtsCamera>>,
-    bubbles: Query<
-        '_,
-        '_,
-        (
-            &Transform,
-            &BubbleInstance,
-            &BehindTerrainChild,
-            &ViewVisibility,
-        ),
-        With<LiveBattleBubble>,
-    >,
-    mut images: Query<'_, '_, &mut Visibility, With<BehindTerrainImage>>,
+    bubbles: Query<'_, '_, BubbleData, (With<LiveBattleBubble>, Without<BehindTerrainImage>)>,
+    mut images: Query<'_, '_, (&mut Visibility, &mut Lightmap), With<BehindTerrainImage>>,
 ) {
     let (Some(terrain), Ok(camera)) = (terrain, cameras.get_single()) else {
         return;
@@ -168,13 +170,17 @@ pub fn update_behind_terrain_images(
     if terrain.is_changed() {
         *top = highest_ground(&terrain.map);
     }
-    for (transform, bubble, child, on_screen) in &bubbles {
-        if !on_screen.get() {
-            continue;
-        }
-        let Ok(mut visibility) = images.get_mut(child.0) else {
+    for (transform, bubble, child, on_screen, lanes) in &bubbles {
+        let Ok((mut visibility, mut own_lanes)) = images.get_mut(child.0) else {
             continue;
         };
+        let lanes = InstanceLanes::of(lanes);
+        if !on_screen.get() {
+            if *visibility != Visibility::Hidden {
+                lanes.write(&mut own_lanes);
+            }
+            continue;
+        }
         let (centre, radius) = (transform.translation, bubble.0.radius);
         let foot = match bubble.0.shape {
             ShapeKind::UnitSphere => centre.y - radius,
@@ -186,6 +192,9 @@ pub fn update_behind_terrain_images(
         } else {
             Visibility::Hidden
         });
+        if shown {
+            lanes.write(&mut own_lanes);
+        }
     }
 }
 
@@ -262,5 +271,58 @@ mod tests {
         let centre = Vec3::new(20.0, 0.4, 19.0);
         let eye = centre + Vec3::new(0.0, 18.0, 12.0);
         assert!(!may_be_covered(&map, TERRACE, eye, centre, 0.4, 0.0));
+    }
+
+    /// A shown image turns with its bubble also while the bubble is off screen, and one that was
+    /// hidden while its bubble turned is right on the frame that shows it.
+    #[test]
+    fn a_shown_image_faces_as_its_bubble_does() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.insert_resource(TerrainState::new(map()));
+        let pitch = crate::camera::DEFAULT_CAMERA_PITCH_RAD;
+        let behind = Vec3::new(20.0, 0.4, EDGE - 0.5);
+        let eye = behind + Vec3::new(0.0, pitch.sin(), pitch.cos()) * 22.0;
+        world.spawn((RtsCamera::default(), Transform::from_translation(eye)));
+        let lanes = |heading| InstanceLanes::new(heading, 1.0);
+        let image = world
+            .spawn((
+                BehindTerrainImage,
+                Visibility::Hidden,
+                lanes(0.0).component(),
+            ))
+            .id();
+        let record =
+            crate::glass_shadow::tests::record(ShapeKind::UnitSphere, 0.4, 0.0, 0.0, (20.0, 20.0));
+        let bubble = world
+            .spawn((
+                LiveBattleBubble {
+                    entity_id: sim_types::ids::EntityId(1),
+                },
+                BubbleInstance(record),
+                BehindTerrainChild(image),
+                Transform::from_xyz(20.0, 0.4, EDGE - 8.0),
+                lanes(0.0).component(),
+            ))
+            .id();
+        let mut step = |z: f32, heading: f32, on_screen: bool| {
+            let mut seen = ViewVisibility::HIDDEN;
+            if on_screen {
+                seen.set();
+            }
+            let at = Transform::from_xyz(20.0, 0.4, z);
+            world
+                .entity_mut(bubble)
+                .insert((seen, at, lanes(heading).component()));
+            world
+                .run_system_once(update_behind_terrain_images)
+                .expect("the system runs");
+            let shown = world.get::<Visibility>(image) != Some(&Visibility::Hidden);
+            let own = InstanceLanes::of(world.get::<Lightmap>(image).expect("lanes"));
+            (shown, own == lanes(heading))
+        };
+        assert!(!step(EDGE - 8.0, 1.0, true).0, "hidden in the open");
+        assert_eq!(step(EDGE - 0.5, 2.0, true), (true, true), "just shown");
+        assert_eq!(step(EDGE - 0.5, 3.0, false), (true, true), "off screen");
     }
 }

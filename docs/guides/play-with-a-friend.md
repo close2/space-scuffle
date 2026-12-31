@@ -78,9 +78,15 @@ it, and double-click `play` (play.bat). The game is not signed, so Windows may w
 protected your PC" click "More info", then "Run anyway". With Smart App Control switched on, Windows refuses the game
 altogether; `README.txt` says more.
 
-**First start on a Mac.** Unpack the zip file. The game is not signed, so macOS refuses it at first: open Terminal,
-type `xattr -dr com.apple.quarantine ` with a space at the end, drag the unpacked folder into the window, press Return,
-then double-click `play.command`. A right-click and "Open" no longer gets past the refusal since macOS 15. Nobody has
+**First start on a Mac.** Unpack the zip file. The game is not signed, so macOS refuses it at first. Where it says
+so, press "Done", not "Move to Trash". Open Terminal and type this line, with a space at the end:
+
+```text
+xattr -dr com.apple.quarantine
+```
+
+Do not press Return yet: drag the unpacked folder into the window first, then press Return, then double-click
+`play.command`. A right-click and "Open" no longer gets past the refusal since macOS 15. Nobody has
 tried this on a person's Mac yet; `README.txt` says what else there is.
 
 ## For whoever has the repository
