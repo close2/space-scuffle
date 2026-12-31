@@ -35,11 +35,11 @@ use gate::{
 };
 use std::ffi::OsStr;
 use std::fs::{OpenOptions, TryLockError};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 /// How long a child gets to show the behaviour a test waits for.
@@ -60,6 +60,43 @@ fn flock_program() -> &'static Path {
         .map(Path::new)
         .find(|path| path.exists())
         .unwrap_or_else(|| panic!("flock(1) from util-linux is required (charter §7)"))
+}
+
+/// The lines of `pipe`, read on a thread so that every wait for one can be bounded. The channel
+/// disconnects once the output has ended and every line of it has been sent.
+fn lines_of(pipe: impl Read + Send + 'static) -> Receiver<String> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    receiver
+}
+
+/// Every line of `child`'s output not yet received, up to its end.
+///
+/// An exited child does not mean that the reading thread has sent all of it, so this waits for
+/// the end of the output itself. A process of the group that still holds the pipe after
+/// [`PATIENCE`] is killed, and the test fails.
+fn rest_of_output(lines: &Receiver<String>, child: &mut Child) -> Vec<String> {
+    let deadline = Instant::now() + PATIENCE;
+    let mut rest = Vec::new();
+    loop {
+        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) => rest.push(line),
+            Err(RecvTimeoutError::Disconnected) => return rest,
+            Err(RecvTimeoutError::Timeout) => {
+                kill_group(child);
+                panic!(
+                    "the output did not end within {PATIENCE:?}, so a process still holds the \
+                     pipe open; lines read: {rest:#?}"
+                );
+            }
+        }
+    }
 }
 
 /// A `gate` child, possibly under a wrapper, with its standard error read on a thread.
@@ -105,18 +142,15 @@ impl GateChild {
             .stderr
             .take()
             .expect("invariant: stderr was piped above");
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if sender.send(line).is_err() {
-                    break;
-                }
-            }
-        });
         Self {
             child,
-            stderr: receiver,
+            stderr: lines_of(stderr),
         }
+    }
+
+    /// The lines of standard error not yet received; call it once the child has exited.
+    fn rest_of_stderr(&mut self) -> Vec<String> {
+        rest_of_output(&self.stderr, &mut self.child)
     }
 
     /// The next line of standard error within `wait`, if any.
@@ -141,7 +175,7 @@ impl GateChild {
     /// without ever printing the waiting line.
     fn assert_ran_without_waiting(&mut self, why: &str) {
         let status = self.exit_within(PATIENCE);
-        let lines: Vec<String> = self.stderr.try_iter().collect();
+        let lines = self.rest_of_stderr();
         assert_eq!(
             status.and_then(|status| status.code()),
             Some(NOT_A_REPOSITORY),
@@ -331,7 +365,7 @@ fn explain_never_takes_the_lock() {
     let _held = OtherHolder::take(&lock, &work);
     let mut explain = GateChild::start(&[], &["explain"], &work, &lock, None);
     let status = explain.exit_within(PATIENCE);
-    let lines: Vec<String> = explain.stderr.try_iter().collect();
+    let lines = explain.rest_of_stderr();
     assert!(status.is_some(), "explain waited for the gate lock");
     assert!(
         !lines
@@ -531,14 +565,7 @@ fn stop_writes_a_request_naming_the_holder_and_the_holder_ends_red_without_a_sta
         .spawn()
         .expect("invariant: the gate binary was built");
     let stdout = child.stdout.take().expect("invariant: stdout was piped");
-    let (sender, lines) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if sender.send(line).is_err() {
-                break;
-            }
-        }
-    });
+    let lines = lines_of(stdout);
     let deadline = Instant::now() + Duration::from_secs(240);
     let mut seen = Vec::new();
     while !seen.iter().any(|line: &String| line.starts_with("[start]")) {
@@ -568,7 +595,7 @@ fn stop_writes_a_request_naming_the_holder_and_the_holder_ends_red_without_a_sta
         std::thread::sleep(Duration::from_millis(100));
     };
     assert_eq!(status.code(), Some(2), "a stopped gate exits with status 2");
-    let rest: Vec<String> = lines.try_iter().collect();
+    let rest = rest_of_output(&lines, &mut child);
     assert!(
         rest.iter().any(|line| line.contains("RED (stopped")),
         "{rest:#?}"
