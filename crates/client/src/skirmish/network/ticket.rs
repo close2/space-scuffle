@@ -705,7 +705,10 @@ impl TicketKeeper {
         self.since_beat = Duration::ZERO;
         if let Keeping::Held(held) = &self.keeping {
             if let Err(error) = held.touch() {
-                debug!("{} cannot be touched: {error}", held.path.display());
+                debug!(
+                    "{} cannot be touched: {error}",
+                    user_folders::shown(&held.path)
+                );
             }
         }
     }

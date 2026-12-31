@@ -20,6 +20,7 @@ use serde::Deserialize;
 
 use super::clip::{Clip, ClipError};
 use crate::parallel::{load_workers, map_in_parallel};
+use crate::user_folders::shown;
 
 /// The catalog's path relative to the assets root.
 pub const SOUNDS_PATH: &str = "catalog/sounds.ron";
@@ -40,7 +41,7 @@ const MOST_GAIN: f32 = 4.0;
 #[derive(Debug, thiserror::Error)]
 pub enum SoundsError {
     /// The catalog cannot be read.
-    #[error("cannot read the sound catalog {}: {source}", path.display())]
+    #[error("cannot read the sound catalog {}: {source}", shown(path))]
     Read {
         /// The catalog's path.
         path: PathBuf,
@@ -69,7 +70,7 @@ pub enum SoundsError {
         problem: &'static str,
     },
     /// A clip is missing or damaged.
-    #[error("the sound {name:?}: {} {source}", path.display())]
+    #[error("the sound {name:?}: {} {source}", shown(path))]
     Clip {
         /// The entry's name.
         name: String,

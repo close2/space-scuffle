@@ -6,8 +6,8 @@
 //!
 //! # Invariants
 //! - Nothing is sent, and nobody outside this computer is asked.
-//! - Never given is an address that another computer cannot use: loopback, link-local, or of an
-//!   interface that is not connected.
+//! - Never given is an address that another computer cannot use: link-local, of the loopback
+//!   interface, or of an interface that is not connected.
 //! - Of the IPv6 addresses only one is given, a public one: at home the shorter IPv4 one serves, and
 //!   of several public ones only that which this computer sends from is sure to work. A guest hears
 //!   the answer from there, whichever it asked, and believes no other.
@@ -137,8 +137,19 @@ fn in_order(
     outward: &[IpAddr],
     port: u16,
 ) -> Vec<HostAddress> {
+    let found: Vec<Found> = found.into_iter().collect();
+    // Whatever else the loopback interface carries is this computer's own too: WSL gives its `lo`
+    // a second address, 10.255.255.254.
+    let loopback: Vec<String> = found
+        .iter()
+        .filter(|found| found.ip.is_loopback())
+        .map(|found| interface_of(&found.name).to_owned())
+        .collect();
     let mut addresses: Vec<HostAddress> = Vec::new();
     for found in found {
+        if loopback.iter().any(|own| own == interface_of(&found.name)) {
+            continue;
+        }
         let address = SocketAddr::from((found.ip, port));
         if addresses.iter().any(|known| known.address == address) {
             continue;
@@ -147,9 +158,7 @@ fn in_order(
         let leads_out = outward.contains(&found.ip);
         let is_private = is_tunnel(&found) || (is_virtual(&found.name) && !leads_out);
         let reach = match found.ip {
-            IpAddr::V4(ip) if ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() => {
-                continue
-            }
+            IpAddr::V4(ip) if ip.is_link_local() || ip.is_unspecified() => continue,
             IpAddr::V4(_) if is_private => Reach::PrivateNetwork,
             IpAddr::V4(_) => Reach::Home,
             IpAddr::V6(ip) if is_public(ip) && leads_out && !is_private => Reach::Everywhere,
@@ -159,6 +168,12 @@ fn in_order(
     }
     addresses.sort_by_key(|known| (known.reach, !outward.contains(&known.address.ip())));
     addresses
+}
+
+/// The interface that `name` belongs to: Linux names a further address of `lo` `lo:0`.
+fn interface_of(name: &str) -> &str {
+    name.split_once(':')
+        .map_or(name, |(interface, _)| interface)
 }
 
 /// Whether `ip` is of the range that is reached from everywhere (`2000::/3`), and no address of
@@ -286,6 +301,56 @@ mod tests {
             ("6to4", "2002:c000:201::30"),
         ] {
             assert!(listed(&[(name, ip)], &[ip])?.is_empty(), "{name}");
+        }
+        Ok(())
+    }
+
+    /// WSL's second address on `lo` is left out, and no other address of any computer with it.
+    #[test]
+    fn nothing_on_the_loopback_interface_is_given() -> TestResult {
+        let wsl = [
+            ("lo", "127.0.0.1"),
+            ("lo", "10.255.255.254"),
+            ("lo:0", "10.255.255.253"),
+            ("lo", "::1"),
+            ("eth0", "172.29.12.34"),
+        ];
+        assert_eq!(listed(&wsl, &[])?, ["172.29.12.34:7250"]);
+        for (computer, interfaces, given) in [
+            (
+                "Linux",
+                &[("lo", "127.0.0.1"), ("enp3s0", "192.168.1.20")][..],
+                &["192.168.1.20:7250"][..],
+            ),
+            (
+                "Windows",
+                &[
+                    ("Loopback Pseudo-Interface 1", "127.0.0.1"),
+                    ("Loopback Pseudo-Interface 1", "::1"),
+                    ("Ethernet", "192.168.1.20"),
+                ],
+                &["192.168.1.20:7250"],
+            ),
+            (
+                "two network cards",
+                &[
+                    ("lo0", "127.0.0.1"),
+                    ("en0", "192.168.1.20"),
+                    ("en1", "10.0.0.5"),
+                ],
+                &["192.168.1.20:7250", "10.0.0.5:7250"],
+            ),
+            (
+                "a tunnel",
+                &[
+                    ("lo", "127.0.0.1"),
+                    ("eth0", "192.168.1.20"),
+                    ("tun0", "10.8.0.2"),
+                ],
+                &["192.168.1.20:7250", "10.8.0.2:7250*"],
+            ),
+        ] {
+            assert_eq!(listed(interfaces, &[])?, given, "{computer}");
         }
         Ok(())
     }

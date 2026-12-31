@@ -80,11 +80,13 @@ before=$(newest_log)
 ./space-scuffle --play "$@"
 status=$?
 if [ "$status" -ne 0 ]; then
-    echo
     # With code 3 the game has said itself what to do (NO_GRAPHICS_EXIT_CODE): it did not crash.
-    [ "$status" -eq 3 ] || echo "{friend}"
-    echo "The game stopped by itself, with code $status."
-    echo "If it did not start at all, {advice}, restart the computer and try again."
+    if [ "$status" -ne 3 ]; then
+        echo
+        echo "{friend}"
+        echo "The game stopped by itself, with code $status."
+        echo "If it did not start at all, {advice}, restart the computer and try again."
+    fi
     log=$(newest_log)
     if [ -n "$log" ] && [ "$log" != "$before" ]; then
         echo "If that does not help, or if it stopped while you played, send us this file:"

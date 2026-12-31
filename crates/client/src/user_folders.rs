@@ -23,9 +23,9 @@ pub fn config() -> Option<PathBuf> {
     of_this_program(config_folder)
 }
 
-/// `path` as a screen may show it: a folder that carries the user's name stands as the package's
-/// start file writes it, `~` on Linux and macOS, `%APPDATA%` or `%LOCALAPPDATA%` on Windows. A path
-/// that lies elsewhere is shown whole.
+/// `path` as a screen may show it: a folder that carries the user's name stands as a sign that the
+/// system reads, `~` on Linux and macOS, `%APPDATA%`, `%LOCALAPPDATA%` or `%USERPROFILE%` on
+/// Windows. A path that lies elsewhere is shown whole.
 #[must_use]
 pub fn shown(path: &Path) -> String {
     shown_on(std::env::consts::OS, &|name| std::env::var_os(name), path)
@@ -48,14 +48,26 @@ fn named(environment: Environment<'_>, variable: &str) -> Option<PathBuf> {
 
 /// [`shown`] on the system `os`. It reads the path as text, so it can be told of any system.
 fn shown_on(os: &str, environment: Environment<'_>, path: &Path) -> String {
+    // The first that fits is taken, so the profile, which holds the other two, stands last.
     let (folders, separators): (&[(&str, &str)], &[char]) = match os {
         "windows" => (
-            &[("APPDATA", "%APPDATA%"), ("LOCALAPPDATA", "%LOCALAPPDATA%")],
+            &[
+                ("APPDATA", "%APPDATA%"),
+                ("LOCALAPPDATA", "%LOCALAPPDATA%"),
+                ("USERPROFILE", "%USERPROFILE%"),
+            ],
             &['\\', '/'],
         ),
         _ => (&[("HOME", "~")], &['/']),
     };
-    let whole = path.display().to_string();
+    let mut whole = path.display().to_string();
+    // Windows writes `\\?\` before a path it has made canonical, as that of the assets is. Before a
+    // drive it says nothing, and the Explorer does not take it.
+    if let Some(plain) = whole.strip_prefix(r"\\?\").filter(|_| os == "windows") {
+        if plain.get(1..2) == Some(":") {
+            whole = plain.to_owned();
+        }
+    }
     for (variable, sign) in folders {
         let folder = environment(variable).unwrap_or_default();
         let folder = folder.to_string_lossy();
@@ -186,5 +198,21 @@ mod tests {
             shown("windows", "APPDATA", roaming, r"D:\log.txt"),
             r"D:\log.txt"
         );
+        // An unpacked package lies in the profile, and its assets are named canonically.
+        assert_eq!(
+            shown(
+                "windows",
+                "USERPROFILE",
+                r"C:\Users\Ada",
+                r"\\?\C:\Users\Ada\Downloads\game\assets"
+            ),
+            r"%USERPROFILE%\Downloads\game\assets"
+        );
+        for (path, plain) in [
+            (r"\\?\D:\game", r"D:\game"),
+            (r"\\?\UNC\server\game", r"\\?\UNC\server\game"),
+        ] {
+            assert_eq!(shown("windows", "APPDATA", roaming, path), plain);
+        }
     }
 }

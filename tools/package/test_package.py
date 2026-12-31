@@ -142,8 +142,11 @@ class StartAndArchive(unittest.TestCase):
                         (Path(directory) / name).chmod(0o755)
                     ended = subprocess.run([f"{directory}/{start}"], capture_output=True, text=True, check=False)
                     self.assertEqual(ended.returncode, code)
-                    self.assertEqual("If it did not start at all, update" in ended.stderr, code != 0)
                     self.assert_friend_told_first(ended.stderr, code not in (0, 3))
+                    for crash_word in ("stopped by itself", "If it did not start at all, update"):
+                        self.assertEqual(crash_word in ended.stderr, code not in (0, 3), ended.stderr)
+                    # After the game's own words only what to send us follows.
+                    self.assertEqual(ended.stderr.startswith("If that does not help"), code == 3, ended.stderr)
 
     @unittest.skipIf(os.name == "nt", "runs a shell script")
     def test_a_failed_start_writes_its_code_into_the_log_it_made_and_names_no_older_one(self):
@@ -245,10 +248,12 @@ class StartAndArchive(unittest.TestCase):
             self.assertIn(package.LOGS[system], text)
             self.assertIn(package.START[system][2], text)
 
-    def test_windows_leaves_the_words_to_a_game_that_has_said_them(self):
+    def test_every_start_file_leaves_the_words_to_a_game_that_has_said_them(self):
         source = (ROOT / "crates/client/src/graphics_start.rs").read_text(encoding="utf-8")
         code = re.search(r"NO_GRAPHICS_EXIT_CODE: u8 = (\d+);", source).group(1)
         self.assertIn(f'if "%code%"=="{code}" goto send\r\n', package.START["windows"][1])
+        for system in ("linux", "macos"):
+            self.assertIn(f'if [ "$status" -ne {code} ]; then\n', package.START[system][1])
 
     def test_the_friends_game_waits_as_long_as_the_start_file_says(self):
         source = (ROOT / "crates/lockstep/src/session.rs").read_text(encoding="utf-8")

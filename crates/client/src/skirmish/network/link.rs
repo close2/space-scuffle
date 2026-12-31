@@ -57,6 +57,7 @@ use crate::net_match::NetMatch;
 use crate::runtime_battle::loading::MatchLoad;
 use crate::skirmish::match_up::fresh_seed;
 use crate::skirmish::{Notice, SetupPhase, SkirmishSetup};
+use crate::user_folders;
 use crate::ResolvedAssetsRoot;
 use sim_types::MatchResult;
 
@@ -468,7 +469,7 @@ impl SessionLink {
         };
         let written = directory.and_then(|directory| log.write(&directory, desync));
         let detail = match written {
-            Ok(path) => format!("The match is recorded in {}", path.display()),
+            Ok(path) => format!("The match is recorded in {}", user_folders::shown(&path)),
             Err(error) => format!("The match could not be recorded: {error}"),
         };
         info!("{detail}");
