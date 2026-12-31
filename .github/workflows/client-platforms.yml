@@ -90,7 +90,7 @@ jobs:
           player=$(cd "$into"/* && pwd); "$player/space-scuffle" --content-identity; echo "PLAYER=$(cygpath -m "$player")" >> "$GITHUB_ENV"
           wsl.exe -d two -u root -- bash "$HERE/linux_unpack.sh"
           # What the button "Allow" in the firewall's question does for a player.
-          pwsh -NoProfile -Command "New-NetFirewallRule -DisplayName game -Direction Inbound -Program '$(cygpath -w "$player/space-scuffle.exe")' -Action Allow | Out-Null"
+          PROG=$(cygpath -w "$player/space-scuffle.exe") pwsh -NoProfile -Command 'New-NetFirewallRule -DisplayName game -Direction Inbound -Program $env:PROG -Action Allow | Format-List DisplayName,Enabled,Action | Out-String' 
       - name: Tools of the player at the Windows screen, and software Vulkan
         run: |
           python -m venv /d/py; /d/py/Scripts/python.exe -m pip install -q pillow numpy psutil
@@ -105,6 +105,9 @@ jobs:
       - name: Play
         continue-on-error: true
         timeout-minutes: 48
+        env:
+          WGPU_BACKEND: vulkan
+          SETTLE: 2
         run: |
           mkdir -p out; lin=$(wsl.exe -d two -u root -- hostname -I | tr -d '\r' | awk '{print $1}'); win=$(wsl.exe -d two -u root -- ip route show default | tr -d '\r' | awk '{print $3}'); echo "linux $lin windows $win"
           far=$(wsl.exe -d two -u root -- bash "$HERE/linux_where.sh" | tr -d '\r')
