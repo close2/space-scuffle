@@ -1,0 +1,167 @@
+"""mac-1, run 1: what a script may do on GitHub's Mac, then the way of a player from the marked zip file to the first match, alone.
+way.py ZIP OUT"""
+import os, re, subprocess as sp, sys, time, traceback
+from pathlib import Path
+import back, ocr, Quartz as Q
+import numpy as np
+from PIL import Image
+sys.stdout.reconfigure(encoding='utf-8', errors='replace'); ZIP, OUT = Path(sys.argv[1]), Path(sys.argv[2]).resolve(); OUT.mkdir(parents=True, exist_ok=True); T0 = time.time(); N = [0]
+HOME = Path.home(); CONF = HOME / 'Library/Application Support/space-scuffle'; DOWN = HOME / 'Downloads'
+def say(*x): print(time.strftime('%H:%M:%S', time.gmtime()), '%6.1f' % (time.time() - T0), *x, flush=True)
+def sh(*c, to=60, quiet=False):
+    try: r = sp.run(c, capture_output=True, text=True, errors='replace', timeout=to); t = (r.stdout + r.stderr).strip()
+    except sp.TimeoutExpired: t = 'NO ANSWER'
+    if not quiet: say('$', ' '.join(map(str, c))[:200], '->', t[-1500:])
+    return t
+def desk(name):
+    N[0] += 1; f = OUT / f'{N[0]:02}-{name}.png'; r = sp.run(['screencapture', '-x', str(f)], capture_output=True, text=True); say('picture', f.name, r.stderr.strip() if r.stderr else ''); return f
+def windows():
+    "every window on the screen: program, title, place"
+    out = [(w.get('kCGWindowOwnerName'), w.get('kCGWindowName'), w.get('kCGWindowLayer'), *(int(w['kCGWindowBounds'][k]) for k in ('X', 'Y', 'Width', 'Height'))) for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly | Q.kCGWindowListExcludeDesktopElements, 0) or []]
+    return [w for w in out if w[0] not in ('Window Server', 'Control Center', 'SystemUIServer', 'Dock', 'Spotlight')]
+AGENTS = ('CoreServicesUIAgent', 'UserNotificationCenter', 'SecurityAgent', 'universalAccessAuthWarn', 'Archive Utility')
+def dialogs(press=None):
+    "words and buttons of the system's own boxes"
+    n = 0
+    for p in AGENTS:
+        t = back.osa(f'tell application "System Events" to tell process "{p}" to get {{value of static texts of windows, name of buttons of windows, value of static texts of groups of windows, name of buttons of groups of windows}}')
+        if "Can’t get" in t or "Can't get" in t or not t.strip(', '): continue
+        say('BOX of', p, ':', t); n += 1
+        if press: say('press', press, back.osa(f'tell application "System Events" to tell process "{p}" to click button "{press}" of window 1')[:200])
+    return n
+W = back.Win(0)
+def key(k, *mods, hold=.12):
+    for m in mods: W.key(m, 1); time.sleep(.08)
+    W.key(k, 1); time.sleep(hold); W.key(k, 0); time.sleep(.08)
+    for m in reversed(mods): W.key(m, 0); time.sleep(.08)
+def screen_click(x, y, b=1):
+    W.at = (x, y); W.mouse(Q.kCGEventMouseMoved, 0); time.sleep(.3); W.button(b, 1); time.sleep(.1); W.button(b, 0); time.sleep(.3)
+def click(x, y, b=1): W.move(x, y); time.sleep(.4); W.button(b, 1); time.sleep(.12); W.button(b, 0); time.sleep(.5)
+def pid(): r = sh('pgrep', '-x', 'space-scuffle', quiet=True).split(); return int(r[-1]) if r else None
+def logs(): return sorted(CONF.glob('log-*.txt'))
+def logtail(n=14): L = logs(); say('LOGS', [x.name for x in L]); [say('  |', l[:260]) for l in (L[-1].read_text(errors='replace').splitlines()[-n:] if L else [])]
+def terminal(): return back.osa('tell application "Terminal" to get contents of selected tab of front window')
+def shot(name):
+    N[0] += 1; f = OUT / f'{N[0]:02}-{name}.png'; W.find(); sp.run(['screencapture', '-x', '-o', f'-l{W.h}', str(f)]); im = Image.open(f); say('shot', f.name, 'pixels', im.size, 'points', W.b['Width'], W.b['Height'], 'at', W.b['X'], W.b['Y']); return im
+def game(what, to=90):
+    "waits for the window of a game that somebody else started"
+    e = time.time() + to
+    while time.time() < e:
+        W.pid = pid() or 0
+        if W.pid and W.find(): say('GAME', what, 'pid', W.pid, 'window', dict(W.b)); time.sleep(5); return True
+        time.sleep(.5)
+    say('NO GAME', what); return False
+def gone(what, to=25):
+    e = time.time() + to
+    while time.time() < e and pid(): time.sleep(.3)
+    say('AFTER', what, 'the program is', 'STILL THERE' if pid() else 'gone'); time.sleep(2); desk('after-' + what.replace(' ', '-')); say('Terminal says:', terminal()[-700:]); logtail()
+def title(k):
+    "a click on the red, yellow or green button of the title bar"
+    W.find(); screen_click(W.b['X'] + dict(red=20, yellow=40, green=60)[k], W.b['Y'] + 14)
+def match(what='match'):
+    back.focus(W); click(272, 159); click(1068, 601); e = time.time() + 150
+    while time.time() < e:
+        if not pid(): return say('GAME GONE while loading')
+        z = ocr.read(W.shot())
+        if z['ok']: say('MATCH stands, clock', z['t']); time.sleep(2); shot(what); return True
+        time.sleep(.5)
+    shot('x-no-match'); say('MATCH not read'); return True
+def clock(): z = ocr.read(W.shot()); return z['t'] if z['ok'] else z['raw'][-40:]
+def scene(f):
+    say('SCENE', f.__name__, '-', f.__doc__)
+    try: f()
+    except Exception: say('ERROR', traceback.format_exc()); desk('x-error')
+# ----
+def rights():
+    "what this machine lets a script do"
+    sh('sw_vers'); sh('system_profiler', 'SPDisplaysDataType'); sh('spctl', '--status'); sh('csrutil', 'status'); sh('defaults', 'read', '-g', 'com.apple.keyboard.fnState')
+    say('may post events', Q.CGPreflightPostEventAccess(), 'may take pictures', Q.CGPreflightScreenCaptureAccess()); say('screen', back.screen()); desk('screen-at-first'); back.widen(); say('screen', back.screen())
+    say('System Events:', back.osa('tell application "System Events" to get name of every process whose visible is true')); say('Finder:', back.osa('tell application "Finder" to get name of startup disk')); say('Terminal:', back.osa('tell application "Terminal" to get name'))
+    say('asks:', dialogs()); desk('screen-wide'); say('windows', windows())
+def unpack():
+    "marked as a download, then opened as by a double-click"
+    global ZIP, FOLDER
+    sh('sudo', 'spctl', '--global-enable'); sh('spctl', '--status')
+    mark = '0083;%x;Safari;5A1C0E2B-1111-4222-8333-444455556666' % int(time.time()); z = DOWN / ZIP.name; DOWN.mkdir(exist_ok=True); ZIP.rename(z); ZIP = z; sh('xattr', '-w', 'com.apple.quarantine', mark, z); sh('xattr', '-l', z)
+    before = set(DOWN.iterdir()); sh('open', z); e = time.time() + 300; size = -1
+    while time.time() < e:
+        time.sleep(4); new = [x for x in DOWN.iterdir() if x not in before and x.is_dir()]
+        if new and not windows_of('Archive Utility'):
+            s = sum(x.stat().st_size for x in new[0].rglob('*') if x.is_file())
+            if s == size: break
+            size = s
+    say('new in Downloads', [x.name for x in new]); FOLDER = new[0]; sh('ls', '-la', FOLDER); inner = [x for x in FOLDER.iterdir() if x.is_dir()]
+    if not (FOLDER / 'play.command').exists() and inner: say('one folder deeper:', inner[0].name); FOLDER = inner[0]; sh('ls', '-la', FOLDER)
+    for f in ('play.command', 'space-scuffle', 'README.txt'): sh('xattr', '-l', FOLDER / f)
+    sh('open', DOWN); time.sleep(3); desk('finder'); print((FOLDER / 'README.txt').read_text(), flush=True)
+def windows_of(n): return [w for w in windows() if w[0] == n]
+def refused():
+    "play.command opened with the mark still on it; the box; what System Settings offers"
+    sh('open', FOLDER / 'play.command'); time.sleep(12); desk('refused'); say('windows', windows()); n = dialogs('Done'); time.sleep(2)
+    if not n: say('NO BOX'); dialogs('OK')
+    if pid(): say('IT STARTED WITH THE MARK ON'); return game('marked') and (title('red'), gone('marked start'))
+    sh('open', 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security'); time.sleep(8); desk('privacy-and-security'); w = windows_of('System Settings')
+    if w: back.osa('tell application "System Events" to set frontmost of process "System Settings" to true'); W.at = (w[0][3] + w[0][5] * .7, w[0][4] + w[0][6] * .6); W.mouse(Q.kCGEventMouseMoved, 0); [(Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateScrollWheelEvent(None, Q.kCGScrollEventUnitLine, 1, -10)), time.sleep(.1)) for _ in range(20)]; time.sleep(2); desk('privacy-and-security-end')
+    back.osa('tell application "System Settings" to quit')
+def unmark():
+    "Terminal, the typed words, the folder drawn into the window, Return"
+    sh('open', '-a', 'Terminal'); time.sleep(4); t = windows_of('Terminal'); say('Terminal', t)
+    sh('open', FOLDER.parent); time.sleep(3); say(back.osa(f'tell application "Finder"\nset bounds of front window to {{1000, 60, 1700, 560}}\nset current view of front window to icon view\nend tell')); time.sleep(2)
+    p = back.osa(f'tell application "Finder" to get position of (POSIX file "{FOLDER}" as alias)'); say('the folder stands at', p, 'windows', windows())
+    back.osa('tell application "Terminal" to activate'); back.osa('tell application "Terminal" to set bounds of front window to {40, 60, 900, 560}'); time.sleep(1); back.osa('tell application "System Events" to keystroke "xattr -dr com.apple.quarantine "'); time.sleep(1); desk('typed')
+    m = re.findall(r'-?\d+', p); f = windows_of('Finder')
+    if len(m) == 2 and f:
+        x, y = f[0][3] + int(m[0]), f[0][4] + 52 + int(m[1]); say('drag from', x, y); W.at = (x, y); W.mouse(Q.kCGEventMouseMoved, 0); time.sleep(.5); W.button(1, 1); time.sleep(.8)
+        for k in range(1, 41): W.at = (x + (400 - x) * k / 40, y + (300 - y) * k / 40); W.mouse(Q.kCGEventLeftMouseDragged, 0); time.sleep(.04)
+        time.sleep(1); desk('dragging'); W.button(1, 0); time.sleep(1.5)
+    t = terminal(); say('Terminal says', t[-300:]); desk('dragged')
+    if FOLDER.name not in t: say('THE DRAG DID NOT TAKE; the path is typed'); back.osa('tell application "Terminal" to activate'); back.osa(f'tell application "System Events" to keystroke "\\"{FOLDER}\\""'); time.sleep(1)
+    back.osa('tell application "Terminal" to activate'); time.sleep(.5); key('Return'); time.sleep(4); say('Terminal says', terminal()[-400:]); desk('unmarked')
+    for f in ('play.command', 'space-scuffle', 'README.txt', 'assets'): say('mark on', f, ':', sh('xattr', '-l', FOLDER / f, quiet=True) or 'none')
+def first():
+    "play.command by a double-click; the first screen, Controls, typing; the red button"
+    say('settings folder before', CONF.exists()); sh('open', FOLDER / 'play.command')
+    if not game('play.command'): desk('x-no-game'); dialogs(); say('Terminal says', terminal()[-900:]); return
+    say('in front', W.active()); desk('first-start'); dialogs(); im = shot('first-screen'); logtail(40); back.focus(W); click(262, 601); time.sleep(1); shot('controls'); say('golden?'); key('Escape'); time.sleep(1); shot('after-escape')
+    click(640, 159); time.sleep(1); shot('host-page'); click(640, 261); key('a', 'cmd'); time.sleep(.3)
+    for c in 'ada': key(c)
+    key('c', 'shift'); time.sleep(1); shot('typed-name-after-cmd-a'); key('a', 'ctrl'); [key(c) for c in 'eva']; time.sleep(1); shot('typed-name-after-ctrl-a'); click(1068, 601); time.sleep(4); shot('hosting'); desk('hosting-desk'); say('asks:', dialogs()); say('windows', windows())
+    title('red'); gone('red button while hosting')
+def quit_():
+    "Cmd+Q in the first screen, then a match alone with Cmd+Q and one with the red button"
+    for what in ('start screen', 'match', 'match red'):
+        sh('open', FOLDER / 'play.command')
+        if not game(what): desk('x-no-game'); continue
+        back.focus(W)
+        if what != 'start screen' and not match(what.replace(' ', '-')): title('red'); continue
+        if what == 'match': window(); keys()
+        if not pid(): gone(what); continue
+        back.focus(W); title('red') if what.endswith('red') else key('q', 'cmd'); gone('leaving ' + what)
+def state(what): say('STATE', what, 'clock', clock() if W.find() else '-', 'window', W.b and dict(W.b), 'front', W.active(), 'minimised', W.iconic()); [say('   ', l[:200]) for l in logs()[-1].read_text(errors='replace').splitlines() if 'Window:' in l][-1:]
+def window():
+    "full screen by the green button and by Ctrl+Cmd+F, back, minimise by the yellow button and Cmd+M, hide by Cmd+H, sizes"
+    say(window.__doc__); state('before'); title('green'); time.sleep(5); desk('green'); state('full'); key('f', 'ctrl', 'cmd'); time.sleep(5); desk('green-back'); state('back')
+    key('f', 'ctrl', 'cmd'); time.sleep(5); state('full by keys'); W.at = (1919, 500); W.mouse(Q.kCGEventMouseMoved, 0); time.sleep(3); desk('full-right-edge'); W.at = (900, 0); W.mouse(Q.kCGEventMouseMoved, 0); time.sleep(3); desk('full-top-edge'); W.at = (900, 1079); W.mouse(Q.kCGEventMouseMoved, 0); time.sleep(3); desk('full-bottom-edge'); W.at = (900, 500); W.mouse(Q.kCGEventMouseMoved, 0)
+    key('f', 'ctrl', 'cmd'); time.sleep(5); title('yellow'); time.sleep(4); desk('yellow'); state('minimised'); say(back.focus(W)); time.sleep(3); state('restored'); shot('restored'); key('m', 'cmd'); time.sleep(3); state('Cmd+M'); back.focus(W); time.sleep(2); key('h', 'cmd'); time.sleep(3); desk('cmd-h'); state('Cmd+H'); back.focus(W); time.sleep(2); state('shown')
+    for w, h in ((1600, 900), (801, 451), (400, 300), (1280, 720)): say(W.resize(w, h)); time.sleep(3); shot(f'size-{w}x{h}'); say([l for l in logs()[-1].read_text(errors='replace').splitlines() if 'Window:' in l][-1:])
+def keys():
+    "the keys of the Controls page that macOS may keep"
+    say(keys.__doc__); sh('defaults', 'read', 'com.apple.symbolichotkeys'); back.focus(W); W.move(640, 300); time.sleep(1); shot('keys-before')
+    for k, m in (('i', ('ctrl',)), ('1', ('ctrl',)), ('Right', ()), ('Down', ()), ('Right', ('ctrl',)), ('Up', ('ctrl',)), ('Down', ('ctrl',)), ('F1', ('ctrl',)), ('F2', ('ctrl',)), ('F3', ('ctrl',)), ('F4', ('ctrl',)), ('F1', ()), ('F2', ()), ('F3', ()), ('F4', ()), ('F5', ()), ('BackSpace', ()), ('space', ('ctrl',)), ('Tab', ('cmd',))):
+        n = '+'.join((*m, k)); key(k, *m, hold=.5 if k in ('Right', 'Down', 'Up') and not m else .15); time.sleep(1.8); say('KEY', n, 'front', W.active(), 'windows', [w[:2] for w in windows()][:4]); desk('key-' + n)
+        if not W.active(): key('Escape'); time.sleep(1); back.focus(W); time.sleep(1); say('  back in front', W.active())
+    W.key('ctrl', 1); time.sleep(.3); click(500, 300); W.key('ctrl', 0); time.sleep(1); shot('ctrl-click')
+def retina():
+    "a second screen with two pixels to the point, made for this test"
+    import objc; from Foundation import NSBundle
+    D, S, M, V = (objc.lookUpClass(n) for n in ('CGVirtualDisplayDescriptor', 'CGVirtualDisplaySettings', 'CGVirtualDisplayMode', 'CGVirtualDisplay')); d = D.alloc().init(); d.setName_('Retina'); d.setMaxPixelsWide_(2880); d.setMaxPixelsHigh_(1800); d.setSizeInMillimeters_(Q.CGSizeMake(300, 190)); d.setProductID_(0x1234); d.setVendorID_(0x3456); d.setSerialNum_(1)
+    global KEEP; v = V.alloc().initWithDescriptor_(d); s = S.alloc().init(); s.setHiDPI_(1); s.setModes_([M.alloc().initWithWidth_height_refreshRate_(1440, 900, 60.0)]); say('applied', v.applySettings_(s), 'id', v.displayID()); KEEP = (v, s, d); time.sleep(4)
+    n = v.displayID(); b = Q.CGDisplayBounds(n); m = Q.CGDisplayCopyDisplayMode(n); say('bounds', b, 'mode', m and (Q.CGDisplayModeGetWidth(m), Q.CGDisplayModeGetPixelWidth(m)))
+    sh('open', FOLDER / 'play.command')
+    if not game('retina'): return desk('x-no-game')
+    say('to the other screen', W.place(int(b.origin.x) + 60, int(b.origin.y) + 60)); time.sleep(5); shot('retina-first-screen'); logtail(6); back.focus(W)
+    if match('retina-match'): time.sleep(5); state('retina'); title('green'); time.sleep(6); shot('retina-full'); state('retina full'); key('f', 'ctrl', 'cmd'); time.sleep(4)
+    key('q', 'cmd'); gone('retina')
+for f in (rights, unpack, refused, unmark, first, quit_, retina): scene(f)
+if pid(): os.kill(pid(), 9)
+sh('ls', '-la', CONF); (OUT / 'player-logs').mkdir(exist_ok=True); [sh('cp', x, OUT / 'player-logs', quiet=True) for x in CONF.glob('*')]; say('end'); os._exit(0)
