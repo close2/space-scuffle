@@ -1,4 +1,4 @@
-"""mac-1, run 1: what a script may do on GitHub's Mac, then the way of a player from the marked zip file to the first match, alone.
+"""mac-2 (from mac-1): what a script may do on GitHub's Mac, then the way of a player from the marked zip file to the first match, alone.
 way.py ZIP OUT"""
 import os, re, subprocess as sp, sys, time, traceback
 from pathlib import Path
@@ -138,9 +138,35 @@ def quit_():
         if not game(what): desk('x-no-game'); continue
         back.focus(W)
         if what != 'start screen' and not match(what.replace(' ', '-')): title('red'); continue
-        if what == 'match': window(); keys()
         if not pid(): gone(what); continue
         back.focus(W); title('red') if what.endswith('red') else key('q', 'cmd'); gone('leaving ' + what)
+def words(): return [l for l in terminal().splitlines() if l.strip()]
+def killed_():
+    "a match alone is killed; the words of play.command, and what they say to do, done"
+    sh('open', FOLDER / 'play.command')
+    if not game('to be killed') or not match('kill'): return
+    os.kill(pid(), 9); gone('kill'); sh('open', '-a', 'Terminal'); time.sleep(2); desk('kill-terminal'); T = words(); k = next((n for n, l in enumerate(T) if 'stopped by itself' in l), 0); say('WORDS'); [say('  >', l) for l in T[max(0, k - 4):]]
+    x = logs()[-1].read_text(errors='replace'); say('user in the log:', [w for w in ('/Users/', HOME.name) if w in x])
+    f = next((l for l in T if l.startswith('~/')), None); say('the file it names', f, 'is the newest:', f and Path(f).expanduser() == logs()[-1]); goto(f or '~/Library/Application Support/space-scuffle', 'named-file')
+def goto(line, name):
+    "Finder, Go, Go to Folder, the line pasted, Return"
+    sp.run(['pbcopy'], input=line, text=True); sh('open', '-a', 'Finder'); time.sleep(2); key('g', 'shift', 'cmd'); time.sleep(2); key('a', 'cmd'); key('v', 'cmd'); time.sleep(2); desk('goto-' + name); key('Return'); time.sleep(3); desk('gone-to-' + name)
+    say('Finder shows', back.osa('tell application "Finder" to get POSIX path of (target of front window as alias)'), 'chosen', back.osa('tell application "Finder" to get name of every item of (get selection)'))
+def readme_folder():
+    "README's line about the folder of the logs, followed"
+    goto('~/Library/Application Support/space-scuffle', 'folder'); say('without the space at the end:', sh('xattr', '-dr', f'com.apple.quarantine{FOLDER}', quiet=True)[:300])
+def anyway():
+    "README's other way: the mark set again, refused, Done, System Settings, Privacy & Security, Open Anyway; a question for a password is not answered"
+    m = '0083;%x;Safari;5A1C0E2B-1111-4222-8333-444455556677' % int(time.time()); sh('xattr', '-w', 'com.apple.quarantine', m, FOLDER / 'play.command'); sh('xattr', '-w', 'com.apple.quarantine', m, FOLDER / 'space-scuffle')
+    for n in range(1, 4):
+        sh('open', FOLDER / 'play.command', to=15) if n == 1 else None; time.sleep(3); desk(f'anyway-refused-{n}')
+        if not dialogs('Done'): say('NO BOX', n); break
+        time.sleep(1); sh('open', 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security'); time.sleep(8); desk(f'anyway-settings-{n}')
+        r = back.osa('tell application "System Events" to tell process "System Settings"\nset frontmost to true\nrepeat with e in (entire contents of window 1)\ntry\nif class of e is button and (name of e as text) contains "Anyway" then return (position of e as list) & (size of e as list)\nend try\nend repeat\nreturn "none"\nend tell', to=90); say('the button stands at', r); v = [int(x) for x in re.findall(r'-?\d+', r)]
+        if len(v) != 4: return
+        screen_click(v[0] + v[2] // 2, v[1] + v[3] // 2); time.sleep(4); desk(f'anyway-pressed-{n}'); say('windows', windows()); dialogs('Open Anyway'); time.sleep(5); desk(f'anyway-box-{n}'); w = windows(); say('windows', w); dialogs()
+        if any(x[0] == 'SecurityAgent' or 'uthenticat' in str(x[0]) for x in w): say('IT ASKS FOR THE PASSWORD: not answered'); key('Escape'); return
+        if pid(): say('IT STARTED', n); game('anyway'); title('red'); gone('open anyway'); return
 def state(what): say('STATE', what, 'clock', clock() if W.find() else '-', 'window', W.b and dict(W.b), 'front', W.active(), 'minimised', W.iconic()); [say('   ', l[:200]) for l in logs()[-1].read_text(errors='replace').splitlines() if 'Window:' in l][-1:]
 def window():
     "full screen by the green button and by Ctrl+Cmd+F, back, minimise by the yellow button and Cmd+M, hide by Cmd+H, sizes"
@@ -167,24 +193,25 @@ def retina():
     key('q', 'cmd'); gone('retina'); v.kill()
 def hover(x, y, secs=2.5): W.at = (x, y); W.mouse(Q.kCGEventMouseMoved, 0); time.sleep(secs)
 def second():
-    "camera places by Ctrl+F1 to F4; full screen and back by the button at the top edge and by Globe+F; the small window minimised, hidden, resized; the red button"
+    "four camera places by Shift+F1 to F4, left, recalled out of order; the menu's and the setup's list of keys in several sizes"
     back.widen(); sh('open', FOLDER / 'play.command')
-    if not game('second') or not match('second'): return desk('x-no-game')
+    if not game('second'): return desk('x-no-game')
+    back.focus(W); click(262, 601); time.sleep(1); shot('controls-1280x720')
+    for w, h in ((1600, 900), (960, 540)): say(w, h, W.resize(w, h)); time.sleep(3); shot(f'controls-{w}x{h}')
+    say(W.resize(1280, 720)); time.sleep(3); shot('controls-1280x720-again'); key('Escape'); time.sleep(1)
+    if not match('second'): return
     back.focus(W); spots = ((25, 575), (150, 575), (25, 700), (150, 690))
     for k, p in enumerate(spots, 1):
-        click(*p); W.move(640, 300); time.sleep(.5); key(f'F{k}', 'ctrl'); time.sleep(1.2); desk(f'stored-F{k}'); say('front', W.active()); key('Escape'); time.sleep(.6); shot(f'after-escape-F{k}'); back.focus(W); click(640, 400)
-    click(90, 632); W.move(640, 300)
-    for k in range(1, 5): key(f'F{k}'); time.sleep(1); shot(f'recalled-F{k}')
-    title('green'); time.sleep(5); desk('full'); state('full'); hover(900, 0); desk('top-edge'); screen_click(54, 38); time.sleep(5); desk('back-by-green'); state('back by the green button')
-    if W.b['Width'] < 1900:
-        W.post(Q.CGEventCreateKeyboardEvent(None, 3, True), Q.kCGEventFlagMaskSecondaryFn); W.post(Q.CGEventCreateKeyboardEvent(None, 3, False), Q.kCGEventFlagMaskSecondaryFn); time.sleep(5); state('Globe+F')
-        if W.b['Width'] > 1900: hover(900, 0); screen_click(54, 38); time.sleep(5); state('back again')
-    title('yellow'); time.sleep(4); desk('minimised'); say('minimised', W.iconic(), 'front', W.active()); time.sleep(8); back.focus(W); time.sleep(2); state('restored'); shot('restored')
-    key('m', 'cmd'); time.sleep(3); say('Cmd+M: minimised', W.iconic()); back.focus(W); time.sleep(2); key('h', 'cmd'); time.sleep(4); say('Cmd+H: front', W.active()); desk('hidden'); back.focus(W); time.sleep(2); state('shown again')
-    for w, h in ((1600, 900), (801, 451), (400, 300), (1280, 720)): say(w, h, W.resize(w, h)); time.sleep(3); shot(f'size-{w}x{h}')
-    key('w', 'cmd'); time.sleep(3); say('Cmd+W: the program is', 'there' if pid() else 'gone'); title('red') if pid() else None; gone('red')
+        click(*p); W.move(640, 300); time.sleep(.5); key(f'F{k}', 'shift'); time.sleep(1.2); desk(f'stored-F{k}'); say('front', W.active(), 'clock', clock()); back.focus(W)
+    click(90, 632); W.move(640, 300); time.sleep(.6); shot('left-all')
+    for k in (3, 1, 4, 2): key(f'F{k}'); time.sleep(1); im = shot(f'recalled-F{k}'); say('F', k, 'clock', clock())
+    click(150, 575); W.move(640, 300); key('F1', 'shift'); time.sleep(.6); click(90, 632); W.move(640, 300); time.sleep(.6); key('F1'); time.sleep(1); shot('F1-stored-anew')
+    click(1245, 12); time.sleep(1.5); shot('menu-1280x720')
+    for w, h in ((1600, 900), (1280, 720)): say(w, h, W.resize(w, h)); time.sleep(3); shot(f'menu-{w}x{h}')
+    key('Escape'); time.sleep(1); title('green'); time.sleep(5); desk('full'); state('full'); key('F2', 'shift'); time.sleep(1); key('F3'); time.sleep(1); desk('full-F3'); key('F2'); time.sleep(1); desk('full-F2'); say('front', W.active())
+    key('q', 'cmd'); gone('Cmd+Q in full screen')
 if ZIP.is_dir(): FOLDER = ZIP; scene(second)
 else:
-    for f in (rights, unpack, refused, unmark, first, quit_, retina): scene(f)
+    for f in (rights, unpack, refused, unmark, first, quit_, killed_, readme_folder, second, anyway): scene(f)
 if pid(): os.kill(pid(), 9)
 sh('ls', '-la', CONF); (OUT / 'player-logs').mkdir(exist_ok=True); [sh('cp', x, OUT / 'player-logs', quiet=True) for x in CONF.glob('*')]; say('end'); os._exit(0)

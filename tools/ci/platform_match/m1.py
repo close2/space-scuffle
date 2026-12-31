@@ -1,5 +1,5 @@
-"""mac-1: matches of two copies of the package on GitHub's Mac. m1.py PACKAGE OUT --scenes a,b"""
-import argparse, os, re, shutil, subprocess as sp, sys, threading, time
+"""mac-2 (from mac-1): matches of two copies of the package on GitHub's Mac. m1.py PACKAGE OUT --scenes a,b"""
+import argparse, os, re, signal, shutil, subprocess as sp, sys, threading, time
 from pathlib import Path
 import back, ocr
 import numpy as np
@@ -12,7 +12,24 @@ NAMES = dict(h='Ada', j='Ben'); GO = (1068, 601); SPOT = (620, 280); procs, wins
 def say(*x): print(time.strftime('%H:%M:%S', time.gmtime()) + '.%03d' % (time.time() % 1 * 1000), '%7.1f' % (time.time() - T0), *x, flush=True)
 def W(s): time.sleep(s * a.slow)
 def log(s): return (OUT / f'client-{s}{runs[s]}.log').read_text(encoding='utf-8', errors='replace')
-def client(s, address=None, extra=(), mode=('--play',), keep=False, volume=None):
+class Game:
+    "a game started by the package's own start file, whose words go into the client's log"
+    def __init__(s, c, **k): s.sh = sp.Popen(c, **k); s.pid = 0; s.returncode = None
+    def look(s):
+        if not s.pid:
+            r = sp.run(['pgrep', '-P', str(s.sh.pid), '-x', 'space-scuffle'], capture_output=True, text=True).stdout.split(); s.pid = int(r[0]) if r else 0
+        return s.pid
+    def poll(s): s.returncode = s.sh.poll(); return s.returncode
+    def wait(s, to=None): s.returncode = s.sh.wait(to); return s.returncode
+    def kill9(s): os.kill(s.pid, signal.SIGKILL)
+    def kill(s):
+        "the start file first, so that it adds nothing to a log"
+        s.sh.kill()
+        if s.look():
+            try: os.kill(s.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+START = 'play.command' if back.OS == 'mac' else 'play'
+def client(s, address=None, extra=(), mode=(), keep=False, volume=None):
     home = OUT / f'home-{s}{ROUND[0]}'; e = dict(os.environ, RUST_BACKTRACE='1', NO_COLOR='1', **ENV[s]); runs[s] += 1; mark[s] = 0
     conf = {'win': home, 'mac': home / 'Library/Application Support', 'x11': home / '.config'}[back.OS] / 'space-scuffle'
     if back.OS == 'win': e.update(APPDATA=str(home), LOCALAPPDATA=str(home / 'local'))
@@ -22,10 +39,12 @@ def client(s, address=None, extra=(), mode=('--play',), keep=False, volume=None)
         text.update(dict(map=f'maps/{a.map}.scmap.ron', port=str(a.port)) if s == 'h' else dict(address=address))
         if volume: text['volume'] = volume
         (conf / 'settings.ron').write_text('{\n' + ''.join(f'    "{k}": "{v}",\n' for k, v in text.items()) + '}')
-    exe = a.package / ('space-scuffle.exe' if back.OS == 'win' else 'space-scuffle')
+    exe = a.package / START
     c = [str(exe), *mode, '--net-record', str(OUT / f'rec-{s}')] + a.client + list(extra)
-    b = time.time(); procs[s] = sp.Popen(c, cwd=a.package, env=e, stdin=sp.DEVNULL, stdout=open(OUT / f'client-{s}{runs[s]}.log', 'wb'), stderr=sp.STDOUT)
-    w = back.Win(procs[s].pid); wins[s] = w
+    b = time.time(); procs[s] = Game(c, cwd='/', env=e, stdin=sp.DEVNULL, stdout=open(OUT / f'client-{s}{runs[s]}.log', 'wb'), stderr=sp.STDOUT)
+    q = procs[s]; e = time.time() + 30
+    while not q.look() and time.time() < e: time.sleep(.1)
+    w = back.Win(q.pid); wins[s] = w
     if not until(f'window {s}', lambda: 'Settings are kept' in log(s) and w.find(), 180): desktop('d-no-window'); finish(2)
     say('START', s, 'window and settings after %.2f s' % (time.time() - b)); desktop(f'd-start-{s}{runs[s]}')
     W(3); w.place(*((0, 0) if s == 'h' else SPOT)); W(1); say('window', s, 'size', w.size(), 'at', w.org(), 'focus', back.focus(w))
@@ -175,7 +194,7 @@ def run(secs):
     "both windows minimised, so that the match goes at its own speed"
     for s in 'hj': wins[s].minimise()
     time.sleep(secs * (.4 if a.quick else 1))
-def offered(s='j'): return next((g for g in golds(wins[s].shot()) if g[2] > 200 and g[1] < 560 and g[0] < 1000), None)
+def offered(s='j'): return next((g for g in golds(wins[s].shot()) if g[2] > 200 and 200 < g[1] < 560 and g[0] < 1000), None)
 def nothing(s):
     "a click on empty ground: nothing is chosen any more"
     back.focus(wins[s]); mouse(s, 1050, 470) if s == 'j' else mouse(s, 640, 480)
@@ -199,7 +218,7 @@ def back_again(tp=None, host=True):
         if offered() and time.time() > k + 25: say('OFFERED AGAIN'); shot('x-offered-again', 'j'); return
         time.sleep(2)
 
-HOSTAT = ('--net-host-address', f'127.0.0.1:{a.port}'); bots = {}
+HOSTAT = () if back.OS == 'mac' else ('--net-host-address', f'127.0.0.1:{a.port}'); bots = {}
 def logs(s, n=0):
     d = OUT / f'home-{s}{ROUND[0]}' / {'mac': 'Library/Application Support', 'x11': '.config'}[back.OS] / 'space-scuffle'; L = sorted(d.glob('log-*.txt')); say('LOG FILES of', s, [x.name for x in L]); t = L[-1].read_text(errors='replace') if L else ''
     keep = [l for l in t.splitlines() if re.search(r'AdapterInfo|Window:|match|player|WARN|ERROR|session|side ', l, re.I)]; [say('  |', l[:300]) for l in (keep[-n:] if n else keep)]
@@ -236,14 +255,15 @@ def whole():
         bots[s] = sp.Popen([sys.executable, '-u', str(Path(__file__).parent / 'bot.py')], env=e, cwd=Path(__file__).parent, stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(OUT / f'bot-{s}.log', 'w'), text=True, encoding='utf-8')
     b = time.time(); last = 0; n = 1; goal = a.minutes * 60; k = 0; met = 0; SPOTS = [(81.5, 82.5), (81, 88), (73, 87), (70, 92), (63, 92), (87, 71), (92, 74), (78, 74), (67, 80), (72, 72), (90, 90), (65, 90)]
     while time.time() < b + a.wall and not over():
-        for s, secs in (('h', 26 if last < goal else 10), ('j', 16 if last < goal else 5)):
+        for s, secs in (('h', 30 if last < goal else 10), ('j', 16 if last < a.idle else 0)):
+            if not secs: continue
             r = ask(s, f'turn {secs}'); m = re.match(r'done (\S+) (\d+) (-?\d+) (.*)', r)
             if m and int(m[3]) > 0: last = int(m[3])
             say(s, r, '| game/wall %.2f' % (last / max(1, time.time() - b)))
             if any(q.poll() is not None for q in procs.values()): return say('CLIENT GONE', {s: q.poll() for s, q in procs.items()})
         if last >= n * 60: shot(f'whole-minute{n}'); n = last // 60 + 1
         if last >= goal and not over():
-            if not met: met = 1; say('both armies to the middle', ask('h', "do amove(48,48); key('F1')"), ask('j', "do amove(48,48); key('F1')")); [(W(5), ask('h', "do look(48,48)"), shot(f'fight-{i}')) for i in range(5)]; continue
+            if not met and a.weak: met = 1; say('both armies to the middle', ask('h', "do amove(48,48); key('F1')"), ask('j', "do amove(48,48); key('F1')")); [(W(5), ask('h', "do look(48,48)"), shot(f'fight-{i}')) for i in range(5)]; continue
             x, z = SPOTS[k % len(SPOTS)]; k += 1; say('Ada attacks', x, z, ask('h', f"do amove({x},{z}); look({x},{z})"))
             if k > 3 and k % 2: say('Space, and there', ask('h', "do key('F5'); key('space'); W(.6); key('q'); W(.2); cl(640,300)")); W(6); shot(f'attack-{k}', 'h')
     if not over(): say('NO END BY DESTRUCTION: Ben gives up'); sure_surrender()
@@ -259,40 +279,45 @@ def surrendered():
     wins['j'].minimise(); pace('Ben minimised', 45); shot('ben-was-minimised'); wins['h'].minimise(); wins['j'].minimise(); time.sleep(40); shot('both-were-minimised'); say('clocks', both())
     back.focus(wins['j']); wins['j'].key('cmd', 1); wins['j'].key('h', 1); time.sleep(.1); wins['j'].key('h', 0); wins['j'].key('cmd', 0); pace('Ben hidden by Cmd+H', 40)
     shot('sur-before'); [mark.update({s: len(log(s))}) for s in 'hj']; sure_surrender(); result('sur')
-def leaves(tag, how):
+NAME = os.environ.get('USER') or Path.home().name
+def tail(s, what, n=9):
+    "the newest log of s, its last lines word for word, and whether a user's name is in it"
+    d = OUT / f'home-{s}{ROUND[0]}' / {'mac': 'Library/Application Support', 'x11': '.config'}[back.OS] / 'space-scuffle'; L = sorted(d.glob('log-*.txt'))
+    x = L[-1].read_text(errors='replace'); say('LOG', what, s, [f.name for f in L], 'files beside it', sorted(f.name for f in d.iterdir() if f not in L)); [say('  |', l[:300]) for l in x.splitlines()[-n:]]
+    say('  words that name the user:', [w for w in ('/Users/', '/home/', NAME, NAMES[s], 'Jürgen') if w in x]); (OUT / f'log-{what}-{s}.txt'.replace(' ', '-')).write_text(x)
+def said(s):
+    "what the start file has written after the game's own words"
+    x = log(s).splitlines(); k = [n for n, l in enumerate(x) if not re.match(r'\S*\d{4}-\d\d-\d\dT', l)]; say('START FILE of', s, 'says:'); [say('  >', x[n][:400]) for n in k if x[n].strip()]
+def cmd_q(s): w = wins[s]; w.key('cmd', 1); time.sleep(.1); w.key('q', 1); time.sleep(.1); w.key('q', 0); w.key('cmd', 0)
+def red(s):
+    w = wins[s]; w.find(); w.at = (w.b['X'] + 20, w.b['Y'] + 14); w.mouse(back.Q.kCGEventMouseMoved, 0); time.sleep(.5); w.button(1, 1); time.sleep(.1); w.button(1, 0)
+def closes(s): wins[s].raise_(); sp.run(['xdotool', 'key', 'alt+F4'])
+def leaves(tag, s, how):
+    "s closes the game in the match; what the other one reads; the log; what the next start of s offers"
+    o = 'j' if s == 'h' else 'h'
     if not begin(tag, 'twin_terraces'): return
-    time.sleep(15); shot(tag + '-before'); draw('j'); W(1); t = time.time(); how()
-    e = time.time() + 20
-    while procs['j'].poll() is None and time.time() < e: time.sleep(.1)
-    say('Ben\'s program:', procs['j'].poll(), 'after %.1f s' % (time.time() - t)); procs.pop('j') if procs['j'].poll() is not None else None
-    watch('h', lambda: False, 14); shot(tag + '-host', 'h'); [logs(s) for s in 'hj']
-def cmd_q(): w = wins['j']; w.key('cmd', 1); time.sleep(.1); w.key('q', 1); time.sleep(.1); w.key('q', 0); w.key('cmd', 0)
-def red():
-    w = wins['j']; w.find(); w.at = (w.b['X'] + 20, w.b['Y'] + 14); w.mouse(back.Q.kCGEventMouseMoved, 0); time.sleep(.5); w.button(1, 1); time.sleep(.1); w.button(1, 0)
-def closed():
-    "Ben closes his window with the red button"
-    leaves('red', red if back.OS == 'mac' else lambda: procs['j'].terminate())
-def quits():
-    "Ben presses Cmd+Q; if his game then offers the way back, he takes it"
-    leaves('cmdq', cmd_q if back.OS == 'mac' else lambda: procs['j'].terminate())
-    if 'j' in procs: return
-    client('j', keep=True); W(3); g = offered(); say('OFFERED the way back:', g); shot('cmdq-ben-again')
-    if g: step('j', g[0], g[1], lambda: not offered(), 'Back into the match'); [(time.sleep(6), shot(f'cmdq-back-{n}')) for n in range(4)]; logs('j')
-def killed():
-    "Ben's program is killed in the match and comes back; then he gives up"
-    if not begin('kill', 'twin_terraces'): return
-    for s in 'hj': workers(s, MINE[s])
-    time.sleep(40); shot('kill-before'); q = procs.pop('j'); q.kill(); q.wait(); say('KILLED j'); draw('h'); W(6); shot('kill-host-waits', 'h')
-    runs_keep = ROUND[0]; client('j', keep=True); g = until('the offer', offered, 60); W(1); shot('kill-offer', 'j')
+    time.sleep(15); shot(tag + '-before'); draw(s); W(1); t = time.time(); how(s) if back.OS == 'mac' else closes(s); e = time.time() + 20
+    while procs[s].poll() is None and time.time() < e: time.sleep(.1)
+    say(NAMES[s] + "'s program: code", procs[s].poll(), 'after %.1f s' % (time.time() - t))
+    if procs[s].poll() is None: return say('IT DID NOT CLOSE')
+    said(s); procs.pop(s); tail(s, tag + ' closed'); draw(o); W(6); shot(tag + '-other-reads', o); tail(o, tag + ' other', 4)
+    client(s, keep=True, extra=HOSTAT if s == 'h' else ()); W(4); draw(s); W(1); say('OFFERED after', tag, ':', offered(s)); shot(tag + '-next-start', s); tail(s, tag + ' next start', 3)
+def killed(tag, s):
+    "the game of s is killed in the match and comes back by the offer; then Ben gives up"
+    o = 'j' if s == 'h' else 'h'
+    if not begin(tag, 'twin_terraces'): return
+    for x in 'hj': workers(x, MINE[x])
+    time.sleep(20); shot(tag + '-before'); q = procs.pop(s); q.kill9(); say('KILLED', s, 'the start file ends with', q.wait(20)); W(1); said(s); tail(s, tag + ' killed', 5); draw(o); W(6); shot(tag + '-other-waits', o)
+    client(s, keep=True, extra=HOSTAT if s == 'h' else ()); draw(s); g = until('the offer', lambda: offered(s), 60); W(1); shot(tag + '-offer', s)
     if not g: return say('NO OFFER')
-    step('j', g[0], g[1], lambda: not offered(), 'Back into the match'); k = time.time()
-    if not until('plays again', lambda: 'Orders take' in log('j') and clock('j') is not None, 200): return shot('x-not-back')
-    say('PLAYS AGAIN %.1f s after Back' % (time.time() - k)); time.sleep(12); shot('kill-back'); say('clocks', both()); time.sleep(10); say('clocks 10 s later', both())
-    [mark.update({s: len(log(s))}) for s in 'hj']; sure_surrender(); result('kill')
+    step(s, g[0], g[1], lambda: not offered(s), 'Back into the match'); k = time.time()
+    if not until('plays again', lambda: 'Orders take' in log(s) and clock(s) is not None, 200): return shot('x-not-back')
+    say('PLAYS AGAIN %.1f s after Back' % (time.time() - k)); time.sleep(8); shot(tag + '-back'); say('clocks', both()); time.sleep(8); say('clocks 8 s later', both())
+    [mark.update({x: len(log(x))}) for x in 'hj']; sure_surrender(); result(tag); tail('h', tag + ' end', 6); tail('j', tag + ' end', 6)
 import traceback
 if back.OS == 'mac': back.widen()
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC); threading.Thread(target=sample, daemon=True).start()
-for name, f in (('whole', whole), ('sur', surrendered), ('red', closed), ('cmdq', quits), ('kill', killed)):
+for name, f in (('hq', lambda: leaves('hq', 'h', cmd_q)), ('jq', lambda: leaves('jq', 'j', cmd_q)), ('hr', lambda: leaves('hr', 'h', red)), ('jr', lambda: leaves('jr', 'j', red)), ('jk', lambda: killed('jk', 'j')), ('hk', lambda: killed('hk', 'h')), ('whole', whole)):
     if name in SC:
         say('SCENE', name, '-', f.__doc__)
         try: f()
