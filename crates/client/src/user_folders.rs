@@ -3,10 +3,10 @@
 //! # Responsibility
 //! [`data`] is where the program puts what it records ([`crate::command_log`]) and [`config`] where
 //! it keeps what the player chose ([`crate::skirmish::settings`]). Both only name a folder: neither
-//! makes it nor looks whether it is there.
+//! makes it nor looks whether it is there. [`shown`] writes a path in them without the user's name.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The folder of this program within each of the user's folders.
 const PROGRAM_FOLDER: &str = "space-scuffle";
@@ -23,6 +23,14 @@ pub fn config() -> Option<PathBuf> {
     of_this_program(config_folder)
 }
 
+/// `path` as a screen may show it: the folder that carries the user's name stands as the package's
+/// start file writes it, `~` on Linux and macOS and `%APPDATA%` on Windows. A path that lies
+/// elsewhere is shown whole.
+#[must_use]
+pub fn shown(path: &Path) -> String {
+    shown_on(std::env::consts::OS, &|name| std::env::var_os(name), path)
+}
+
 /// Reads one variable of the environment.
 type Environment<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
@@ -36,6 +44,23 @@ fn named(environment: Environment<'_>, variable: &str) -> Option<PathBuf> {
     environment(variable)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
+}
+
+/// [`shown`] on the system `os`. It reads the path as text, so it can be told of any system.
+fn shown_on(os: &str, environment: Environment<'_>, path: &Path) -> String {
+    let (variable, sign, separators): (_, _, &[char]) = match os {
+        "windows" => ("APPDATA", "%APPDATA%", &['\\', '/']),
+        _ => ("HOME", "~", &['/']),
+    };
+    let folder = environment(variable).unwrap_or_default();
+    let folder = folder.to_string_lossy();
+    let folder = folder.trim_end_matches(separators);
+    let whole = path.display().to_string();
+    match whole.strip_prefix(folder) {
+        // The separator says that the folder itself is meant, not one whose name begins the same.
+        Some(rest) if !folder.is_empty() && rest.starts_with(separators) => format!("{sign}{rest}"),
+        _ => whole,
+    }
 }
 
 /// The user's folder for data on the system `os`.
@@ -111,5 +136,37 @@ mod tests {
             [Some(config.clone()), Some(config.clone())]
         );
         assert_eq!(folders("linux", &[]), [None, None]);
+    }
+
+    #[test]
+    fn a_shown_path_does_not_name_the_user() {
+        let shown = |os, variable: &str, folder: &str, path: &str| {
+            let environment = |name: &str| (name == variable).then(|| OsString::from(folder));
+            shown_on(os, &environment, Path::new(path))
+        };
+        for (os, home) in [("linux", "/home/ada"), ("macos", "/Users/ada/")] {
+            let log = format!("{}/settings/log.txt", home.trim_end_matches('/'));
+            assert_eq!(shown(os, "HOME", home, &log), "~/settings/log.txt");
+        }
+        let roaming = r"C:\Users\Ada\AppData\Roaming";
+        let log = r"C:\Users\Ada\AppData\Roaming\space-scuffle\log.txt";
+        assert_eq!(
+            shown("windows", "APPDATA", roaming, log),
+            r"%APPDATA%\space-scuffle\log.txt"
+        );
+        // Elsewhere the path is shown whole: also beside a folder whose name only begins the same,
+        // and where no folder is named.
+        for (folder, path) in [
+            ("/home/ada", "/srv/settings/log.txt"),
+            ("/home/ada", "/home/adam/log.txt"),
+            ("/", "/home/ada/log.txt"),
+            ("", "/home/ada/log.txt"),
+        ] {
+            assert_eq!(shown("linux", "HOME", folder, path), path);
+        }
+        assert_eq!(
+            shown("windows", "APPDATA", roaming, r"D:\log.txt"),
+            r"D:\log.txt"
+        );
     }
 }

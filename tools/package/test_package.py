@@ -134,7 +134,7 @@ class StartAndArchive(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "runs a shell script")
     def test_a_failed_start_ends_in_words_for_a_player(self):
         for system in ("linux", "macos"):
-            for end, code in (("exit 101", 101), ("kill -SEGV $$", 139), ("exit 0", 0)):
+            for end, code in (("exit 101", 101), ("kill -SEGV $$", 139), ("exit 0", 0), ("exit 3", 3)):
                 with self.subTest(system=system, end=end), tempfile.TemporaryDirectory() as directory:
                     start, script, _ = package.START[system]
                     for name, text in ((start, script), (package.NAME, f"#!/bin/sh\n{end}\n")):
@@ -143,6 +143,7 @@ class StartAndArchive(unittest.TestCase):
                     ended = subprocess.run([f"{directory}/{start}"], capture_output=True, text=True, check=False)
                     self.assertEqual(ended.returncode, code)
                     self.assertEqual("If it did not start at all, update" in ended.stderr, code != 0)
+                    self.assert_friend_told_first(ended.stderr, code not in (0, 3))
 
     @unittest.skipIf(os.name == "nt", "runs a shell script")
     def test_a_failed_start_writes_its_code_into_the_log_it_made_and_names_no_older_one(self):
@@ -214,8 +215,14 @@ class StartAndArchive(unittest.TestCase):
             place = f"%APPDATA%\\space-scuffle\\{NEW_LOG}"
             self.assert_words(said, makes, place, str(code), "send us a picture of this window")
             self.assertEqual(f"The game stopped by itself, with code {code}." in said, code != 3, said)
+            self.assert_friend_told_first(said, code != 3)
             self.assertNotIn("rgen", said)
             self.assert_logs(old, new, makes, str(code))
+
+    def assert_friend_told_first(self, said, crashed):
+        """After a crash, and only then, the way back into a match stands before every other word."""
+        self.assertEqual(f"\n{package.FRIEND_WAITS}\nThe game stopped by itself" in said, crashed, said)
+        self.assertEqual(package.FRIEND_WAITS in said, crashed, said)
 
     def assert_words(self, said, makes, place, code, otherwise):
         """What a player reads after a failure: the file at `place`, or what to send `otherwise`."""
@@ -242,6 +249,11 @@ class StartAndArchive(unittest.TestCase):
         source = (ROOT / "crates/client/src/graphics_start.rs").read_text(encoding="utf-8")
         code = re.search(r"NO_GRAPHICS_EXIT_CODE: u8 = (\d+);", source).group(1)
         self.assertIn(f'if "%code%"=="{code}" goto send\r\n', package.START["windows"][1])
+
+    def test_the_friends_game_waits_as_long_as_the_start_file_says(self):
+        source = (ROOT / "crates/lockstep/src/session.rs").read_text(encoding="utf-8")
+        seconds = re.search(r"OUTAGE_LIMIT: Duration = Duration::from_secs\((\d+)\);", source).group(1)
+        self.assertEqual((seconds, "ten minutes" in package.FRIEND_WAITS), ("600", True))
 
 
 if __name__ == "__main__":

@@ -52,6 +52,7 @@ use crate::input_bindings::{CANCEL_KEY, PLAYER_CONTROLS};
 use crate::log_file::LogFile;
 use crate::sound::volume::SoundVolume;
 use crate::unit_haze::UnitHaze;
+use crate::user_folders;
 use crate::LabState;
 
 /// Widest the screen's sheet grows, in points: like every length here, of a 1280 × 720 window.
@@ -350,7 +351,7 @@ impl Screen<'_> {
                 draw_controls_in_columns(ui, &forms, SETUP_CONTROLS);
                 if let Some(log) = log {
                     ui.add_space(forms.points(10.0));
-                    let line = format!("Log of this game: {}", log.path().display());
+                    let line = format!("Log of this game: {}", user_folders::shown(log.path()));
                     ui.label(forms.words(&line, forms::LINE_SIZE, look::TEXT));
                 }
                 ui.min_rect()
