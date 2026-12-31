@@ -6,7 +6,7 @@ matting). It says, for each missing item, which identity and state it is, how th
 must have, where they go, and which command takes them in. From now on that agent makes media on request of this
 project; this page is the request.
 
-**Open now: §0.7, the Levitation Drone's two loads** (2026-12-24). §0.1 to §0.6 are delivered and taken in (`ad53bb80` in the media repository), and the other three workers' loads of §0.7 too (`d112a22b`). The rest of the page was checked on 2026-12-18 and lists almost only delivered work.
+**Nothing of §0 is open** (2026-12-31). §0.1 to §0.6 are delivered and taken in (`ad53bb80` in the media repository), and the workers' loads of §0.7 too (`d112a22b`, the Levitation Drone's `7cb44d33`). The rest of the page was checked on 2026-12-18 and lists almost only delivered work.
 Checked on 2026-12-18 against `main` at `facc46ab` (catalog, atlases, `assets/media/interim_placeholders.ron`) and
 the media repository at `239df1a4` (its `main`); every media commit named below was checked to exist there with the
 subject this page gives it. The first version of this page was checked on 2026-12-16 against `main` at `5ff2d790` and
@@ -21,7 +21,7 @@ analogue), `nocturne_coven` (a fourth faction derived from the Swarm rows).
 ## Contents
 
 0. [The demo's two units](#0-the-demos-two-units-owner-2026-12-21) (taken in) and
-   [§0.7: workers that carry minerals or gas](#07-workers-that-carry-minerals-or-gas-owner-2026-12-23) — **do the `grav_harvester` again**
+   [§0.7: workers that carry minerals or gas](#07-workers-that-carry-minerals-or-gas-owner-2026-12-23) (taken in)
 1. [The rules every clip follows](#1-the-rules-every-clip-follows)
 2. [Mode atlases (sieged, burrowed, cloaked, ...)](#2-mode-atlases)
 3. [Damaged clips](#3-damaged-clips)
@@ -37,7 +37,7 @@ analogue), `nocturne_coven` (a fourth faction derived from the Swarm rows).
 run (variant I of the second round), played at double speed (`assets/catalog/playback_rates.ron`); for the attacks of
 `pulse_bot` and `rhino_beetle` version V2, the raised weapon with its own keyframe `<slug>_attack.png`; for
 `spore_matriarch` (§0.6) the clips with the two broods hanging in front. All four units are baked at 48 pictures per state.
-Nothing of §0.1 to §0.6 is open; the text below stays as the record of the request. §0.7 is the work to do now.
+Nothing of §0.1 to §0.6 is open; the text below stays as the record of the request. §0.7 is delivered and taken in too.
 
 The demo (the showcase video) fields two fighting units: `pulse_bot` (Aegis Pulse Bot,
 automaton_directorate) and `rhino_beetle` (Bombardier Rhino-Beetle, sylvan_swarm, the Zerg analogue). The owner saw
@@ -251,14 +251,11 @@ usual names, keyframes included. The damaged clip stays as it is.
 
 ### 0.7 Workers that carry minerals or gas (owner, 2026-12-23)
 
-**Delivered and taken in** for `welder_drone`, `nectar_worker` and `ghoul_thrall` (media repository `d112a22b`, takes in Q0286):
-their atlases `<slug>-minerals` and `<slug>-gas`, shown while a worker carries and walks.
-
-**Open: `grav_harvester`, both loads.** The delivered clips are not taken in: the load sits below and right of the drone,
-outside the circle a bubble shows, so in the game only a sliver of it is seen. Wanted: two new keyframes and two clips
-(2 takes each), the drone at the same size and place as before, the load **in front of the eye and overlapping the hull**, the
-whole load within 1,000 px of the centre of the 2720 × 1530 keyframe (37 % of its width, also throughout the clip). This
-replaces the `grav_harvester` cell of the table below ("just in front of and below the eye"): the eye may be partly hidden.
+**Delivered and taken in** for all four workers: their atlases `<slug>-minerals` and `<slug>-gas`, shown while a worker carries
+and walks. `welder_drone`, `nectar_worker` and `ghoul_thrall` from media repository `d112a22b` (takes in Q0286);
+`grav_harvester` from `7cb44d33`, asked a second time because the load of the first clips lay below and right of the drone,
+outside the circle a bubble shows. Its new clips carry it in front of the eye, against this table's "just in front of and
+below the eye".
 
 When this was asked, a worker looked the same with and without a load. Wanted: each of the four workers moving with a
 load of minerals and with a load of gas. Google Flow with free credits only: 8 keyframes and 8 clips with 2 takes each, about
