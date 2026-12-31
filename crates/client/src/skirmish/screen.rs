@@ -55,7 +55,7 @@ use crate::unit_haze::UnitHaze;
 use crate::user_folders;
 use crate::LabState;
 
-/// Widest the screen's sheet grows, in points: like every length here, of a 1280 × 720 window.
+/// Width of the screen's sheet, in points: like every length here, of a 1280 × 720 window.
 const SHEET_WIDTH: f32 = 1130.0;
 
 /// Height of the sheet, in points. The wells take what the rows above and below them leave, so the
@@ -265,12 +265,16 @@ pub(super) fn skirmish_setup_screen(
         let window = ui.max_rect();
         forms.backdrop(ui.painter(), window);
         // A window too small for the content scrolls it.
-        let scrolled = egui::ScrollArea::vertical()
+        let scrolled = egui::ScrollArea::both()
             .id_salt("skirmish_setup")
             .auto_shrink(false)
             .show(ui, |ui| {
+                let width = forms.points(SHEET_WIDTH);
+                // Centred in less than its own width, the sheet would begin left of where one can
+                // scroll to.
+                let least = width + 2.0 * forms.points(WINDOW_GAP);
+                ui.set_width(ui.available_width().max(least));
                 ui.vertical_centered(|ui| {
-                    let width = forms.points(SHEET_WIDTH).min(window.width() - 12.0);
                     ui.set_max_width(width);
                     let free = window.height() - forms.points(SHEET_HEIGHT);
                     let below = screen.measure_messages(ui) + forms.points(WINDOW_GAP);

@@ -49,6 +49,10 @@ const LIGHT: [Color32; 2] = [
     Color32::from_rgba_premultiplied(8, 14, 24, 40),
     Color32::from_rgba_premultiplied(34, 62, 100, 150),
 ];
+/// Least the parts shrink with the window: ordinary lines are 11 points high then, about the smallest
+/// that still reads well, and a window of 960 × 540, a laptop's at twice the scale, needs no less. A
+/// sheet that fills 1280 × 720 to 560 points fits even when the title and task bars leave 480.
+const SMALLEST_SCALE: f32 = 0.75;
 /// Most the parts grow with the window.
 const LARGEST_SCALE: f32 = 1.5;
 
@@ -69,13 +73,14 @@ impl ScreenDress<'_> {
         })
     }
 
-    /// The parts for a screen that has the whole `window`, in egui points, to itself: they grow with
-    /// it.
+    /// The parts for a screen that has the whole `window`, in egui points, to itself: they grow
+    /// and shrink with it. In a window under three quarters of 1280 × 720 they shrink no further, so
+    /// the screen has to scroll.
     #[must_use]
     pub fn forms_filling(&self, window: Vec2) -> Forms<'_> {
         let share = (window.x / 1280.0).min(window.y / 720.0);
         Forms {
-            scale: share.clamp(1.0, LARGEST_SCALE),
+            scale: share.clamp(SMALLEST_SCALE, LARGEST_SCALE),
             ..self.forms()
         }
     }
@@ -103,7 +108,7 @@ impl<'a> Forms<'a> {
     pub const fn over_a_match(art: HudArt<'a>) -> Self {
         Self { art, scale: 1.0 }
     }
-    /// How much larger than in a 1280 × 720 window everything is.
+    /// How large everything is, as a multiple of its size in a 1280 × 720 window.
     #[must_use]
     pub const fn scale(&self) -> f32 {
         self.scale
@@ -149,6 +154,10 @@ impl<'a> Forms<'a> {
             };
         }
         style.spacing.item_spacing = Vec2::splat(self.points(6.0));
+        // Rows of a grid are at least this high. They shrink with their words, and larger words need no
+        // more room than they take themselves.
+        let least = egui::style::Spacing::default().interact_size;
+        style.spacing.interact_size = least * self.scale.min(1.0);
         let visuals = &mut style.visuals;
         visuals.extreme_bg_color = Color32::from_rgb(4, 6, 8);
         visuals.selection.bg_fill = Color32::from_rgb(112, 84, 36);
