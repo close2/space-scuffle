@@ -122,6 +122,70 @@ fn real_move_orders_cross_loaded_ramps_deterministically() -> TestResult {
     Ok(())
 }
 
+/// Units walking over a ramp and flying past it are seen from the same cells again and again,
+/// which the vision phase remembers instead of casting anew. A twin world whose map is touched
+/// before every tick counts every source afresh, rays and all: both see the same every tick.
+#[test]
+fn remembered_sight_casts_equal_a_recount_every_tick() -> TestResult {
+    let (mut remembering, id) = loaded_world()?;
+    let (mut recounting, _) = loaded_world()?;
+    let flyer = remembering
+        .catalog
+        .archetypes()
+        .find(|a| a.default_locomotion.mover_type == MoverType::Air && !a.is_immobile_by_default())
+        .ok_or("catalog must supply a mobile air archetype")?
+        .unit_type_id;
+    let walker = remembering.entities.get(&id).ok_or("entity missing")?;
+    let walker = walker.unit_type_id;
+    for world in [&mut remembering, &mut recounting] {
+        for (kind, owner, from, to) in [
+            (walker, PlayerId(0), center(32, 28), center(31, 37)),
+            (walker, PlayerId(1), center(31, 38), center(31, 27)),
+            (flyer, PlayerId(1), center(34, 38), center(30, 26)),
+        ] {
+            let unit = world.spawn_unit(kind, owner, from)?;
+            let unit = world.entities.get_mut(&unit).ok_or("entity missing")?;
+            unit.issue_order(UnitOrder::Move { target: to }, false)?;
+        }
+    }
+    let mut seen_cells_changed = 0;
+    let mut before = remembering.vision_maps[sim_types::PlayerSlot::ALL[0]].clone();
+    for tick in 0..400 {
+        let bundle = TickBundle {
+            tick: Tick(tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        };
+        recounting.map.cell_mut(0, 0)?;
+        remembering.step(&bundle);
+        recounting.step(&bundle);
+        assert_eq!(
+            remembering.last_checksum(),
+            recounting.last_checksum(),
+            "tick {tick}"
+        );
+        for slot in sim_types::PlayerSlot::ALL {
+            let (left, right) = (
+                &remembering.vision_maps[slot],
+                &recounting.vision_maps[slot],
+            );
+            assert_eq!(left.visible_counter(), right.visible_counter(), "{tick}");
+            assert_eq!(left.detector_counter(), right.detector_counter(), "{tick}");
+            assert_eq!(left.states(), right.states(), "tick {tick}");
+        }
+        let now = &remembering.vision_maps[sim_types::PlayerSlot::ALL[0]];
+        if now.visible_counter() != before.visible_counter() {
+            seen_cells_changed += 1;
+            before = now.clone();
+        }
+    }
+    assert!(
+        seen_cells_changed >= 10,
+        "the units moved from cell to cell"
+    );
+    Ok(())
+}
+
 #[test]
 fn arrival_snaps_cannot_cross_a_ramp_side_wall() -> TestResult {
     let mut map = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(1)))?;
