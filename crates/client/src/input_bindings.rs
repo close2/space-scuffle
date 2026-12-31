@@ -29,7 +29,8 @@ pub const PAN_LEFT_KEYS: [KeyCode; 2] = [KeyCode::KeyA, KeyCode::ArrowLeft];
 /// Pans the camera toward the right of the screen.
 pub const PAN_RIGHT_KEYS: [KeyCode; 2] = [KeyCode::KeyD, KeyCode::ArrowRight];
 
-/// Recalls a camera bookmark; with [`CONTROL_MODIFIERS`] held, saves it.
+/// Recalls a camera bookmark; with [`SHIFT_MODIFIERS`] or [`CONTROL_MODIFIERS`] held, saves it. macOS keeps
+/// Ctrl with these keys for itself, and Alt+F4 closes the window elsewhere.
 pub const CAMERA_BOOKMARK_KEYS: [KeyCode; 4] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4];
 
 /// Selects the player's whole army. `StarCraft` II's `F2` holds a camera bookmark here, so this is
@@ -136,7 +137,8 @@ pub const CONTROL_GROUP_KEYS: [KeyCode; CONTROL_GROUP_COUNT] = [
 /// Turns a recall into a save or an assignment, and suspends keyboard panning while held.
 pub const CONTROL_MODIFIERS: [KeyCode; 2] = [KeyCode::ControlLeft, KeyCode::ControlRight];
 
-/// Adds to the selection on a click or drag, and queues an order on a right click.
+/// Adds to the selection on a click or drag, queues an order on a right click, and saves a camera
+/// bookmark with one of the [`CAMERA_BOOKMARK_KEYS`].
 pub const SHIFT_MODIFIERS: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
 
 /// Turns a key into one of the [`ALT_ACTION_KEYS`]; while held, the command card's keys do
@@ -204,7 +206,7 @@ pub const BATTLE_CONTROLS_HELP: &str = "Left click selects, drag boxes, Shift ad
 Ctrl+click selects all of that type in view, F5 the whole army (twice jumps to it). Right click: \
 each unit does what it can with the target (moves, attacks, follows, gathers, builds or boards), \
 Shift queues; with a structure it sets the rally, and Shift adds a rally waypoint. H holds, X \
-stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell; comma and period set a structure's rally points. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it (twice jumps to it). On the minimap, \
+stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell; comma and period set a structure's rally points. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it (twice jumps to it). Shift+F1-F4 stores a camera place, F1-F4 looks at it. On the minimap, \
 left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker (Ctrl+I selects all), Backspace to the next own base; Alt+click \
 pings; Alt+F and Alt+T toggle colours and terrain.";
 
@@ -231,10 +233,13 @@ pub const PLAYER_CONTROLS: [(&str, &str); 18] = [
     ),
     ("U", "Build: the structures a selected worker can raise"),
     (
-        "W A S D, arrows",
-        "Move the view; also the window's edges and middle drag",
+        "W A S D, arrows, wheel",
+        "Move the view, also by edges and middle drag; zoom",
     ),
-    ("Mouse wheel", "Zoom in, and back out"),
+    (
+        "Shift + F1–F4, then F1–F4",
+        "Store a place on the map and look at it again",
+    ),
     (
         "Ctrl + 0–9, then 0–9",
         "Set and recall a control group; press twice to look at it",

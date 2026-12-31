@@ -104,14 +104,19 @@ START = {
         ),
         """1. You need a Mac with an Apple chip (M1 or newer). An Intel Mac cannot run this package.
 2. Unpack the zip file with a double-click, if your browser has not done it already.
-3. The game is not signed, so macOS refuses to open what you downloaded. Open Terminal, type
-   `xattr -dr com.apple.quarantine ` with a space at the end, drag this folder into the window and press Return.
+3. The game is not signed, so macOS refuses to open what you downloaded. Where it says so, press "Done", not
+   "Move to Trash". Open Terminal and type this line, with a space at the end:
+
+   xattr -dr com.apple.quarantine
+
+   Do not press Return yet: drag this folder into the window first, then press Return.
    This takes away the mark "downloaded from the internet" from the files in this folder, and from no others.
 4. Double-click "play.command". A Terminal window opens beside the game; leave it open.
 5. If macOS asks whether space-scuffle may accept incoming connections or find devices on your network, allow it.
 
-Instead of step 3 you can try to open play.command, and after each refusal go to System Settings, "Privacy &
-Security", and press "Open Anyway". Since macOS 15 a right-click and "Open" no longer gets past the refusal.
+Instead of step 3 you can try to open play.command, and after each refusal press "Done", go to System Settings,
+"Privacy & Security", and press "Open Anyway". Since macOS 15 a right-click and "Open" no longer gets past the
+refusal.
 The automatic test starts this package on a Mac, but without that mark: nobody has tried these steps on a
 person's Mac.
 """,
