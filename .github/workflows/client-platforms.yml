@@ -93,7 +93,7 @@ jobs:
           PROG=$(cygpath -w "$player/space-scuffle.exe") pwsh -NoProfile -Command 'New-NetFirewallRule -DisplayName game -Direction Inbound -Program $env:PROG -Action Allow | Format-List DisplayName,Enabled,Action | Out-String' 
       - name: Tools of the player at the Windows screen, and software Vulkan
         run: |
-          python -m venv /d/py; /d/py/Scripts/python.exe -m pip install -q pillow numpy psutil
+          python -m venv 'D:\py'; /d/py/Scripts/python.exe -m pip install -q pillow numpy psutil
           pwsh -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true
           mkdir -p /d/vk; cd /d/vk
           curl -sfL -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
