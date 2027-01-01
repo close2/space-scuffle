@@ -1,10 +1,17 @@
-//! The size the player's window has when the game starts.
+//! The size, and on Windows the place, the player's window has when the game starts.
 //!
 //! # Responsibility
-//! [`start_window`] decides it from the screens: [`START_SIZE`] where that fits, and a smaller, maximised
-//! window where it does not, as on a laptop at twice the scale. [`StartWindowPlugin`] carries it
-//! out. Only the player's own start adds the plugin; tools, tests and screenshots keep the exact size
-//! they ask for.
+//! [`start_window`] decides them from the screens: [`START_SIZE`] where that fits, and a smaller,
+//! maximised window where it does not, as on a laptop at twice the scale. [`StartWindowPlugin`]
+//! carries it out. Only the player's own start adds the plugin; tools, tests and screenshots keep
+//! the exact size they ask for.
+//!
+//! A maximised window keeps, for the Restore button, the size and place it had before. Windows
+//! picks that place for a window of the usual size, so a window nearly as large as the screen hangs
+//! off it once restored, the title bar's buttons out of reach. There the window is therefore placed
+//! at the screen's top left before it opens. Elsewhere the system keeps choosing: openbox and `KWin`
+//! put a restored window whole on the screen by themselves, and macOS centres a window that has no
+//! position, whereas winit would apply one to its content and leave the title bar above the screen.
 
 use bevy::prelude::*;
 use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow, RawHandleWrapper};
@@ -14,8 +21,12 @@ pub const START_SIZE: Vec2 = Vec2::new(1280.0, 720.0);
 
 /// What a screen needs beside the picture of a window, in points: across, the borders and the step
 /// from the corner at which Windows places a new window; down, a title bar (about 32) and a task
-/// bar (48 on Windows 11).
-const SURROUNDINGS: Vec2 = Vec2::new(32.0, 80.0);
+/// bar (48 on Windows 11), and a few points to spare (at 150 % a window without them ended 1 pixel
+/// above the task bar).
+const SURROUNDINGS: Vec2 = Vec2::new(32.0, 88.0);
+
+/// Whether this system is given the place of a maximised window; see the module.
+const PLACES_THE_WINDOW: bool = cfg!(windows);
 
 /// A screen, as the system describes it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,6 +35,8 @@ pub struct Screen {
     pub pixels: UVec2,
     /// Physical pixels for each point.
     pub scale: f64,
+    /// Its top left on the desktop, in physical pixels.
+    pub corner: IVec2,
     /// Whether the system calls it the primary one.
     pub primary: bool,
 }
@@ -42,33 +55,54 @@ impl Screen {
 pub struct StartWindow {
     /// Its size in points; for a maximised window, the size it has when it is no longer maximised.
     pub size: Vec2,
-    /// Whether it starts maximised.
-    pub maximised: bool,
+    /// `Some` when it starts maximised: the top left, on the desktop in physical pixels, of the
+    /// screen that decided, where the window is before it is maximised.
+    pub maximised_at: Option<IVec2>,
 }
 
 /// The window to start with on these `screens`.
 ///
 /// The primary screen decides. Without a primary one the window may open on any, so it fits all of
-/// them. Without a usable screen it is [`START_SIZE`].
+/// them, and a maximised one is placed on the screen nearest the desktop's origin, which is where
+/// systems put their main screen. Without a usable screen it is [`START_SIZE`].
 #[must_use]
 pub fn start_window(screens: &[Screen]) -> StartWindow {
-    let mut primary = screens.iter().filter(|screen| screen.primary);
-    let room = primary
-        .find_map(Screen::room)
-        .or_else(|| screens.iter().filter_map(Screen::room).reduce(Vec2::min))
-        .unwrap_or(START_SIZE);
+    let (room, corner) = deciding(screens).unwrap_or((START_SIZE, IVec2::ZERO));
     let size = START_SIZE.min(room).floor();
     StartWindow {
         size,
-        maximised: size != START_SIZE,
+        maximised_at: (size != START_SIZE).then_some(corner),
+    }
+}
+
+/// The room, in points, that the window must fit, and the corner of the screen it belongs to.
+fn deciding(screens: &[Screen]) -> Option<(Vec2, IVec2)> {
+    let usable = |screen: &Screen| Some((screen.room()?, screen.corner));
+    let mut primary = screens.iter().filter(|screen| screen.primary);
+    if let Some(found) = primary.find_map(usable) {
+        return Some(found);
+    }
+    let all = screens.iter().filter_map(usable);
+    let room = all.clone().map(|(room, _)| room).reduce(Vec2::min)?;
+    let corner = all
+        .map(|(_, corner)| corner)
+        .min_by_key(|corner| (corner.abs().element_sum(), corner.x, corner.y))?;
+    Some((room, corner))
+}
+
+/// Where an unopened window is put, on a system that `places` it or not.
+fn window_position(start: StartWindow, places: bool) -> WindowPosition {
+    match start.maximised_at {
+        Some(corner) if places => WindowPosition::At(corner),
+        _ => WindowPosition::Automatic,
     }
 }
 
 /// Opens the primary window as [`start_window`] says.
 ///
-/// Bevy learns the screens immediately before it opens the first window, so the size is set between
-/// the two and the window never has another. Bevy can ask for a maximised window only once it is
-/// open; that happens in the first update, before the first picture.
+/// Bevy learns the screens immediately before it opens the first window, so the size and place are
+/// set between the two and the window never has another. Bevy can ask for a maximised window only
+/// once it is open; that happens in the first update, before the first picture.
 pub struct StartWindowPlugin;
 
 impl Plugin for StartWindowPlugin {
@@ -87,13 +121,14 @@ fn start_window_here(screens: &Screens<'_, '_>) -> StartWindow {
         .map(|(monitor, primary)| Screen {
             pixels: monitor.physical_size(),
             scale: monitor.scale_factor,
+            corner: monitor.physical_position,
             primary,
         })
         .collect();
     start_window(&screens)
 }
 
-/// Sizes the window anew with each screen that becomes known, until the window is open.
+/// Sizes and places the window anew with each screen that becomes known, until the window is open.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -106,6 +141,7 @@ fn size_unopened_window(
     let start = start_window_here(&screens);
     for mut window in &mut windows {
         window.resolution.set(start.size.x, start.size.y);
+        window.position = window_position(start, PLACES_THE_WINDOW);
     }
 }
 
@@ -117,7 +153,7 @@ fn maximise_window(
     screens: Screens<'_, '_>,
     mut windows: Query<'_, '_, &mut Window, With<PrimaryWindow>>,
 ) {
-    if start_window_here(&screens).maximised {
+    if start_window_here(&screens).maximised_at.is_some() {
         for mut window in &mut windows {
             window.set_maximized(true);
         }
@@ -132,6 +168,7 @@ mod tests {
         Screen {
             pixels: UVec2::new(width, height),
             scale,
+            corner: IVec2::ZERO,
             primary: true,
         }
     }
@@ -139,13 +176,13 @@ mod tests {
     fn maximised(width: f32, height: f32) -> StartWindow {
         StartWindow {
             size: Vec2::new(width, height),
-            maximised: true,
+            maximised_at: Some(IVec2::ZERO),
         }
     }
 
     const USUAL: StartWindow = StartWindow {
         size: START_SIZE,
-        maximised: false,
+        maximised_at: None,
     };
 
     #[test]
@@ -153,10 +190,10 @@ mod tests {
         for (screen, expected) in [
             (screen(1920, 1080, 1.0), USUAL),
             (screen(1920, 1080, 1.25), USUAL),
-            (screen(1920, 1080, 1.5), maximised(1248.0, 640.0)),
-            (screen(1920, 1080, 2.0), maximised(928.0, 460.0)),
-            (screen(2560, 1600, 2.0), maximised(1248.0, 720.0)),
-            (screen(1366, 768, 1.0), maximised(1280.0, 688.0)),
+            (screen(1920, 1080, 1.5), maximised(1248.0, 632.0)),
+            (screen(1920, 1080, 2.0), maximised(928.0, 452.0)),
+            (screen(2560, 1600, 2.0), maximised(1248.0, 712.0)),
+            (screen(1366, 768, 1.0), maximised(1280.0, 680.0)),
         ] {
             assert_eq!(start_window(&[screen]), expected, "{screen:?}");
         }
@@ -186,7 +223,44 @@ mod tests {
             primary: false,
             ..large
         };
-        assert_eq!(start_window(&[large, small]), maximised(928.0, 460.0));
+        assert_eq!(start_window(&[large, small]), maximised(928.0, 452.0));
+    }
+
+    #[test]
+    fn a_maximised_window_is_placed_at_the_corner_of_the_screen_that_decided() {
+        let at = |corner, screen| Screen { corner, ..screen };
+        let secondary = |screen| Screen {
+            primary: false,
+            ..screen
+        };
+        let small = screen(1920, 1080, 2.0);
+        let other = at(IVec2::ZERO, secondary(screen(2560, 1440, 1.0)));
+        let primary = at(IVec2::new(2560, 360), small);
+        let start = start_window(&[other, primary]);
+        assert_eq!(start.maximised_at, Some(IVec2::new(2560, 360)));
+        assert_eq!(
+            window_position(start, true),
+            WindowPosition::At(IVec2::new(2560, 360))
+        );
+        assert_eq!(window_position(start, false), WindowPosition::Automatic);
+
+        // Without a primary screen: the one nearest the desktop's origin, in any order.
+        let left = at(IVec2::new(-1920, 0), secondary(small));
+        let origin = at(IVec2::ZERO, secondary(small));
+        for screens in [[left, origin], [origin, left]] {
+            assert_eq!(start_window(&screens).maximised_at, Some(IVec2::ZERO));
+        }
+    }
+
+    #[test]
+    fn a_window_of_the_usual_size_is_not_placed() {
+        let primary = Screen {
+            corner: IVec2::new(1920, 0),
+            ..screen(1920, 1080, 1.0)
+        };
+        let start = start_window(&[primary]);
+        assert_eq!(start, USUAL);
+        assert_eq!(window_position(start, true), WindowPosition::Automatic);
     }
 
     /// Bevy makes one screen after the other known, and marks the primary one last.
@@ -207,14 +281,19 @@ mod tests {
             .world_mut()
             .spawn((Window::default(), PrimaryWindow))
             .id();
-        let size = |app: &App| {
+        let opening = |app: &App| {
             let window = app.world().get::<Window>(window);
-            window.map(|window| window.resolution.size())
+            window.map(|window| (window.resolution.size(), window.position))
+        };
+        let placed = if PLACES_THE_WINDOW {
+            WindowPosition::At(IVec2::ZERO)
+        } else {
+            WindowPosition::Automatic
         };
         app.world_mut().spawn(monitor(1920, 1080, 2.0));
-        assert_eq!(size(&app), Some(Vec2::new(928.0, 460.0)));
+        assert_eq!(opening(&app), Some((Vec2::new(928.0, 452.0), placed)));
         let primary = app.world_mut().spawn(monitor(2560, 1440, 1.0)).id();
         app.world_mut().entity_mut(primary).insert(PrimaryMonitor);
-        assert_eq!(size(&app), Some(START_SIZE));
+        assert_eq!(opening(&app), Some((START_SIZE, WindowPosition::Automatic)));
     }
 }
