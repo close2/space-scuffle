@@ -114,7 +114,7 @@ else:
         def shot(s):
             r = sp.run(['xwd', '-root', '-silent'], capture_output=True).stdout; h = np.frombuffer(r[:100], '>u4'); n = h[0] + 12 * h[19]; w, ht, b = h[4], h[5], h[12]
             x, y = s.org(); a = np.frombuffer(r[n:n + b * ht], np.uint8).reshape(ht, b)[:, :w * 4].reshape(ht, w, 4)
-            return Image.fromarray(a[y:y + 720, x:x + 1280, 2::-1].copy())
+            gw, gh = s.size(); return Image.fromarray(a[y:y + gh, x:x + gw, 2::-1].copy())
         def move(s, x, y): xd('mousemove', '--window', s.h, int(x), int(y))
         def button(s, b, down): xd('mousedown' if down else 'mouseup', b)
         def key(s, k, down): xd('keydown' if down else 'keyup', k)
