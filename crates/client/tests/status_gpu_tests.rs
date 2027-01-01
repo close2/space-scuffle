@@ -410,7 +410,8 @@ fn the_outer_shell_is_drawn_only_while_the_barrier_has_absorption_left() -> Test
     );
     assert!(
         hiding >= 100,
-        "the node stands over part of the stain: {hiding}"
+        "the node stands over part of the stain: {hiding} pixels (with 0, the shots with and \
+         without nodes look the same there: a node is missing from the one or drawn in the other)"
     );
     assert!(
         floor_stained >= 100,
@@ -798,8 +799,11 @@ fn apply_effect_view(view: Res<'_, EffectView>, runtime: Option<ResMut<'_, Effec
     }
 }
 
-/// Hides the map's node billboards when [`EffectView::hide_nodes`] asks (after the map's
-/// presentation has shown them this frame).
+/// Hides the map's node billboards when [`EffectView::hide_nodes`] asks.
+///
+/// It runs after the map's presentation, which shows them again on every frame, and before the
+/// visibility is propagated: what propagates in between is drawn, although it is hidden by the
+/// end of the frame (B-449).
 fn hide_nodes(
     view: Res<'_, EffectView>,
     mut objects: Query<'_, '_, &mut Visibility, With<client::runtime_battle::MapObject>>,
@@ -931,7 +935,7 @@ fn run_child<S: Resource, M>(staging: S, system: impl IntoSystemConfigs<M>) {
                 apply_effect_view.after(client::effects::systems::build_effect_frame),
                 hide_nodes
                     .after(client::runtime_battle::update_map_presentation)
-                    .before(bevy::render::view::VisibilitySystems::CheckVisibility),
+                    .before(bevy::render::view::VisibilitySystems::VisibilityPropagate),
             ),
         )
         .add_systems(Last, finish_capture);
