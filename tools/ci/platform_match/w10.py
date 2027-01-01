@@ -194,25 +194,52 @@ def t_small():
     sp.run(['pwsh', '-NoProfile', '-Command', 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'])
 def ps(t, name='ps'):
     r = sp.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', t], capture_output=True, text=True, errors='replace'); say(name, r.returncode, (r.stdout + r.stderr).strip()[-900:])
+def sessions(): return sp.run('query session', shell=True, capture_output=True, text=True).stdout
+def player_active(): return re.search(r'player\s+(\d+)\s+Active', sessions(), re.I)
+def log_off():
+    m = re.search(r'player\s+(\d+)\s', sessions(), re.I); m and sp.run(['logoff', m[1]]); until('logged off', lambda: 'player' not in sessions(), 60, 1); [x.kill() for x in psutil.process_iter(['name']) if (x.info['name'] or '').lower() in ('mstsc.exe', 'wfreerdp.exe', 'sdl-freerdp.exe', 'sdl3-freerdp.exe')]; time.sleep(3)
+def log_on(command, what):
+    try: sp.Popen(command, stdout=open(OUT / f'{what}.log', 'wb'), stderr=sp.STDOUT)
+    except OSError as x: say('no client:', what, repr(x)); return False
+    if not until('the session ' + what, player_active, 40, 1):
+        pic('outer-' + what); u.keybd_event(0x25, 0, 0, 0); u.keybd_event(0x25, 0, 2, 0); u.keybd_event(0x0D, 0, 0, 0); u.keybd_event(0x0D, 0, 2, 0)
+        if not until('the session after Enter, ' + what, player_active, 25, 1): pic('outer-none-' + what); return False
+    say(sessions()); time.sleep(20); return True
+def inside(scenes, tag, to):
+    "this same program in the session of the player"
+    done = OUT / 'inner.done'; done.unlink(missing_ok=True); f = OUT / f'inner-{tag}.log'; bat = OUT / 'inner.cmd'
+    bat.write_bytes(f'@chcp 65001 >nul\r\ncd /d "{HERE}"\r\n"{sys.executable}" w10.py "{a.package}" "{OUT}" --scenes {scenes} --inner {tag}- > "{f}" 2>&1\r\necho done> "{done}"\r\n'.encode('utf-8'))
+    ps(f"""$x=New-ScheduledTaskAction -Execute cmd.exe -Argument '/c "{bat}"'; $p=New-ScheduledTaskPrincipal -UserId player -LogonType Interactive -RunLevel Highest; Register-ScheduledTask inner -Action $x -Principal $p -Force | Out-Null; Start-ScheduledTask inner""", 'task')
+    until('the end inside', done.exists, to, 1); r = f.read_text(encoding='utf-8', errors='replace') if f.exists() else ''; say('INSIDE', tag); print(r, flush=True); m = re.search(r'GetDpiForWindow (\d+)', r); return int(m[1]) if m else 0
 def t_rdp(k):
     "a new log-on of a user of this throw-away computer, through the system's own remote desktop on itself, whose own scaling is K"
-    pw = 'A1!' + secrets.token_urlsafe(18); print('::add-mask::' + pw, flush=True); os.environ['PW'] = pw; lp = k * 96 // 100
-    ps(f'''$ErrorActionPreference='Continue'; New-LocalUser player -Password (ConvertTo-SecureString $env:PW -AsPlainText -Force) | Out-Null; Add-LocalGroupMember Administrators player; Add-LocalGroupMember 'Remote Desktop Users' player
-$t='HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server'; Set-ItemProperty $t fDenyTSConnections 0; Set-ItemProperty "$t\\WinStations" IgnoreClientDesktopScaleFactor 1 -Type DWord
-reg load HKU\\def C:\\Users\\Default\\NTUSER.DAT; reg add "HKU\\def\\Control Panel\\Desktop" /v LogPixels /t REG_DWORD /d {lp} /f; reg add "HKU\\def\\Control Panel\\Desktop" /v Win8DpiScaling /t REG_DWORD /d 1 /f; [gc]::Collect(); reg unload HKU\\def
+    os.environ['PW'] = 'A1!' + secrets.token_urlsafe(18); lp = k * 96 // 100; G['tag'] = f'rdp{k}'; ignore = "'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations'"
+    ps(f"""$ErrorActionPreference='Continue'; New-LocalUser player -Password (ConvertTo-SecureString $env:PW -AsPlainText -Force) | Out-Null; Add-LocalGroupMember Administrators player; Add-LocalGroupMember 'Remote Desktop Users' player
+Set-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' fDenyTSConnections 0; Set-ItemProperty {ignore} IgnoreClientDesktopScaleFactor 1 -Type DWord
 reg add "HKCU\\Software\\Microsoft\\Terminal Server Client" /v AuthenticationLevelOverride /t REG_DWORD /d 0 /f
 reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OOBE" /v DisablePrivacyExperience /t REG_DWORD /d 1 /f
-Start-Service TermService; Get-Service TermService | Format-Table Name,Status; cmdkey /generic:TERMSRV/127.0.0.2 /user:player /pass:$env:PW''', 'prepare')
-    G['tag'] = f'rdp{k}'; m = sp.Popen(['mstsc', '/v:127.0.0.2', '/f']); active = lambda: re.search(r'player\s+\d+\s+Active', sp.run('query session', shell=True, capture_output=True, text=True).stdout, re.I)
-    if not until('the session', active, 45, 2):
-        pic('outer-no-session')
-        for key in ('tab', 'y'): u.keybd_event(0x09 if key == 'tab' else 0x59, 0, 0, 0); time.sleep(.3)
-        until('the session, second look', active, 30, 2)
-    say(sp.run('query session', shell=True, capture_output=True, text=True).stdout); time.sleep(20); pic('outer')
-    (OUT / 'inner.json').write_text(json.dumps({x: os.environ[x] for x in ('SSFAKE', 'OLD', 'VKDIR', 'BOX', 'MOVE', 'RUST_BACKTRACE') if x in os.environ}))
-    bat = OUT / 'inner.cmd'; bat.write_text(f'@echo off\r\ncd /d "{HERE}"\r\n"{sys.executable}" w10.py "%PKG%" "{OUT}" --scenes start:{k} --inner rdp{k}- > "{OUT}\\inner.log" 2>&1\r\necho done> "{OUT}\\inner.done"\r\n'.replace('%PKG%', str(a.package)), encoding='utf-8'); bat.write_bytes(b'@chcp 65001 >nul\r\n' + bat.read_bytes())
-    ps(f'''$x=New-ScheduledTaskAction -Execute cmd.exe -Argument '/c "{bat}"'; $p=New-ScheduledTaskPrincipal -UserId player -LogonType Interactive -RunLevel Highest; Register-ScheduledTask inner -Action $x -Principal $p -Force | Out-Null; Start-ScheduledTask inner; Start-Sleep 3; (Get-ScheduledTask inner).State''', 'task')
-    time.sleep(30); pic('outer-playing'); until('the end inside', lambda: (OUT / 'inner.done').exists(), 420, 2); f = OUT / 'inner.log'; say('INSIDE:'); print(f.read_text(encoding='utf-8', errors='replace') if f.exists() else 'nothing', flush=True); pic('outer-end'); m.kill()
+Start-Service TermService; cmdkey /generic:TERMSRV/127.0.0.2 /user:player /pass:$env:PW""", 'prepare')
+    (OUT / 'inner.json').write_text(json.dumps({x: os.environ[x] for x in ('SSFAKE', 'OLD', 'VKDIR', 'BOX', 'MOVE') if x in os.environ})); want = lp; got = 0; ms = ['mstsc', '/v:127.0.0.2', '/f']
+    rdp = OUT / 'k.rdp'; rdp.write_text(f'full address:s:127.0.0.2\nusername:s:player\nscreen mode id:i:2\ndesktopwidth:i:1920\ndesktopheight:i:1080\ndesktopscalefactor:i:{k}\ndevicescalefactor:i:100\nauthentication level:i:0\nprompt for credentials:i:0\nredirectclipboard:i:0\nredirectprinters:i:0\nredirectsmartcards:i:0\nredirectwebauthn:i:0\ndrivestoredirect:s:\naudiomode:i:2\n')
+    mark = f"""$s=(Get-LocalUser player).SID.Value; reg add "HKU\\$s\\Control Panel\\Desktop" /v LogPixels /t REG_DWORD /d {lp} /f; reg add "HKU\\$s\\Control Panel\\Desktop" /v Win8DpiScaling /t REG_DWORD /d 1 /f; reg query "HKU\\$s\\Control Panel\\Desktop\\PerMonitorSettings" /s"""
+    if log_on(ms, 'first'):
+        ps(mark, "the player's own scaling"); log_off()
+        if log_on(ms, 'own-scaling'): got = inside('none', 'own', 60)
+    if got != want:
+        log_off(); ps(f"Remove-ItemProperty {ignore} IgnoreClientDesktopScaleFactor", 'the client decides')
+        if log_on(['mstsc', str(rdp)], 'rdp-file'): got = inside('none', 'file', 60)
+    if got != want:
+        log_off(); m = Path('C:/msys64'); r = sp.run([str(m / 'usr/bin/bash.exe'), '-lc', 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp 2>&1 | tail -3; ls /ucrt64/bin | grep -i freerdp.*exe'], capture_output=True, text=True, errors='replace', timeout=400); say('freerdp', r.stdout[-600:])
+        for n in ('wfreerdp.exe', 'sdl3-freerdp.exe', 'sdl-freerdp.exe', 'sdl2-freerdp.exe'):
+            e = m / 'ucrt64/bin' / n
+            if got == want or not e.exists(): continue
+            if log_on([str(e), '/v:127.0.0.1', '/u:player', '/p:' + os.environ['PW'], '/size:1920x1080', f'/scale-desktop:{k}', '/scale-device:100', '/cert:ignore'], n[:-4]): got = inside('none', n[:-4], 60)
+    say('SCALING IN THE NEW SESSION', got, 'dpi, wanted', want); pic('outer')
+    if got == want: inside(f'start:{k}', f'rdp{k}', 420); pic('outer-end')
+    log_off()
+def t_none():
+    try: say('scales in this session', dpi.scale())
+    except Exception as x: say(repr(x))
 def loader():
     "software Vulkan for the whole computer, with the layer that calls it a card (draws twice as fast as Windows' own drawer)"
     import winreg as r
