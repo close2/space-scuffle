@@ -120,6 +120,7 @@ def launch(package, tag):
     if WIN:
         os.startfile(str(package / 'play.bat')); ok = watch(t0)
         if not ok: pic('x-no-window'); raise RuntimeError('no window')
+        G['k'] = state(G['w'].h)['dpi'] / 96
     else:
         G['q'] = sp.Popen([str(package / 'space-scuffle'), '--play'], cwd=package, stdout=open(OUT / 'client.log', 'wb'), stderr=sp.STDOUT); G['w'] = back.Win(G['q'].pid); until('window', G['w'].find, 60); W(3)
     until('the start screen', start_button, 60)
@@ -157,6 +158,8 @@ def t_start(k):
     set_scale(k); launch(a.package, f'new{k}'); s = tell('after the start'); pic('start'); say('Start found', start_button())
     if s['maximised']:
         press_caption(1, 'restore'); sync(3); tell('restored'); pic('restored'); b = start_button(); say('Start found', b)
+        x, y = G['w'].org(); back.focus(G['w']); u.SetCursorPos(x + 400, y - 20); W(.5); [(G['w'].button(1, 1), time.sleep(.05), G['w'].button(1, 0), time.sleep(.08)) for _ in range(2)]; W(2); sync(3); tell('after a double click on the title bar')
+        press_caption(1, 'restore'); sync(3); r = state(G['w'].h); u.SetWindowPos(G['w'].h, None, r['window'][0] - r['seen'][0], 0, 0, 0, 0x5); W(1); sync(3); tell('the restored window put by us into the corner of the screen'); pic('restored-in-corner'); say('Start found', start_button())
         join_page('restored'); press_caption(1, 'maximise'); sync(3); tell('maximised again'); pic('maximised-again')
     join_page('first'); b = start_button(); pic('join-page'); click(*b[:2]); W(3); pic('join-pressed'); x = start_button(); say('the Join button before and after the click', b, x)
     press_caption(2, 'close'); closed('the X of the title bar')
