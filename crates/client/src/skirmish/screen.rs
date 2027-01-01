@@ -269,30 +269,29 @@ pub(super) fn skirmish_setup_screen(
         let window = ui.max_rect();
         forms.backdrop(ui.painter(), window);
         // A window too small for the content scrolls it.
-        let scrolled = egui::ScrollArea::both()
+        let area = egui::ScrollArea::both()
             .id_salt("skirmish_setup")
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                let width = forms.points(SHEET_WIDTH);
-                // Centred in less than its own width, the sheet would begin left of where one can
-                // scroll to.
-                let least = width + 2.0 * forms.points(WINDOW_GAP);
-                ui.set_width(ui.available_width().max(least));
-                ui.vertical_centered(|ui| {
-                    ui.set_max_width(width);
-                    let free = window.height() - forms.points(SHEET_HEIGHT);
-                    let below = screen.measure_messages(ui) + forms.points(WINDOW_GAP);
-                    let top = (free / 2.0).min(free - below);
-                    ui.add_space(top.max(forms.points(WINDOW_GAP)).round());
-                    let sheet = forms.sheet(ui, look::RIM, |ui| screen.draw(ui));
-                    screen.geometry.sheet = Some(sheet.response.rect);
-                    forms.dress(ui);
-                    screen.draw_messages(ui);
-                    sheet.inner
-                })
-                .inner
-            });
-        scrolled.inner
+            .auto_shrink(false);
+        forms::scrolled(ui, area, |ui| {
+            let width = forms.points(SHEET_WIDTH);
+            // Centred in less than its own width, the sheet would begin left of where one can
+            // scroll to.
+            let least = width + 2.0 * forms.points(WINDOW_GAP);
+            ui.set_width(ui.available_width().max(least));
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(width);
+                let free = window.height() - forms.points(SHEET_HEIGHT);
+                let below = screen.measure_messages(ui) + forms.points(WINDOW_GAP);
+                let top = (free / 2.0).min(free - below);
+                ui.add_space(top.max(forms.points(WINDOW_GAP)).round());
+                let sheet = forms.sheet(ui, look::RIM, |ui| screen.draw(ui));
+                screen.geometry.sheet = Some(sheet.response.rect);
+                forms.dress(ui);
+                screen.draw_messages(ui);
+                sheet.inner
+            })
+            .inner
+        })
     });
     if leave.inner {
         exit.send(AppExit::Success);
@@ -988,20 +987,20 @@ fn draw_below_buttons(
     geometry: &mut HudGeometry,
 ) {
     let room = (bottom - ui.cursor().top()).max(0.0);
-    egui::ScrollArea::vertical()
+    let area = egui::ScrollArea::vertical()
         .id_salt("match_menu_scroll")
         .max_height(room)
         // Otherwise egui takes no more than the menu had on the last frame, but 64 points at least.
-        .min_scrolled_height(room)
-        .show(ui, |ui| {
-            draw_view_choices(ui, forms, looks, geometry);
-            if let Some(volume) = volume {
-                draw_volumes(ui, forms, volume, geometry);
-            }
-            ui.add_space(forms.points(6.0));
-            ui.label(forms.strong("Controls", forms::HEAD_SIZE, look::BRIGHT));
-            draw_controls_in_columns(ui, forms, MENU_CONTROLS);
-        });
+        .min_scrolled_height(room);
+    forms::scrolled(ui, area, |ui| {
+        draw_view_choices(ui, forms, looks, geometry);
+        if let Some(volume) = volume {
+            draw_volumes(ui, forms, volume, geometry);
+        }
+        ui.add_space(forms.points(6.0));
+        ui.label(forms.strong("Controls", forms::HEAD_SIZE, look::BRIGHT));
+        draw_controls_in_columns(ui, forms, MENU_CONTROLS);
+    });
 }
 
 /// One button of the match menu.

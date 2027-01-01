@@ -56,6 +56,11 @@ const SMALLEST_SCALE: f32 = 0.75;
 /// Most the parts grow with the window.
 const LARGEST_SCALE: f32 = 1.5;
 
+/// Width of the bar of [`scrolled`] while the pointer is elsewhere, in egui points.
+const SCROLL_BAR_WIDTH: f32 = 4.0;
+/// Room [`scrolled`] leaves beside its content for the bar while there is one, in egui points.
+const SCROLL_BAR_ROOM: f32 = 7.0;
+
 /// What a system that draws one of the screens takes.
 #[derive(SystemParam)]
 pub struct ScreenDress<'w> {
@@ -493,5 +498,67 @@ fn mark_focus(ui: &egui::Ui, rect: Rect, response: &egui::Response) {
     if response.has_focus() {
         let stroke = Stroke::new(1.0_f32, Color32::WHITE);
         look::outline(ui.painter(), rect.expand(2.0), look::CUT, stroke);
+    }
+}
+
+/// Shows `content` in `area`, with a bar at its edge for as long as there is something to scroll:
+/// egui shows one only under the pointer, and over the content. Areas inside `content` keep the style of `ui`.
+pub fn scrolled<R>(
+    ui: &mut egui::Ui,
+    area: egui::ScrollArea,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let usual = ui.spacing().scroll;
+    ui.spacing_mut().scroll = egui::style::ScrollStyle {
+        floating_width: SCROLL_BAR_WIDTH,
+        floating_allocated_width: SCROLL_BAR_ROOM,
+        dormant_background_opacity: usual.active_background_opacity,
+        dormant_handle_opacity: usual.active_handle_opacity,
+        ..usual
+    };
+    let shown = area.show(ui, |ui| {
+        ui.spacing_mut().scroll = usual;
+        content(ui)
+    });
+    ui.spacing_mut().scroll = usual;
+    shown.inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bar is there without the pointer, and only beside content that is taller than its area.
+    #[test]
+    fn a_bar_says_that_there_is_more_to_scroll_to() {
+        for (height, scrolls) in [(300.0, true), (100.0, false)] {
+            let ctx = egui::Context::default();
+            let mut area = Rect::NOTHING;
+            let mut frame = || {
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
+                    panel.show(ctx, |ui| {
+                        let list = egui::ScrollArea::vertical().max_height(200.0);
+                        area = ui.max_rect().with_max_y(200.0);
+                        scrolled(ui, list, |ui| {
+                            ui.allocate_space(egui::vec2(ui.available_width(), height));
+                        });
+                    });
+                });
+                output.shapes
+            };
+            // The bar of an area that is new fades in.
+            let mut shapes = frame();
+            for _ in 0..60 {
+                shapes = frame();
+            }
+            let bars = shapes.iter().filter(|clipped| match &clipped.shape {
+                egui::Shape::Rect(bar) => bar.fill.a() > 0 && bar.rect.width() < 20.0,
+                _ => false,
+            });
+            let bars: Vec<Rect> = bars.map(|bar| bar.shape.visual_bounding_rect()).collect();
+            assert_eq!(!bars.is_empty(), scrolls, "{height}: {bars:?}");
+            assert!(bars.iter().all(|bar| area.contains_rect(*bar)), "{bars:?}");
+        }
     }
 }

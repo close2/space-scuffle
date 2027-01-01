@@ -1668,6 +1668,54 @@ fn a_small_window_shows_the_whole_queue_beside_the_card() {
     }
 }
 
+/// A laptop of 1920 × 1080 at twice the scale has 960 × 540 points: every place of the queue is whole
+/// there, none covers another, and a click on a job cancels that job.
+#[test]
+fn a_laptop_at_twice_the_scale_shows_and_cancels_all_five_jobs() {
+    let mut harness = skirmish();
+    let (base, position) = base_and_product(&mut harness);
+    let window = harness.window();
+    let mut entity = harness.app.world_mut().entity_mut(window);
+    let mut window = entity.get_mut::<Window>().expect("a window");
+    window.resolution.set(960.0, 540.0);
+    harness.step(3);
+    for _ in 0..SINGLE_LINE_ROWS {
+        harness.tap_key(key_at(&harness, position));
+        run_ticks(&mut harness, 1);
+    }
+    harness.step(2);
+
+    let shown = geometry(&harness);
+    // Places are rounded to pixels.
+    let room = shown.queue_column.expect("the queue's room").expand(0.5);
+    let jobs = &shown.queue[..SINGLE_LINE_ROWS];
+    let pictures: Vec<_> = jobs.iter().map(|job| job.expect("a job")).collect();
+    for (index, picture) in pictures.iter().enumerate() {
+        assert!(room.contains_rect(*picture), "{picture:?} outside {room:?}");
+        // What is cut off is not in the rectangle, so a cut place is narrower than it is high.
+        assert!(
+            (picture.width() - picture.height()).abs() < 0.1,
+            "{picture:?}"
+        );
+        let mut others = pictures[index + 1..].iter();
+        assert!(others.all(|other| !picture.intersects(*other)));
+    }
+
+    // From the last to the first, so that the others keep their places and numbers.
+    for (index, picture) in pictures.iter().enumerate().rev() {
+        harness.click(MouseButton::Left, point(*picture));
+        let orders = pending(&harness);
+        assert_eq!(orders.len(), 1, "status: {}", harness.status());
+        assert_eq!(orders[0].entities, [base]);
+        let job_index = u32::try_from(index).unwrap();
+        assert_eq!(orders[0].order, UnitOrder::CancelProduction { job_index });
+        run_ticks(&mut harness, 1);
+        harness.step(1);
+        let left = &harness.world().entities[&base].production_queue;
+        assert_eq!(left.len(), index);
+    }
+}
+
 /// The bay a pod touches shows two large pictures with their own bars and the longer queue, in the
 /// smallest window too; both panels say what the pod does, and a press goes to the bay whose next
 /// line is free first.
