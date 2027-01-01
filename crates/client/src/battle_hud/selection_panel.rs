@@ -753,7 +753,7 @@ fn job_places(room: Rect, training: usize, listed: usize) -> impl Iterator<Item 
     #[expect(clippy::cast_precision_loss, reason = "a queue lists a few jobs")]
     let along = move |count: usize, side: f32| count as f32 * (side + JOB_GAP);
     let left = room.left() + along(training, FRONT_SIDE);
-    let one_row = training == 1 || left + along(small, WAITING_SIDE) - JOB_GAP <= room.right();
+    let one_row = left + along(small, WAITING_SIDE) - JOB_GAP <= room.right();
     let (side, columns) = if one_row {
         (WAITING_SIDE, small.max(1))
     } else {

@@ -6,35 +6,35 @@
 //! comes back from its own ticks, the one who waits from those it is told of.
 //!
 //! # The estimate
-//! A tick costs about as much as there are units, and armies grow with the match, so the time a past
-//! takes grows with a power of its length: the square of it in the matches filmed on 2026-12-29. Of a past
-//! of 16:07 that took 138 s, the first half took 31 s. After eleven seconds a guess in proportion to the
-//! ticks says 25 s, this one 1:47, and 2:07 were left. It stays within a third of the truth until the last
-//! minute.
+//! A tick costs about as much as there are units. How many there are at which minute hardly differs from
+//! match to match: few at first, more with the square of the time, and from about the sixteenth minute the
+//! armies are as large as they get ([`cost_until`]). So the cost of a past is known up to the speed of the
+//! computer, and that is measured: by the time the ticks so far took.
 //!
-//! In a match in which little was built every minute costs the same, and the square says five times too much.
-//! So the power is measured: by how much longer the past so far took than its first half. Its growth has
-//! only begun then, so it is taken to go on ([`GROWTH`]), up to the square.
+//! The shape is that of nine long matches between armies, taken on 2026-12-31: at 230 comebacks into them,
+//! at any minute and on faster and slower computers, what is said is never less than two thirds of the truth
+//! and at most three times as much. How fast the cost grows cannot be measured in time: the first minutes of a
+//! match with armies cost as much as those of one in which nobody builds. The latter is told too long at first
+//! if it was a long one; the number then goes down fast.
 
 use std::time::Duration;
 
-use sim_types::Tick;
+use sim_types::{Tick, TICKS_PER_SECOND};
 
-/// How long nothing is said: until then a start that is slower or faster than the rest misleads.
-const FIRST_WORD: Duration = Duration::from_secs(6);
+/// The ticks before the pace is measured: a returning game runs only a few at a time at first.
+const WARM_UP: Tick = Tick(500);
 
-/// The part of the past, as one in so many ticks, before which nothing is said for the same reason.
-const FIRST_PART: u32 = 10;
+/// How long the pace is measured before anything is said.
+const FIRST_WORD: Duration = Duration::from_secs(10);
 
 /// How long no tick may be heard of before nothing is said: the end is then nobody's guess.
 const STANDS_STILL: Duration = Duration::from_secs(5);
 
-/// The parts of the past for whose ends the time is kept.
-const PARTS: usize = 31;
+/// The minute of a match from which its armies grow no more.
+const GROWN: f64 = 16.0;
 
-/// How many times as far above proportion the cost of the whole past is taken to be as that of the
-/// past so far: the first minutes of a match cost nearly the same, also of one that grows.
-const GROWTH: f64 = 3.0;
+/// How many times as much as the rest of a tick those armies cost.
+const ARMIES: f64 = 11.0;
 
 /// How much longer than what is shown it takes before a greater number replaces it, in seconds.
 const LONGER: u64 = 90;
@@ -44,9 +44,13 @@ const LONGER: u64 = 90;
 pub struct TimeLeft(u64);
 
 impl TimeLeft {
-    /// `seconds` to the nearest minute.
+    /// `seconds` in minutes, rounded up: to wait longer than one was told is worse than to wait less.
     const fn of_seconds(seconds: u64) -> Self {
-        Self(if seconds < 60 { 0 } else { (seconds + 30) / 60 })
+        Self(if seconds < 60 {
+            0
+        } else {
+            seconds.div_ceil(60)
+        })
     }
 
     /// What a player reads.
@@ -63,12 +67,10 @@ impl TimeLeft {
 /// The pace of one comeback (module docs).
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct CatchUpPace {
-    /// The ticks run when it was first heard of, and those run now.
+    /// The ticks run when the measuring began, after [`WARM_UP`], and those run now.
     run: Option<(Tick, Tick)>,
     /// The time those between the two took, without what it stood still.
     took: Duration,
-    /// What [`Self::took`] was at the end of each of the [`PARTS`], in seconds, as far as it has come.
-    marks: [f64; PARTS + 1],
     /// The time since the last of them.
     still: Duration,
     /// What is shown, unless it stands still.
@@ -85,24 +87,18 @@ impl CatchUpPace {
         };
         let Some((first, last)) = self.run.filter(|(_, last)| *last <= done) else {
             *self = Self {
-                run: Some((done, done)),
+                run: (done >= WARM_UP).then_some((done, done)),
                 ..Self::default()
             };
             return;
         };
-        if last == first && done == last {
-            // The world is still being built.
-            return;
-        }
-        self.run = Some((first, done));
         self.still += since;
         if done > last {
-            let before = self.took;
+            self.run = Some((first, done));
             self.took += self.still.min(STANDS_STILL);
-            self.mark((last, done, of), before);
             self.still = Duration::ZERO;
         }
-        if self.took < FIRST_WORD || done.0 < of.0 / FIRST_PART {
+        if self.took < FIRST_WORD {
             return;
         }
         let left = self
@@ -118,19 +114,6 @@ impl CatchUpPace {
         }
     }
 
-    /// Notes the time at the end of each part that ended between the ticks `last` and `done`, before which
-    /// it had taken `before`.
-    fn mark(&mut self, (last, done, of): (Tick, Tick, Tick), before: Duration) {
-        let (low, high) = (part(last, of), part(done, of));
-        let (from, to) = (before.as_secs_f64(), self.took.as_secs_f64());
-        for (index, mark) in (0_u32..).zip(&mut self.marks) {
-            let end = f64::from(index);
-            if low < end && end <= high {
-                *mark = from + (to - from) * (end - low) / (high - low);
-            }
-        }
-    }
-
     /// The seconds from tick `done` to `of`, by those it took from `first` to `done`.
     #[expect(
         clippy::cast_possible_truncation,
@@ -138,35 +121,9 @@ impl CatchUpPace {
         reason = "a whole number of seconds that is not negative"
     )]
     fn seconds_left(&self, first: Tick, done: Tick, of: Tick) -> u64 {
-        let power = self.power(first, done, of);
-        let share = |tick: Tick| (part(tick, of) / part(of, of)).powf(power);
-        let behind = (share(done) - share(first)).max(f64::EPSILON);
-        (self.took.as_secs_f64() * (1.0 - share(done)).max(0.0) / behind) as u64
-    }
-
-    /// The power of the length with which the time of the past grows (module docs).
-    fn power(&self, first: Tick, done: Tick, of: Tick) -> f64 {
-        const MOST: f64 = 2.0;
-        if part(first, of) >= 1.0 {
-            // Its beginning was not seen.
-            return MOST;
-        }
-        let half = part(done, of) / 2.0;
-        let mut ends = (0_u32..).map(f64::from).zip(&self.marks);
-        let mut below = (0.0, 0.0);
-        let above = ends.find_map(|(end, &mark)| {
-            if end >= half {
-                return Some((end, mark));
-            }
-            below = (end, mark);
-            None
-        });
-        let Some((end, mark)) = above.filter(|(end, _)| *end > below.0) else {
-            return MOST;
-        };
-        let halfway = below.1 + (mark - below.1) * (half - below.0) / (end - below.0);
-        let seen = (self.took.as_secs_f64() / halfway.max(f64::EPSILON)).log2();
-        (1.0 + GROWTH * (seen - 1.0)).clamp(1.0, MOST)
+        let behind = (cost_until(done) - cost_until(first)).max(f64::EPSILON);
+        let ahead = (cost_until(of) - cost_until(done)).max(0.0);
+        (self.took.as_secs_f64() * ahead / behind) as u64
     }
 
     /// How long it still takes, if that can be told.
@@ -175,10 +132,12 @@ impl CatchUpPace {
     }
 }
 
-/// How many of the [`PARTS`] of `of` ticks have ended at `tick`, with the part of the next.
-#[expect(clippy::cast_precision_loss, reason = "PARTS is a small number")]
-fn part(tick: Tick, of: Tick) -> f64 {
-    f64::from(tick.0) * PARTS as f64 / f64::from(of.0.max(1))
+/// What the ticks of a match up to `tick` cost to run, where a minute without armies costs one (module docs).
+fn cost_until(tick: Tick) -> f64 {
+    let minutes = f64::from(tick.0) / (60.0 * f64::from(TICKS_PER_SECOND));
+    let growing = minutes.min(GROWN);
+    let armies = growing.powi(3) / (3.0 * GROWN * GROWN) + (minutes - growing);
+    minutes + ARMIES * armies
 }
 
 #[cfg(test)]
@@ -246,33 +205,114 @@ mod tests {
         all
     }
 
-    /// Of each comeback that was filmed, on both sides: nothing at first, then a number near the truth
-    /// that only goes down.
+    /// The same of one at 20:01, a computer without a graphics card (2026-12-31, as those below).
+    const AT_20: [(u64, u32); 14] = [
+        (0, 0),
+        (7, 34),
+        (10, 136),
+        (12, 272),
+        (14, 350),
+        (17, 352),
+        (19, 386),
+        (27, 461),
+        (32, 480),
+        (38, 547),
+        (43, 547),
+        (49, 595),
+        (84, 734),
+        (168, 1000),
+    ];
+
+    /// At 24:01.
+    const AT_24: [(u64, u32); 14] = [
+        (0, 0),
+        (1, 6),
+        (2, 40),
+        (3, 57),
+        (5, 128),
+        (8, 200),
+        (15, 308),
+        (24, 413),
+        (35, 495),
+        (50, 577),
+        (82, 708),
+        (139, 919),
+        (156, 961),
+        (162, 1000),
+    ];
+
+    /// At 37:01.
+    const AT_37: [(u64, u32); 14] = [
+        (0, 0),
+        (1, 4),
+        (2, 23),
+        (4, 84),
+        (6, 135),
+        (10, 197),
+        (17, 265),
+        (23, 299),
+        (137, 679),
+        (157, 739),
+        (203, 894),
+        (214, 923),
+        (224, 978),
+        (230, 1000),
+    ];
+
+    /// At 37:00 of a match whose armies grew slowly, from its record.
+    const SLOW_AT_37: [(u64, u32); 13] = [
+        (0, 0),
+        (1, 54),
+        (2, 121),
+        (5, 231),
+        (10, 321),
+        (15, 386),
+        (38, 573),
+        (56, 640),
+        (62, 692),
+        (86, 836),
+        (96, 865),
+        (103, 917),
+        (107, 1000),
+    ];
+
+    /// One of 3:17 in which nobody built anything, on a computer that was slowed down.
+    const IDLE: [(u64, u32); 5] = [(0, 0), (23, 80), (63, 340), (112, 670), (154, 1000)];
+
+    /// On both sides of each comeback something is said within twenty seconds, and from then on as long
+    /// as it goes on; the number only goes down; it is never too short by more than a third, nor much too long.
     #[test]
-    fn a_past_whose_later_minutes_cost_more_is_told_nearly_right_and_never_jumps() {
-        for (film, of, first) in [(&AT_16_07[..], 24_175, 2), (&AT_13_40[..], 20_500, 1)] {
+    fn a_player_is_never_told_much_less_than_the_way_back_takes() {
+        for (film, of) in [
+            (&AT_13_40[..], 20_500),
+            (&AT_16_07[..], 24_175),
+            (&AT_20[..], 30_033),
+            (&AT_24[..], 36_021),
+            (&AT_37[..], 55_534),
+            (&SLOW_AT_37[..], 55_500),
+        ] {
             for every in [1, 10] {
                 let all = read(film, of, every);
                 assert!(all[..60].iter().all(Option::is_none), "too early");
-                let told: Vec<TimeLeft> = all[75..].iter().flatten().copied().collect();
-                assert_eq!(told.len(), all.len() - 75, "told all the time");
-                assert!(told[0].0.abs_diff(first) <= 1, "{:?}", told[0]);
+                let told: Vec<TimeLeft> = all[200..].iter().flatten().copied().collect();
+                // At 20:01 it stood still for over five seconds.
+                assert!(told.len() + 10 >= all.len() - 200, "told all the time");
                 assert!(told.is_sorted_by_key(|left| std::cmp::Reverse(left.0)));
-                for (index, left) in told.iter().enumerate() {
-                    let truth = (all.len() - 75 - index) as u64 / 10;
-                    let said = left.0 * 60;
-                    assert!(said.abs_diff(truth) <= 60, "{said} s for {truth} s");
+                for (index, left) in all.iter().enumerate() {
+                    let truth = (all.len() - index) as u64 / 10;
+                    let Some(said) = left.map(|left| left.0.max(1) * 60) else {
+                        continue;
+                    };
+                    assert!(said * 3 >= truth * 2, "{of}: {said} s for {truth} s");
+                    assert!(said <= truth * 2 + 60, "{of}: {said} s for {truth} s");
                 }
                 assert_eq!(told.last(), Some(&TimeLeft(0)));
             }
         }
     }
 
-    /// One of 3:17 in which nobody built anything, on a computer that was slowed down.
-    const IDLE: [(u64, u32); 5] = [(0, 0), (23, 80), (63, 340), (112, 670), (154, 1000)];
-
     #[test]
-    fn a_past_that_costs_the_same_all_along_is_not_taken_for_one_that_grows() {
+    fn a_past_in_which_nobody_built_is_not_told_much_too_long() {
         for film in [&IDLE[..], &[(0, 0), (154, 1000)]] {
             for every in [1, 10] {
                 let all = read(film, 4_925, every);
@@ -294,45 +334,45 @@ mod tests {
         for _ in 0..20 {
             pace.follow(Some((Tick(0), of)), second);
         }
-        for step in 1..=10 {
+        for step in 1..=11 {
             pace.follow(Some((Tick(step * 1_000), of)), second);
         }
-        // Half of it at one pace in ten seconds leaves ten.
-        assert_eq!(pace.left(), Some(TimeLeft(0)));
+        let told = pace.left();
+        assert!(told.is_some());
         for _ in 0..4 {
-            pace.follow(Some((Tick(10_000), of)), second);
+            pace.follow(Some((Tick(11_000), of)), second);
         }
-        assert_eq!(pace.left(), Some(TimeLeft(0)));
+        assert_eq!(pace.left(), told);
         for _ in 0..600 {
-            pace.follow(Some((Tick(10_000), of)), second);
+            pace.follow(Some((Tick(11_000), of)), second);
         }
         assert_eq!(pace.left(), None);
-        pace.follow(Some((Tick(10_100), of)), second);
-        assert_eq!(pace.left(), Some(TimeLeft(0)));
+        pace.follow(Some((Tick(11_100), of)), second);
+        assert_eq!(pace.left(), told);
         // Another comeback begins anew.
         pace.follow(None, second);
-        pace.follow(Some((Tick(10_100), of)), second);
+        pace.follow(Some((Tick(11_100), of)), second);
         assert_eq!(pace.left(), None);
     }
 
     #[test]
-    fn a_number_that_was_clearly_too_small_is_put_right_in_large_steps() {
+    fn a_number_that_was_clearly_too_small_is_put_right() {
         let of = Tick(100_000);
         let second = Duration::from_secs(1);
         let mut pace = CatchUpPace::default();
         pace.follow(Some((Tick(0), of)), second);
-        for step in 1..=10 {
+        for step in 1..=11 {
             pace.follow(Some((Tick(step * 5_000), of)), second);
         }
         assert_eq!(pace.left(), Some(TimeLeft(0)));
         let mut told = Vec::new();
-        for step in 1..=200 {
-            pace.follow(Some((Tick(50_000 + step * 100), of)), second);
+        for step in 1..=400 {
+            pace.follow(Some((Tick(55_000 + step * 50), of)), second);
             told.extend(pace.left());
         }
         told.dedup();
-        // From one second for 5,000 ticks to one for 100.
-        assert_eq!(told, [TimeLeft(0), TimeLeft(2), TimeLeft(4)]);
+        // From one second for 5,000 ticks to one for 50.
+        assert_eq!(told, [TimeLeft(0), TimeLeft(2)]);
     }
 
     #[test]
@@ -341,8 +381,8 @@ mod tests {
             (0, "Less than a minute left."),
             (59, "Less than a minute left."),
             (60, "About a minute left."),
-            (89, "About a minute left."),
-            (90, "About 2 minutes left."),
+            (61, "About 2 minutes left."),
+            (120, "About 2 minutes left."),
             (400, "About 7 minutes left."),
         ] {
             assert_eq!(TimeLeft::of_seconds(seconds).words(), words);

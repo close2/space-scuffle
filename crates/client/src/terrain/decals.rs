@@ -32,6 +32,7 @@ use super::theme_gpu::{
     texture_array, ArrayShape, Downsample, TERRAIN_ANISOTROPY_OVERRIDE_ENV,
 };
 use crate::parallel::{load_workers, map_in_parallel};
+use crate::user_folders::shown;
 use asset_baker::doodads::decal_bake::DECAL_TEXTURE_SIZE;
 use asset_baker::doodads::decor::{
     load_sidecar, resolve_decals, DecalLayout, DecorError, DECAL_SLOTS_PER_CELL,
@@ -270,7 +271,7 @@ fn decode_layer(path: &Path) -> Result<RgbaImage, TerrainThemeError> {
     if image.dimensions() != (DECAL_TEXTURE_SIZE, DECAL_TEXTURE_SIZE) {
         return Err(TerrainThemeError::Image(format!(
             "{}: {}x{} is not the decal size {DECAL_TEXTURE_SIZE}x{DECAL_TEXTURE_SIZE}",
-            path.display(),
+            shown(path),
             image.width(),
             image.height()
         )));

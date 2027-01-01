@@ -10,6 +10,8 @@ use bevy::prelude::Resource;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+use crate::user_folders::shown;
+
 const ASSET_ROOT_MARKER: &str = "shaders/bubble_dome.wgsl";
 
 /// Structural reason that a supplied directory cannot identify the game's asset root.
@@ -32,11 +34,17 @@ pub enum InvalidAssetsRoot {
     MarkerNotFile,
 }
 
+/// The candidates of a search as [`shown`] writes them, in their order.
+fn listed(paths: &[PathBuf]) -> String {
+    let paths: Vec<String> = paths.iter().map(|path| shown(path)).collect();
+    paths.join(", ")
+}
+
 /// Actionable startup failure while selecting a runtime asset root.
 #[derive(Debug, Error)]
 pub enum AssetsDirError {
     /// A supplied root fails structural validation.
-    #[error("invalid asset directory {path:?}: {reason}")]
+    #[error("invalid asset directory \"{}\": {reason}", shown(path))]
     InvalidRoot {
         /// Directory being validated, in filesystem coordinates.
         path: PathBuf,
@@ -44,7 +52,7 @@ pub enum AssetsDirError {
         reason: InvalidAssetsRoot,
     },
     /// Inspection or canonicalization failed for a relevant filesystem path.
-    #[error("cannot inspect asset path {path:?}: {source}")]
+    #[error("cannot inspect asset path \"{}\": {source}", shown(path))]
     Io {
         /// Filesystem path whose operation failed.
         path: PathBuf,
@@ -60,13 +68,19 @@ pub enum AssetsDirError {
         source: std::io::Error,
     },
     /// None of the searched candidates contained the shader marker.
-    #[error("no asset root containing shaders/bubble_dome.wgsl found; searched {searched:?}")]
+    #[error(
+        "no asset root containing shaders/bubble_dome.wgsl found; searched {}",
+        listed(searched)
+    )]
     NotFound {
         /// Candidate asset directories, in discovery order.
         searched: Vec<PathBuf>,
     },
     /// Bevy's string-based asset configuration cannot represent this filesystem path.
-    #[error("Bevy requires a Unicode asset directory path, but received {path:?}")]
+    #[error(
+        "Bevy requires a Unicode asset directory path, but received \"{}\"",
+        shown(path)
+    )]
     NonUnicodePath {
         /// Canonical path which cannot be passed to Bevy without corruption.
         path: PathBuf,

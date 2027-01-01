@@ -31,7 +31,7 @@ const CATALOG_DIRECTORY: &str = "catalog";
 #[derive(Debug, thiserror::Error)]
 pub enum ContentError {
     /// A file or directory cannot be read.
-    #[error("cannot read {}: {source}", path.display())]
+    #[error("cannot read {}: {source}", crate::user_folders::shown(path))]
     Io {
         /// What was read.
         path: PathBuf,
@@ -40,7 +40,7 @@ pub enum ContentError {
         source: io::Error,
     },
     /// A script's file name is not Unicode, so no other machine could name it alike.
-    #[error("the file name of {} is not Unicode", .0.display())]
+    #[error("the file name of {} is not Unicode", crate::user_folders::shown(.0))]
     FileName(PathBuf),
 }
 

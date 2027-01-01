@@ -65,7 +65,7 @@ const NAME_ATTEMPTS: u32 = 100;
 #[derive(Debug, thiserror::Error)]
 pub enum LogError {
     /// A file or directory cannot be read or written.
-    #[error("{}: {source}", path.display())]
+    #[error("{}: {source}", user_folders::shown(path))]
     Io {
         /// What was touched.
         path: PathBuf,
