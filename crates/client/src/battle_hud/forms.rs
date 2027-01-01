@@ -78,12 +78,16 @@ impl ScreenDress<'_> {
     /// the screen has to scroll.
     #[must_use]
     pub fn forms_filling(&self, window: Vec2) -> Forms<'_> {
-        let share = (window.x / 1280.0).min(window.y / 720.0);
         Forms {
-            scale: share.clamp(SMALLEST_SCALE, LARGEST_SCALE),
+            scale: share_of(window).clamp(SMALLEST_SCALE, LARGEST_SCALE),
             ..self.forms()
         }
     }
+}
+
+/// How much of 1280 × 720 egui points `window` has, in the direction that has less.
+fn share_of(window: Vec2) -> f32 {
+    (window.x / 1280.0).min(window.y / 720.0)
 }
 
 /// A picture that stands for one of several, in its own proportions.
@@ -108,6 +112,17 @@ impl<'a> Forms<'a> {
     pub const fn over_a_match(art: HudArt<'a>) -> Self {
         Self { art, scale: 1.0 }
     }
+
+    /// The parts of the HUD's size, shrunk in a `window` under 1280 × 720 egui points as a screen's
+    /// are: for what stands between the panels of the HUD, which keep their size and leave less room.
+    #[must_use]
+    pub fn shrunk_to(self, window: Vec2) -> Self {
+        Self {
+            scale: share_of(window).clamp(SMALLEST_SCALE, 1.0),
+            ..self
+        }
+    }
+
     /// How large everything is, as a multiple of its size in a 1280 × 720 window.
     #[must_use]
     pub const fn scale(&self) -> f32 {

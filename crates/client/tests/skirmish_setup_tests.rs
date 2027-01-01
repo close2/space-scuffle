@@ -1190,35 +1190,64 @@ fn the_setup_screen_shrinks_with_the_window_and_then_scrolls() {
     );
 }
 
-/// The menu and its question fit between the panels of a small window, with nothing cut off
-/// (playtest 9, F5).
+/// The menu and its question fit between the panels of a small window (playtest 9, F5). Its buttons are
+/// whole in 960 × 540, a laptop's at twice the scale, and in the 480 its title and task bars leave; what is
+/// below them scrolls there.
 #[test]
 fn the_match_menu_fits_a_small_window() {
     let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
     open_menu(&mut harness);
-    for (width, height) in [(1024.0, 768.0), (1280.0, 720.0)] {
+    for (width, height) in [
+        (1024.0, 768.0),
+        (1280.0, 720.0),
+        (1100.0, 620.0),
+        (960.0, 540.0),
+        (960.0, 480.0),
+    ] {
         let window = harness.window();
         let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
         window.resolution.set(width, height);
         harness.step(4);
-        let fits = |harness: &Harness| {
+        let fits = |harness: &Harness, buttons: &[Option<egui::Rect>]| {
             let geometry = hud(harness);
             let menu = geometry.menu_window.expect("the menu");
             let (top, bottom) = (geometry.top.unwrap(), geometry.bottom.unwrap());
             assert!(menu.top() >= top.bottom(), "{menu:?} {top:?}");
             assert!(menu.bottom() <= bottom.top(), "{menu:?} {bottom:?}");
             assert!(menu.left() >= 0.0 && menu.right() <= width, "{menu:?}");
+            for button in buttons {
+                let button = button.expect("in sight");
+                assert!(menu.contains_rect(button), "{button:?} in {menu:?}");
+                assert!(
+                    button.width() >= 194.9 && button.height() >= 23.9,
+                    "none cut off: {button:?}"
+                );
+            }
         };
-        fits(&harness);
+        let shown = hud(&harness);
+        let (surrender, close) = (shown.menu_surrender, shown.menu_close);
+        fits(&harness, &[shown.menu_setup, surrender, close]);
+        let menu = shown.menu_window;
         let button = hud(&harness).menu_surrender;
         press(&mut harness, button);
         harness.step(1);
-        assert!(hud(&harness).menu_surrender_confirm.is_some());
-        fits(&harness);
-        let back = hud(&harness).menu_surrender_back;
+        let shown = hud(&harness);
+        let (back, confirm) = (shown.menu_surrender_back, shown.menu_surrender_confirm);
+        fits(&harness, &[back, confirm]);
+        assert_eq!((back, confirm), (surrender, close), "no button moved");
+        assert_eq!(shown.menu_window, menu, "nor the menu");
         press(&mut harness, back);
         harness.step(1);
     }
+
+    // What does not fit is reached with the wheel, and the buttons stay.
+    let (looks, close) = (hud(&harness).menu_looks, hud(&harness).menu_close);
+    let over = looks[0].expect("below the buttons").center();
+    harness.move_cursor(Vec2::new(over.x, over.y));
+    harness.queue_wheel(-1_000.0);
+    harness.step(30);
+    assert_ne!(hud(&harness).menu_looks, looks, "scrolled");
+    assert_eq!(hud(&harness).menu_close, close);
 }
 
 /// An assets root linking every shipped entry but `maps/`, which the caller fills.
