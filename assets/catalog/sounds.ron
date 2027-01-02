@@ -47,7 +47,7 @@
         // the mixer pressing the whole battle together, and the siege gun is held down instead.
         (name: "gauss_tracer", files: ["battle/gauss_tracer_02.ogg"], gain: 0.7, repeat: 0.3, at_once: 3),
         (name: "railgun_siege", files: ["battle/railgun_siege_01.ogg"], gain: 0.5, repeat: 0.15, at_once: 2),
-        (name: "plasma_bolt", files: ["battle/plasma_bolt_02.ogg"], gain: 0.7, repeat: 0.08, at_once: 3),
+        (name: "plasma_bolt", files: ["battle/plasma_bolt_01.ogg"], gain: 0.7, repeat: 0.08, at_once: 3),
         (name: "acid_spit", files: ["battle/acid_spit_01.ogg"], gain: 0.8, repeat: 0.3, at_once: 3),
         (name: "claw_rake", files: ["battle/claw_rake_01.ogg"], gain: 0.8, repeat: 0.06, at_once: 3),
         (name: "rocket_hit", files: ["battle/rocket_hit_02.ogg"], gain: 0.8, repeat: 0.4, at_once: 3),
