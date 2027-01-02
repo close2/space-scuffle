@@ -651,13 +651,13 @@ fn both_players_read_how_long_the_way_back_still_takes() -> TestResult {
         words = waits.match_sign().ok_or("a sign")?.lines.join("\n");
         assert_eq!(words.contains("left."), step >= 4, "{step}: {words}");
     }
-    // A quarter in forty seconds, all at one pace.
+    // A quarter in forty seconds, and the armies are still to come.
     assert!(
-        words.contains("catching up: 25 %. About 2 minutes left."),
+        words.contains("catching up: 25 %. About 8 minutes left."),
         "{words}"
     );
     let left = returns.catch_up_left().ok_or("an estimate")?;
-    assert_eq!(left.words(), "About 2 minutes left.");
+    assert_eq!(left.words(), "About 8 minutes left.");
     waits.observe(&report(Phase::Playing(&agreed), None));
     assert_eq!(waits.catch_up_left(), None);
     Ok(())

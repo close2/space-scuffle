@@ -37,6 +37,7 @@ pub use material::{DoodadMaterial, DoodadParams, DOODAD_FLAG_FOG_OF_WAR, DOODAD_
 
 use crate::parallel::{load_workers, map_in_parallel};
 use crate::terrain::{DecalLoadError, FogOfWarParams};
+use crate::user_folders::shown;
 use asset_baker::doodads::decor::{load_sidecar, resolve_sprites, SpriteInstance, SpriteLayout};
 use asset_baker::doodads::site::DecorSite;
 use asset_baker::doodads::sprite_bake::{
@@ -144,13 +145,13 @@ fn load_sprite_layer(path: &Path) -> Result<(AlphaBounds, Vec<u8>), TerrainTheme
     if base.dimensions() != (SPRITE_TEXTURE_SIZE, SPRITE_TEXTURE_SIZE) {
         return Err(TerrainThemeError::Image(format!(
             "{}: {}x{} is not the sprite size {SPRITE_TEXTURE_SIZE}x{SPRITE_TEXTURE_SIZE}",
-            path.display(),
+            shown(path),
             base.width(),
             base.height()
         )));
     }
     let covered = alpha_bounds(&base)
-        .ok_or_else(|| TerrainThemeError::Image(format!("{}: no covered texel", path.display())))?;
+        .ok_or_else(|| TerrainThemeError::Image(format!("{}: no covered texel", shown(path))))?;
     let mut chain = Vec::new();
     for level in sprite_mip_chain(&base) {
         chain.extend_from_slice(level.as_raw());

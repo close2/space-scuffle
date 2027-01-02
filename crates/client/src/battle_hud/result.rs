@@ -400,7 +400,7 @@ pub fn battle_result_system(
     let mouse_down =
         mouse.get_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
     geometry.result_ready = arming.advance(verdict, time.delta(), mouse_down);
-    let forms = dress.forms();
+    let forms = dress.forms().shrunk_to(ctx.screen_rect().size());
     let names = net.players().map(|players| {
         let parts = screen.named_outcome(players);
         outcome_line(&forms, parts, players, palette.as_deref())
@@ -454,6 +454,7 @@ fn draw_result_window(
     geometry: &mut HudGeometry,
 ) -> Option<ResultChoice> {
     let mut choice = None;
+    // The width stays where the words shrink, so that long names take fewer lines there.
     let width = if names.is_some() {
         NAMED_WINDOW_WIDTH
     } else {
@@ -484,7 +485,7 @@ fn draw_result_window(
                         let note = forms.strong(note, forms::LINE_SIZE, look::BRIGHT);
                         geometry.result_note = Some(ui.label(note).rect);
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(forms.points(8.0));
                     let ready = geometry.result_ready;
                     let button = |ui: &mut egui::Ui, words, weight, possible| {
                         let ready = ready && possible;
@@ -708,6 +709,11 @@ mod tests {
 
     /// Ada, the viewer, in slot 2 against `other` in slot 5.
     fn against(other: &str) -> Result<Players, Box<dyn std::error::Error>> {
+        between("Ada", other)
+    }
+
+    /// `own`, the viewer, in slot 2 against `other` in slot 5.
+    fn between(own: &str, other: &str) -> Result<Players, Box<dyn std::error::Error>> {
         use lockstep::{Label, MatchSetup, RulesDigest, Seat, Slug};
         let seat = |player: PlayerId, name| -> Result<Seat, Box<dyn std::error::Error>> {
             Ok(Seat {
@@ -720,7 +726,7 @@ mod tests {
             map: Slug::new("pit")?,
             map_digest: RulesDigest(1),
             seed: 9,
-            host: seat(VIEWER, "Ada")?,
+            host: seat(VIEWER, own)?,
             guest: seat(OTHER, other)?,
         };
         Ok(Players::of(&setup, Role::Host))
@@ -812,6 +818,68 @@ mod tests {
             let note = geometry.result_note.ok_or("the note")?;
             assert!(window.contains_rect(words), "{words:?} in {window:?}");
             assert!(window.contains_rect(note), "{note:?} in {window:?}");
+        }
+        Ok(())
+    }
+
+    /// The HUD takes 208 points of the height of any window. That leaves 332 on a laptop's screen at
+    /// twice the scale, and 272 below a title bar and above a task bar.
+    #[test]
+    fn the_longest_words_push_no_button_out_of_a_small_window(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let name = "WWWWWWWWWWWWWWWWWWWWWWWW";
+        let names = between(name, name)?;
+        let draw = MatchResult::Draw { tick: END };
+        let won = MatchResult::Victory {
+            winner: VIEWER,
+            tick: END,
+        };
+        for (result, gave_up) in [(draw, None), (won, Some(OTHER))] {
+            let mut screen = ResultScreen::default();
+            screen.note_surrenders(None, gave_up.as_slice());
+            screen.update(result, &players(&[]), VIEWER);
+            for height in [540.0, 480.0] {
+                let size = egui::vec2(960.0, height);
+                let context = egui::Context::default();
+                let mut geometry = HudGeometry::default();
+                for _ in 0..3 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..egui::RawInput::default()
+                    };
+                    let _ = context.run(input, |context| {
+                        egui::TopBottomPanel::bottom("hud")
+                            .exact_height(208.0)
+                            .show(context, |_| {});
+                        let fonts = look::HudFonts::default();
+                        let forms = Forms::over_a_match(look::HudArt {
+                            fonts: &fonts,
+                            pictures: None,
+                        })
+                        .shrunk_to(size);
+                        let parts = screen.named_outcome(&names);
+                        let line = outcome_line(&forms, parts, &names, None);
+                        let lines = (Some(line), "Match length 1:01:01");
+                        let verdict = ViewerResult::Victory;
+                        let again = Again {
+                            offered: true,
+                            possible: true,
+                            note: Some(format!("{name}'s game does not answer at the moment.")),
+                        };
+                        draw_result_window(context, &forms, verdict, lines, &again, &mut geometry);
+                    });
+                }
+                let room =
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, size - egui::vec2(0.0, 208.0));
+                for button in [geometry.play_again, geometry.setup, geometry.exit] {
+                    let button = button.ok_or("a button out of sight")?;
+                    assert!(room.contains_rect(button), "{button:?} in {room:?}");
+                    assert!(
+                        button.width() >= 172.0 && button.height() >= 28.0,
+                        "none cut off: {button:?}"
+                    );
+                }
+            }
         }
         Ok(())
     }

@@ -32,7 +32,7 @@ use bevy::render::render_resource::{
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::view::ExtractedWindows;
 use bevy::render::RenderApp;
-use bevy::render::{Extract, ExtractSchedule, Render, RenderSet};
+use bevy::render::{Render, RenderSet};
 use bevy::window::RawHandleWrapper;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -77,7 +77,6 @@ impl Plugin for RenderCompatibilityPlugin {
         render
             .insert_resource(status)
             .init_resource::<FinalRenderFrame>()
-            .add_systems(ExtractSchedule, extract_exit_request)
             .add_systems(
                 Render,
                 (
@@ -85,6 +84,7 @@ impl Plugin for RenderCompatibilityPlugin {
                     finish_final_render.after(RenderSet::PostCleanup),
                 ),
             );
+        note_exit_after_extraction(render);
         let mut graph = render.world_mut().resource_mut::<RenderGraph>();
         graph.add_node(InitializeAcquiredSurfaces, SurfaceInitializationNode);
         graph.add_node_edge(InitializeAcquiredSurfaces, CameraDriverLabel);
@@ -230,16 +230,21 @@ pub fn run_render_app(app: &mut App) -> AppExit {
     }
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Bevy passes system parameters by value"
-)]
-fn extract_exit_request(
-    exits: Extract<'_, '_, Res<'_, Events<AppExit>>>,
-    mut final_frame: ResMut<'_, FinalRenderFrame>,
-) {
-    // Observe all exit reasons without taking ownership from Bevy's runner.
-    final_frame.0 = !exits.is_empty();
+/// Has every extraction end with whether the main world asks for the exit, so that the frame drawn
+/// from it is known to be the last.
+///
+/// No system of `ExtractSchedule` can say it: Bevy hands over what was read back from the GPU there,
+/// in no fixed order, and what observes that may ask for the exit.
+fn note_exit_after_extraction(render: &mut SubApp) {
+    let extract = render.take_extract();
+    render.set_extract(move |main, render| {
+        if let Some(extract) = &extract {
+            extract(main, render);
+        }
+        // Observe all exit reasons without taking ownership from Bevy's runner.
+        let is_last = !main.resource::<Events<AppExit>>().is_empty();
+        render.resource_mut::<FinalRenderFrame>().0 = is_last;
+    });
 }
 
 #[expect(
@@ -468,6 +473,38 @@ mod tests {
             "driverInfo = 535.183.01"
         ));
     }
+
+    /// What observes a copy from the GPU runs within the extraction, and may end the game. The frame
+    /// after it must still wait for the pipeline workers: one that compiles while the process ends
+    /// crashes it.
+    #[test]
+    fn an_exit_asked_for_during_the_extraction_makes_the_frame_the_last() -> Result<(), &'static str>
+    {
+        let mut app = App::new();
+        let mut render = SubApp::new();
+        let mut graph = RenderGraph::default();
+        graph.add_node(CameraDriverLabel, bevy::render::render_graph::EmptyNode);
+        render.insert_resource(graph);
+        render.set_extract(|main, _| {
+            if main.contains_resource::<ReadBack>() {
+                main.send_event(AppExit::Success);
+            }
+        });
+        app.insert_sub_app(RenderApp, render);
+        app.add_plugins(RenderCompatibilityPlugin);
+        let mut render = app.remove_sub_app(RenderApp).ok_or("no render sub-app")?;
+
+        render.extract(app.world_mut());
+        assert!(!render.world().resource::<FinalRenderFrame>().0);
+
+        app.insert_resource(ReadBack);
+        render.extract(app.world_mut());
+        assert!(render.world().resource::<FinalRenderFrame>().0);
+        Ok(())
+    }
+
+    #[derive(Resource)]
+    struct ReadBack;
 
     /// Its program alone gives such a window its size, and an exit would end a network match in it.
     #[test]

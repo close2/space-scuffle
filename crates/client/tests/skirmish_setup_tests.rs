@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
+use bevy::input::keyboard::Key;
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
@@ -43,6 +44,7 @@ use client::effects::pool::EffectHandle;
 use client::effects::runtime::{EffectRuntime, SpawnRequest};
 use client::input_bindings::{BUILD_KEY, CANCEL_KEY, CONTROL_GROUP_KEYS, STOP_KEY};
 use client::input_policy::{InputOwnership, UiGeometry};
+use client::log_file::LogFile;
 use client::runtime_battle::{
     BattleDefinition, BattleScenarioFile, BattleSceneRoot, MapPresentation, MatchLoad,
     SKIRMISH_SCENARIO,
@@ -1117,35 +1119,135 @@ fn the_setup_screen_stands_in_the_middle_of_any_window() {
     }
 }
 
-/// The menu and its question fit between the panels of a small window, with nothing cut off
-/// (playtest 9, F5).
+/// A laptop of 1920 × 1080 at twice the scale has 960 × 540 points, and 480 of them high without its
+/// title and task bars: everything is in the window there, on both pages, and the controls stay in
+/// their sheet. Text is rounded to whole points, so sizes between are looked at too. In a smaller
+/// window the button that starts can still be scrolled to.
+#[test]
+fn the_setup_screen_shrinks_with_the_window_and_then_scrolls() {
+    let mut harness = Harness::boot_setup(&assets());
+    let window = harness.window();
+    let resize = |harness: &mut Harness, size: egui::Vec2| {
+        let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
+        window.resolution.set(size.x, size.y);
+        harness.step(4);
+        egui::Rect::from_min_size(egui::Pos2::ZERO, size)
+    };
+    // The controls end with the name of the file, which is below them.
+    let folder = tempfile::tempdir().unwrap();
+    let log = LogFile::within(folder.path(), std::time::SystemTime::now()).unwrap();
+    harness.app.insert_resource(log);
+    for (width, height) in [
+        (960.0, 540.0),
+        (960.0, 480.0),
+        (1000.0, 562.0),
+        (1024.0, 600.0),
+        (1100.0, 620.0),
+        (1180.0, 664.0),
+        (1250.0, 704.0),
+    ] {
+        let screen = resize(&mut harness, egui::vec2(width, height));
+        for _ in 0..2 {
+            let drawn = controls(&harness);
+            let sheet = drawn.sheet.expect("the sheet");
+            assert!(screen.contains_rect(sheet), "{sheet:?} in {screen:?}");
+            let single = [drawn.start, drawn.exit, drawn.controls];
+            let whole = single.map(|place| place.expect("a button of the foot"));
+            let rows = [&drawn.own, &drawn.opponent, &drawn.levels, &drawn.maps];
+            let rows = rows.into_iter().flatten().copied();
+            let other = [drawn.map_picture, drawn.control_list]
+                .into_iter()
+                .flatten();
+            for place in whole.into_iter().chain(rows).chain(other) {
+                assert!(sheet.contains_rect(place), "{place:?} in {sheet:?}");
+            }
+            assert!(whole[0].height() >= 34.0, "none cut off: {whole:?}");
+            if let Some(list) = drawn.control_list {
+                assert!(list.bottom() < whole[0].top(), "{list:?} in its well");
+            }
+            // The other page, and back.
+            let button = drawn.controls;
+            press(&mut harness, button);
+            harness.step(10);
+        }
+        assert!(controls(&harness).control_list.is_none());
+    }
+
+    let screen = resize(&mut harness, egui::vec2(640.0, 360.0));
+    assert!(controls(&harness).start.is_none(), "out of sight");
+    harness.move_cursor(Vec2::new(320.0, 20.0));
+    harness.queue_wheel(-1_000.0);
+    harness.step(30);
+    // With Shift the wheel goes to the right.
+    harness.queue_typed(KeyCode::ShiftLeft, Key::Shift, ButtonState::Pressed);
+    harness.step(1);
+    harness.queue_wheel(-1_000.0);
+    harness.step(30);
+    let start = controls(&harness).start.expect("scrolled to");
+    assert!(
+        screen.contains_rect(start) && start.width() >= 179.0,
+        "{start:?}"
+    );
+}
+
+/// The menu and its question fit between the panels of a small window (playtest 9, F5). Its buttons are
+/// whole in 960 × 540, a laptop's at twice the scale, and in the 480 its title and task bars leave; what is
+/// below them scrolls there.
 #[test]
 fn the_match_menu_fits_a_small_window() {
     let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
     open_menu(&mut harness);
-    for (width, height) in [(1024.0, 768.0), (1280.0, 720.0)] {
+    for (width, height) in [
+        (1024.0, 768.0),
+        (1280.0, 720.0),
+        (1100.0, 620.0),
+        (960.0, 540.0),
+        (960.0, 480.0),
+    ] {
         let window = harness.window();
         let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
         window.resolution.set(width, height);
         harness.step(4);
-        let fits = |harness: &Harness| {
+        let fits = |harness: &Harness, buttons: &[Option<egui::Rect>]| {
             let geometry = hud(harness);
             let menu = geometry.menu_window.expect("the menu");
             let (top, bottom) = (geometry.top.unwrap(), geometry.bottom.unwrap());
             assert!(menu.top() >= top.bottom(), "{menu:?} {top:?}");
             assert!(menu.bottom() <= bottom.top(), "{menu:?} {bottom:?}");
             assert!(menu.left() >= 0.0 && menu.right() <= width, "{menu:?}");
+            for button in buttons {
+                let button = button.expect("in sight");
+                assert!(menu.contains_rect(button), "{button:?} in {menu:?}");
+                assert!(
+                    button.width() >= 194.9 && button.height() >= 23.9,
+                    "none cut off: {button:?}"
+                );
+            }
         };
-        fits(&harness);
+        let shown = hud(&harness);
+        let (surrender, close) = (shown.menu_surrender, shown.menu_close);
+        fits(&harness, &[shown.menu_setup, surrender, close]);
+        let menu = shown.menu_window;
         let button = hud(&harness).menu_surrender;
         press(&mut harness, button);
         harness.step(1);
-        assert!(hud(&harness).menu_surrender_confirm.is_some());
-        fits(&harness);
-        let back = hud(&harness).menu_surrender_back;
+        let shown = hud(&harness);
+        let (back, confirm) = (shown.menu_surrender_back, shown.menu_surrender_confirm);
+        fits(&harness, &[back, confirm]);
+        assert_eq!((back, confirm), (surrender, close), "no button moved");
+        assert_eq!(shown.menu_window, menu, "nor the menu");
         press(&mut harness, back);
         harness.step(1);
     }
+
+    // What does not fit is reached with the wheel, and the buttons stay.
+    let (looks, close) = (hud(&harness).menu_looks, hud(&harness).menu_close);
+    let over = looks[0].expect("below the buttons").center();
+    harness.move_cursor(Vec2::new(over.x, over.y));
+    harness.queue_wheel(-1_000.0);
+    harness.step(30);
+    assert_ne!(hud(&harness).menu_looks, looks, "scrolled");
+    assert_eq!(hud(&harness).menu_close, close);
 }
 
 /// An assets root linking every shipped entry but `maps/`, which the caller fills.

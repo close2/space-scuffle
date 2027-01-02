@@ -67,7 +67,7 @@ pub enum SettingsError {
     #[error("this system names no folder for the user's settings")]
     NoFolder,
     /// A file or directory cannot be read or written.
-    #[error("{}: {source}", path.display())]
+    #[error("{}: {source}", user_folders::shown(path))]
     Io {
         /// What was touched.
         path: PathBuf,
@@ -76,10 +76,10 @@ pub enum SettingsError {
         source: io::Error,
     },
     /// What has the file's name is a directory or the like, or larger than any settings.
-    #[error("{} is no settings file", .0.display())]
+    #[error("{} is no settings file", user_folders::shown(.0))]
     NotAFile(PathBuf),
     /// The user made the file read-only.
-    #[error("{} is read-only", .0.display())]
+    #[error("{} is read-only", user_folders::shown(.0))]
     ReadOnly(PathBuf),
     /// The text is not that of a settings file, or only a part of one.
     #[error("the settings are damaged: {0}")]
@@ -294,7 +294,7 @@ impl SettingsFile {
             .and_then(|()| std::fs::rename(&part, &self.path))
             .map_err(|source| {
                 if let Err(error) = std::fs::remove_file(&part) {
-                    warn!("{} is left behind: {error}", part.display());
+                    warn!("{} is left behind: {error}", user_folders::shown(&part));
                 }
                 self.failed(source)
             })
@@ -359,7 +359,7 @@ impl PlayerStart {
             return;
         };
         let remembered = file.load();
-        info!("Settings are kept in {}", file.path().display());
+        info!("Settings are kept in {}", user_folders::shown(file.path()));
         let look = remembered.bubble_look.as_deref();
         let look = self.look.or(look.and_then(|name| name.parse().ok()));
         let haze = remembered.unit_haze.as_deref();

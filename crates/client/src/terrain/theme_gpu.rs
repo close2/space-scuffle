@@ -33,6 +33,7 @@ use bevy::render::render_resource::{
 use image::RgbaImage;
 
 use crate::parallel::{load_workers, map_in_parallel};
+use crate::user_folders::shown;
 
 /// Anisotropic filtering clamp of the terrain texture arrays.
 pub const TERRAIN_MAX_ANISOTROPY: u16 = 16;
@@ -430,7 +431,7 @@ pub(crate) fn packed_mip_chain(
 /// Decodes the image at `path` to RGBA8.
 fn decode_rgba(path: &Path) -> Result<RgbaImage, TerrainThemeError> {
     Ok(image::open(path)
-        .map_err(|e| TerrainThemeError::Image(format!("{}: {e}", path.display())))?
+        .map_err(|e| TerrainThemeError::Image(format!("{}: {e}", shown(path))))?
         .to_rgba8())
 }
 

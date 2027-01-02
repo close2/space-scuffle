@@ -513,6 +513,64 @@ fn clicking_on_at_the_pause_signs_leave_does_not_leave() {
     assert_eq!(setup(&harness).phase(), SetupPhase::Open);
 }
 
+/// The buttons of the menu and of both its questions are whole in a laptop's window at twice the scale,
+/// with its title and task bars and without, and no question moves one under the pointer.
+#[test]
+fn the_menu_of_a_network_match_fits_a_small_window() {
+    let mut harness = boot();
+    let agreed = joined(&mut harness);
+    observe(&mut harness, Phase::Loading(&agreed), None);
+    harness.finish_loading();
+    harness.step(2);
+    observe(&mut harness, Phase::Playing(&agreed), None);
+    let button = hud(&harness).menu;
+    press(&mut harness, button);
+    for height in [540.0, 480.0] {
+        let window = harness.window();
+        let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
+        window.resolution.set(960.0, height);
+        harness.step(4);
+        let whole = |harness: &Harness, buttons: &[Option<egui::Rect>]| {
+            let geometry = hud(harness);
+            let (top, bottom) = (geometry.top.unwrap(), geometry.bottom.unwrap());
+            for button in buttons {
+                let button = button.expect("in sight");
+                assert!(
+                    button.top() > top.bottom() && button.bottom() < bottom.top(),
+                    "{button:?} between {top:?} and {bottom:?}"
+                );
+                assert!(
+                    button.width() >= 194.9 && button.height() >= 23.9,
+                    "none cut off: {button:?}"
+                );
+            }
+        };
+        let shown = hud(&harness);
+        let (to_setup, surrender) = (shown.menu_setup, shown.menu_surrender);
+        let close = shown.menu_close;
+        whole(&harness, &[to_setup, surrender, close]);
+
+        press(&mut harness, surrender);
+        harness.step(1);
+        let shown = hud(&harness);
+        let (back, confirm) = (shown.menu_surrender_back, shown.menu_surrender_confirm);
+        whole(&harness, &[back, confirm]);
+        assert_eq!((back, confirm), (surrender, close));
+        press(&mut harness, back);
+        harness.step(1);
+
+        press(&mut harness, to_setup);
+        harness.step(1);
+        let shown = hud(&harness);
+        let (back, confirm) = (shown.menu_leave_back, shown.menu_leave_confirm);
+        whole(&harness, &[back, confirm]);
+        assert_eq!((back, confirm), (to_setup, close));
+        press(&mut harness, back);
+        harness.step(1);
+        assert!(net(&harness).is_on());
+    }
+}
+
 #[test]
 fn a_match_that_has_not_begun_is_left_without_a_question() {
     let mut harness = boot();

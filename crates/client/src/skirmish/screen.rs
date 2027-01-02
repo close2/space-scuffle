@@ -52,9 +52,10 @@ use crate::input_bindings::{CANCEL_KEY, PLAYER_CONTROLS};
 use crate::log_file::LogFile;
 use crate::sound::volume::SoundVolume;
 use crate::unit_haze::UnitHaze;
+use crate::user_folders;
 use crate::LabState;
 
-/// Widest the screen's sheet grows, in points: like every length here, of a 1280 × 720 window.
+/// Width of the screen's sheet, in points: like every length here, of a 1280 × 720 window.
 const SHEET_WIDTH: f32 = 1130.0;
 
 /// Height of the sheet, in points. The wells take what the rows above and below them leave, so the
@@ -113,11 +114,15 @@ const FOOT_SIZE: egui::Vec2 = egui::Vec2::new(110.0, 46.0);
 /// Size of the button that plays with the player of the last match again, in points.
 const AGAIN_SIZE: egui::Vec2 = egui::Vec2::new(150.0, 46.0);
 
-/// Width of the match menu, in egui points: two columns of controls, in a window 1024 wide.
+/// Width of the match menu, in points: two columns of controls, in a window 1024 wide.
 const MENU_WIDTH: f32 = 940.0;
 
 /// What the sheet's edge adds to the menu's width, in egui points.
 const MENU_EDGES: f32 = 42.0;
+
+/// Least room between the match menu and the panels above and below it, in egui points: the rim of its
+/// sheet is drawn there.
+const MENU_GAP: f32 = 5.0;
 
 /// Size of the match menu's buttons, in points.
 const MENU_BUTTON: egui::Vec2 = egui::Vec2::new(260.0, 32.0);
@@ -264,26 +269,29 @@ pub(super) fn skirmish_setup_screen(
         let window = ui.max_rect();
         forms.backdrop(ui.painter(), window);
         // A window too small for the content scrolls it.
-        let scrolled = egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::both()
             .id_salt("skirmish_setup")
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    let width = forms.points(SHEET_WIDTH).min(window.width() - 12.0);
-                    ui.set_max_width(width);
-                    let free = window.height() - forms.points(SHEET_HEIGHT);
-                    let below = screen.measure_messages(ui) + forms.points(WINDOW_GAP);
-                    let top = (free / 2.0).min(free - below);
-                    ui.add_space(top.max(forms.points(WINDOW_GAP)).round());
-                    let sheet = forms.sheet(ui, look::RIM, |ui| screen.draw(ui));
-                    screen.geometry.sheet = Some(sheet.response.rect);
-                    forms.dress(ui);
-                    screen.draw_messages(ui);
-                    sheet.inner
-                })
-                .inner
-            });
-        scrolled.inner
+            .auto_shrink(false);
+        forms::scrolled(ui, area, |ui| {
+            let width = forms.points(SHEET_WIDTH);
+            // Centred in less than its own width, the sheet would begin left of where one can
+            // scroll to.
+            let least = width + 2.0 * forms.points(WINDOW_GAP);
+            ui.set_width(ui.available_width().max(least));
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(width);
+                let free = window.height() - forms.points(SHEET_HEIGHT);
+                let below = screen.measure_messages(ui) + forms.points(WINDOW_GAP);
+                let top = (free / 2.0).min(free - below);
+                ui.add_space(top.max(forms.points(WINDOW_GAP)).round());
+                let sheet = forms.sheet(ui, look::RIM, |ui| screen.draw(ui));
+                screen.geometry.sheet = Some(sheet.response.rect);
+                forms.dress(ui);
+                screen.draw_messages(ui);
+                sheet.inner
+            })
+            .inner
+        })
     });
     if leave.inner {
         exit.send(AppExit::Success);
@@ -350,7 +358,7 @@ impl Screen<'_> {
                 draw_controls_in_columns(ui, &forms, SETUP_CONTROLS);
                 if let Some(log) = log {
                     ui.add_space(forms.points(10.0));
-                    let line = format!("Log of this game: {}", log.path().display());
+                    let line = format!("Log of this game: {}", user_folders::shown(log.path()));
                     ui.label(forms.words(&line, forms::LINE_SIZE, look::TEXT));
                 }
                 ui.min_rect()
@@ -873,7 +881,8 @@ pub(super) fn match_menu_system(
         return;
     }
     let mut confirmed = false;
-    let (forms, room) = (dress.forms(), ctx.available_rect());
+    let room = ctx.available_rect();
+    let forms = dress.forms().shrunk_to(ctx.screen_rect().size());
     let window = egui::Window::new("match_menu")
         .title_bar(false)
         .collapsible(false)
@@ -885,7 +894,8 @@ pub(super) fn match_menu_system(
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
             let sheet = forms.sheet(ui, look::RIM, |ui| {
-                ui.set_width(MENU_WIDTH.min(room.width() - MENU_EDGES));
+                let bottom = menu_bottom(ui, &forms, room);
+                ui.set_width(forms.points(MENU_WIDTH).min(room.width() - MENU_EDGES));
                 ui.vertical_centered(|ui| {
                     ui.label(forms.strong("Match", forms::TITLE_SIZE, look::BRIGHT));
                     if !setup.match_line.is_empty() {
@@ -913,14 +923,9 @@ pub(super) fn match_menu_system(
                     }
                     // Drawn beside the question too, so that the window keeps its size and no button
                     // moves under the pointer.
-                    ui.add_space(6.0);
-                    draw_view_choices(ui, &forms, (&mut bubbles, &mut haze), &mut geometry);
-                    if let Some(volume) = &mut volume {
-                        draw_volumes(ui, &forms, volume, &mut geometry);
-                    }
-                    ui.add_space(6.0);
-                    ui.label(forms.strong("Controls", forms::HEAD_SIZE, look::BRIGHT));
-                    draw_controls_in_columns(ui, &forms, MENU_CONTROLS);
+                    ui.add_space(forms.points(6.0));
+                    let looks = (&mut bubbles, &mut haze);
+                    draw_below_buttons(ui, &forms, bottom, looks, volume.as_mut(), &mut geometry);
                 });
             });
             sheet.response.rect.union(ui.min_rect())
@@ -957,6 +962,45 @@ struct MenuOffers {
     surrender: bool,
     /// What becomes of a match that is asked about before it is left.
     leaving: Option<Leaving>,
+}
+
+/// How far down the content of the match menu, which begins at the cursor of `ui`, may reach for the sheet
+/// to fit in `room`, in egui points.
+fn menu_bottom(ui: &egui::Ui, forms: &Forms<'_>, room: egui::Rect) -> f32 {
+    if forms.scale() < 1.0 {
+        let height = (room.height() - 2.0 * MENU_GAP) / forms.scale();
+        ui.cursor().top() + forms.sheet_room(height)
+    } else {
+        // At 1280 × 720 every word is in the room, and only the sheet's edges are not.
+        f32::INFINITY
+    }
+}
+
+/// Draws what the match menu has below its buttons, and scrolls it if it is taller than the room down to
+/// `bottom`: the buttons above it are whole in any window.
+fn draw_below_buttons(
+    ui: &mut egui::Ui,
+    forms: &Forms<'_>,
+    bottom: f32,
+    looks: (&mut ResMut<'_, BubbleLook>, &mut ResMut<'_, UnitHaze>),
+    volume: Option<&mut ResMut<'_, SoundVolume>>,
+    geometry: &mut HudGeometry,
+) {
+    let room = (bottom - ui.cursor().top()).max(0.0);
+    let area = egui::ScrollArea::vertical()
+        .id_salt("match_menu_scroll")
+        .max_height(room)
+        // Otherwise egui takes no more than the menu had on the last frame, but 64 points at least.
+        .min_scrolled_height(room);
+    forms::scrolled(ui, area, |ui| {
+        draw_view_choices(ui, forms, looks, geometry);
+        if let Some(volume) = volume {
+            draw_volumes(ui, forms, volume, geometry);
+        }
+        ui.add_space(forms.points(6.0));
+        ui.label(forms.strong("Controls", forms::HEAD_SIZE, look::BRIGHT));
+        draw_controls_in_columns(ui, forms, MENU_CONTROLS);
+    });
 }
 
 /// One button of the match menu.
@@ -1017,7 +1061,8 @@ fn draw_view_choices(
     let (looks, hazes) = (BubbleLook::ALL, UnitHaze::ALL);
     let count = (looks.len() + hazes.len()) as f32;
     // A gap within each group between its options, and a wider one between the groups.
-    let room = ui.available_width() - gap * (count - 2.0) - CHOICES_GAP;
+    let apart = forms.points(CHOICES_GAP);
+    let room = ui.available_width() - gap * (count - 2.0) - apart;
     let width = room / count;
     let group = |options: usize| (width + gap) * options as f32 - gap;
     ui.horizontal_top(|ui| {
@@ -1028,7 +1073,7 @@ fn draw_view_choices(
         if let Some(index) = draw_choice(ui, forms, ("Bubbles", &captions), size, worn, places) {
             bubbles.set_if_neq(looks[index]);
         }
-        ui.add_space(CHOICES_GAP);
+        ui.add_space(apart);
         let (captions, places) = (hazes.map(UnitHaze::caption), &mut geometry.menu_haze);
         let worn = hazes.iter().position(|choice| *choice == **haze);
         let size = egui::vec2(group(hazes.len()), gap);
@@ -1046,16 +1091,16 @@ fn draw_volumes(
     volume: &mut ResMut<'_, SoundVolume>,
     geometry: &mut HudGeometry,
 ) {
-    ui.add_space(6.0);
+    ui.add_space(forms.points(6.0));
     ui.columns(SoundVolume::ALL.len() + 1, |columns| {
         columns[0].allocate_ui_with_layout(
-            egui::vec2(columns[0].available_width(), OPTION_HEIGHT),
+            egui::vec2(columns[0].available_width(), OPTION_HEIGHT * forms.scale()),
             egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
             |ui| ui.label(forms.strong("Sound", forms::HEAD_SIZE, look::BRIGHT)),
         );
         for (index, choice) in SoundVolume::ALL.into_iter().enumerate() {
             let ui = &mut columns[index + 1];
-            let size = egui::vec2(ui.available_width(), OPTION_HEIGHT);
+            let size = egui::vec2(ui.available_width() / forms.scale(), OPTION_HEIGHT);
             let option = forms.option(ui, choice.caption(), size, **volume == choice);
             geometry.menu_volumes[index] = visible(&option, ui.clip_rect());
             if option.clicked() {
@@ -1066,7 +1111,8 @@ fn draw_volumes(
 }
 
 /// Draws one choice under its title with the option `chosen` marked, notes where each option is, and
-/// returns the one clicked. `size` is the choice's width and the gap between its options, in points.
+/// returns the one clicked. `size` is the choice's width and the gap between its options, in egui
+/// points.
 fn draw_choice(
     ui: &mut egui::Ui,
     forms: &Forms<'_>,
@@ -1083,7 +1129,7 @@ fn draw_choice(
         ui.columns(captions.len(), |columns| {
             for (index, caption) in captions.iter().enumerate() {
                 let ui = &mut columns[index];
-                let size = egui::vec2(ui.available_width(), OPTION_HEIGHT);
+                let size = egui::vec2(ui.available_width() / forms.scale(), OPTION_HEIGHT);
                 let option = forms.option(ui, caption, size, chosen == Some(index));
                 places[index] = visible(&option, ui.clip_rect());
                 if option.clicked() {
@@ -1117,7 +1163,7 @@ fn draw_surrender_question(
 
 /// A question of the match menu, on a row as high as the button it replaces.
 fn draw_question(ui: &mut egui::Ui, forms: &Forms<'_>, question: &str) {
-    let size = egui::vec2(ui.available_width(), MENU_BUTTON.y);
+    let size = egui::vec2(ui.available_width(), MENU_BUTTON.y * forms.scale());
     let words = forms.strong(question, forms::HEAD_SIZE, look::BRIGHT);
     ui.add_sized(size, egui::Label::new(words));
 }

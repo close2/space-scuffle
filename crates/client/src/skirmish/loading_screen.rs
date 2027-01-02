@@ -126,15 +126,15 @@ pub(super) fn match_loading_screen(
         .fade_in(false)
         .show(ctx, |ui| {
             forms.backdrop(ui.painter(), window);
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(window), |ui| {
+            let width = forms.points(if is_back {
+                RETURN_SHEET_WIDTH
+            } else {
+                SHEET_WIDTH
+            });
+            scrolled(ui, (window, width), |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(window.height() * 0.32);
-                    let width = if is_back {
-                        RETURN_SHEET_WIDTH
-                    } else {
-                        SHEET_WIDTH
-                    };
-                    ui.set_max_width(forms.points(width));
+                    ui.set_max_width(width);
                     forms.sheet(ui, look::RIM, |ui| {
                         ui.set_width(ui.available_width());
                         let title = title(progress.step, is_back);
@@ -158,7 +158,6 @@ pub(super) fn match_loading_screen(
                         }
                     });
                 });
-                ui.allocate_space(ui.available_size());
             });
         });
     geometry.screen = Some(area.response.rect);
@@ -174,6 +173,22 @@ pub(super) fn match_loading_screen(
         (_, Some(_)) => net.keep_match(),
         (None, None) => {}
     }
+}
+
+/// Fills `window` with `content`, whose sheet is `width` egui points wide, and scrolls it if the window is
+/// too small for it.
+fn scrolled(
+    ui: &mut egui::Ui,
+    (window, width): (egui::Rect, f32),
+    content: impl FnOnce(&mut egui::Ui),
+) {
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(window), |ui| {
+        let area = egui::ScrollArea::both().id_salt("match_loading_scroll");
+        area.auto_shrink(false).show(ui, |ui| {
+            ui.set_width(ui.available_width().max(width));
+            content(ui);
+        });
+    });
 }
 
 /// Draws the buttons that lead out of a load, and returns the one that was pressed. `back` is there

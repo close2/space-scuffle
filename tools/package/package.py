@@ -62,6 +62,13 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 # The game keeps the log of its last starts beside its settings (crates/client/src/log_file). A crash leaves no word
 # in it, so the start file writes the code of every failure into the newest, unless that one was there before: then
 # the game did not get as far as making one. It names the file without the user's name, which the screen shows else.
+# What a player of a match reads first after a crash: the other game waits OUTAGE_LIMIT (crates/lockstep/src/session.rs).
+# It stands in a batch file and in a shell script as it is, so it has none of " ! % ( ) & $ ` and no backslash.
+FRIEND_WAITS = (
+    "If you were in a match with a friend, start the game again now: it offers the way back, "
+    "and your friend's game waits up to ten minutes."
+)
+
 START_SCRIPT = """#!/bin/sh
 # Starts the game from any directory, and says what to do and which file to send when it failed.
 cd "$(dirname "$0")" || exit 1
@@ -73,9 +80,13 @@ before=$(newest_log)
 ./space-scuffle --play "$@"
 status=$?
 if [ "$status" -ne 0 ]; then
-    echo
-    echo "The game stopped by itself, with code $status."
-    echo "If it did not start at all, {advice}, restart the computer and try again."
+    # With code 3 the game has said itself what to do (NO_GRAPHICS_EXIT_CODE): it did not crash.
+    if [ "$status" -ne 3 ]; then
+        echo
+        echo "{friend}"
+        echo "The game stopped by itself, with code $status."
+        echo "If it did not start at all, {advice}, restart the computer and try again."
+    fi
     log=$(newest_log)
     if [ -n "$log" ] && [ "$log" != "$before" ]; then
         echo "If that does not help, or if it stopped while you played, send us this file:"
@@ -90,7 +101,7 @@ if [ "$status" -ne 0 ]; then
     fi
 fi >&2
 exit "$status"
-"""
+""".replace("{friend}", FRIEND_WAITS)
 
 # Per system: the start file, its text, and what a player there must know before the first start.
 START = {
@@ -120,10 +131,13 @@ START = {
 5. If macOS asks whether space-scuffle may accept incoming connections or find devices on your network, allow it.
 
 Instead of step 3 you can try to open play.command, and after each refusal press "Done", go to System Settings,
-"Privacy & Security", and press "Open Anyway". Since macOS 15 a right-click and "Open" no longer gets past the
+"Privacy & Security", and press "Open Anyway". A second box asks again: press "Open Anyway" there too, not
+"Move to Trash", then type your Mac's password. Since macOS 15 a right-click and "Open" no longer gets past the
 refusal.
 The automatic test starts this package on a Mac, but without that mark: nobody has tried these steps on a
 person's Mac.
+
+On a Mac laptop, hold fn as well for the keys F1 to F4, unless you have changed that keyboard setting.
 """,
     ),
     "windows": (
@@ -145,6 +159,7 @@ person's Mac.
             # With this code the game has said itself what to do (NO_GRAPHICS_EXIT_CODE).
             'if "%code%"=="3" goto send',
             "echo.",
+            "echo " + FRIEND_WAITS,
             "echo The game stopped by itself, with code %code%.",
             "echo If it did not start at all, update the graphics driver, restart the computer and try again.",
             ":send",

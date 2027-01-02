@@ -93,6 +93,7 @@ pub mod selection;
 pub mod skirmish;
 pub mod smog;
 pub mod sound;
+pub mod start_window;
 pub mod terrain;
 pub mod transparent_order;
 pub mod unit_haze;
@@ -820,6 +821,10 @@ pub fn run_app_with_media_budget(
         };
     }
 
+    // A run that somebody measures or takes a picture of keeps the exact size it asks for.
+    let is_players_own = max_frames.is_none()
+        && screenshot_out.is_none()
+        && std::env::var_os("SPACE_SCUFFLE_VIRTUAL_GPU").is_none();
     match assemble_graphical_app(
         mode,
         max_frames,
@@ -831,6 +836,9 @@ pub fn run_app_with_media_budget(
     ) {
         Ok(mut app) => {
             app.insert_resource(network);
+            if is_players_own {
+                app.add_plugins(start_window::StartWindowPlugin);
+            }
             if start.sound {
                 let assets_root = app.world().resource::<ResolvedAssetsRoot>().clone();
                 if let Err(error) = sound::start(&mut app, assets_root.as_path()) {
@@ -982,7 +990,7 @@ fn assemble_graphical_app(
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: window_title(mode).to_string(),
-                        resolution: (1280.0_f32, 720.0_f32).into(),
+                        resolution: start_window::START_SIZE.into(),
                         visible: is_visible,
                         ..default()
                     }),

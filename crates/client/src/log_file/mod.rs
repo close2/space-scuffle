@@ -68,7 +68,7 @@ pub enum LogFileError {
     #[error("this system names no folder for the user's settings")]
     NoFolder,
     /// The folder or the file cannot be made.
-    #[error("{}: {source}", path.display())]
+    #[error("{}: {source}", crate::user_folders::shown(path))]
     Io {
         /// What was to be made.
         path: PathBuf,
