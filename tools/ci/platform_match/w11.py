@@ -162,8 +162,12 @@ def corner_drag(to_w=400, to_h=300):
 def key(k): w = G['w']; back.focus(w); w.key(k, 1); W(.15); w.key(k, 0); sync(); W(1)
 def chord(mod, k): u.keybd_event(mod, 0, 0, 0); time.sleep(.1); u.keybd_event(k, 0, 1, 0); time.sleep(.1); u.keybd_event(k, 0, 3, 0); u.keybd_event(mod, 0, 2, 0); time.sleep(2)
 def into_match(): b = start_button(); ok = b and step(*b[:2], lambda: 'A match begins' in log(), 'Start', 60, 2); ok and until('the ground is drawn', lambda: (lambda q: q[q.shape[0] // 8:q.shape[0] // 2].mean() > 45)(np.asarray(points())), 240, 1); W(6); return ok
+def base():
+    "the middle of the base's blue frame, in points"
+    w, h = dims(); q = np.asarray(points()).astype(int)[int(h / 12):int(h / 2)]; r, g, b = q[..., 0], q[..., 1], q[..., 2]; Y, X = np.nonzero((b > 170) & (b - r > 90) & (g > 90) & (g < 170) & (r < 110))
+    return (float(np.median(X)), float(np.median(Y)) + int(h / 12)) if len(X) > 200 else (w * .4, h * .4)
 def hud(what):
-    look(what); w, h = dims(); key('i'); pic(what.replace(' ', '-') + '-workers'); key('BackSpace'); W(1); click(w / 2, h * .36); W(1); key('q'); W(1); pic(what.replace(' ', '-') + '-base')
+    look(what); w, h = dims(); key('i'); pic(what.replace(' ', '-') + '-workers'); key('BackSpace'); W(1); at = base(); say('base at', at); click(*at); W(1); key('q'); key('q'); W(1); pic(what.replace(' ', '-') + '-base')
     click(w - 35, 12); W(2); pic(what.replace(' ', '-') + '-menu'); key('Escape'); W(1)
 def t_win(k, scale=True):
     scale and set_scale(k); launch(a.package, f'win{k}'); s = look('after the start', 'start'); say('Start found', start_button())
@@ -189,7 +193,7 @@ def t_topbar(k):
     try:
         launch(a.package, 'topbar'); look('started'); press_caption(1, 'restore'); s = look('restored'); wk = dpi.monitor()[1]; say('TITLE BAR from', s['seen'][1], 'to', s['client_at'][1], 'work area from', wk[1], ': hidden', max(0, min(wk[1], s['client_at'][1]) - s['seen'][1]), 'of', s['client_at'][1] - s['seen'][1], 'pixels')
         say('Start found', start_button()); chord(0x5B, 0x26); look('after Windows and Up'); chord(0x5B, 0x28); look('after Windows and Down'); journal()
-    finally: clear(); b.terminate(); b.wait(); time.sleep(2)
+    finally: clear(); b.terminate(); b.wait(); sp.run([sys.executable, str(HERE / 'topbar.py'), '0', '0']); time.sleep(3)
 def t_probe():
     say('screen', back.screen(), 'console session', c.windll.kernel32.WTSGetActiveConsoleSessionId()); say(sp.run('query session & ver', shell=True, capture_output=True, text=True).stdout)
     probe('as found')
