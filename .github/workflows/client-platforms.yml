@@ -9,7 +9,7 @@ on:
         options: [windows, macos]
         default: windows
       play:
-        description: Arguments of tools/ci/platform_match/w10.py
+        description: Arguments of tools/ci/platform_match/w11.py
         type: string
         default: --scenes probe
       package:
@@ -101,7 +101,7 @@ jobs:
         timeout-minutes: 50
         run: |
           if [ "$RUNNER_OS" = Windows ]; then player=$(cygpath -m "$PLAYER"); else player=$PLAYER; fi
-          "$PY" tools/ci/platform_match/w10.py "$player" out/match ${{ inputs.play }} 2>&1 | tee out/drive.log
+          "$PY" tools/ci/platform_match/w11.py "$player" out/match ${{ inputs.play }} 2>&1 | tee out/drive.log
 
       - name: Keep pictures, logs and records
         if: ${{ !cancelled() }}
