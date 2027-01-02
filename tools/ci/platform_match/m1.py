@@ -314,10 +314,17 @@ def killed(tag, s):
     if not until('plays again', lambda: 'Orders take' in log(s) and clock(s) is not None, 200): return shot('x-not-back')
     say('PLAYS AGAIN %.1f s after Back' % (time.time() - k)); time.sleep(8); shot(tag + '-back'); say('clocks', both()); time.sleep(8); say('clocks 8 s later', both())
     [mark.update({x: len(log(x))}) for x in 'hj']; sure_surrender(); result(tag); tail('h', tag + ' end', 6); tail('j', tag + ' end', 6)
+def short():
+    "host and join, a minute of play, Ben gives up"
+    if not begin('short', 'twin_terraces'): return
+    for s in 'hj': workers(s, MINE[s])
+    for s in 'hj': back.focus(wins[s])
+    for n in range(4): time.sleep(16); say('clocks', both())
+    shot('short-minute'); [mark.update({s: len(log(s))}) for s in 'hj']; sure_surrender(); result('short'); tail('h', 'short end', 6); tail('j', 'short end', 6)
 import traceback
 if back.OS == 'mac': back.widen()
 say(back.OS, 'screen', back.screen(), 'cores', os.cpu_count(), 'scenes', SC); threading.Thread(target=sample, daemon=True).start()
-for name, f in (('hq', lambda: leaves('hq', 'h', cmd_q)), ('jq', lambda: leaves('jq', 'j', cmd_q)), ('hr', lambda: leaves('hr', 'h', red)), ('jr', lambda: leaves('jr', 'j', red)), ('jk', lambda: killed('jk', 'j')), ('hk', lambda: killed('hk', 'h')), ('whole', whole)):
+for name, f in (('hq', lambda: leaves('hq', 'h', cmd_q)), ('jq', lambda: leaves('jq', 'j', cmd_q)), ('hr', lambda: leaves('hr', 'h', red)), ('jr', lambda: leaves('jr', 'j', red)), ('jk', lambda: killed('jk', 'j')), ('hk', lambda: killed('hk', 'h')), ('whole', whole), ('short', short)):
     if name in SC:
         say('SCENE', name, '-', f.__doc__)
         try: f()

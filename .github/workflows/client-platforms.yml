@@ -11,7 +11,7 @@ on:
       play:
         description: Script of tools/ci/platform_match and its arguments
         type: string
-        default: way
+        default: size
 
 permissions:
   contents: read
@@ -23,7 +23,7 @@ concurrency:
 
 env:
   GH_TOKEN: ${{ github.token }}
-  PACKAGE_RUN: '52942634648'
+  PACKAGE_RUN: '53223454417'
 
 jobs:
   match:
