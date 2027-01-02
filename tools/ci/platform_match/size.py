@@ -189,7 +189,24 @@ def size(w, h, least=True, secs=60):
     if least: corner(400, 300, n); desk(n + '-least'); hud(n + '-least', secs); key('Escape'); time.sleep(.5); fullscreen(n + '-least'); pic(n + '-least-after-full'); say('asked through accessibility', W.resize(400, 272)); time.sleep(1); geo(n + ' asked for 400x300'); click(frame()[2] - 35, 12); time.sleep(1.2); surrender(n + '-least')
     quit_()
     if w < 1600: start('computer', n + '-zoomed'); begin(n + ' zoomed'); desk(n + '-zoomed-match'); pic(n + '-zoomed-match'); fullscreen(n + '-zoomed'); quit_()
-PARTS = dict(native=native, fit=lambda: size(1600, 900), s720=lambda: size(1280, 720), s540=lambda: size(960, 540), s576=lambda: size(1024, 576), s600=lambda: size(800, 600, False))
+def ends(what):
+    key('q', 'cmd'); e = time.time() + 8
+    while time.time() < e and pid(): time.sleep(.2)
+    say('CMD+Q', what, '-> the game', 'STILL RUNS' if pid() else 'has ended'); return not pid()
+def quits(w, h):
+    "which of the two holds Cmd+Q back: full screen before, or the system's menu under a pointer on the green button"
+    if not mode(w, h): return
+    for case in ('hover', 'full-away', 'full-stays', 'full-away'):
+        n = f'{w}x{h}-{case}'; start('computer', n); begin(n)
+        if case == 'hover': f = frame(); at(f[0] + 200, f[1] + 200); time.sleep(.5); at(f[0] + 60, f[1] + 14); time.sleep(3)
+        else: green(); time.sleep(3); leave_full(n)
+        if case == 'full-away': at(w // 2, h // 2); time.sleep(2)
+        desk(n + '-before-keys'); key('i'); time.sleep(1); desk(n + '-after-I')
+        if not ends(n): desk(n + '-after-cmd-q'); at(w // 2, h // 2); time.sleep(2); desk(n + '-pointer-away'); ends(n + ', pointer moved away, no click')
+        if pid(): click(w // 2, 150); ends(n + ', after a click')
+        if pid(): os.kill(pid(), 9)
+        time.sleep(1); sh('killall', 'Terminal', quiet=True); time.sleep(2)
+PARTS = dict(q720=lambda: quits(1280, 720), q900=lambda: quits(1600, 900), native=native, fit=lambda: size(1600, 900), s720=lambda: size(1280, 720), s540=lambda: size(960, 540), s576=lambda: size(1024, 576), s600=lambda: size(800, 600, False))
 machine()
 for n in (sys.argv[3].split(',') if len(sys.argv) > 3 else ('fit', 's720', 's576', 's540')):
     say('PART', n)
