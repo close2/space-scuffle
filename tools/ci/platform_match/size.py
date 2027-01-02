@@ -104,7 +104,7 @@ def golds(im):
     return [tuple(map(int, ((g[0] + g[1]) // 2, (g[2] + g[3]) // 2, g[1] - g[0], g[3] - g[2]))) for g in out if 18 <= g[3] - g[2] <= 56 and g[4] > 8]
 def big():
     "the lowest wide golden button of a page: Start, Host or Join"
-    im = pic(); g = [g for g in golds(im) if g[2] > 150 and g[1] > im.height * .7 and g[0] > im.width * .6]; return max(g, key=lambda g: g[1], default=None)
+    im = pic(); g = [g for g in golds(im) if g[2] > 110 and g[1] > im.height * .7 and g[0] > im.width * .6]; return max(g, key=lambda g: g[1], default=None)
 def start(page, what):
     CONF.mkdir(parents=True, exist_ok=True); d = dict(faction='standard_automaton', opponent='standard_swarm', strength='easy', map='maps/sunken_quarry.scmap.ron', name='Ada', page=page, port='7250', address='127.0.0.1')
     (CONF / 'settings.ron').write_text('{\n' + ''.join(f'    "{k}": "{v}",\n' for k, v in d.items()) + '}'); W.pid = 0; W.down = None; W.held = 0
@@ -121,7 +121,7 @@ def quit_():
     back.focus(W); key('q', 'cmd'); e = time.time() + 15
     while time.time() < e and pid(): time.sleep(.3)
     if pid(): say('Cmd+Q DID NOT END IT'); os.kill(pid(), 9); time.sleep(1)
-    say('last words of the log', newest().splitlines()[-1][-200:]); back.osa('tell application "Terminal" to close every window saving no'); time.sleep(1)
+    say('last words of the log', newest().splitlines()[-1][-200:]); sh('killall', 'Terminal', quiet=True); time.sleep(2)
 def clock():
     "the match clock in seconds, from the top row"
     m = re.search(r'/ *\d+ +(\d{1,2}) ?: ?(\d) ?(\d)', ocr.read(pic())['raw']); return int(m[1]) * 60 + int(m[2] + m[3]) if m else None
@@ -142,20 +142,26 @@ def join(what):
     if not g: return
     click(g[0], g[1]); time.sleep(2.5); b = pic('join-pressed-' + what); say('JOIN', what, '| share of the picture changed', round(float((np.abs(np.asarray(a).astype(int) - np.asarray(b)) > 40).any(2).mean()), 4), '| golden buttons now', golds(b)); desk('join-pressed-' + what)
 def zooms(what):
-    "Option with the green button, the title bar drawn by the mouse, a double click on it"
-    f = geo(what + ' before'); green('alt'); g = geo(what + ' Option+green'); desk(what + '-option-green')
-    if g[1] + 14 < SCREEN[1]:
-        x, y = g[0] + g[2] // 2 + 150, g[1] + 14; drag(x, y, x + 24, y + 30); geo(what + ' title bar drawn by 24, 30'); g = frame(); x, y = g[0] + g[2] // 2 + 150, g[1] + 14; drag(x, y, x - 24, y - 30); geo(what + ' drawn back')
+    "Option with the green button, the title bar drawn by the mouse, double clicks on it; it ends not zoomed"
+    f = geo(what + ' before'); usual = f[2:] == (1280, 748); green('alt'); g = geo(what + ' Option+green'); desk(what + '-option-green')
+    if usual: green('alt'); g = geo(what + ' Option+green again')
+    x, y = g[0] + g[2] // 2 + 150, g[1] + 14; drag(x, y, x + 24, y + 30); geo(what + ' title bar drawn by 24, 30'); g = frame(); x, y = g[0] + g[2] // 2 + 150, g[1] + 14; drag(x, y, x - 24, y - 30); geo(what + ' drawn back')
     with Trace(): bar()
     geo(what + ' double click'); desk(what + '-double-click')
     with Trace(): bar()
     geo(what + ' double click again'); desk(what + '-double-click-again')
-    if frame()[2:] == tuple(VIS)[2:] and f[2:] == tuple(VIS)[2:]: say('left zoomed: once more with Option+green'); green('alt'); geo(what + ' not zoomed')
+def leave_full(what):
+    "the pointer to the upper edge until the title bar comes down, a click on its green button; the system's own means only if that fails"
+    for y in (39, 14, 46):
+        at(60, 200); time.sleep(.3); at(60, 2); time.sleep(.3); at(60, 0); time.sleep(2); desk(what + '-full-top')
+        at(60, y); time.sleep(.25); press(); time.sleep(5)
+        if not full(frame()): return say('LEFT FULL SCREEN by the green button at height', y)
+    say('BY ACCESSIBILITY', back.osa(f'tell application "System Events" to set value of attribute "AXFullScreen" of window 1 of (first process whose unix id is {W.pid}) to false')); time.sleep(5)
 def fullscreen(what):
     f = geo(what + ' before full screen')
     with Trace(): green(); time.sleep(3)
     geo(what + ' full screen'); desk(what + '-full'); say('clock', clock())
-    with Trace(): key('f', 'ctrl', 'cmd'); time.sleep(5)
+    with Trace(): leave_full(what)
     g = geo(what + ' back from full screen'); desk(what + '-full-back'); say('AS BEFORE' if f == g else 'NOT AS BEFORE', what, f, g)
 def spot(dx, dy):
     "a place of the world near the start, from its offset in a view 272 points high"
@@ -176,22 +182,16 @@ def surrender(what):
 def native():
     "the screen as the runner has it"
     visible(); start('join', 'native'); join('native'); quit_(); start('computer', 'native'); pic('native-setup'); zooms('native'); begin('native'); geo('native match'); desk('native-match'); fullscreen('native-match'); quit_()
-def roomy(w, h, long=True):
+def size(w, h, least=True, secs=60):
     n = f'{w}x{h}'
     if not mode(w, h): return
-    start('join', n); join(n); quit_(); start('computer', n); pic(n + '-setup')
-    if not long: begin(n); geo(n + ' match'); desk(n + '-match'); zooms(n + '-match'); return quit_()
-    zooms(n); begin(n); corner(400, 300, n); hud(n + '-least'); geo(n + ' least'); fullscreen(n + '-least'); pic(n + '-least-after-full'); click(frame()[2] - 35, 12) if not golds(pic()) else None; time.sleep(1); surrender(n + '-least'); geo(n + ' at the end')
-    say('asked through accessibility', W.resize(400, 272)); time.sleep(1); geo(n + ' asked for 400x300'); quit_()
-def small(w, h, least=True):
-    n = f'{w}x{h}'
-    if not mode(w, h): return
-    start('join', n); join(n); quit_(); start('computer', n); pic(n + '-setup'); zooms(n); pic(n + '-setup-restored'); begin(n + ' restored'); geo(n + ' match'); desk(n + '-match'); pic(n + '-match')
-    if least: fullscreen(n + '-restored'); corner(400, 300, n); desk(n + '-least'); hud(n + '-least', 50); geo(n + ' least'); surrender(n + '-least')
-    quit_(); start('computer', n + '-zoomed'); begin(n + ' zoomed'); desk(n + '-zoomed-match'); fullscreen(n + '-zoomed'); quit_()
-PARTS = dict(native=native, fit=lambda: roomy(1600, 900), wide=lambda: roomy(1920, 1080, False), s720=lambda: small(1280, 720), s540=lambda: small(960, 540), s960=lambda: small(1280, 960, False), s600=lambda: small(800, 600, False), s576=lambda: small(1024, 576, False))
+    start('join', n); join(n); quit_(); start('computer', n); pic(n + '-setup'); zooms(n); pic(n + '-setup-restored'); begin(n); geo(n + ' match'); desk(n + '-match'); fullscreen(n + '-restored')
+    if least: corner(400, 300, n); desk(n + '-least'); hud(n + '-least', secs); key('Escape'); time.sleep(.5); fullscreen(n + '-least'); pic(n + '-least-after-full'); say('asked through accessibility', W.resize(400, 272)); time.sleep(1); geo(n + ' asked for 400x300'); click(frame()[2] - 35, 12); time.sleep(1.2); surrender(n + '-least')
+    quit_()
+    if w < 1600: start('computer', n + '-zoomed'); begin(n + ' zoomed'); desk(n + '-zoomed-match'); pic(n + '-zoomed-match'); fullscreen(n + '-zoomed'); quit_()
+PARTS = dict(native=native, fit=lambda: size(1600, 900), s720=lambda: size(1280, 720), s540=lambda: size(960, 540), s576=lambda: size(1024, 576), s600=lambda: size(800, 600, False))
 machine()
-for n in (sys.argv[3].split(',') if len(sys.argv) > 3 else ('native', 'fit', 's720', 's540', 's960', 's600')):
+for n in (sys.argv[3].split(',') if len(sys.argv) > 3 else ('fit', 's720', 's576', 's540')):
     say('PART', n)
     try: PARTS[n]()
     except Exception: say('ERROR', traceback.format_exc()); desk('x-error')
